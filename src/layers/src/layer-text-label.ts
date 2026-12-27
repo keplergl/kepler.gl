@@ -118,10 +118,14 @@ export function getMultilinePointOffset(
   };
 }
 
+/** Whether labels of a field show a formatted value instead of the raw one. */
+const isFormattedLabel = (field: any): boolean =>
+  Boolean(field.displayFormat) || field.type === ALL_FIELD_TYPES.timestamp;
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const textLabelAccessor = textLabel => dc => d => {
   const {field} = textLabel;
-  if (field.type === ALL_FIELD_TYPES.timestamp) {
+  if (isFormattedLabel(field)) {
     return getSingleTextLabelValue(textLabel, d);
   }
   const val = field.valueAccessor(d);
@@ -251,12 +255,14 @@ export const formatTextLabelData = ({
       isArrowTable(data) &&
       dataContainer instanceof ArrowDataContainer
     ) {
-      getText = dataContainer.getColumn(tl.field.fieldIdx);
+      const column = dataContainer.getColumn(tl.field.fieldIdx);
+      // A text column holds the raw values, so formatted labels cannot reuse it.
+      const reuseTextVector = !isFormattedLabel(tl.field);
       try {
-        getText = getArrowTextVector(getText as arrow.Vector, getTextAccessor);
+        getText = getArrowTextVector(column, getTextAccessor, reuseTextVector);
       } catch (error) {
         // empty text labels
-        getText = getArrowTextVector(getText, () => ' ');
+        getText = getArrowTextVector(column, () => ' ', reuseTextVector);
       }
     }
 
@@ -272,13 +278,15 @@ export const formatTextLabelData = ({
  * Get an arrow vector suitable to render text labels with arrow layers.
  * @param getText A candidate arrow vector to use for text labels.
  * @param getTextAccessor Text label accessor.
+ * @param reuseTextVector Whether a candidate that already holds text can be returned as is.
  */
 export const getArrowTextVector = (
   candidateTextVector: arrow.Vector,
-  getTextAccessor: ({index}: {index: number}) => string
+  getTextAccessor: ({index}: {index: number}) => string,
+  reuseTextVector = true
 ): arrow.Vector => {
   // if the passed vector is suitable for text labels
-  if (arrow.DataType.isUtf8(candidateTextVector?.type)) {
+  if (reuseTextVector && arrow.DataType.isUtf8(candidateTextVector?.type)) {
     return candidateTextVector;
   }
 
