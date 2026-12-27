@@ -15,13 +15,15 @@ import {INITIAL_VIS_STATE} from './vis-state-updaters';
 
 const reduce = reducer as (state: VisState, action: unknown) => VisState;
 
-const csv = `lat,lng,category,zone,count
-37.1,-122.1,A,x,1
-37.2,-122.2,B,y,2
-37.3,-122.3,C,z,3`;
+const csv = `lat,lng,category,zone,count,score
+37.1,-122.1,A,x,1,1
+37.2,-122.2,B,y,2,2
+37.3,-122.3,C,z,3,2.5`;
 
 const RED = [170, 0, 0];
 const GREEN = [0, 170, 0];
+const BLUE = [0, 0, 170];
+const TRANSPARENT = [0, 0, 0, 0];
 const groupedRange: ColorRange = {
   name: 'Workspace palette',
   type: 'customOrdinal',
@@ -122,6 +124,39 @@ describe.each(COLOR_CHANNELS)('custom ordinal $channel', channelProps => {
     const next = selectField(createMap(channelProps), channelProps, 'category');
     expect(next.layers[0].config.visConfig[range]).toEqual(groupedRange);
     expect(renderedColors(next, accessor)).toEqual([RED, GREEN, RED]);
+  });
+
+  test('keeps saved groups when their integer column now loads as real', () => {
+    const scoreRange: ColorRange = {
+      ...groupedRange,
+      colorMap: [
+        [1, '#AA0000'],
+        [2, '#00AA00']
+      ]
+    };
+    const saved = applyConfig(createMap(channelProps), channelProps, 'score', scoreRange);
+    expect(saved.layers[0].config[`${prefix}Field`].type).toBe('real');
+    expect(saved.layers[0].config[`${prefix}Scale`]).toBe('customOrdinal');
+    expect(renderedColors(saved, accessor)).toEqual([RED, GREEN, TRANSPARENT]);
+
+    // The value that used to be truncated can be given its own color.
+    const edited = reduce(
+      saved,
+      VisStateActions.layerVisualChannelConfigChange(
+        saved.layers[0],
+        {[`${prefix}Scale`]: 'customOrdinal'},
+        channelProps.channel,
+        {[range]: {...scoreRange, colorMap: [...(scoreRange.colorMap ?? []), [2.5, '#0000AA']]}}
+      )
+    );
+    expect(edited.layers[0].config[`${prefix}Scale`]).toBe('customOrdinal');
+    expect(renderedColors(edited, accessor)).toEqual([RED, GREEN, BLUE]);
+  });
+
+  test('uses a numeric scale after switching to a real field', () => {
+    const next = selectField(createMap(channelProps), channelProps, 'score');
+    expect(next.layers[0].config[`${prefix}Field`].name).toBe('score');
+    expect(next.layers[0].config[`${prefix}Scale`]).toBe('quantize');
   });
 
   test('clears the field', () => {

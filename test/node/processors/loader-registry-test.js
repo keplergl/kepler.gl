@@ -371,13 +371,86 @@ test('#loader-registry -> CSV row arrays widen numeric samples while ignoring mi
   t.end();
 });
 
-test('#loader-registry -> CSV number inference does not change JSON row imports', async t => {
-  const rows = [{value: '1.2'}, {value: '15.1419'}, {value: '100'}];
-  const file = new File([JSON.stringify(rows)], 'rows.json', {type: 'application/json'});
-  const batch = await readLastBatch(file);
-  const [streamed] = await processFileData({content: batch, fileCache: []});
+test('#loader-registry -> JSON rows and GeoJSON properties keep fractional values', async t => {
+  for (const values of [
+    ['1.2', '15.1419', '100'],
+    [12.5, 3, 4, 10],
+    [3, 12.5, 4, 10],
+    [3, null, 4, 12.5],
+    // A column that starts with a number can still hold numbers written as text.
+    [12.5, '3', null, ' 4 ', '10'],
+    [3, '12.5', 4, '1,200']
+  ]) {
+    const expected = values.map(value =>
+      value === null ? null : Number(String(value).replace(',', ''))
+    );
+    const geojson = {
+      type: 'FeatureCollection',
+      features: values.map(value => ({
+        type: 'Feature',
+        geometry: {type: 'Point', coordinates: [0, 0]},
+        properties: {value}
+      }))
+    };
+    for (const [name, content] of [
+      ['rows.json', values.map(value => ({value}))],
+      ['places.geojson', geojson]
+    ]) {
+      const file = new File([JSON.stringify(content)], name, {type: 'application/json'});
+      const batch = await readLastBatch(file);
+      const [{data}] = await processFileData({content: batch, fileCache: []});
+      checkColumn(t, data, 'value', 'real', expected, `${name} ${JSON.stringify(values)}`);
+      if (name === 'places.geojson') {
+        t.deepEqual(
+          data.rows.map(row => row[0].properties.value),
+          expected,
+          'the feature properties keep the fraction too'
+        );
+      }
+    }
+  }
 
-  t.equal(streamed.data.fields[0].type, 'integer', 'retain existing JSON inference');
+  const {fields} = processRowObject([{count: 1}, {count: 2}, {count: 3.0}]);
+  t.equal(fields[0].type, 'integer', 'whole-number JSON columns stay integer');
+
+  const mixed = processRowObject([{count: 1}, {count: '2'}, {count: null}, {count: '1,200'}]);
+  checkColumn(t, mixed, 'count', 'integer', [1, 2, null, 1200], 'mixed whole numbers');
+
+  const labelled = processRowObject([1.5, 2.5, 3.5, 4.5, 'n/a'].map(value => ({value})));
+  t.equal(labelled.rows[4][0], 'n/a', 'text in a column of numbers is not discarded');
+  t.end();
+});
+
+test('#loader-registry -> fractions after the inference sample are not truncated', t => {
+  const values = [...Array.from({length: 60}, (_, i) => i), 60.5];
+
+  const csv = processCsvData(['value', ...values].join('\n'));
+  checkColumn(t, csv, 'value', 'real', values, 'CSV');
+
+  const json = processRowObject(values.map(value => ({value: String(value)})));
+  checkColumn(t, json, 'value', 'real', values, 'JSON rows');
+
+  // Values converted before the first fraction must match the same values after it.
+  const mixed = [...values.slice(0, 60), '1e3', '1,200', '7.5abc', 60.5, '1e3', '1,200', '7.5abc'];
+  const expected = [...values.slice(0, 60), 1000, 1200, 7, 60.5, 1000, 1200, 7];
+  const late = processRowObject(mixed.map(value => ({value: String(value)})));
+  checkColumn(t, late, 'value', 'real', expected, 'values around the first fraction');
+  t.end();
+});
+
+test('#loader-registry -> comma-grouped numbers keep all of their digits', t => {
+  for (const [values, type, expected] of [
+    [['1,200', '3,400', '-12,345,678'], 'integer', [1200, 3400, -12345678]],
+    [['1,200', '950', '3,400.5'], 'real', [1200, 950, 3400.5]],
+    [['1,200.25', '3,400.5', '950.75'], 'real', [1200.25, 3400.5, 950.75]],
+    [[' 1,200 ', '3,400', ' 950'], 'integer', [1200, 3400, 950]],
+    [['1', '2', ' 1.5 '], 'real', [1, 2, 1.5]]
+  ]) {
+    const csv = processCsvData(['value', ...values.map(value => `"${value}"`)].join('\n'));
+    checkColumn(t, csv, 'value', type, expected, 'CSV');
+    const json = processRowObject(values.map(value => ({value})));
+    checkColumn(t, json, 'value', type, expected, 'JSON rows');
+  }
   t.end();
 });
 
