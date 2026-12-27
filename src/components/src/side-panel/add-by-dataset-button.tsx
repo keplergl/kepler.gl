@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useMemo, useState} from 'react';
+import React, {useCallback, useMemo, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Datasets, KeplerTable} from '@kepler.gl/table';
@@ -95,6 +95,7 @@ const AddByDatasetButton: React.FC<AddByDatasetButtonProps> = ({
   inactive
 }) => {
   const [tippyInstance, setTippyInstance] = useState();
+  const typeaheadRef = useRef<Typeahead>(null);
 
   const options = useMemo(() => {
     return Object.values(datasets).map((ds: KeplerTable) => ({
@@ -126,6 +127,9 @@ const AddByDatasetButton: React.FC<AddByDatasetButtonProps> = ({
     [onAdd, tippyInstance]
   );
 
+  // Tippy mounts the menu before it is on the page, so the search field cannot focus itself.
+  const focusSearch = useCallback(() => typeaheadRef.current?.focus(), []);
+
   const intl = useIntl();
 
   const buttonRendered = (
@@ -153,11 +157,13 @@ const AddByDatasetButton: React.FC<AddByDatasetButtonProps> = ({
           appendTo={context?.current || 'parent'}
           // @ts-ignore
           onCreate={setTippyInstance}
+          onShown={focusSearch}
           duration={0}
           content={
             <DropdownMenu>
               <DropdownContainer>
                 <Typeahead
+                  ref={typeaheadRef}
                   className={TYPEAHEAD_CLASS}
                   customClasses={{
                     results: 'list-selector',
