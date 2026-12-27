@@ -922,10 +922,8 @@ export const mergedFilters = [
       '9h10t7fyb': {
         '5-second': histogramFromThreshold(
           getBinThresholds('5-second', [1453770124000, 1453770810000]),
-          [
-            1453770810000, 1453770279000, 1453770358000, 1453770124000, 1453770131000,
-            1453770395000, 1453770173000, 1453770394000, 1453770540000
-          ]
+          // only the rows kept by the song_name, type_boolean and int_range filters
+          [1453770124000, 1453770131000, 1453770395000, 1453770173000, 1453770540000]
         )
       }
     }
