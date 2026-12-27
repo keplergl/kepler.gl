@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import type {Loader} from '@loaders.gl/loader-utils';
+import {toArrayBufferIterator, type Loader} from '@loaders.gl/loader-utils';
 import {REMOTE_FILE_FORMATS, type RemoteFileFormat} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
 
@@ -37,6 +37,48 @@ const NDJSON_MIME_TYPES = [
 ];
 const FLATGEOBUF_MIME_TYPES = ['application/x-flatgeobuf', 'application/flatgeobuf'];
 
+/**
+ * The streaming JSON parser returns the rows it has read when the input stops early, so a cut-off
+ * file would load as if it were complete. Pass the bytes through and fail if anything is left open.
+ */
+async function* assertCompleteJson(source: unknown): AsyncIterable<ArrayBufferLike> {
+  // These characters are single bytes in UTF-8 and never occur inside a multi-byte character.
+  const [quote, backslash, openBracket, closeBracket, openBrace, closeBrace] =
+    new TextEncoder().encode('"\\[]{}');
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for await (const chunk of toArrayBufferIterator(
+    source as Parameters<typeof toArrayBufferIterator>[0]
+  )) {
+    for (const byte of new Uint8Array(chunk)) {
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (byte === backslash) escaped = true;
+        else if (byte === quote) inString = false;
+      } else if (byte === quote) inString = true;
+      else if (byte === openBrace || byte === openBracket) depth++;
+      else if (byte === closeBrace || byte === closeBracket) depth--;
+    }
+    yield chunk;
+  }
+
+  if (inString || depth > 0) {
+    throw new Error('The JSON file is incomplete. Download or export it again, then retry.');
+  }
+}
+
+type JsonBatchParser = typeof import('@loaders.gl/json')['JSONLoader']['parseInBatches'];
+
+/** Keep one shared function: the MCP importer recognizes the built-in JSON loader by its parser. */
+async function* parseCompleteJsonInBatches(
+  ...[source, ...args]: Parameters<JsonBatchParser>
+): ReturnType<JsonBatchParser> {
+  const {JSONLoader} = await import('@loaders.gl/json');
+  yield* JSONLoader.parseInBatches(assertCompleteJson(source), ...args);
+}
+
 const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
   {
     id: 'csv',
@@ -50,7 +92,8 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     mimeTypes: JSON_MIME_TYPES,
     load: async () => ({
       ...(await import('@loaders.gl/json')).JSONLoader,
-      mimeTypes: JSON_MIME_TYPES
+      mimeTypes: JSON_MIME_TYPES,
+      parseInBatches: parseCompleteJsonInBatches
     })
   },
   {
