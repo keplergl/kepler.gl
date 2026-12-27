@@ -15,6 +15,14 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.46] - Dec 27 2026
+
+- 943797c98 fix(components): focus the search field when Add Filter opens (#5032)
+- 462771203 fix(layers): apply column number formats to text labels (#5030)
+- af0f2e169 fix(layers): draw flat grid cells at the layer opacity (#5031)
+- 32f2329ec test(components): stop the color palette keyboard test from timing out (#5034)
+- d69988140 fix(utils): parse the d3-format minus sign in reverseFormatNumber (#5033)
+
 ## [3.3.0-alpha.45] - Dec 26 2026
 
 - 06a8ae7c4 fix(filters): keep the next time bin out of Step by Interval (#4992)
