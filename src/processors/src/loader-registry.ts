@@ -69,6 +69,16 @@ async function* assertCompleteJson(source: unknown): AsyncIterable<ArrayBufferLi
   }
 }
 
+type JsonBatchParser = typeof import('@loaders.gl/json')['JSONLoader']['parseInBatches'];
+
+/** Keep one shared function: the MCP importer recognizes the built-in JSON loader by its parser. */
+async function* parseCompleteJsonInBatches(
+  ...[source, ...args]: Parameters<JsonBatchParser>
+): ReturnType<JsonBatchParser> {
+  const {JSONLoader} = await import('@loaders.gl/json');
+  yield* JSONLoader.parseInBatches(assertCompleteJson(source), ...args);
+}
+
 const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
   {
     id: 'csv',
@@ -80,16 +90,11 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     id: 'json',
     extensions: ['json', 'geojson'],
     mimeTypes: JSON_MIME_TYPES,
-    load: async () => {
-      const {JSONLoader} = await import('@loaders.gl/json');
-      return {
-        ...JSONLoader,
-        mimeTypes: JSON_MIME_TYPES,
-        parseInBatches(...[source, ...args]: Parameters<typeof JSONLoader.parseInBatches>) {
-          return JSONLoader.parseInBatches(assertCompleteJson(source), ...args);
-        }
-      };
-    }
+    load: async () => ({
+      ...(await import('@loaders.gl/json')).JSONLoader,
+      mimeTypes: JSON_MIME_TYPES,
+      parseInBatches: parseCompleteJsonInBatches
+    })
   },
   {
     id: 'ndjson',
