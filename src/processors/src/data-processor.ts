@@ -141,13 +141,9 @@ const COMPLETE_DECIMAL = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 
 /** Returns undefined unless the whole value is a finite number. */
 function toCompleteNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   const ungrouped = removeDigitGrouping(value);
-  if (
-    typeof ungrouped !== 'number' &&
-    (typeof ungrouped !== 'string' || !COMPLETE_DECIMAL.test(ungrouped))
-  ) {
-    return undefined;
-  }
+  if (typeof ungrouped !== 'string' || !COMPLETE_DECIMAL.test(ungrouped)) return undefined;
   const number = Number(ungrouped);
   return Number.isFinite(number) ? number : undefined;
 }
@@ -155,32 +151,55 @@ function toCompleteNumber(value: unknown): number | undefined {
 /**
  * The analyzer still picks integer when up to two sampled values have a fraction, and it cannot
  * see values after the sample. Parsing such a column as integer would drop the fractions.
- * Use real when an otherwise numeric column has a fraction anywhere, not only in the sample.
+ * Convert the column in one pass and change the field to real if any value has a fraction.
+ * Only for integer fields whose sampled values are all complete numbers.
  */
-function widenFractionalIntegerFields(
+function parseIntegerColumn(rows: unknown[][], geoFieldIdx: number, field: Field, i: number): void {
+  const first = rows.find(r => notNullorUndefined(r[i]));
+  // JSON columns can mix numbers with numbers written as text. Convert those cells only.
+  const isParsed = typeof first?.[i] === 'number';
+  const {parse} = PARSE_FIELD_VALUE_FROM_STRING[ALL_FIELD_TYPES.integer];
+  let hasFraction = false;
+
+  for (const row of rows) {
+    const value = row[i];
+    if (value === null) continue;
+    // Text without a decimal point or exponent has no fraction, so skip the full check.
+    const isPlainText = !isParsed && typeof value === 'string' && !/[.e]/i.test(value);
+    const number = isPlainText ? undefined : toCompleteNumber(value);
+    if (number !== undefined) {
+      hasFraction ||= !Number.isInteger(number);
+      if (number !== value) setParsedValue(row, geoFieldIdx, field, i, number);
+    } else if (!isParsed) {
+      setParsedValue(row, geoFieldIdx, field, i, parse(value));
+    }
+  }
+
+  if (hasFraction) {
+    field.type = ALL_FIELD_TYPES.real;
+    field.analyzerType = AnalyzerDATA_TYPES.FLOAT;
+    field.format = '';
+  }
+}
+
+/** Parse rows in place. An integer field becomes real when its column has a fraction. */
+function parseRowsBySampledFields(
   rows: unknown[][],
-  sample: readonly Record<string, unknown>[],
-  fields: Field[]
-): void {
+  fields: Field[],
+  sample: readonly Record<string, unknown>[]
+): unknown[][] {
+  const geojsonFieldIdx = fields.findIndex(f => f.name === '_geojson');
   fields.forEach((field, i) => {
-    if (
+    const isNumericInteger =
       field.type === ALL_FIELD_TYPES.integer &&
       sample.every(
         ({[field.name]: value}) =>
           !notNullorUndefined(value) || toCompleteNumber(value) !== undefined
-      ) &&
-      rows.some(({[i]: value}) => {
-        // Text without a decimal point or exponent has no fraction, so skip parsing it.
-        if (typeof value === 'string' && !/[.e]/i.test(value)) return false;
-        const number = toCompleteNumber(value);
-        return number !== undefined && !Number.isInteger(number);
-      })
-    ) {
-      field.type = ALL_FIELD_TYPES.real;
-      field.analyzerType = AnalyzerDATA_TYPES.FLOAT;
-      field.format = '';
-    }
+      );
+    const parseColumn = isNumericInteger ? parseIntegerColumn : parseCsvRowsByFieldType;
+    parseColumn(rows, geojsonFieldIdx, field, i);
   });
+  return rows;
 }
 
 /**
@@ -253,7 +272,6 @@ function processRowsWithHeader(
   // here we get a list of none null values to run analyze on
   const sample = getSampleForTypeAnalyze({fields: headerRow, rows});
   const fields = getFieldsFromData(sample, headerRow);
-  widenFractionalIntegerFields(rows, sample, fields);
   if (isCsv) {
     for (const field of fields) {
       // The analyzer tolerates some non-date samples; keep reporting labels as text.
@@ -265,7 +283,7 @@ function processRowsWithHeader(
       }
     }
   }
-  const parsedRows = parseRowsByFields(rows, fields);
+  const parsedRows = parseRowsBySampledFields(rows, fields, sample);
 
   return {fields, rows: parsedRows};
 }
@@ -311,6 +329,26 @@ function cleanUpFalsyCsvValue(rows: unknown[][]): void {
   }
 }
 
+/** Set a parsed value in the row and in the properties of its GeoJSON feature. */
+function setParsedValue(
+  row: unknown[],
+  geoFieldIdx: number,
+  field: Field,
+  i: number,
+  value: unknown
+): void {
+  row[i] = value;
+  if (
+    geoFieldIdx > -1 &&
+    isPlainObject(row[geoFieldIdx]) &&
+    // @ts-ignore
+    hasOwnProperty(row[geoFieldIdx], 'properties')
+  ) {
+    // @ts-ignore
+    row[geoFieldIdx].properties[field.name] = value;
+  }
+}
+
 /**
  * Process uploaded csv file to parse value by field type
  *
@@ -342,16 +380,8 @@ export function parseCsvRowsByFieldType(
         isParsed && typeof row[i] === 'string' ? toCompleteNumber(row[i]) : undefined;
       // parse string value based on field type
       if (isParsed ? mixedNumber !== undefined : row[i] !== null) {
-        row[i] = isParsed ? mixedNumber : parser.parse(row[i], field);
-        if (
-          geoFieldIdx > -1 &&
-          isPlainObject(row[geoFieldIdx]) &&
-          // @ts-ignore
-          hasOwnProperty(row[geoFieldIdx], 'properties')
-        ) {
-          // @ts-ignore
-          row[geoFieldIdx].properties[field.name] = row[i];
-        }
+        const value = isParsed ? mixedNumber : parser.parse(row[i], field);
+        setParsedValue(row, geoFieldIdx, field, i, value);
       }
     });
   }
@@ -467,7 +497,6 @@ function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorR
 
   const sample = getSampleForTypeAnalyze({fields: keys, rows});
   const fields = getFieldsFromData(sample, keys);
-  widenFractionalIntegerFields(rows, sample, fields);
   for (const [i, literalType] of columns) {
     const field = fields[i];
     if (literalType === 'wkb' && field.type === ALL_FIELD_TYPES.geojson) continue;
@@ -475,7 +504,7 @@ function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorR
     field.analyzerType = AnalyzerDATA_TYPES.STRING;
     field.format = '';
   }
-  return {fields, rows: parseRowsByFields(rows, fields)};
+  return {fields, rows: parseRowsBySampledFields(rows, fields, sample)};
 }
 
 function getGeojsonRows(rawData: unknown) {

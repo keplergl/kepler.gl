@@ -429,6 +429,12 @@ test('#loader-registry -> fractions after the inference sample are not truncated
 
   const json = processRowObject(values.map(value => ({value: String(value)})));
   checkColumn(t, json, 'value', 'real', values, 'JSON rows');
+
+  // Values converted before the first fraction must match the same values after it.
+  const mixed = [...values.slice(0, 60), '1e3', '1,200', '7.5abc', 60.5, '1e3', '1,200', '7.5abc'];
+  const expected = [...values.slice(0, 60), 1000, 1200, 7, 60.5, 1000, 1200, 7];
+  const late = processRowObject(mixed.map(value => ({value: String(value)})));
+  checkColumn(t, late, 'value', 'real', expected, 'values around the first fraction');
   t.end();
 });
 
