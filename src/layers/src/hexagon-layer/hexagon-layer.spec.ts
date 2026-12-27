@@ -109,6 +109,18 @@ test.each([GridLayer, HexagonLayer])(
   }
 );
 
+test('a flat grid cell draws one face, so it blends once at the layer opacity', () => {
+  const layer = new GridLayer({
+    dataId: 'points',
+    columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+  });
+
+  expect(renderCells(layer, [0, 1]).props.parameters).toMatchObject({
+    cullMode: 'back',
+    depthTest: true
+  });
+});
+
 test('starts linear point-count heights at zero only when opted in', () => {
   const layer = createLayer();
   const latitudes = [0, 1, 1, 2, 2, 2];
