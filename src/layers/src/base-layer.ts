@@ -40,6 +40,7 @@ import {
   DEFAULT_LAYER_LABEL,
   DEFAULT_TEXT_LABEL,
   DataVizColors,
+  ALL_FIELD_TYPES,
   FIELD_OPTS,
   LAYER_VIS_CONFIGS,
   MAX_GPU_FILTERS,
@@ -1715,9 +1716,20 @@ class Layer implements KeplerLayer {
     const visualChannel = this.visualChannels[channel];
     const {field, scale, channelScaleType} = visualChannel;
 
-    return this.config[field]
-      ? FIELD_OPTS[this.config[field].type].scale[channelScaleType]
-      : [this.getDefaultLayerConfig({dataId: ''})[scale]];
+    if (!this.config[field]) {
+      return [this.getDefaultLayerConfig({dataId: ''})[scale]];
+    }
+    const {type} = this.config[field];
+    const options = FIELD_OPTS[type].scale[channelScaleType];
+    // A layer saved with custom groups on an integer column keeps them if the column has fractions
+    // and now loads as real. The scale is not offered for other real columns.
+    return type === ALL_FIELD_TYPES.real &&
+      this.config[scale] === SCALE_TYPES.customOrdinal &&
+      FIELD_OPTS[ALL_FIELD_TYPES.integer].scale[channelScaleType].includes(
+        SCALE_TYPES.customOrdinal
+      )
+      ? [...options, SCALE_TYPES.customOrdinal]
+      : options;
   }
 
   updateLayerVisualChannel(dataset: KeplerTable, channel: string) {

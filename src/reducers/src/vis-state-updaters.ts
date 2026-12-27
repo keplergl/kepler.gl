@@ -1442,6 +1442,15 @@ export function layerVisualChannelChangeUpdater(
     });
   }
 
+  if (
+    fieldChanged &&
+    newLayer.config[visualChannel.field]?.type === ALL_FIELD_TYPES.real &&
+    newLayer.config[visualChannel.scale] === SCALE_TYPES.customOrdinal
+  ) {
+    // Real fields only keep custom groups that were saved for them: let validation pick a scale.
+    newLayer = newLayer.updateLayerConfig({[visualChannel.scale]: null});
+  }
+
   newLayer.updateLayerVisualChannel(dataset, channel);
 
   // A custom ordinal colorMap names the old field's values, and values without a color are
