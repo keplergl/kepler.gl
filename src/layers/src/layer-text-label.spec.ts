@@ -99,6 +99,19 @@ describe('formatTextLabelData', () => {
     expect(characterSet).toEqual(expect.arrayContaining(['2', '0', '1', '-', ' ', '3', ':']));
   });
 
+  test.each([
+    ['.2f', '3.50', '1.25'],
+    ['.0%', '350%', '125%']
+  ])('uses the %s display format of a number field', async (displayFormat, first, second) => {
+    const table = await makeTable();
+    const field = {...findField(table, 'value'), displayFormat};
+    const [{getText, characterSet}] = getTextLabels(table, field);
+
+    expect(getText({index: 0})).toBe(first);
+    expect(getText({index: 1})).toBe(second);
+    expect(characterSet).toEqual(expect.arrayContaining([...first]));
+  });
+
   test('keeps the raw value for labels of other field types', async () => {
     const table = await makeTable();
     const [{getText}] = getTextLabels(table, findField(table, 'value'));

@@ -121,7 +121,7 @@ export function getMultilinePointOffset(
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const textLabelAccessor = textLabel => dc => d => {
   const {field} = textLabel;
-  if (field.type === ALL_FIELD_TYPES.timestamp) {
+  if (field.displayFormat || field.type === ALL_FIELD_TYPES.timestamp) {
     return getSingleTextLabelValue(textLabel, d);
   }
   const val = field.valueAccessor(d);
