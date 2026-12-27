@@ -89,8 +89,11 @@ function tryParseJsonString(str) {
 // The type analyzer accepts grouped numbers, but parseInt and parseFloat stop at the first comma.
 const GROUPED_NUMBER = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
 
-function removeDigitGrouping(value: unknown): unknown {
-  return typeof value === 'string' && GROUPED_NUMBER.test(value) ? value.replace(/,/g, '') : value;
+/** Trims text, as the type analyzer's sample does, and removes digit grouping. */
+function normalizeNumberText(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const text = value.trim();
+  return GROUPED_NUMBER.test(text) ? text.replace(/,/g, '') : text;
 }
 
 export const PARSE_FIELD_VALUE_FROM_STRING = {
@@ -104,7 +107,7 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
   [ALL_FIELD_TYPES.integer]: {
     // @ts-ignore
     valid: (d: unknown): boolean => parseInt(d, 10) === d,
-    parse: (d: unknown): number => parseInt(removeDigitGrouping(d) as string, 10)
+    parse: (d: unknown): number => parseInt(normalizeNumberText(d) as string, 10)
   },
   [ALL_FIELD_TYPES.timestamp]: {
     valid: (d: unknown, field: Field): boolean =>
@@ -115,7 +118,7 @@ export const PARSE_FIELD_VALUE_FROM_STRING = {
     // @ts-ignore
     valid: (d: unknown): boolean => parseFloat(d) === d,
     // Note this will result in NaN for some string
-    parse: (d: unknown): number => parseFloat(removeDigitGrouping(d) as string)
+    parse: (d: unknown): number => parseFloat(normalizeNumberText(d) as string)
   },
   [ALL_FIELD_TYPES.object]: {
     valid: isPlainObject,
@@ -138,14 +141,14 @@ const COMPLETE_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
 /** Returns undefined unless the whole value is a finite number. */
 function toCompleteNumber(value: unknown): number | undefined {
-  const ungrouped = removeDigitGrouping(value);
+  const normalized = normalizeNumberText(value);
   if (
-    typeof ungrouped !== 'number' &&
-    (typeof ungrouped !== 'string' || !COMPLETE_DECIMAL.test(ungrouped))
+    typeof normalized !== 'number' &&
+    (typeof normalized !== 'string' || !COMPLETE_DECIMAL.test(normalized))
   ) {
     return undefined;
   }
-  const number = Number(ungrouped);
+  const number = Number(normalized);
   return Number.isFinite(number) ? number : undefined;
 }
 
@@ -324,13 +327,20 @@ export function parseCsvRowsByFieldType(
   if (parser) {
     // check first not null value of it's already parsed
     const first = rows.find(r => notNullorUndefined(r[i]));
-    if (!first || parser.valid(first[i], field)) {
+    if (!first) {
+      return;
+    }
+    const isParsed = parser.valid(first[i], field);
+    if (isParsed && field.type !== ALL_FIELD_TYPES.integer && field.type !== ALL_FIELD_TYPES.real) {
       return;
     }
     rows.forEach(row => {
+      // JSON columns can mix numbers with numbers written as text. Convert those cells only.
+      const mixedNumber =
+        isParsed && typeof row[i] === 'string' ? toCompleteNumber(row[i]) : undefined;
       // parse string value based on field type
-      if (row[i] !== null) {
-        row[i] = parser.parse(row[i], field);
+      if (isParsed ? mixedNumber !== undefined : row[i] !== null) {
+        row[i] = isParsed ? mixedNumber : parser.parse(row[i], field);
         if (
           geoFieldIdx > -1 &&
           isPlainObject(row[geoFieldIdx]) &&

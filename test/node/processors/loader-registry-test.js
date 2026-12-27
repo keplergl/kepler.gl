@@ -376,9 +376,14 @@ test('#loader-registry -> JSON rows and GeoJSON properties keep fractional value
     ['1.2', '15.1419', '100'],
     [12.5, 3, 4, 10],
     [3, 12.5, 4, 10],
-    [3, null, 4, 12.5]
+    [3, null, 4, 12.5],
+    // A column that starts with a number can still hold numbers written as text.
+    [12.5, '3', null, ' 4 ', '10'],
+    [3, '12.5', 4, '1,200']
   ]) {
-    const expected = values.map(value => (value === null ? null : Number(value)));
+    const expected = values.map(value =>
+      value === null ? null : Number(String(value).replace(',', ''))
+    );
     const geojson = {
       type: 'FeatureCollection',
       features: values.map(value => ({
@@ -407,6 +412,12 @@ test('#loader-registry -> JSON rows and GeoJSON properties keep fractional value
 
   const {fields} = processRowObject([{count: 1}, {count: 2}, {count: 3.0}]);
   t.equal(fields[0].type, 'integer', 'whole-number JSON columns stay integer');
+
+  const mixed = processRowObject([{count: 1}, {count: '2'}, {count: null}, {count: '1,200'}]);
+  checkColumn(t, mixed, 'count', 'integer', [1, 2, null, 1200], 'mixed whole numbers');
+
+  const labelled = processRowObject([1.5, 2.5, 3.5, 4.5, 'n/a'].map(value => ({value})));
+  t.equal(labelled.rows[4][0], 'n/a', 'text in a column of numbers is not discarded');
   t.end();
 });
 
@@ -425,7 +436,9 @@ test('#loader-registry -> comma-grouped numbers keep all of their digits', t => 
   for (const [values, type, expected] of [
     [['1,200', '3,400', '-12,345,678'], 'integer', [1200, 3400, -12345678]],
     [['1,200', '950', '3,400.5'], 'real', [1200, 950, 3400.5]],
-    [['1,200.25', '3,400.5', '950.75'], 'real', [1200.25, 3400.5, 950.75]]
+    [['1,200.25', '3,400.5', '950.75'], 'real', [1200.25, 3400.5, 950.75]],
+    [[' 1,200 ', '3,400', ' 950'], 'integer', [1200, 3400, 950]],
+    [['1', '2', ' 1.5 '], 'real', [1, 2, 1.5]]
   ]) {
     const csv = processCsvData(['value', ...values.map(value => `"${value}"`)].join('\n'));
     checkColumn(t, csv, 'value', type, expected, 'CSV');
