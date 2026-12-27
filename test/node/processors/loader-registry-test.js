@@ -381,6 +381,42 @@ test('#loader-registry -> CSV number inference does not change JSON row imports'
   t.end();
 });
 
+test('#loader-registry -> cut-off JSON files fail instead of loading some of the rows', async t => {
+  // Brackets, escapes and multi-byte characters inside strings must not count as structure.
+  const name = 'a "quoted" ]} \\ {[ Київ';
+  const features = [1, 2, 3].map(value => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [value, value]},
+    properties: {name, value}
+  }));
+  const load = async (text, fileName) => {
+    const batch = await readLastBatch(new File([text], fileName, {type: 'application/json'}));
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    return data.rows.length;
+  };
+
+  for (const [fileName, content, rowCount] of [
+    ['rows.json', features.map(feature => feature.properties), 3],
+    ['places.geojson', {type: 'FeatureCollection', features}, 3],
+    ['place.geojson', features[0], 1]
+  ]) {
+    const text = JSON.stringify(content);
+    t.equal(await load(`${text}\n`, fileName), rowCount, `${fileName} loads when complete`);
+
+    const accepted = [];
+    for (let length = 1; length < text.length; length++) {
+      try {
+        await load(text.slice(0, length), fileName);
+        accepted.push(length);
+      } catch (error) {
+        if (!/JSON file is incomplete/.test(error.message)) accepted.push(error.message);
+      }
+    }
+    t.deepEqual(accepted, [], `${fileName} reports the cut wherever the file ends`);
+  }
+  t.end();
+});
+
 test('#loader-registry -> extensionless octet-stream Arrow is not parsed as FlatGeobuf', async t => {
   const bytes = tableToIPC(tableFromJSON([{name: '001', value: 1}]), 'file');
   const file = new File([bytes], 'abc123', {type: 'application/octet-stream'});
