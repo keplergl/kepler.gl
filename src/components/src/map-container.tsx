@@ -550,6 +550,8 @@ export default function MapContainerFactory(
     }
 
     _deck: any = null;
+    // The last render left out effects because deck.gl had no viewports yet.
+    _effectsPending = false;
     _map: GetMapRef | null = null;
     _ref = createRef<HTMLDivElement>();
     get _renderGlobe() {
@@ -1302,6 +1304,14 @@ export default function MapContainerFactory(
       return !viewIndex && Boolean(this._deck?.viewManager?._viewports?.length);
     }
 
+    /** Nothing else may re-render a static map, such as an image export, once effects can be used. */
+    _applyPendingEffects() {
+      if (this._effectsPending && this._isOKToRenderEffects(this.props.index)) {
+        this._effectsPending = false;
+        this.forceUpdate();
+      }
+    }
+
     _onBeforeRender = () => {
       // no-op
     };
@@ -1846,7 +1856,9 @@ export default function MapContainerFactory(
         };
       }
 
-      const effects = this._isOKToRenderEffects(index)
+      const canRenderEffects = this._isOKToRenderEffects(index);
+      this._effectsPending = !canRenderEffects;
+      const effects = canRenderEffects
         ? computeDeckEffects({visState, mapState, isExport: this.props.isExport})
         : [];
 
@@ -2196,6 +2208,7 @@ export default function MapContainerFactory(
             }}
             onDeviceInitialized={device => this._onDeckInitialized(device)}
             onAfterRender={() => {
+              this._applyPendingEffects();
               if (typeof deckRenderCallbacks?.onDeckAfterRender === 'function') {
                 deckRenderCallbacks.onDeckAfterRender(allDeckGlProps);
               }
