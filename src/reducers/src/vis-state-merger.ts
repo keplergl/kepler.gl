@@ -54,6 +54,7 @@ import {
   COMPARE_TYPES
 } from '@kepler.gl/constants';
 import {CURRENT_VERSION, VisState, VisStateMergers, KeplerGLSchemaClass} from '@kepler.gl/schemas';
+import {updateFilterPlotsAfterFiltering} from './filter-plots';
 
 import {
   ParsedLayer,
@@ -120,13 +121,16 @@ export function mergeFilters<S extends VisState>(
     state.layers
   );
 
-  return {
-    ...state,
-    filters: updatedFilters,
-    datasets: filtered,
-    preserveFilterOrder,
-    filterToBeMerged: [...state.filterToBeMerged, ...failed]
-  };
+  return updateFilterPlotsAfterFiltering(
+    {
+      ...state,
+      filters: updatedFilters,
+      datasets: filtered,
+      preserveFilterOrder,
+      filterToBeMerged: [...state.filterToBeMerged, ...failed]
+    },
+    datasetsToFilter
+  );
 }
 
 // replace dataId in saved Filter

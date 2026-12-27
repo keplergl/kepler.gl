@@ -26,7 +26,7 @@ import keplerGlReducer, {
 import {SYNC_TIMELINE_MODES} from '@kepler.gl/constants';
 
 import SchemaManager, {CURRENT_VERSION, visStateSchema} from '@kepler.gl/schemas';
-import {processKeplerglJSON} from '@kepler.gl/processors';
+import {processCsvData, processKeplerglJSON} from '@kepler.gl/processors';
 import {
   updateVisData,
   receiveMapConfig,
@@ -438,6 +438,48 @@ test('VisStateMerger.v1 -> mergeFilters -> toWorkingState', t => {
   t.deepEqual(stateWData.filterToBeMerged, [], 'should clear up filterToBeMerged');
 
   // should filter data
+  t.end();
+});
+
+test('VisStateMerger -> mergeFilters -> time histogram counts the rows other filters keep', async t => {
+  const data = processCsvData(
+    [
+      'time,speed',
+      '2020-01-01 00:00:00,1',
+      '2020-01-02 00:00:00,2',
+      '2020-01-03 00:00:00,3',
+      '2020-01-04 00:00:00,40',
+      '2020-01-05 00:00:00,50'
+    ].join('\n')
+  );
+  const loadDataset = async () => {
+    const dataset = new KeplerTable({info: {id: 'a'}, color: [0, 0, 0]});
+    await dataset.importData({data: cloneDeep(data)});
+    return {...InitialState.visState, datasets: {a: dataset}};
+  };
+  const plottedCount = ({filters}) => {
+    const {timeBins} = filters.find(filter => filter.name[0] === 'time');
+    return Object.values(timeBins.a)[0].reduce((sum, bin) => sum + bin.count, 0);
+  };
+
+  let state = await loadDataset();
+  for (const action of [
+    VisStateActions.addFilter('a'),
+    VisStateActions.setFilter(0, 'name', 'time'),
+    VisStateActions.addFilter('a'),
+    VisStateActions.setFilter(1, 'name', 'speed'),
+    VisStateActions.setFilter(1, 'value', [1, 3])
+  ]) {
+    state = visStateReducer(state, action);
+  }
+  t.equal(plottedCount(state), 3, 'the speed filter leaves three rows in the histogram');
+
+  const {filters} = visStateSchema[CURRENT_VERSION].save(state).visState;
+  for (const saved of [filters, [...filters].reverse()]) {
+    const loaded = mergeFilters(await loadDataset(), saved);
+    t.equal(loaded.filters.length, 2, 'both filters load');
+    t.equal(plottedCount(loaded), 3, 'the loaded histogram matches the saved map');
+  }
   t.end();
 });
 
@@ -2207,12 +2249,31 @@ test('VisStateMerger.v1 -> mergeFilters -> multiFilters', t => {
 
   cmpDatasets(t, expectedDatasets, mergedState.datasets);
 
+  // Each time histogram counts only the rows that the date filter and the other time filter keep.
   const expectedFilters = [
-    mergedTimeFilter,
+    {
+      ...mergedTimeFilter,
+      timeBins: {
+        [testCsvDataId]: {
+          '1-hour': [
+            {count: 1, indexes: [8], x0: 1474588800000, x1: 1474592400000},
+            {count: 1, indexes: [10], x0: 1474606800000, x1: 1474610400000},
+            {count: 1, indexes: [9], x0: 1474610400000, x1: 1474614000000}
+          ]
+        }
+      }
+    },
     mergedRateFilter,
     mergedDateFilter,
     mergedTripFilter,
-    mergedEpochFilter
+    {
+      ...mergedEpochFilter,
+      timeBins: {
+        [testCsvDataId]: {
+          '15-minute': [{count: 2, indexes: [9, 10], x0: 1472707800000, x1: 1472708700000}]
+        }
+      }
+    }
   ];
 
   cmpFilters(t, expectedFilters, mergedState.filters);
