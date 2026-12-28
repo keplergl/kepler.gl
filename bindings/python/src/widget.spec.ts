@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
+import {addDataToMap, registerEntry, updateMap, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
 import {Int64, Table, tableFromArrays, tableToIPC, vectorFromArray} from 'apache-arrow';
 import {processDataset} from './utils/data';
@@ -32,7 +32,12 @@ function dataframe(id: string, rows: unknown[][]): DatasetPayload {
 function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
   state: {data: Record<string, DatasetPayload>};
 } {
-  const state = {data, config: {}, height: 400};
+  const state = {
+    data,
+    config: {},
+    height: 400,
+    _config_revision: 0
+  };
   const model = {
     state,
     get: (key: string) => state[key as keyof typeof state],
@@ -40,6 +45,7 @@ function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
       state[key as keyof typeof state] = value as never;
     },
     save_changes: jest.fn(),
+    send: jest.fn(),
     on: jest.fn(),
     off: jest.fn()
   };
@@ -279,13 +285,27 @@ describe('notebook widget', () => {
       const {model, widget, store, replaceData} = startWidget(data);
       await widget['dataLoad'];
       const instance = () => store.getState().keplerGl[KEPLER_ID];
+      const send = model.send as jest.Mock;
+      const confirmLast = () => {
+        const {id, config} = send.mock.lastCall[0];
+        widget.onMessage({type: 'config_received', id, config});
+      };
+      // Displaying the map sends its first config.
+      while (widget['unconfirmedConfigId']) confirmLast();
+      send.mockClear();
       return {
-        model: model as typeof model & {save_changes: jest.Mock},
+        model,
+        view: widget,
+        confirmLast,
+        sentConfigs: () => send.mock.calls.map(([message]) => message),
         replaceData,
         visState: () => instance().visState,
         mapState: () => instance().mapState,
         loaded: () => widget['dataLoad'],
         savedConfig: () => JSON.parse(JSON.stringify(KeplerGlSchema.getConfigToSave(instance()))),
+        zoomTo: (zoom: number) => {
+          store.dispatch(wrapTo(KEPLER_ID, updateMap({...instance().mapState, zoom})));
+        },
         assignConfig: (config: object) => {
           widget['model'].set('config', config);
           widget.onConfigChange();
@@ -540,15 +560,64 @@ describe('notebook widget', () => {
       expect(layerIds(map.visState())).toEqual(['second']);
     });
 
-    test('sends the config back so that an older sync cannot replace it in Python', async () => {
+    test('sends map changes with the revision of the config they are based on', async () => {
+      const map = await displayMap();
+      map.zoomTo(5);
+      const [first] = map.sentConfigs();
+      expect(first).toMatchObject({type: 'config', revision: 0});
+      expect(first.config.config.mapState.zoom).toBe(5);
+      map.confirmLast();
+
+      map.model.set('_config_revision', 1);
+      map.assignConfig(map.savedConfig());
+      // Assigning a config does not need an answer.
+      expect(map.sentConfigs()).toHaveLength(1);
+      map.zoomTo(6);
+      expect(map.sentConfigs()[1]).toMatchObject({type: 'config', revision: 1});
+      expect(map.model.save_changes).not.toHaveBeenCalled();
+    });
+
+    test('sends only the latest change once Python confirms the previous one', async () => {
+      const map = await displayMap();
+      map.zoomTo(5);
+      map.zoomTo(6);
+      map.zoomTo(7);
+      expect(map.sentConfigs()).toHaveLength(1);
+      map.confirmLast();
+      expect(map.sentConfigs()).toHaveLength(2);
+      expect(map.sentConfigs()[1].config.config.mapState.zoom).toBe(7);
+      map.confirmLast();
+      expect(map.sentConfigs()).toHaveLength(2);
+      expect(map.mapState().zoom).toBe(7);
+    });
+
+    test('drops a waiting change when Python assigns a config', async () => {
+      const map = await displayMap();
+      map.zoomTo(5);
+      map.zoomTo(6);
+      map.model.set('_config_revision', 1);
+      map.assignConfig({version: 'v1', config: {mapState: {zoom: 9}}});
+      map.confirmLast();
+      expect(map.mapState().zoom).toBe(9);
+      expect(map.sentConfigs().map(({config}) => config.config.mapState.zoom)).not.toContain(6);
+    });
+
+    test('sends a waiting change when the map is removed from the page', async () => {
+      const map = await displayMap();
+      map.zoomTo(5);
+      map.zoomTo(6);
+      map.view.unmount();
+      expect(map.sentConfigs()[1].config.config.mapState.zoom).toBe(6);
+    });
+
+    test('follows a change made on another page unless it has one of its own', async () => {
       const map = await displayMap();
       const config = map.savedConfig();
-      config.config.visState.layers[0].config.visConfig.opacity = 0.2;
-      map.model.save_changes.mockClear();
-      map.assignConfig(config);
-      expect(map.model.save_changes).toHaveBeenCalledTimes(1);
-      expect(map.model.get('config')).toEqual(config);
-      expect(map.model.get('config')).not.toBe(config);
+      map.view.onMessage({type: 'config_received', id: 'other-page-1', config});
+      expect(map.model.get('config')).toBe(config);
+      map.zoomTo(5);
+      map.view.onMessage({type: 'config_received', id: 'other-page-2', config});
+      expect(map.model.get('config').config?.mapState?.zoom).toBe(5);
     });
 
     test('ignores a config it cannot read', async () => {

@@ -25,6 +25,7 @@ function createWidget(data, config = {}) {
       if (key === 'config') widget.onConfigChange();
     },
     save_changes() {},
+    send() {},
     on() {},
     off() {}
   };

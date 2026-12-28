@@ -18,15 +18,18 @@ export default {
     const onDataChange = () => widget.onDataChange();
     const onConfigChange = () => widget.onConfigChange();
     const onHeightChange = () => widget.onHeightChange();
+    const onMessage = (message: unknown) => widget.onMessage(message);
 
     model.on('change:data', onDataChange);
     model.on('change:config', onConfigChange);
     model.on('change:height', onHeightChange);
+    model.on('msg:custom', onMessage);
 
     return () => {
       model.off('change:data', onDataChange);
       model.off('change:config', onConfigChange);
       model.off('change:height', onHeightChange);
+      model.off('msg:custom', onMessage);
       widget.unmount();
     };
   }

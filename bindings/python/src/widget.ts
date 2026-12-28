@@ -9,7 +9,7 @@ import {App} from './components/App';
 import {configureWidgetTable} from './utils/widget-table';
 import {processDataset} from './utils/data';
 import {clearConfigSections, finishConfigMerge} from './utils/assign-config';
-import type {WidgetModel, DatasetPayload} from './types';
+import type {ConfigReceivedMessage, DatasetPayload, WidgetModel} from './types';
 import type {AddDataToMapPayload} from '@kepler.gl/types';
 import {addDataToMap, removeDataset, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
@@ -25,6 +25,10 @@ function reportDataLoadError(error: unknown) {
   console.error('[keplergl-widget] Error syncing datasets:', error);
 }
 
+// Views on the same page share the widget model; other pages have a model of their own.
+const PAGE_ID = Math.random().toString(36).slice(2);
+let sentConfigs = 0;
+
 export class KeplerGlWidget {
   private model: WidgetModel;
   private el: HTMLElement;
@@ -38,6 +42,9 @@ export class KeplerGlWidget {
   private previousConfigHash = '';
   private mapUpdateCounter = 0;
   private isSyncingConfig = false;
+  // The config message that Python has not confirmed yet, and whether a newer one waits for it.
+  private unconfirmedConfigId: string | null = null;
+  private configWaiting = false;
   private loadedDatasetHashes: Map<string, string> = new Map();
   private initialLoadVersion = 0;
   private initialLoadPending = true;
@@ -74,6 +81,9 @@ export class KeplerGlWidget {
   unmount() {
     debug('unmount() called');
     this.unsubscribe?.();
+    if (this.configWaiting) {
+      this.sendConfig();
+    }
     this.registered = false;
     this.root?.unmount();
     this.root = null;
@@ -103,7 +113,22 @@ export class KeplerGlWidget {
       debug('onConfigChange: config matches store, skipping');
       return;
     }
+    this.configWaiting = false;
     this.loadConfig();
+  }
+
+  onMessage(message: unknown) {
+    const {type, id, config} = (message ?? {}) as Partial<ConfigReceivedMessage>;
+    if (type !== 'config_received' || !id) return;
+    if (id === this.unconfirmedConfigId) {
+      this.unconfirmedConfigId = null;
+      if (this.configWaiting) {
+        this.sendConfig();
+      }
+    } else if (config && !id.startsWith(PAGE_ID) && !this.unconfirmedConfigId) {
+      // The map was changed on another page. A change of our own that is on its way wins.
+      this.model.set('config', config);
+    }
   }
 
   onHeightChange() {
@@ -256,11 +281,6 @@ export class KeplerGlWidget {
       } finally {
         this.isSyncingConfig = false;
       }
-      // A sync sent before this config arrived reaches Python after the assignment and would
-      // undo it. Send the config back, so that it is also the last one Python receives.
-      // The copy matters: Jupyter does not send a value that it is currently delivering.
-      this.model.set('config', {...config});
-      this.model.save_changes();
     }
   }
 
@@ -282,7 +302,29 @@ export class KeplerGlWidget {
       debug('Config changed, syncing to Python');
       this.previousConfigHash = hash;
       this.model.set('config', configToSave);
-      this.model.save_changes();
+      if (this.unconfirmedConfigId) {
+        this.configWaiting = true;
+      } else {
+        this.sendConfig();
+      }
     }
+  }
+
+  /**
+   * Send the config as a custom message. `save_changes()` waits for Jupyter to confirm each
+   * update, and Jupyter never confirms one that arrives while a cell is awaiting. Python confirms
+   * these messages itself, and only one is sent at a time so that a busy kernel gets no backlog.
+   */
+  private sendConfig() {
+    const id = `${PAGE_ID}-${++sentConfigs}`;
+    this.unconfirmedConfigId = id;
+    this.configWaiting = false;
+    this.model.send({
+      type: 'config',
+      id,
+      config: this.model.get('config'),
+      // Python ignores a config that is based on an older one than it assigned last.
+      revision: this.model.get('_config_revision')
+    });
   }
 }
