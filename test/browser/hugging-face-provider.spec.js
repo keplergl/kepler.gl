@@ -311,6 +311,44 @@ describe('HuggingFaceProvider', () => {
     expect(mockHub.commit).toHaveBeenCalledTimes(1);
   });
 
+  test('retries after a failed upload without asking to replace the empty Space', async () => {
+    saveSession();
+    const publish = () => provider.publishHtml({html: 'map', name: 'City map'});
+    mockHub.commit.mockRejectedValueOnce(new Error('offline'));
+    await expect(publish()).rejects.toThrow('offline');
+
+    // The Space exists from now on
+    mockHub.createRepo.mockRejectedValue(httpError(409));
+    await expect(publish()).resolves.toMatchObject({url: HOST});
+    await expect(publish()).rejects.toThrow(FILE_CONFLICT_MSG);
+    expect(mockHub.commit).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(['createRepo', 'commit'])(
+    'asks to log in again when %s rejects the token',
+    async method => {
+      saveSession();
+      mockHub[method].mockRejectedValue(httpError(401));
+      await expect(provider.publishHtml({html: 'map', name: 'City map'})).rejects.toThrow(
+        'log in again'
+      );
+      expect(await provider.getUser()).toBeNull();
+    }
+  );
+
+  test('keeps a newer login when an upload with the old token is rejected', async () => {
+    saveSession();
+    mockHub.commit.mockImplementation(async () => {
+      const session = JSON.parse(window.localStorage.getItem('hugging-face'));
+      window.localStorage.setItem('hugging-face', JSON.stringify({...session, token: 'hf_new'}));
+      throw httpError(401);
+    });
+    await expect(provider.publishHtml({html: 'map', name: 'City map'})).rejects.toThrow(
+      'log in again'
+    );
+    expect(await provider.getAccessToken()).toBe('hf_new');
+  });
+
   test('passes on other failures', async () => {
     saveSession();
     mockHub.createRepo.mockRejectedValue(httpError(403));
@@ -318,6 +356,7 @@ describe('HuggingFaceProvider', () => {
       provider.publishHtml({html: 'new', name: 'City map', overwrite: true})
     ).rejects.toThrow('status 403');
     expect(mockHub.commit).not.toHaveBeenCalled();
+    expect(await provider.getUser()).toMatchObject({name: 'ada'});
   });
 
   test('links to the Space when the page address is unavailable', async () => {
