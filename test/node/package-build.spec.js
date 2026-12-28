@@ -460,54 +460,58 @@ test.each([
 
 // The dotenv plugin only fills process.env in its setup, while the bundle's
 // defines are computed as soon as the config module is evaluated.
-test('demo-app bundles credentials that are set only in .env', () => {
-  const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-demo-env-'));
-  try {
-    const demo = path.join(checkout, 'examples/demo-app');
-    const write = (file, contents, options) => {
-      fs.mkdirSync(path.dirname(file), {recursive: true});
-      fs.writeFileSync(file, contents, options);
-    };
-    write(path.join(checkout, 'package.json'), '{"version": "0.0.0"}');
-    write(path.join(checkout, 'src/processors/build-excel.mjs'), '');
-    write(path.join(demo, 'index.html'), '');
-    fs.copyFileSync(
-      path.join(root, 'examples/demo-app/esbuild.config.mjs'),
-      path.join(demo, 'esbuild.config.mjs')
-    );
+test.each(['demo-app', 'demo-app-sqlrooms'])(
+  '%s bundles credentials that are set only in .env',
+  name => {
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-demo-env-'));
+    try {
+      const demo = path.join(checkout, 'examples', name);
+      const write = (file, contents, options) => {
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, contents, options);
+      };
+      write(path.join(checkout, 'package.json'), '{"version": "0.0.0"}');
+      write(path.join(checkout, 'src/processors/build-excel.mjs'), '');
+      write(path.join(demo, 'index.html'), '');
+      fs.copyFileSync(
+        path.join(root, 'examples', name, 'esbuild.config.mjs'),
+        path.join(demo, 'esbuild.config.mjs')
+      );
 
-    const modules = path.join(demo, 'node_modules');
-    const stub = (dependency, contents) => {
-      write(path.join(modules, dependency, 'package.json'), '{"main": "index.js"}');
-      write(path.join(modules, dependency, 'index.js'), contents);
-    };
-    stub('esbuild-plugin-replace', 'exports.replace = () => ({});');
-    stub(
-      '@dotenv-run/esbuild',
-      `exports.dotenvRun = () => ({
-        setup() {
-          process.env.MapboxAccessToken = 'dummy-from-env-file';
-        }
-      });`
-    );
-    stub(
-      'esbuild',
-      `exports.build = async ({define}) => {
-        console.log('token=' + define['process.env.MapboxAccessToken']);
-        process.exit(0);
-      };`
-    );
-    write(path.join(modules, '.bin/tailwindcss'), '#!/bin/sh\n', {mode: 0o755});
+      const modules = path.join(demo, 'node_modules');
+      const stub = (dependency, contents) => {
+        write(path.join(modules, dependency, 'package.json'), '{"main": "index.js"}');
+        write(path.join(modules, dependency, 'index.js'), contents);
+      };
+      stub('esbuild-plugin-replace', 'exports.replace = () => ({});');
+      stub(
+        '@dotenv-run/esbuild',
+        `exports.dotenvRun = () => ({
+          setup() {
+            process.env.MapboxAccessToken = 'dummy-from-env-file';
+          }
+        });`
+      );
+      stub(
+        'esbuild',
+        `exports.build = async ({define}) => {
+          console.log('token=' + define['process.env.MapboxAccessToken']);
+          process.exit(0);
+        };`
+      );
+      write(path.join(modules, '.bin/tailwindcss'), '#!/bin/sh\n', {mode: 0o755});
 
-    const output = execFileSync(process.execPath, ['esbuild.config.mjs', '--build'], {
-      cwd: demo,
-      env: {...process.env, MapboxAccessToken: ''},
-      encoding: 'utf8',
-      stdio: 'pipe',
-      timeout: 30000
-    });
-    expect(output).toContain('token="dummy-from-env-file"');
-  } finally {
-    fs.rmSync(checkout, {recursive: true, force: true});
-  }
-}, 30000);
+      const output = execFileSync(process.execPath, ['esbuild.config.mjs', '--build'], {
+        cwd: demo,
+        env: {...process.env, MapboxAccessToken: ''},
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 30000
+      });
+      expect(output).toContain('token="dummy-from-env-file"');
+    } finally {
+      fs.rmSync(checkout, {recursive: true, force: true});
+    }
+  },
+  30000
+);

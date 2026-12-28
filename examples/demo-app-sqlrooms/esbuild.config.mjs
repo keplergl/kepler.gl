@@ -172,6 +172,13 @@ const checkEnvVariables = () => {
 };
 
 const NODE_ENV = JSON.stringify(process.env.NODE_ENV || 'production');
+
+const dotenvOptions = {environment: NODE_ENV, root: '../../.env'};
+// `config.define` below reads process.env as soon as this module is evaluated,
+// before esbuild runs the plugin's setup, and its values win over the plugin's.
+// Load .env now; variables already set in the shell keep precedence.
+dotenvRun(dotenvOptions).setup({initialOptions: {}});
+
 const config = {
   platform: 'browser',
   format: 'iife',
@@ -209,11 +216,7 @@ const config = {
     'process.env.NODE_ENV': NODE_ENV
   },
   plugins: [
-    dotenvRun({
-      verbose: true,
-      environment: NODE_ENV,
-      root: '../../.env'
-    }),
+    dotenvRun({...dotenvOptions, verbose: true}),
     // automatically injected kepler.gl package version into the bundle
     replace({
       __PACKAGE_VERSION__: KeplerPackage.version,
