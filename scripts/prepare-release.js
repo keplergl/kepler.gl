@@ -40,9 +40,14 @@ function assertAtLatestMaster(git) {
     .map(Number);
   if (ahead || behind) {
     const branch = git(['branch', '--show-current']).trim() || 'detached HEAD';
+    // Pulling keeps unpushed commits on master, so the retry would fail again.
+    const fix =
+      branch === 'master' && ahead
+        ? 'Run git switch --detach origin/master, then retry. Your unpushed commits stay on master.'
+        : 'Run git switch master && git pull, then retry.';
     throw new Error(
       `The current commit (${branch}) is not at the latest origin/master: ${behind} behind, ${ahead} ahead. ` +
-        'Releases must be prepared from up-to-date master. Run git switch master && git pull, then retry.'
+        `Releases must be prepared from up-to-date master. ${fix}`
     );
   }
 }

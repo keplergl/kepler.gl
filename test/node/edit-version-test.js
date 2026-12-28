@@ -428,6 +428,35 @@ test('release:prepare refuses a HEAD that is not at the latest origin/master bef
   t.end();
 });
 
+test('release:prepare offers a way past unpushed commits on master that keeps them', t => {
+  const version = '3.3.0-alpha.23';
+  for (const behind of [0, 1]) {
+    withReleaseFixture(({git, commit, read, cli}) => {
+      commit('fix: already pulled');
+      if (behind) {
+        commit('fix: merged later');
+        git('reset', '--quiet', '--hard', 'HEAD^');
+      }
+      git('commit', '--allow-empty', '-m', 'wip: not pushed');
+      const unpushed = git('rev-parse', 'HEAD');
+
+      const refused = cli([version]);
+      t.equal(refused.status, 1, `rejects master 1 ahead, ${behind} behind`);
+      t.ok(refused.stderr.includes(`${behind} behind, 1 ahead`), refused.stderr);
+      t.ok(refused.stderr.includes('git switch --detach origin/master'), 'suggests detaching');
+      t.notOk(refused.stderr.includes('git pull'), 'does not suggest pulling');
+
+      git('switch', '--quiet', '--detach', 'origin/master');
+      const retried = cli([version]);
+      t.equal(retried.status, 0, retried.stderr || 'the suggested command lets the retry succeed');
+      t.equal(git('branch', '--show-current'), `chore/${version}`, 'ends on the release branch');
+      t.equal(git('rev-parse', 'master'), unpushed, 'keeps the unpushed commit on master');
+      t.notOk(read('CHANGELOG.md').includes('wip: not pushed'), 'leaves it out of the release');
+    });
+  }
+  t.end();
+});
+
 test('release:prepare preserves the release commit if pushing or creating the PR fails', t => {
   for (const failure of ['push', 'pr']) {
     withReleaseFixture(({cwd, git, commit, cli}) => {
