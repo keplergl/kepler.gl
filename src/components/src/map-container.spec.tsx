@@ -3767,6 +3767,16 @@ describe('layer-render error notifications', () => {
       })
     );
   });
+
+  test('an error in one of several deck.gl layers does not disable the Kepler layer', () => {
+    const {props, layer, ref} = setup();
+    const id = `${layer.id}-model-1`;
+    ref.current._onDeckError(new Error('404'), {id, props: {id, keplerLayerId: layer.id}});
+    expect(props.visStateActions.layerSetIsValid).not.toHaveBeenCalled();
+    const {message} = props.uiStateActions.addNotification.mock.calls[0][0];
+    expect(message).toContain('404');
+    expect(message).not.toContain('disabled');
+  });
 });
 
 test('publishes a response only for the current selection and originating layer', () => {

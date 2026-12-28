@@ -1443,6 +1443,11 @@ export function layerVisualChannelChangeUpdater(
     });
   }
 
+  if (fieldChanged && visualChannel.channelScaleType === CHANNEL_SCALES.model) {
+    // Model assignments name the old field's values too.
+    newLayer = newLayer.updateLayerVisConfig({[visualChannel.range]: {modelMap: []}});
+  }
+
   if (
     fieldChanged &&
     newLayer.config[visualChannel.field]?.type === ALL_FIELD_TYPES.real &&

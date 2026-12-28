@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: '模型',
     weight: '权重',
     label: '标签',
     fillColor: '填充色',
@@ -154,6 +155,13 @@ export default {
     '3DModelSourceFile': '本地文件',
     '3DModelFile': '选择文件',
     '3DModelOptions': '3D模型选项',
+    '3DModelByValueDescription':
+      '每个值使用其指定的模型（图库模型或 http(s) URL），或使用下方分配的模型。其他值使用上方的模型。',
+    '3DModelByValueLimit':
+      '该字段需要 {count} 个模型。仅显示最常用的 {limit} 个；其他点使用上方的模型。',
+    '3DModelByValueAdd': '添加模型',
+    '3DModelByValueRemove': '移除模型',
+    '3DModelByValueScale': '模型大小倍数',
     service: '服务',
     layer: '图层',
     appearance: '外观',
@@ -225,6 +233,7 @@ export default {
     fillPatternAngle: '图案旋转',
     fillPatternBackground: '填充图案背景',
     fillPatternRange: '图案',
+    modelRange: '模型',
     fillPatternOtherValues: '其他值',
     fillPatternAdd: '添加图案',
     fillPatternRemove: '移除图案',

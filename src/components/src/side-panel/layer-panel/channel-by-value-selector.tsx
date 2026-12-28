@@ -3,7 +3,7 @@
 
 import React, {useCallback, useMemo} from 'react';
 
-import {CHANNEL_SCALE_SUPPORTED_FIELDS} from '@kepler.gl/constants';
+import {CHANNEL_SCALE_SUPPORTED_FIELDS, CHANNEL_SCALES} from '@kepler.gl/constants';
 import {Layer, VisualChannel} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 import {ColorUI, Field, LayerVisConfig, NestedPartial} from '@kepler.gl/types';
@@ -56,7 +56,12 @@ export function ChannelByValueSelectorFactory(
       () => fields.filter(({type}) => channelSupportedFieldTypes.includes(type)),
       [fields, channelSupportedFieldTypes]
     );
-    const showScale = !layer.isAggregated && layer.config[scale] && layer.config[field];
+    // Models are assigned to single values, so there is no scale to choose.
+    const showScale =
+      !layer.isAggregated &&
+      channelScaleType !== CHANNEL_SCALES.model &&
+      layer.config[scale] &&
+      layer.config[field];
     const defaultDescription = 'layerConfiguration.defaultDescription';
     const updateField = useCallback(
       val => {

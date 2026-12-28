@@ -49,6 +49,7 @@ import RasterTileLayerConfiguratorFactory from './raster-tile-layer-configurator
 import VectorTileLayerConfiguratorFactory from './vector-tile-layer-configurator';
 import LayerApiKeyInput from './layer-api-key-input';
 import {FillPatternByValueEditor} from './fill-pattern-by-value-editor';
+import {ModelByValueEditor} from './model-by-value-editor';
 import ZarrAxisSelector from './zarr-axis-selector';
 import DonutLayerConfiguratorFactory from './donut-layer-configurator';
 
@@ -2381,7 +2382,7 @@ export default function LayerConfiguratorFactory(
       );
     }
 
-    _render3DLayerConfig({layer, visConfiguratorProps}) {
+    _render3DLayerConfig({layer, visConfiguratorProps, layerChannelConfigProps}) {
       return (
         <StyledLayerVisualConfigurator>
           <LayerConfigGroup label={'layer.3DModel'} collapsible>
@@ -2391,6 +2392,13 @@ export default function LayerConfiguratorFactory(
               customModelUrl={layer.config.visConfig.scenegraphCustomModelUrl}
               onChange={visConfiguratorProps.onChange}
             />
+            <ChannelByValueSelector
+              channel={layer.visualChannels.model}
+              {...layerChannelConfigProps}
+            />
+            {layer.config.modelField ? (
+              <ModelByValueEditor layer={layer} onChange={visConfiguratorProps.onChange} />
+            ) : null}
             <VisConfigSwitch
               {...layer.visConfigSettings.scenegraphColorEnabled}
               {...visConfiguratorProps}

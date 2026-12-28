@@ -251,6 +251,24 @@ export type PatternRange = {
   /** Explicit value-to-pattern assignment, used by the customOrdinal scale. */
   patternMap?: PatternMap | null;
 };
+
+/** 3D model shown for some of a field's values. */
+export type ScenegraphModelMapEntry = {
+  values: (string | number | boolean)[];
+  /** Gallery model id, or 'custom' to load `url`. */
+  model: string;
+  url?: string;
+  /** Size of this model relative to the layer's model size. */
+  scale?: number;
+  /** [roll, pitch, yaw] in degrees, added to the layer's angles. */
+  angles?: [number, number, number];
+};
+
+/** Range of a model visual channel. */
+export type ScenegraphModelRange = {
+  modelMap: ScenegraphModelMapEntry[];
+};
+
 // Key is HexColor but as key we can use only string
 export type ColorLegends = {[key: HexColor]: string};
 
