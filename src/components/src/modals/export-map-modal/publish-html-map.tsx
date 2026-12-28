@@ -45,8 +45,8 @@ type PublishState = {
 const IDLE: PublishState = {status: 'idle'};
 
 const PublishControls: React.FC<
-  Omit<PublishHtmlMapProps, 'exposedKeySources'> & {provider: Provider}
-> = ({provider, onPublish, pageName = '', isMapboxTokenMissing}) => {
+  Omit<PublishHtmlMapProps, 'exposedKeySources'> & {provider: Provider; onError: () => void}
+> = ({provider, onPublish, onError, pageName = '', isMapboxTokenMissing}) => {
   const [{status, page, error, conflictName}, setState] = useState<PublishState>(IDLE);
   const isPublishing = status === 'publishing';
   const isConflict = status === 'conflict' && conflictName === pageName;
@@ -60,13 +60,14 @@ const PublishControls: React.FC<
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setState(
-        message === FILE_CONFLICT_MSG
-          ? {status: 'conflict', conflictName: pageName}
-          : {status: 'error', error: message}
-      );
+      if (message === FILE_CONFLICT_MSG) {
+        setState({status: 'conflict', conflictName: pageName});
+      } else {
+        setState({status: 'error', error: message});
+        onError();
+      }
     }
-  }, [isConflict, onPublish, pageName, provider]);
+  }, [isConflict, onError, onPublish, pageName, provider]);
 
   return (
     <>
@@ -138,6 +139,8 @@ const PublishHelp: React.FC = () => {
 
 const PublishSection: React.FC<PublishHtmlMapProps> = ({exposedKeySources = [], ...props}) => {
   const {provider, cloudProviders} = useCloudListProvider();
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const onError = useCallback(() => setFailedAttempts(count => count + 1), []);
 
   return (
     <CollapsibleExportMapSection
@@ -153,7 +156,8 @@ const PublishSection: React.FC<PublishHtmlMapProps> = ({exposedKeySources = [], 
           </div>
         </div>
         <div className="selection">
-          <ProviderSelect cloudProviders={cloudProviders} compact />
+          {/* The session may have expired: remount after a failure to check it, and offer Login */}
+          <ProviderSelect key={failedAttempts} cloudProviders={cloudProviders} compact />
           <ExportMapNotice>
             <FormattedMessage id="modal.exportMap.publish.warning" />
           </ExportMapNotice>
@@ -172,7 +176,9 @@ const PublishSection: React.FC<PublishHtmlMapProps> = ({exposedKeySources = [], 
           ) : null}
         </div>
       </StyledExportMapSection>
-      {provider ? <PublishControls key={provider.name} provider={provider} {...props} /> : null}
+      {provider ? (
+        <PublishControls key={provider.name} provider={provider} onError={onError} {...props} />
+      ) : null}
     </CollapsibleExportMapSection>
   );
 };

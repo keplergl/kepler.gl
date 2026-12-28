@@ -115,6 +115,19 @@ test('an expired cached session logs in on selection and selects only once', asy
   expect(screen.getByText(user.name)).toBeInTheDocument();
 });
 
+test('logging in again keeps an already selected provider selected', async () => {
+  const cloud = makeProvider();
+  mockContext.mockReturnValue({provider: cloud.provider, cloudProviders: [], setProvider});
+  cloud.getUser.mockResolvedValueOnce(user).mockResolvedValueOnce(null);
+  render(tile(cloud.provider));
+  await screen.findByText(user.name);
+  fireEvent.click(screen.getByText(cloud.name));
+  await waitFor(() => expect(cloud.login).toHaveBeenCalledTimes(1));
+  await screen.findByText(user.name);
+  // setProvider toggles, so calling it would deselect the provider
+  expect(setProvider).not.toHaveBeenCalled();
+});
+
 test('a transient recheck failure keeps the cached session and avoids another login popup', async () => {
   const cloud = makeProvider();
   cloud.getUser.mockResolvedValueOnce(user).mockRejectedValueOnce(new Error('Network unavailable'));

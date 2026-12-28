@@ -210,7 +210,10 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName, compact = fa
     try {
       const nextUser = await provider.login();
       setUser(nextUser);
-      setProvider(provider);
+      // Setting the selected provider again would deselect it
+      if (!isSelected) {
+        setProvider(provider);
+      }
       return nextUser;
     } catch (error) {
       // Swallow: also used as LoginButton onClick (must not reject)
@@ -220,7 +223,7 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName, compact = fa
     } finally {
       setIsLoading(false);
     }
-  }, [provider, setProvider]);
+  }, [provider, setProvider, isSelected]);
 
   const onSelect = useCallback(async () => {
     if (isLoading) {
@@ -254,7 +257,7 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName, compact = fa
     if (!nextUser) {
       setProvider(null);
     }
-    // onLogin already selected the provider on success
+    // On success, the provider is already selected
   }, [setProvider, provider, user, isLoading, onLogin]);
 
   const onLogout = useCallback(async () => {
