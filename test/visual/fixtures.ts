@@ -22,6 +22,9 @@ function createRandom(seed: number) {
   };
 }
 
+// In seconds, like the times in the trip geometries.
+export const TRIP_START = 1700000000;
+
 const CATEGORIES = ['alpha', 'beta', 'gamma', 'delta'];
 export const ICON_IDS = ['visual-square', 'visual-triangle'];
 
@@ -52,7 +55,8 @@ function createPoints(count: number, seed: number, getPosition = nearCenter): Sc
       field('icon', 'string'),
       field('angle', 'real'),
       field('bikes', 'integer'),
-      field('cars', 'integer')
+      field('cars', 'integer'),
+      field('time', 'timestamp', 'x')
     ],
     rows: Array.from({length: count}, (_, i) => [
       ...getPosition(random),
@@ -63,7 +67,8 @@ function createPoints(count: number, seed: number, getPosition = nearCenter): Sc
       ICON_IDS[i % ICON_IDS.length],
       (i * 37) % 360,
       1 + Math.floor(random() * 9),
-      1 + Math.floor(random() * 9)
+      1 + Math.floor(random() * 9),
+      (TRIP_START + i * 60) * 1000
     ])
   };
 }
@@ -71,6 +76,18 @@ function createPoints(count: number, seed: number, getPosition = nearCenter): Sc
 export const points = createPoints(150, 7);
 export const fewPoints = createPoints(16, 11);
 export const globePoints = createPoints(40, 11, aroundPlanet);
+
+// Every third row has no value and no category.
+const withEmptyValues = ({fields, rows}: SceneData): SceneData => ({
+  fields,
+  rows: rows.map((row, i) =>
+    row.map((cell, j) =>
+      i % 3 === 0 && ['value', 'category'].includes(fields[j].name) ? null : cell
+    )
+  )
+});
+export const fewPointsWithEmptyValues = withEmptyValues(fewPoints);
+export const globePointsWithEmptyValues = withEmptyValues(globePoints);
 
 // Routes between a few shared stops, so that the flow layer can add them up.
 export const flows: SceneData = (() => {
@@ -209,8 +226,6 @@ export const mixedGeometries: SceneData = {
   ]
 };
 
-export const TRIP_START = 1700000000;
-
 export const trips: SceneData = {
   fields: [field('_geojson', 'geojson'), field('value', 'real'), field('category', 'string')],
   rows: [0, 1, 2, 3].map(i => {
@@ -261,6 +276,7 @@ export const h3Cells = cells([
   '88283082c7fffff',
   '88283082c5fffff'
 ]);
+export const h3CellsWithEmptyValues = withEmptyValues(h3Cells);
 // Every second one of the 122 largest cells, which cover the planet.
 export const globeH3Cells = cells(
   Array.from({length: 61}, (_, i) => `80${(i * 4 + 1).toString(16).padStart(2, '0')}fffffffffff`)
