@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {registerEntry} from '@kepler.gl/actions';
+import {ConfigSync} from '../src/utils/config-sync.ts';
 import {KeplerGlWidget} from '../src/widget.ts';
 
 // Dataset parsing logs belong on stderr so they don't hide a failed assertion.
@@ -29,7 +30,7 @@ function createWidget(data, config = {}) {
     on() {},
     off() {}
   };
-  const widget = new KeplerGlWidget(model, {style: {}});
+  const widget = new KeplerGlWidget(model, {style: {}}, new ConfigSync(model));
   widget.mount();
   widget.store.dispatch(registerEntry({id: 'jupyter_kepler'}));
   return {widget, modelState};
