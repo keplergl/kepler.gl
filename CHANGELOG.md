@@ -15,6 +15,20 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.47] - Dec 28 2026
+
+- 9e6e03891 fix(globe): make polygon fills follow the globe surface (#4981)
+- 2160c675a feat(raster): build terrain from DEM tiles without a mesh server (#4980)
+- 3a4af7417 fix(mcp): wait for the dataset in map.load-zarr (#5043)
+- 31241b2ae feat(mcp): support ArcGIS image services (#5042)
+- e075d9baa feat(layers): add ArcGIS image layer (#5016)
+- d58fa9e20 chore(website): homepage improvements (#5041)
+- 5d4267a82 fix(filters): refresh time histograms after loading a saved map (#5040)
+- 7b01faa04 fix(processors): report cut-off JSON files instead of loading part of them (#5039)
+- a917b7793 chore(deps): Bump es-toolkit in /examples/demo-app-sqlrooms (#5036)
+- 44a4773fe fix(components): include effects in the first exported image (#5038)
+- ef5d05eb3 fix(processors): keep decimals in mostly whole-number columns (#5037)
+
 ## [3.3.0-alpha.46] - Dec 27 2026
 
 - 943797c98 fix(components): focus the search field when Add Filter opens (#5032)
