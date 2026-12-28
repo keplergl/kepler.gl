@@ -146,6 +146,14 @@ describe('GlobeConfigPanel', () => {
     expect(view.onChange).toHaveBeenCalledWith({[key]: [12, 34, 56]});
   });
 
+  test('shows the default background color for a map saved without one and keeps it editable', () => {
+    const view = setup({backgroundColor: undefined});
+    const picker = screen.getByRole('button', {name: 'globe-background'});
+    expect(picker).toHaveTextContent(DEFAULT_GLOBE_CONFIG.backgroundColor.join(','));
+    fireEvent.click(picker);
+    expect(view.onChange).toHaveBeenCalledWith({backgroundColor: [12, 34, 56]});
+  });
+
   test('disables child colors when their layer or basemap is hidden, but not surface/background', () => {
     const view = setup({labels: true, basemap: false});
     for (const slug of ['labels', 'admin', 'water']) {
