@@ -22,6 +22,7 @@ import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
 import {VideoAnnotationPreview} from './video-annotation-overlay';
 import {createNativeWebMEncoder, NativeWebMEncoder} from './native-webm-encoder';
 import {
+  GIF_SAMPLE_INTERVAL,
   NATIVE_WEBM_FORMAT,
   NATIVE_WEBM_FALLBACK,
   VIDEO_ENCODING_ERROR
@@ -354,6 +355,11 @@ export function withCameraTourExport<T extends new (...args: any[]) => any>(Base
         // experiment only when the encoded file has actually been finalized.
         onSave: this.finishNativeRecording
       });
+    }
+
+    getFormatConfigs() {
+      const configs = super.getFormatConfigs();
+      return {...configs, gif: {...configs.gif, sampleInterval: GIF_SAMPLE_INTERVAL}};
     }
 
     onPreviewVideo() {
