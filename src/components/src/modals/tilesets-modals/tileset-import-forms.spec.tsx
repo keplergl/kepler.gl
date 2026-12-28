@@ -10,10 +10,11 @@ import {
   initApplicationConfig
 } from '@kepler.gl/utils';
 import {getWMSCapabilities, wmsCapabilitiesToDatasetMetadata} from '@kepler.gl/table';
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 import useDetectCOGUrl from '../../hooks/use-detect-cog-url';
 import useFetchMetadata from '../../hooks/use-fetch-raster-tile-metadata';
 import useFetchVectorMetadata from '../../hooks/use-fetch-vector-tile-metadata';
+import LoadTilesetTabFactory from './load-tileset';
 import TilesetTile3DForm from './tileset-tile3d-form';
 import TilesetBitmapForm from './tileset-bitmap-form';
 import TilesetRasterForm from './tileset-raster-form';
@@ -886,11 +887,40 @@ describe('vector tileset import', () => {
     const form = renderForm();
     await enter(form.url, TILES);
     expect(form.metadata).toHaveValue('');
-    expect(form.last().error.message).toBe('Metadata loading failed: 404 Not Found');
+    expect(form.last().error).toBeNull();
+    expect(form.last().warning.message).toBe('Metadata loading failed: 404 Not Found');
     expect(form.last().dataset.metadata.tilesetDataUrl).toBe(TILES);
 
     await enter(form.url, 'not a tileset');
-    expect(form.last().error).toBeNull();
+    expect(form.last().warning).toBeNull();
+  });
+
+  it('reports a rejected metadata request but still names and offers the tileset', async () => {
+    jest.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    const form = renderForm();
+    await enter(form.url, TILES);
+    expect(form.name).toHaveValue('{y}.pbf');
+    expect(form.metadata).toHaveValue('');
+    expect(form.last()).toMatchObject({
+      error: null,
+      dataset: {name: '{y}.pbf', metadata: {tilesetDataUrl: TILES}}
+    });
+    expect(form.last().warning.message).toBe('Metadata loading failed: Failed to fetch');
+  });
+
+  it('ignores a slow metadata response for a URL that was replaced', async () => {
+    const slow = deferred<Response>();
+    jest.mocked(fetch).mockReturnValueOnce(slow.promise).mockResolvedValueOnce(response({}));
+    const form = renderForm();
+    await enter(form.url, 'https://example.com/old/{z}/{x}/{y}.pbf');
+    await enter(form.url, TILES);
+    expect(form.metadata).toHaveValue(METADATA);
+    await act(async () => slow.resolve(response({})));
+    expect(form.metadata).toHaveValue(METADATA);
+    expect(form.last().dataset.metadata).toMatchObject({
+      tilesetDataUrl: TILES,
+      tilesetMetadataUrl: METADATA
+    });
   });
 
   it('reads PMTiles metadata from the archive without checking for a separate file', async () => {
@@ -935,13 +965,13 @@ describe('vector tileset import', () => {
     });
   });
 
-  it('passes on a metadata error', async () => {
+  it('warns about a metadata error, which only blocks PMTiles', async () => {
     const error = new Error('Failed to fetch metadata');
     jest.mocked(useFetchVectorMetadata).mockReturnValue({...idle, error});
     const form = renderForm();
-    expect(form.last()).toMatchObject({dataset: null, error});
+    expect(form.last()).toMatchObject({dataset: null, error: null, warning: error});
     await enter(form.url, PMTILES);
-    expect(form.last().error).toBe(error);
+    expect(form.last()).toMatchObject({error, warning: null});
   });
 
   it('fills the form from an example and restores it when its URL is clicked', async () => {
@@ -960,5 +990,87 @@ describe('vector tileset import', () => {
     fireEvent.click(form.getByText('USA Population'));
     expect(form.last().dataset.metadata.remoteTileFormat).toBe(RemoteTileFormat.MVT);
     expect((form.metadata as HTMLInputElement).value).toMatch(/\/metadata\.json$/);
+  });
+
+  describe('in the Tileset tab', () => {
+    const LoadTilesetTab = LoadTilesetTabFactory() as React.ComponentType<any>;
+    function renderTab() {
+      const onTilesetAdded = jest.fn();
+      const view = renderWithTheme(
+        <IntlWrapper>
+          <LoadTilesetTab onTilesetAdded={onTilesetAdded} isAddingDatasets={false} />
+        </IntlWrapper>
+      );
+      return {...view, onTilesetAdded, add: view.getByRole('button', {name: 'Add Tileset'})};
+    }
+
+    it.each([
+      [
+        'is rejected',
+        () => Promise.reject(new TypeError('Failed to fetch')),
+        'Metadata loading failed: Failed to fetch'
+      ],
+      [
+        'returns 404',
+        () => Promise.resolve({ok: false, status: 404, statusText: 'Not Found'} as Response),
+        'Metadata loading failed: 404 Not Found'
+      ]
+    ])(
+      'warns but can add the tileset when the metadata request %s',
+      async (_, request, message) => {
+        jest.mocked(fetch).mockImplementation(request);
+        const {getByLabelText, findByRole, add, onTilesetAdded} = renderTab();
+        expect(add).toBeDisabled();
+        change(getByLabelText('Tileset URL'), TILES);
+        expect(await findByRole('status')).toHaveTextContent(message);
+        expect(add).toBeEnabled();
+        fireEvent.click(add);
+        expect(onTilesetAdded).toHaveBeenCalledTimes(1);
+        expect(onTilesetAdded.mock.calls[0][0]).toMatchObject({
+          name: '{y}.pbf',
+          metadata: {tilesetDataUrl: TILES}
+        });
+      }
+    );
+
+    it('warns but can add the tileset when its metadata cannot be read', async () => {
+      jest.mocked(fetch).mockResolvedValue(response({}));
+      const error = new Error('Failed to fetch metadata');
+      jest.mocked(useFetchVectorMetadata).mockReturnValue({data: null, loading: false, error});
+      const {getByLabelText, getByRole, add} = renderTab();
+      change(getByLabelText('Tileset URL'), TILES);
+      await waitFor(() => expect(add).toBeEnabled());
+      expect(getByRole('status')).toHaveTextContent(error.message);
+    });
+
+    it.each([
+      [
+        'cannot be read from a PMTiles archive',
+        {data: null, loading: false, error: new Error('Failed to fetch metadata')},
+        'Failed to fetch metadata'
+      ],
+      [
+        'describes raster PMTiles',
+        {data: {pmtilesType: PMTilesType.RASTER} as any, loading: false, error: null},
+        /Raster Tile form/
+      ]
+    ])('cannot add the tileset when its metadata %s', async (_, metadata, message) => {
+      const {getByLabelText, findByText, queryByRole, add} = renderTab();
+      jest.mocked(useFetchVectorMetadata).mockReturnValue(metadata);
+      change(getByLabelText('Tileset URL'), PMTILES);
+      expect(await findByText(message)).toBeInTheDocument();
+      expect(getByLabelText('Name')).toHaveValue('buildings.pmtiles');
+      expect(queryByRole('status')).not.toBeInTheDocument();
+      expect(add).toBeDisabled();
+    });
+
+    it('cannot add the tileset while its metadata is loading', async () => {
+      jest.mocked(fetch).mockResolvedValue(response({}));
+      const {getByLabelText, add} = renderTab();
+      jest.mocked(useFetchVectorMetadata).mockReturnValue({data: null, loading: true, error: null});
+      change(getByLabelText('Tileset URL'), TILES);
+      await waitFor(() => expect(getByLabelText('Name')).toHaveValue('{y}.pbf'));
+      expect(add).toBeDisabled();
+    });
   });
 });

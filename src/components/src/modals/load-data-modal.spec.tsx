@@ -387,6 +387,30 @@ test('Paste is not offered when replacing another dataset or when no paste handl
   expect(renderModal().queryByText('Paste')).not.toBeInTheDocument();
 });
 
+test('warns about missing vector tile metadata but can add the tileset', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+  try {
+    const onTilesetAdded = jest.fn();
+    const {getByLabelText, getByRole, getByText, findByRole} = renderModal({onTilesetAdded});
+    fireEvent.click(getByText('Tileset'));
+    const add = getByRole('button', {name: 'Add Data'});
+    expect(add).toBeDisabled();
+
+    const tilesetDataUrl = 'https://example.com/roads/{z}/{x}/{y}.pbf';
+    fireEvent.change(getByLabelText('Tileset URL'), {target: {value: tilesetDataUrl}});
+    expect(await findByRole('status')).toHaveTextContent(
+      'Metadata loading failed: Failed to fetch'
+    );
+    expect(add).toBeEnabled();
+    fireEvent.click(add);
+    await waitFor(() => expect(onTilesetAdded).toHaveBeenCalledTimes(1));
+    expect(onTilesetAdded.mock.calls[0][0]).toMatchObject({metadata: {tilesetDataUrl}});
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 describe('dropping an image on Load Files', () => {
   const image = (name = 'overlay.png', size?: number) => {
     const file = new File(['pixels'], name, {type: 'image/png'});

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useEffect, useState, useMemo} from 'react';
+import React, {useCallback, useEffect, useRef, useState, useMemo} from 'react';
 import styled from 'styled-components';
 
 import {isPMTilesUrl} from '@kepler.gl/common-utils';
@@ -136,6 +136,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   const [metadataUrl, setMetadataUrl] = useState<string | null>('');
   const [initialFetchError, setInitialFetchError] = useState<Error | null>(null);
   const [exampleTab, setExampleTab] = useState(0);
+  const latestTileUrl = useRef('');
 
   const onTileNameChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -158,20 +159,30 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
       event.preventDefault();
       const newTileUrl = event.target.value;
       setTileUrl(newTileUrl);
+      latestTileUrl.current = newTileUrl;
 
       const usePMTiles = isPMTilesUrl(newTileUrl);
       const potentialMetadataUrl = usePMTiles ? newTileUrl : getMetaUrl(newTileUrl);
       if (!metadataUrl && potentialMetadataUrl) {
         // check if URL exists before setting it as the metadata URL
         // Note: The {method: HEAD} request often fails, likely due to individual storage settings.
-        const resp = usePMTiles ? ({ok: true} as Response) : await fetch(potentialMetadataUrl);
-        if (resp.ok) {
+        let failure: string | null = null;
+        if (!usePMTiles) {
+          try {
+            const resp = await fetch(potentialMetadataUrl);
+            failure = resp.ok ? null : `${resp.status} ${resp.statusText}`;
+          } catch (error) {
+            // e.g. blocked by CORS, or offline
+            failure = error instanceof Error ? error.message : String(error);
+          }
+          // the URL was changed while waiting for the response
+          if (latestTileUrl.current !== newTileUrl) return;
+        }
+        if (failure === null) {
           setInitialFetchError(null);
           setMetadataUrl(potentialMetadataUrl);
         } else {
-          setInitialFetchError(
-            new Error(`Metadata loading failed: ${resp.status} ${resp.statusText}`)
-          );
+          setInitialFetchError(new Error(`Metadata loading failed: ${failure}`));
         }
       } else {
         setInitialFetchError(null);
@@ -186,6 +197,7 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
   const onExampleClick = useCallback((url: string, name: string) => {
     const usePMTiles = isPMTilesUrl(url);
     setTileUrl(url);
+    latestTileUrl.current = url;
     setTileName(name);
     setInitialFetchError(null);
     setMetadataUrl(usePMTiles ? url : getMetaUrl(url));
@@ -212,6 +224,12 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
     setInitialFetchError(null);
   }
 
+  // Tiles can be used without their metadata, except in PMTiles, where both are in one archive.
+  const metadataError = metaError || initialFetchError;
+  const isMetadataRequired = isPMTilesUrl(tileUrl);
+  const error = isMetadataRequired ? metadataError : null;
+  const warning = isMetadataRequired ? null : metadataError;
+
   useEffect(() => {
     if (tileName && tileUrl) {
       if (metadata?.pmtilesType === PMTilesType.RASTER) {
@@ -232,26 +250,19 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
         metadata,
         dataset,
         loading,
-        error: metaError || initialFetchError
+        error,
+        warning
       });
     } else {
       setResponse({
         metadata,
         dataset: null,
         loading,
-        error: metaError || initialFetchError
+        error,
+        warning
       });
     }
-  }, [
-    setResponse,
-    metadata,
-    loading,
-    metaError,
-    initialFetchError,
-    tileUrl,
-    tileName,
-    metadataUrl
-  ]);
+  }, [setResponse, metadata, loading, error, warning, tileUrl, tileName, metadataUrl]);
 
   useEffect(() => {
     if (metadata) {
