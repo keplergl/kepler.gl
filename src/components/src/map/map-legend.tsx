@@ -588,6 +588,8 @@ export type LayerLegendHeaderProps = {
     showLayerName?: boolean;
   };
   isExport?: boolean;
+  /** The legend is read-only. Lets a replacement header offer viewer controls instead. */
+  disableEdit?: boolean;
   onToggleLayerVisibility?: (layer: Layer) => void;
   isSplit?: boolean;
   splitMaps?: {layers: {[key: string]: boolean}}[];
@@ -1014,6 +1016,7 @@ function MapLegendFactory(
           options={options}
           layer={layer}
           hiddenByGroup={hiddenByGroup}
+          disableEdit={disableEdit}
           onToggleLayerVisibility={disableEdit ? undefined : onToggleLayerVisibility}
           isSplit={isSplit}
           splitMaps={splitMaps}
