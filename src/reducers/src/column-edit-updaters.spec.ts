@@ -710,7 +710,10 @@ describe('column edits', () => {
           animationWindow: ANIMATION_WINDOW.interval,
           timeBins: {events: {day: []}},
           lineChart: {
-            series: [],
+            series: {lines: [], markers: []},
+            title: '',
+            fieldType: 'real',
+            allTime: {title: '', value: undefined},
             yDomain: [0, 1],
             xDomain: [0, 1],
             aggregation: 'sum',

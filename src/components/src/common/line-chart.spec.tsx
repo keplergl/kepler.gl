@@ -31,6 +31,9 @@ const chart = (lines: TestPoint[][], extra: Partial<LineChart> = {}): LineChart 
   series: makeSeries(lines),
   xDomain: [0, 100],
   yDomain: [0, 100],
+  title: '',
+  fieldType: 'real',
+  allTime: {title: '', value: undefined},
   aggregation: 'sum',
   interval: null,
   yAxis: 'value',
@@ -421,7 +424,9 @@ describe('LineChart viewport scaling', () => {
 
   test('derives a missing domain from non-null values and renders isolated points', () => {
     const {container} = setup({
-      lineChart: chart([[{x: 20, y: null}], [{x: 40, y: 10}], [{x: 60, y: 30}]], {yDomain: []}),
+      lineChart: chart([[{x: 20, y: null}], [{x: 40, y: 10}], [{x: 60, y: 30}]], {
+        yDomain: [undefined, undefined]
+      }),
       isEnlarged: true
     });
     expect(

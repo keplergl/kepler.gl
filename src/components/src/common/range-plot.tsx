@@ -196,7 +196,7 @@ export default function RangePlotFactory(
       />
     ) : (
       <HistogramPlot
-        histogramsByGroup={bins}
+        histogramsByGroup={bins ?? {}}
         colorsByGroup={groupColors}
         range={range}
         {...commonProps}

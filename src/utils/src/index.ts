@@ -307,7 +307,13 @@ export {
   removeCategoricalValueFromColorMap,
   addCategoricalValuesToColorMap
 } from './data-scale-utils';
-export type {ColorBreak, ColorBreakOrdinal, DomainQuantiles, DomainStops} from './data-scale-utils';
+export type {
+  ColorBreak,
+  ColorBreakOrdinal,
+  D3ScaleFunction,
+  DomainQuantiles,
+  DomainStops
+} from './data-scale-utils';
 
 export {DataRow} from './data-row';
 

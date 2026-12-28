@@ -260,7 +260,7 @@ function* generateColor(): Generator<RGBColor> {
 
 export type LayerInfoModal = {
   id: string;
-  template: React.FC<void>;
+  template: React.ComponentType;
   modalProps: {
     title: string;
   };
@@ -992,7 +992,8 @@ class Layer implements KeplerLayer {
 
   updateLayerConfig<
     LayerConfig extends LayerBaseConfig &
-      Partial<LayerColorConfig & LayerSizeConfig> = LayerBaseConfig
+      Partial<LayerColorConfig & LayerSizeConfig> = LayerBaseConfig &
+      Partial<LayerColorConfig & LayerSizeConfig>
   >(newConfig: Partial<LayerConfig>): Layer {
     this.config = {...this.config, ...newConfig};
     if (
@@ -1965,7 +1966,7 @@ class Layer implements KeplerLayer {
       updateTriggers: {
         [key: string]: any;
       };
-      animationConfig?: any;
+      animationConfig?: AnimationConfig;
       sharedProps: any;
     },
     renderOpts

@@ -118,8 +118,11 @@ test('uses the active chart legend when switching between Y-axis lines and count
     yDomain: [0, 1],
     aggregation: 'average',
     interval: null,
+    title: '',
+    fieldType: 'real',
+    allTime: {title: '', value: undefined},
     yAxis: 'value'
-  } as LineChart;
+  } satisfies LineChart;
   update({plotType: {...plotType, type: 'lineChart'}, lineChart});
   expect(screen.getByText('Line category')).toBeInTheDocument();
   expect(screen.queryByText('Solar')).not.toBeInTheDocument();

@@ -7,6 +7,7 @@ import {
   Filter,
   InteractionConfig,
   AnimationConfig,
+  CustomStyleType,
   SplitMap,
   Feature,
   MapLegendControlSettings
@@ -98,7 +99,7 @@ export type SavedLayer = {
     isIncludedInLegend?: boolean;
     propertyTransitions?: Record<string, LayerPropertyTransition[]>;
     tooltipFields?: string[];
-    textLabel: Merge<LayerTextLabel, {field: {name: string; type: string} | null}>;
+    textLabel: Merge<LayerTextLabel, {field: {name: string; type: string} | null}>[];
   };
   visualChannels: SavedVisualChannels;
 };
@@ -238,7 +239,7 @@ export type SavedLayerGroups = {
 export type SavedCustomMapStyle = {
   [key: string]: {
     accessToken?: string;
-    custom: boolean;
+    custom?: CustomStyleType;
     icon: string;
     id: string;
     label: string;

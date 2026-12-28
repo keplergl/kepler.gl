@@ -1487,14 +1487,14 @@ export type GlobeConfig = {
    * When true, draw a large sun-independent uniform glow in addition to the
    * realistic scattering sky halo.
    */
-  hugeHalo: boolean;
+  hugeHalo?: boolean;
   /**
    * Multiplier for huge-halo shell thickness. `1` is the baseline (~14% beyond
    * the globe); the configured default is 3.5.
    */
-  hugeHaloRadius: number;
+  hugeHaloRadius?: number;
   /** Opacity of the huge-halo glow (0–1). Default: 0.2. */
-  hugeHaloOpacity: number;
+  hugeHaloOpacity?: number;
   azimuth: boolean;
   azimuthAngle: number;
   terminator: boolean;
@@ -1508,8 +1508,8 @@ export type GlobeConfig = {
   waterColor: [number, number, number];
   surfaceColor: [number, number, number];
   surface: boolean;
-  backgroundColor: [number, number, number];
-  stars: boolean;
+  backgroundColor?: [number, number, number];
+  stars?: boolean;
 };
 
 export type Globe = {
@@ -1517,7 +1517,7 @@ export type Globe = {
   config: GlobeConfig;
 };
 
-export const DEFAULT_GLOBE_CONFIG: GlobeConfig = {
+export const DEFAULT_GLOBE_CONFIG: Required<GlobeConfig> = {
   atmosphere: true,
   hugeHalo: true,
   hugeHaloRadius: 3.5,

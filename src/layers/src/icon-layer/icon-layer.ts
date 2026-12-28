@@ -303,7 +303,7 @@ export default class IconLayer extends Layer {
     }
   }
 
-  get svgIconUrl() {
+  get svgIconUrl(): string | null {
     return `${getApplicationConfig().cdnUrl}/icons/svg-icons.json`;
   }
 

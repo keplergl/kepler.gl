@@ -7740,7 +7740,7 @@ export function syncTimeFilterWithLayerTimelineUpdater<S extends VisState>(
 
     // set the animation config value to match filter value
     return setLayerAnimationTimeUpdater(newState, {
-      value: newFilter.value[newFilter.syncTimelineMode]
+      value: getTimelineValueFromFilter(newFilter)
     });
   }
 
