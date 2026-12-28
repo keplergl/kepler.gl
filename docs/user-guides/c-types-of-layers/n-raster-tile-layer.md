@@ -56,6 +56,14 @@ import {initApplicationConfig, MAPTERHORN_ELEVATION_SOURCE} from '@kepler.gl/uti
 initApplicationConfig({rasterElevationSource: MAPTERHORN_ELEVATION_SOURCE});
 ```
 
+Raster PMTiles with terrain, a historic map of Lake Lucerne:
+
+![Historic map of Lake Lucerne from raster PMTiles, draped over 3D mountains](../images/raster-terrain-pmtiles.jpg)
+
+STAC Item with terrain, a Sentinel-2 image of Mount Rainier. The imagery comes from a raster tile server without elevation support, and the heights come from the DEM tiles:
+
+![Sentinel-2 image of Mount Rainier from a STAC Item, draped over 3D terrain](../images/raster-terrain-stac.jpg)
+
 `MAPTERHORN_ELEVATION_SOURCE` uses the public [Mapterhorn](https://mapterhorn.com) tiles, which need no API key. The option is off by default, because the tile host can see which areas are viewed. Mapterhorn publishes no usage limits or availability guarantees, so consider hosting your own tiles for production.
 
 To use another source:
