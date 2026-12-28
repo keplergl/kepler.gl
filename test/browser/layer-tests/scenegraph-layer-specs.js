@@ -921,6 +921,16 @@ test('#ScenegraphLayer -> model by field', t => {
   );
   t.notEqual(car.props.sizeScale, layerModel.props.sizeScale, 'other models are kept');
 
+  t.notOk(layerModel.props.onError(new Error('404')), "a failure of the layer's model is reported");
+  t.equal(redraws, 2, "a failure of the layer's model redraws the map");
+  t.deepEqual(
+    summarize(render()),
+    [['Car.glb', [0, 3], true]],
+    'only the models that load are left, so the map does not wait for the others'
+  );
+  apply(VisStateActions.layerVisConfigChange(state.layers[0], {scenegraph: 'airplane'}));
+  t.equal(render().length, 3, "the points return with another model of the layer's own");
+
   setModelField('other');
   t.deepEqual(
     state.layers[0].config.visConfig.modelRange,

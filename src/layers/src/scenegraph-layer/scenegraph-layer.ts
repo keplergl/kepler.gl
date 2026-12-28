@@ -737,26 +737,27 @@ export default class ScenegraphLayer extends Layer {
     // only installs its projection in top-level ScenegraphLayers.
     return modelGroups.flatMap(({key, data: groupData}: ScenegraphModelGroup<any>) => {
       const props = {...data, data: groupData};
-      if (key === null) {
-        // Next to other models, the layer's own model is only a part of the layer: with an id
-        // of its own, an error in it does not disable the models that did load.
-        return this._renderModel(
-          opts,
-          baseModel,
-          modelGroups.length > 1 ? {...props, id: this._getModelLayerId('base')} : props
-        );
+      if (key === null && modelGroups.length === 1) {
+        // The only model is the whole layer: an error in it disables the layer.
+        return this._renderModel(opts, baseModel, props);
       }
+      const {failed, models} = valueModels;
       // Points whose model cannot be loaded use the layer's own model.
-      const model = valueModels.failed.has(key) ? baseModel : valueModels.models.get(key);
-      return this._renderModel(opts, model, {
+      const modelKey = failed.has(key) ? null : key;
+      if (failed.has(modelKey)) {
+        // Neither can be loaded. A layer left waiting for its model would count as loading.
+        return [];
+      }
+      return this._renderModel(opts, modelKey === null ? baseModel : models.get(modelKey), {
         ...props,
-        id: this._getModelLayerId(key),
+        // With an id of its own, an error in one model does not disable the others.
+        id: this._getModelLayerId(key ?? 'base'),
         // A model with no points left after filtering stays loaded, but has nothing to draw.
-        ...(groupData.length ? {} : {visible: false}),
+        ...(key === null || groupData.length ? {} : {visible: false}),
         // Without a return value, the error is still reported to the user.
         onError: () => {
-          if (!valueModels.failed.has(key)) {
-            valueModels.failed.add(key);
+          if (!failed.has(modelKey)) {
+            failed.add(modelKey);
             this._onRedrawNeeded?.();
           }
         }

@@ -83,8 +83,8 @@ export type ScenegraphValueModels = {
   usesBaseModel: boolean;
   /** Models asked for by the field, before the limit. */
   modelCount: number;
-  /** Keys of models that could not be loaded. */
-  failed: Set<string>;
+  /** Keys of models that could not be loaded, with null for the layer's own model. */
+  failed: Set<string | null>;
 };
 
 /**
