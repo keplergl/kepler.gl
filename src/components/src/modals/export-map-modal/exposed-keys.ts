@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {MAP_LIB_OPTIONS} from '@kepler.gl/constants';
+import {getBaseMapLibrary} from '@kepler.gl/utils';
+
 // Query parameters such as `key`, `access_token`, `apiKey`, `sig` or `X-Amz-Signature`
 const KEY_PARAM =
   /(?:^|[^a-z]|api|access|auth)(?:key|token|sig|signature|secret|password|credential|auth)$/;
@@ -75,7 +78,9 @@ export function getExposedKeySources({
     })),
     ...Object.values(mapStyle?.mapStyles || {}).map((style: any) => ({
       label: style.label,
-      content: style
+      // The export puts the token of the style or the page into previews of Mapbox styles
+      content:
+        getBaseMapLibrary(style) === MAP_LIB_OPTIONS.MAPBOX ? {...style, icon: undefined} : style
     }))
   ];
 

@@ -1154,12 +1154,14 @@ export default {
           'La misma página interactiva que la exportación HTML: todos los datos cargados, incluidas las filas ocultas por filtros, con las capas, los ajustes, el nombre y la descripción del mapa. Los archivos remotos vinculados al mapa se publican como enlaces.',
         keysTitle: 'Claves de acceso',
         keysHelp:
-          'La página también contiene el token de Mapbox, los tokens de los estilos de mapa personalizados y las claves incluidas en las direcciones de teselas, archivos o estilos de mapa. «Incluir claves de API de las capas» solo controla los tokens introducidos por separado para las teselas 3D.',
+          'La página también contiene tu token de Mapbox si lo has introducido, los tokens de los estilos de mapa personalizados y las claves incluidas en las direcciones de teselas, archivos o estilos de mapa. «Incluir claves de API de las capas» solo controla los tokens introducidos por separado para las teselas 3D.',
         afterTitle: 'Después de publicar',
         afterHelp:
           'Los cambios en el mapa no aparecen en la página hasta que vuelvas a publicarlo. Las versiones reemplazadas pueden permanecer en el historial de la página. Para eliminar los datos por completo, elimina la página desde tu cuenta del servicio de alojamiento.',
         warning:
           'Cualquiera puede abrir la página publicada y leer todos los datos del mapa, incluidos el token de Mapbox o las claves de API de las capas que contenga la exportación.',
+        tokenRequired:
+          'Este mapa usa un mapa base de Mapbox. Introduce arriba tu propio token de acceso de Mapbox para publicarlo.',
         exposedKeys: 'Estos elementos contienen claves de acceso que serán públicas: {names}.',
         publish: 'Publicar',
         conflict:

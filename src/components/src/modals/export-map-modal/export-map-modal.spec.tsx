@@ -692,6 +692,30 @@ describe('ExportMapModal publishing', () => {
     expect(screen.getByText(KEY_WARNING)).toHaveTextContent('Roads');
   });
 
+  test('does not blame Mapbox style previews, which the export cleans', async () => {
+    const style = {url: 'mapbox://styles/me/abc', icon: 'https://m.test/a?access_token=site'};
+    await renderPublish(jest.fn(), [publisher], mapWith({}, style));
+    expect(screen.queryByText(KEY_WARNING)).not.toBeInTheDocument();
+  });
+
+  test.each([
+    [undefined, false],
+    ['  ', false],
+    ['pk.mine', true]
+  ])('needs a token of the user to publish a Mapbox basemap: %p', async (token, canPublish) => {
+    await renderPublish(jest.fn(), [publisher], {
+      needsMapboxToken: true,
+      options: {...INITIAL_UI_STATE.exportMap, HTML: {userMapboxToken: token}}
+    });
+    await toggleSection();
+    await click(screen.getByText('Pages'));
+
+    expect(button('Publish').hasAttribute('disabled')).toBe(!canPublish);
+    expect(screen.queryAllByText(/Enter your own Mapbox access token/)).toHaveLength(
+      canPublish ? 0 : 1
+    );
+  });
+
   test('replaces an existing page only after confirmation', async () => {
     const onPublishHtml = jest
       .fn()

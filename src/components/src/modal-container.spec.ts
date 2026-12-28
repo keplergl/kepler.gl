@@ -549,30 +549,36 @@ describe('map export failures', () => {
 });
 
 describe('ModalContainer HTML publishing', () => {
-  test('publishes the exported page with the draft map name and keeps the modal open', async () => {
+  const save = jest.fn(() => ({datasets: [], config: {version: 'v1', config: {}}, info: {}}));
+  const setMapInfo = jest.fn();
+  const toggleModal = jest.fn();
+
+  function renderExportModal(props = {}) {
     const dependencies = ModalContainerFactory.deps.map(() => () => null) as unknown as Parameters<
       typeof ModalContainerFactory
     >;
     let modalProps: any;
-    dependencies[6] = (props => {
-      modalProps = props;
+    dependencies[6] = (nextProps => {
+      modalProps = nextProps;
       return null;
     }) as any;
     dependencies[9] = (({children}) => children) as any;
     const ModalContainer = ModalContainerFactory(...dependencies);
-    const save = jest.fn(() => ({datasets: [], config: {version: 'v1', config: {}}, info: {}}));
-    const setMapInfo = jest.fn();
-    const toggleModal = jest.fn();
     renderWithTheme(
       React.createElement(ModalContainer, {
         rootNode: document.body,
         uiState: {...INITIAL_UI_STATE, currentModal: EXPORT_MAP_ID},
         visState: {...INITIAL_VIS_STATE, schema: {getConfigToSave: () => ({}), save}},
         visStateActions: {setMapInfo},
-        uiStateActions: {toggleModal}
+        uiStateActions: {toggleModal},
+        ...props
       } as any)
     );
+    return modalProps;
+  }
 
+  test('publishes the exported page with the draft map name and keeps the modal open', async () => {
+    const modalProps = renderExportModal();
     const page = {url: 'https://pages.test/my-map'};
     const provider = {publishHtml: jest.fn().mockResolvedValue(page)};
     await act(async () => {
@@ -587,5 +593,40 @@ describe('ModalContainer HTML publishing', () => {
     });
     expect(setMapInfo).toHaveBeenCalledWith({title: 'My map', description: ''});
     expect(toggleModal).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['', 'PROVIDE_MAPBOX_TOKEN'],
+    ['pk.mine', 'pk.mine']
+  ])(
+    'never publishes the Mapbox token of the app (user token: %p)',
+    async (userToken, expected) => {
+      const exportMap = {
+        ...INITIAL_UI_STATE.exportMap,
+        HTML: {
+          ...INITIAL_UI_STATE.exportMap.HTML,
+          exportMapboxAccessToken: 'pk.shared',
+          userMapboxToken: userToken
+        }
+      };
+      const modalProps = renderExportModal({
+        uiState: {...INITIAL_UI_STATE, currentModal: EXPORT_MAP_ID, exportMap}
+      });
+      const provider = {publishHtml: jest.fn()};
+      await act(() => modalProps.onPublishHtml(provider, {overwrite: false}));
+
+      const {html} = provider.publishHtml.mock.calls[0][0];
+      expect(html).toContain(`window.MAPBOX_TOKEN = "${expected}"`);
+      expect(html).not.toContain('pk.shared');
+    }
+  );
+
+  test.each([
+    ['a Mapbox basemap', {url: 'mapbox://styles/mapbox/satellite-streets-v11'}, true],
+    ['a Mapbox style with its own token', {url: 'mapbox://styles/a/b', accessToken: 'pk.a'}, false],
+    ['another basemap', {url: 'https://basemaps.test/style.json'}, false]
+  ])('tells whether the page needs a Mapbox token: %s', (_, style, expected) => {
+    const mapStyle = {styleType: 'current', mapStyles: {current: style}};
+    expect(renderExportModal({mapStyle}).needsMapboxToken).toBe(expected);
   });
 });

@@ -1139,12 +1139,14 @@ export default {
           'Sama vuorovaikutteinen sivu kuin HTML-viennissä: kaikki ladatut tiedot, myös suodattimien piilottamat rivit, sekä kartan tasot, asetukset, nimi ja kuvaus. Karttaan linkitetyt etätiedostot julkaistaan linkkeinä.',
         keysTitle: 'Käyttöavaimet',
         keysHelp:
-          'Sivu sisältää myös Mapbox-tunnisteen, mukautettujen karttatyylien tunnisteet sekä karttatiilien, tiedostojen ja karttatyylien osoitteissa olevat avaimet. ”Sisällytä tasojen API-avaimet” koskee vain 3D-tiilille erikseen annettuja tunnisteita.',
+          'Sivu sisältää myös oman Mapbox-tunnisteesi, jos annoit sen, mukautettujen karttatyylien tunnisteet sekä karttatiilien, tiedostojen ja karttatyylien osoitteissa olevat avaimet. ”Sisällytä tasojen API-avaimet” koskee vain 3D-tiilille erikseen annettuja tunnisteita.',
         afterTitle: 'Julkaisun jälkeen',
         afterHelp:
           'Karttaan tehdyt muutokset näkyvät sivulla vasta, kun julkaiset sen uudelleen. Korvatut versiot voivat jäädä sivun historiaan. Jos haluat poistaa tiedot kokonaan, poista sivu julkaisupalvelun tililtäsi.',
         warning:
           'Kuka tahansa voi avata julkaistun sivun ja lukea kaikki sen karttatiedot, mukaan lukien viennin mahdollisen Mapbox-tunnisteen ja tasojen API-avaimet.',
+        tokenRequired:
+          'Tämä kartta käyttää Mapbox-taustakarttaa. Julkaise se antamalla yllä oma Mapbox-tunnisteesi.',
         exposedKeys: 'Nämä sisältävät käyttöavaimia, joista tulee julkisia: {names}.',
         publish: 'Julkaise',
         conflict:

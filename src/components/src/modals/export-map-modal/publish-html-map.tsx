@@ -30,6 +30,8 @@ type PublishHtmlMapProps = {
   pageName?: string;
   /** Names of the datasets, layers and map styles that put access keys into the page */
   exposedKeySources?: string[];
+  /** Blocks publishing: the page would open without a basemap */
+  isMapboxTokenMissing?: boolean;
 };
 
 type PublishState = {
@@ -43,8 +45,8 @@ type PublishState = {
 const IDLE: PublishState = {status: 'idle'};
 
 const PublishControls: React.FC<
-  Pick<PublishHtmlMapProps, 'onPublish' | 'pageName'> & {provider: Provider}
-> = ({provider, onPublish, pageName = ''}) => {
+  Omit<PublishHtmlMapProps, 'exposedKeySources'> & {provider: Provider}
+> = ({provider, onPublish, pageName = '', isMapboxTokenMissing}) => {
   const [{status, page, error, conflictName}, setState] = useState<PublishState>(IDLE);
   const isPublishing = status === 'publishing';
   const isConflict = status === 'conflict' && conflictName === pageName;
@@ -71,7 +73,7 @@ const PublishControls: React.FC<
       <StyledExportMapSection>
         <div className="description" />
         <div className="selection">
-          <Button onClick={publish} disabled={isPublishing}>
+          <Button onClick={publish} disabled={isPublishing || isMapboxTokenMissing}>
             <FormattedMessage
               id={
                 isConflict ? 'modal.exportMap.publish.replace' : 'modal.exportMap.publish.publish'
@@ -155,6 +157,11 @@ const PublishSection: React.FC<PublishHtmlMapProps> = ({exposedKeySources = [], 
           <ExportMapNotice>
             <FormattedMessage id="modal.exportMap.publish.warning" />
           </ExportMapNotice>
+          {props.isMapboxTokenMissing ? (
+            <ExportMapNotice>
+              <FormattedMessage id="modal.exportMap.publish.tokenRequired" />
+            </ExportMapNotice>
+          ) : null}
           {exposedKeySources.length ? (
             <ExportMapNotice>
               <FormattedMessage

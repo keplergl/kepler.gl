@@ -72,6 +72,8 @@ interface ExportMapModalFactoryProps {
   onMapInfoDraft?: (info: {title: string; description: string}) => void;
   /** Publishes the exported HTML page. The publish section is hidden when omitted. */
   onPublishHtml?: OnPublishHtml;
+  /** The current basemap only works with a Mapbox token, which the user must provide to publish. */
+  needsMapboxToken?: boolean;
   mapFormat?: string;
 }
 
@@ -215,6 +217,7 @@ function ExportMapModalFactory(
     onEditUserMapboxAccessToken = NO_OP,
     onMapInfoDraft = NO_OP,
     onPublishHtml,
+    needsMapboxToken = false,
     mapInfo,
     options = {format: ''}
   }: ExportMapModalFactoryProps) => {
@@ -478,6 +481,7 @@ function ExportMapModalFactory(
             <PublishHtmlMap
               onPublish={onPublishHtml}
               pageName={options.fileName?.trim() || draftTitle}
+              isMapboxTokenMissing={needsMapboxToken && !htmlOptions.userMapboxToken?.trim()}
               exposedKeySources={getExposedKeySources({
                 datasets,
                 config,

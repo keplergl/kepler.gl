@@ -16,7 +16,14 @@ import {
   ProviderState
 } from '@kepler.gl/reducers';
 import {remoteDatasetFromUrl} from '@kepler.gl/processors';
-import {exportHtml, exportMap, exportJson, exportImage, getMapHtml} from '@kepler.gl/utils';
+import {
+  exportHtml,
+  exportMap,
+  exportJson,
+  exportImage,
+  getBaseMapLibrary,
+  getMapHtml
+} from '@kepler.gl/utils';
 
 import ModalDialogFactory from './modals/modal-dialog';
 
@@ -44,6 +51,7 @@ import {
   EXPORT_DATA_TYPE_OPTIONS,
   EXPORT_MAP_FORMATS,
   KeyEvent,
+  MAP_LIB_OPTIONS,
   ADD_DATA_ID,
   DATA_TABLE_ID,
   DELETE_DATA_ID,
@@ -403,7 +411,8 @@ export default function ModalContainerFactory(
     _onPublishHtml: OnPublishHtml = async (provider, {overwrite}) => {
       const props = this._propsWithMapInfoDraft();
       const options = this._getExportMapOptions(EXPORT_MAP_FORMATS.HTML);
-      const html = getMapHtml(props, options);
+      // Published pages are public, so they only contain the user's own Mapbox token.
+      const html = getMapHtml(props, {...options, exportMapboxAccessToken: undefined});
       this._commitMapInfoDraft();
       return provider.publishHtml({
         html,
@@ -663,9 +672,14 @@ export default function ModalContainerFactory(
               mapState,
               uiState
             });
+            const baseMapStyle = mapStyle?.mapStyles?.[mapStyle.styleType];
             template = (
               <ExportMapModal
                 datasets={visState.datasets}
+                needsMapboxToken={
+                  getBaseMapLibrary(baseMapStyle) === MAP_LIB_OPTIONS.MAPBOX &&
+                  !baseMapStyle?.accessToken
+                }
                 appName={this.props.appName}
                 appWebsite={this.props.appWebsite}
                 config={keplerGlConfig}
