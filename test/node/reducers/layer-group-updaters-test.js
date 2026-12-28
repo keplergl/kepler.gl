@@ -44,6 +44,13 @@ function createStateWithGroup() {
   return state;
 }
 
+// Layer order with each group written as {[groupId]: layerIds}
+function getGroupedOrder(state) {
+  return state.layerOrder.map(entry =>
+    typeof entry === 'string' ? entry : {[entry.id]: entry.layerOrder}
+  );
+}
+
 // ============================================================================
 // ADD_LAYER_GROUP
 // ============================================================================
@@ -391,6 +398,93 @@ test('#visStateReducer -> SWAP_LAYER_ORDER_ENTRIES -> root to group', t => {
 
   const group = getLayerGroupFromLayerOrder(nextState.layerOrder, 'test_group_1');
   t.ok(group.layerOrder.includes(layer2Id), 'layer2 should be moved into the group');
+  t.end();
+});
+
+test('#visStateReducer -> SWAP_LAYER_ORDER_ENTRIES -> group to the end of the root', t => {
+  const state = createStateWithGroup();
+  const [layer0Id, layer1Id, layer2Id] = state.layers.map(l => l.id);
+
+  const nextState = reducer(
+    state,
+    VisStateActions.swapLayerOrderEntries({
+      originLayerId: layer0Id,
+      originLayerGroupId: 'test_group_1'
+    })
+  );
+
+  t.deepEqual(
+    getGroupedOrder(nextState),
+    [{test_group_1: [layer1Id]}, layer2Id, layer0Id],
+    'a layer dropped without a target goes last'
+  );
+  t.end();
+});
+
+test('#visStateReducer -> SWAP_LAYER_ORDER_ENTRIES -> within a group', t => {
+  const state = createStateWithGroup();
+  const [layer0Id, layer1Id, layer2Id] = state.layers.map(l => l.id);
+  const swap = options =>
+    reducer(
+      state,
+      VisStateActions.swapLayerOrderEntries({
+        originLayerId: layer0Id,
+        destinationLayerId: layer1Id,
+        originLayerGroupId: 'test_group_1',
+        destinationLayerGroupId: 'test_group_1',
+        ...options
+      })
+    );
+
+  t.deepEqual(
+    getGroupedOrder(swap()),
+    [{test_group_1: [layer1Id, layer0Id]}, layer2Id],
+    'layers trade places inside the group'
+  );
+  t.equal(swap({originLayerId: 'nope'}), state, 'ignores an unknown layer');
+  t.equal(swap({destinationLayerId: 'nope'}), state, 'ignores an unknown target');
+  t.equal(swap({destinationLayerId: undefined}), state, 'ignores a missing target');
+  t.equal(
+    swap({originLayerGroupId: 'nope', destinationLayerGroupId: 'nope'}),
+    state,
+    'ignores an unknown group'
+  );
+  t.end();
+});
+
+test('#visStateReducer -> SWAP_LAYER_ORDER_ENTRIES -> between groups', t => {
+  const state = createStateWithGroup();
+  const [layer0Id, layer1Id, layer2Id] = state.layers.map(l => l.id);
+  state.layerOrder = [
+    {...state.layerOrder[0], layerOrder: [layer0Id]},
+    {...state.layerOrder[0], id: 'test_group_2', layerOrder: [layer1Id, layer2Id]}
+  ];
+  const move = destinationLayerId =>
+    getGroupedOrder(
+      reducer(
+        state,
+        VisStateActions.swapLayerOrderEntries({
+          originLayerId: layer0Id,
+          destinationLayerId,
+          originLayerGroupId: 'test_group_1',
+          destinationLayerGroupId: 'test_group_2'
+        })
+      )
+    );
+
+  t.deepEqual(
+    move(layer2Id),
+    [{test_group_1: []}, {test_group_2: [layer1Id, layer2Id, layer0Id]}],
+    'the layer takes the place of the target'
+  );
+
+  const [first, second] = move(undefined);
+  t.deepEqual(first, {test_group_1: []}, 'the layer leaves its group');
+  t.deepEqual(
+    [...second.test_group_2].sort(),
+    [layer0Id, layer1Id, layer2Id].sort(),
+    'the layer joins the other group without a target'
+  );
   t.end();
 });
 
