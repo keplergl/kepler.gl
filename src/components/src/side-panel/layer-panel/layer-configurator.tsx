@@ -2684,7 +2684,12 @@ export default function LayerConfiguratorFactory(
       return (
         <StyledLayerVisualConfigurator>
           <LayerConfigGroup label={'layer.imageSource'} collapsible>
-            <BitmapImageSourceSection dataset={dataset} onChange={visConfiguratorProps.onChange} />
+            {/* The key resets the URL field when the layer switches to another dataset. */}
+            <BitmapImageSourceSection
+              key={dataset?.id}
+              dataset={dataset}
+              onChange={visConfiguratorProps.onChange}
+            />
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.appearance'}>
             <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />

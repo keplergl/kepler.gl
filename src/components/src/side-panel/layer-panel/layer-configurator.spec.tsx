@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import {ThemeProvider} from 'styled-components';
 import {appInjector} from '@kepler.gl/components';
 import {layerConfigChange, layerVisConfigChange} from '@kepler.gl/actions';
-import {SCALE_TYPES} from '@kepler.gl/constants';
+import {DatasetType, SCALE_TYPES} from '@kepler.gl/constants';
 import {KeplerGlLayers, Layer} from '@kepler.gl/layers';
 import {
   INITIAL_VIS_STATE,
@@ -1727,9 +1727,18 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
 describe('bitmap image source edits', () => {
   const OLD_URL = 'https://example.com/old.png';
 
-  function renderImageSource(metadata: {imageUrl?: string; isDataUri?: boolean}) {
-    const dataset = new KeplerTable({info: {id: 'scan', label: 'Scan'}, color: [0, 0, 0]});
+  type ImageMetadata = {imageUrl?: string; isDataUri?: boolean};
+
+  function makeImageDataset(id: string, metadata: ImageMetadata) {
+    const dataset = new KeplerTable({info: {id, label: id}, color: [0, 0, 0]});
+    dataset.type = DatasetType.BITMAP;
     dataset.metadata = metadata as any;
+    return dataset;
+  }
+
+  function renderImageSource(metadata: ImageMetadata, otherMetadata: ImageMetadata = {}) {
+    const dataset = makeImageDataset('scan', metadata);
+    const other = makeImageDataset('other scan', otherMetadata);
     const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
     const updateLayerVisConfig = jest.fn();
     const Panel = () => {
@@ -1738,10 +1747,13 @@ describe('bitmap image source edits', () => {
         <IntlWrapper>
           <LayerConfigurator
             layer={layer}
-            datasets={{[dataset.id]: dataset}}
+            datasets={{[dataset.id]: dataset, [other.id]: other}}
             layerTypeOptions={[]}
             openModal={jest.fn()}
-            updateLayerConfig={jest.fn()}
+            updateLayerConfig={config => {
+              layer.updateLayerConfig(config);
+              refresh();
+            }}
             updateLayerType={jest.fn()}
             updateLayerVisConfig={config => {
               updateLayerVisConfig(config);
@@ -1790,9 +1802,27 @@ describe('bitmap image source edits', () => {
     expect(updateLayerVisConfig).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['has a URL', {imageUrl: OLD_URL, isDataUri: false}],
+    ['has no image', {imageUrl: '', isDataUri: false}]
+  ])('switching from a dataset that %s keeps the image of the next one', (_, initial) => {
+    const metadata = {...initial};
+    const nextUrl = 'https://example.com/next.png';
+    const otherMetadata = {imageUrl: nextUrl, isDataUri: false};
+    renderImageSource(metadata, otherMetadata);
+    fireEvent.keyDown(screen.getByRole('button', {name: 'scan'}), {key: 'Enter'});
+    fireEvent.click(screen.getByText('other scan'));
+
+    const urlInput = screen.getByPlaceholderText('Image URL (PNG, JPEG, etc.)');
+    expect(urlInput).toHaveValue(nextUrl);
+    fireEvent.blur(urlInput);
+    expect(otherMetadata.imageUrl).toBe(nextUrl);
+    expect(metadata).toEqual(initial);
+  });
+
   test('the same file can be selected again after clearing it', async () => {
     const user = userEvent.setup();
-    const metadata: {imageUrl?: string; isDataUri?: boolean} = {};
+    const metadata: ImageMetadata = {};
     const {fileInput} = renderImageSource(metadata);
     const file = new File(['pixels'], 'scan.png', {type: 'image/png'});
 
