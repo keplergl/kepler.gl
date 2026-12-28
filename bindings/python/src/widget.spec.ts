@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
+import KeplerGlSchema from '@kepler.gl/schemas';
 import {Int64, Table, tableFromArrays, tableToIPC, vectorFromArray} from 'apache-arrow';
 import {processDataset} from './utils/data';
 import {KeplerGlWidget} from './widget';
@@ -52,7 +53,7 @@ function datasetRows(widget: KeplerGlWidget): DatasetRows {
   );
 }
 
-describe('notebook widget dataset sync', () => {
+describe('notebook widget', () => {
   const widgets: KeplerGlWidget[] = [];
   afterEach(() => {
     widgets.splice(0).forEach(widget => widget.unmount());
@@ -70,7 +71,7 @@ describe('notebook widget dataset sync', () => {
       model.state.data = next;
       widget.onDataChange();
     }
-    return {widget, store, replaceData};
+    return {model, widget, store, replaceData};
   }
 
   test('restores quantile fill colors for a GeoDataFrame with safe Int64 values', async () => {
@@ -266,5 +267,295 @@ describe('notebook widget dataset sync', () => {
     replaceData({});
     await widget['dataLoad'];
     expect(datasetRows(widget)).toEqual({});
+  });
+
+  describe('assigning a config to a displayed map', () => {
+    const cities = dataframe('cities', [
+      [37.8, -122.4, 1],
+      [37.7, -122.5, 9]
+    ]);
+
+    async function displayMap(data: Record<string, DatasetPayload> = {cities}) {
+      const {model, widget, store, replaceData} = startWidget(data);
+      await widget['dataLoad'];
+      const instance = () => store.getState().keplerGl[KEPLER_ID];
+      return {
+        model: model as typeof model & {save_changes: jest.Mock},
+        replaceData,
+        visState: () => instance().visState,
+        mapState: () => instance().mapState,
+        loaded: () => widget['dataLoad'],
+        savedConfig: () => JSON.parse(JSON.stringify(KeplerGlSchema.getConfigToSave(instance()))),
+        assignConfig: (config: object) => {
+          widget['model'].set('config', config);
+          widget.onConfigChange();
+        }
+      };
+    }
+
+    const layerIds = (visState: {layers: {id: string}[]}) => visState.layers.map(({id}) => id);
+    // A layer without layer data is listed in the panel but draws nothing.
+    const renderedRows = (visState: {layerData: {data?: unknown[]}[]}) =>
+      visState.layerData.map(layerData => layerData?.data?.length);
+    const pointLayer = (id: string) => ({
+      id,
+      type: 'point',
+      config: {dataId: 'cities', label: id, columns: {lat: 'lat', lng: 'lng'}, isVisible: true}
+    });
+    const valueFilter = {
+      id: 'by-value',
+      dataId: ['cities'],
+      name: ['value'],
+      type: 'range',
+      value: [5, 9]
+    };
+
+    test('applies an edit to its own config without duplicating layers', async () => {
+      const map = await displayMap();
+      const ids = layerIds(map.visState());
+      expect(ids).toHaveLength(1);
+
+      const config = map.savedConfig();
+      config.config.visState.layers[0].config.visConfig.opacity = 0.2;
+      map.assignConfig(config);
+
+      expect(layerIds(map.visState())).toEqual(ids);
+      expect(map.visState().layerOrder).toEqual(ids);
+      expect(map.visState().layers[0].config.visConfig.opacity).toBe(0.2);
+      expect(renderedRows(map.visState())).toEqual([2]);
+      expect(Object.keys(map.visState().datasets)).toEqual(['cities']);
+    });
+
+    test('replaces the layers created automatically for the data', async () => {
+      const map = await displayMap();
+      map.assignConfig({version: 'v1', config: {visState: {layers: [pointLayer('mine')]}}});
+      expect(layerIds(map.visState())).toEqual(['mine']);
+      expect(renderedRows(map.visState())).toEqual([2]);
+
+      map.assignConfig({version: 'v1', config: {visState: {layers: []}}});
+      expect(layerIds(map.visState())).toEqual([]);
+    });
+
+    test('keeps the parts of the map that the config leaves out', async () => {
+      const map = await displayMap();
+      const ids = layerIds(map.visState());
+      map.assignConfig({version: 'v1', config: {visState: {filters: [valueFilter]}}});
+      map.assignConfig({
+        version: 'v1',
+        config: {mapState: {latitude: 1, longitude: 2, zoom: 3}}
+      });
+
+      expect(map.mapState()).toMatchObject({latitude: 1, longitude: 2, zoom: 3});
+      expect(layerIds(map.visState())).toEqual(ids);
+      expect(map.visState().filters.map(({id}) => id)).toEqual(['by-value']);
+    });
+
+    test('shows replaced layers in both panels of a split map', async () => {
+      const map = await displayMap();
+      const [id] = layerIds(map.visState());
+      const panel = {layers: {[id]: true}};
+      map.assignConfig({
+        version: 'v1',
+        config: {mapState: {isSplit: true}, visState: {splitMaps: [panel, panel]}}
+      });
+      map.assignConfig({version: 'v1', config: {visState: {layers: [pointLayer('mine')]}}});
+      expect(map.visState().splitMaps.map(({layers}) => layers)).toEqual([
+        {mine: true},
+        {mine: true}
+      ]);
+    });
+
+    test('replaces filters and shows the rows a removed filter had hidden', async () => {
+      const map = await displayMap();
+      // A CPU filter is visible in the filtered rows of the table.
+      const cpuFilter = {...valueFilter, name: ['lat'], id: 'by-lat', value: [37.75, 37.8]};
+      const withFilters = map.savedConfig();
+      withFilters.config.visState.filters = [valueFilter, cpuFilter];
+      map.assignConfig(withFilters);
+      map.assignConfig(withFilters);
+      expect(map.visState().filters.map(({id}) => id)).toEqual(['by-value', 'by-lat']);
+
+      const cleared = map.savedConfig();
+      cleared.config.visState.filters = [];
+      map.assignConfig(cleared);
+      expect(map.visState().filters).toEqual([]);
+      const {filteredIndex, gpuFilter} = map.visState().datasets.cities;
+      expect(filteredIndex).toEqual([0, 1]);
+      expect(Object.values(gpuFilter.filterValueUpdateTriggers).filter(Boolean)).toEqual([]);
+      expect(map.visState().layers).toHaveLength(1);
+    });
+
+    describe('with charts and layer settings', () => {
+      const range = (id: string, name: string, value: number[]) => ({
+        ...valueFilter,
+        id,
+        name: [name],
+        value
+      });
+      const chart = (id: string, filterId: string, props = {}) => ({
+        id,
+        type: 'barChart',
+        title: id,
+        dataId: 'cities',
+        xAxis: {field: {name: 'value', type: 'integer'}},
+        crossFilter: {enabled: true, filterId, fieldNames: {x: 'value'}, value: {x: [5, 9]}},
+        ...props
+      });
+      const heatmap = chart('heatmap', 'cells', {
+        type: 'heatmapChart',
+        yAxis: {field: {name: 'lat', type: 'real'}}
+      });
+      const assignVisState = (map: Awaited<ReturnType<typeof displayMap>>, visState: object) =>
+        map.assignConfig({version: 'v1', config: {visState}});
+      const filterIds = (map: Awaited<ReturnType<typeof displayMap>>) =>
+        map.visState().filters.map(({id}) => id);
+      const selections = (map: Awaited<ReturnType<typeof displayMap>>) =>
+        map.visState().charts.map(({crossFilter}) => crossFilter?.value);
+
+      test('replaces the two filters that a heatmap selection owns', async () => {
+        const map = await displayMap();
+        const cells = [range('cells-x', 'value', [5, 9]), range('cells-y', 'lat', [37, 38])];
+        assignVisState(map, {charts: [heatmap], filters: [valueFilter, ...cells]});
+        expect(filterIds(map)).toEqual(['by-value', 'cells-x', 'cells-y']);
+
+        assignVisState(map, {filters: cells});
+        expect(filterIds(map)).toEqual(['cells-x', 'cells-y']);
+        expect(selections(map)).toEqual([{x: [5, 9]}]);
+
+        assignVisState(map, {filters: []});
+        expect(filterIds(map)).toEqual([]);
+        expect(selections(map)).toEqual([{}]);
+      });
+
+      test('removes the filters of removed charts and keeps the others', async () => {
+        const map = await displayMap();
+        const kept = chart('kept', 'kept-filter');
+        assignVisState(map, {
+          charts: [kept, chart('gone', 'gone-filter')],
+          filters: [
+            valueFilter,
+            range('kept-filter', 'value', [5, 9]),
+            range('gone-filter', 'lat', [37.75, 38])
+          ]
+        });
+        assignVisState(map, {charts: [{...kept, title: 'Renamed'}]});
+        expect(map.visState().charts.map(({title}) => title)).toEqual(['Renamed']);
+        expect(filterIds(map)).toEqual(['by-value', 'kept-filter']);
+        expect(selections(map)).toEqual([{x: [5, 9]}]);
+
+        assignVisState(map, {charts: [{...kept, crossFilter: undefined}]});
+        expect(filterIds(map)).toEqual(['by-value']);
+      });
+
+      test('keeps the settings of layers that come back under the same id', async () => {
+        const map = await displayMap();
+        const layerChart = (id: string, layerId: string) =>
+          chart(id, `${id}-filter`, {type: 'layerChart', layerId, crossFilter: undefined});
+        assignVisState(map, {
+          layers: [pointLayer('stays'), pointLayer('goes')],
+          splitMaps: [{layers: {stays: true, goes: true}}, {layers: {stays: false, goes: true}}],
+          charts: [layerChart('stays-chart', 'stays'), layerChart('goes-chart', 'goes')],
+          interactionConfig: {
+            zoomOpacity: {
+              enabled: true,
+              controllers: [
+                {
+                  id: 'fade',
+                  layerIds: ['stays', 'goes'],
+                  stops: [
+                    [1, 0],
+                    [9, 1]
+                  ]
+                }
+              ]
+            }
+          }
+        });
+        assignVisState(map, {layers: [pointLayer('stays'), pointLayer('new')]});
+
+        const {splitMaps, charts, interactionConfig} = map.visState();
+        expect(splitMaps.map(({layers}) => layers)).toEqual([
+          {stays: true, new: true},
+          {stays: false, new: true}
+        ]);
+        expect(charts.map(({id}) => id)).toEqual(['stays-chart']);
+        const {controllers} = interactionConfig.zoomOpacity.config;
+        expect(controllers.map(({layerIds}) => layerIds)).toEqual([['stays']]);
+        expect(renderedRows(map.visState())).toEqual([2, 2]);
+      });
+    });
+
+    test('does not duplicate annotations, drawings, effects or bookmarks', async () => {
+      const map = await displayMap();
+      const camera = {longitude: 0, latitude: 0, zoom: 1, bearing: 0, pitch: 0};
+      const polygon = {
+        type: 'Feature',
+        id: 'sketch',
+        properties: {},
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [0, 0],
+              [1, 0],
+              [1, 1],
+              [0, 0]
+            ]
+          ]
+        }
+      };
+      const config = {
+        version: 'v1',
+        config: {
+          visState: {
+            annotations: [{id: 'note', kind: 'POINT', label: 'Note', anchorPoint: [0, 0]}],
+            editor: {features: [polygon], visible: true},
+            effects: [{id: 'ink', type: 'ink', config: {isEnabled: true, params: {}}}],
+            cameraBookmarks: [{id: 'home', name: 'Home', camera}]
+          }
+        }
+      };
+      map.assignConfig(config);
+      const edited = JSON.parse(JSON.stringify(config));
+      edited.config.visState.annotations[0].label = 'Edited';
+      map.assignConfig(edited);
+
+      const {annotations, editor, effects, effectOrder, cameraBookmarks} = map.visState();
+      expect(annotations.map(({id, label}) => [id, label])).toEqual([['note', 'Edited']]);
+      expect(editor.features.map(({id}) => id)).toEqual(['sketch']);
+      expect(effects.map(({id}) => id)).toEqual(['ink']);
+      expect(effectOrder).toEqual(['ink']);
+      expect(cameraBookmarks.map(({id}) => id)).toEqual(['home']);
+    });
+
+    test('drops layers of an earlier config that were still waiting for data', async () => {
+      const map = await displayMap({});
+      map.assignConfig({version: 'v1', config: {visState: {layers: [pointLayer('first')]}}});
+      map.assignConfig({version: 'v1', config: {visState: {layers: [pointLayer('second')]}}});
+      expect(map.model.get('config')).toMatchObject({
+        config: {visState: {layers: [{id: 'second'}]}}
+      });
+      map.replaceData({cities});
+      await map.loaded();
+      expect(layerIds(map.visState())).toEqual(['second']);
+    });
+
+    test('sends the config back so that an older sync cannot replace it in Python', async () => {
+      const map = await displayMap();
+      const config = map.savedConfig();
+      config.config.visState.layers[0].config.visConfig.opacity = 0.2;
+      map.model.save_changes.mockClear();
+      map.assignConfig(config);
+      expect(map.model.save_changes).toHaveBeenCalledTimes(1);
+      expect(map.model.get('config')).toEqual(config);
+      expect(map.model.get('config')).not.toBe(config);
+    });
+
+    test('ignores a config it cannot read', async () => {
+      const map = await displayMap();
+      const ids = layerIds(map.visState());
+      map.assignConfig({config: {visState: {layers: [pointLayer('no-version')]}}});
+      expect(layerIds(map.visState())).toEqual(ids);
+    });
   });
 });

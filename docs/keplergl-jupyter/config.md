@@ -35,6 +35,8 @@ map_1.add_data(data=df, name='data_1')
 map_1.config = config
 ```
 
+On a map that is already displayed, each part of `visState` in the config, such as `layers` or `filters`, replaces the current one. An empty list removes everything in that part. Parts that the config leaves out stay as they are.
+
 2. Load it when creating the map.
 
 ```python

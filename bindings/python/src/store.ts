@@ -10,15 +10,25 @@ import {
   type StoreEnhancer
 } from 'redux';
 import {keplerGlReducer, enhanceReduxMiddleware, type KeplerGlState} from '@kepler.gl/reducers';
+import {
+  CLEAR_CONFIG_SECTIONS,
+  FINISH_CONFIG_MERGE,
+  clearConfigSectionsUpdater,
+  finishConfigMergeUpdater
+} from './utils/assign-config';
 
 export const KEPLER_ID = 'jupyter_kepler';
 
-const customizedKeplerGlReducer: Reducer<Record<string, KeplerGlState>> =
-  keplerGlReducer.initialState({
+const customizedKeplerGlReducer: Reducer<Record<string, KeplerGlState>> = keplerGlReducer
+  .initialState({
     uiState: {
       currentModal: null,
       activeSidePanel: null
     }
+  })
+  .plugin({
+    [CLEAR_CONFIG_SECTIONS]: clearConfigSectionsUpdater,
+    [FINISH_CONFIG_MERGE]: finishConfigMergeUpdater
   });
 
 const reducers = combineReducers({

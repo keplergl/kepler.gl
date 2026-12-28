@@ -8,6 +8,7 @@ import {createStore, KEPLER_ID} from './store';
 import {App} from './components/App';
 import {configureWidgetTable} from './utils/widget-table';
 import {processDataset} from './utils/data';
+import {clearConfigSections, finishConfigMerge} from './utils/assign-config';
 import type {WidgetModel, DatasetPayload} from './types';
 import type {AddDataToMapPayload} from '@kepler.gl/types';
 import {addDataToMap, removeDataset, wrapTo} from '@kepler.gl/actions';
@@ -235,15 +236,31 @@ export class KeplerGlWidget {
     const config = this.model.get('config');
     debug('loadConfig() called, config:', config);
     if (config && Object.keys(config).length > 0) {
-      this.isSyncingConfig = true;
+      // Merging appends to the map. Python assigns the config, so each section it contains
+      // replaces the current one, and the sections it leaves out stay as they are.
+      const saved = KeplerGlSchema.parseSavedConfig({
+        version: config.version,
+        config: config.config
+      });
       const action = addDataToMap({
         datasets: [],
         config,
         options: {centerMap: false, keepExistingConfig: true}
       } as AddDataToMapPayload);
-      this.store.dispatch(wrapTo(KEPLER_ID, action));
-      this.previousConfigHash = JSON.stringify(config);
-      this.isSyncingConfig = false;
+      this.isSyncingConfig = true;
+      try {
+        this.store.dispatch(wrapTo(KEPLER_ID, clearConfigSections({...saved?.visState})));
+        this.store.dispatch(wrapTo(KEPLER_ID, action));
+        this.store.dispatch(wrapTo(KEPLER_ID, finishConfigMerge()));
+        this.previousConfigHash = JSON.stringify(config);
+      } finally {
+        this.isSyncingConfig = false;
+      }
+      // A sync sent before this config arrived reaches Python after the assignment and would
+      // undo it. Send the config back, so that it is also the last one Python receives.
+      // The copy matters: Jupyter does not send a value that it is currently delivering.
+      this.model.set('config', {...config});
+      this.model.save_changes();
     }
   }
 
