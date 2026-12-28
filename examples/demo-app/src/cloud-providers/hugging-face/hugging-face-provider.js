@@ -16,6 +16,7 @@ const STORAGE_KEY = 'hugging-face';
 const DEFAULT_PAGE_NAME = 'kepler-map';
 // Repo names allow 96 characters, but owner and name also share one 63 character DNS label.
 const MAX_REPO_NAME = 40;
+const SESSION_EXPIRED = 'Hugging Face session expired. Please log in again.';
 const PAGE_PATH = 'index.html';
 const LARGE_MAP_PATH = 'map.html';
 // Hugging Face moves files over 10 MB to a CDN that makes browsers download a page instead of
@@ -91,6 +92,8 @@ export default class HuggingFaceProvider extends Provider {
     this.clientId = clientId;
     this._loginController = null;
     this._currentLogin = null;
+    // Spaces that were created, but whose first upload has not succeeded yet
+    this._unfinishedSpaces = new Set();
   }
 
   hasPrivateStorage() {
@@ -158,12 +161,24 @@ export default class HuggingFaceProvider extends Provider {
     return this._getSession()?.token || null;
   }
 
-  async publishHtml({html, name, overwrite = false}) {
+  async publishHtml(params) {
     const session = this._getSession();
     if (!session) {
-      throw new Error('Hugging Face session expired. Please log in again.');
+      throw new Error(SESSION_EXPIRED);
     }
+    try {
+      return await this._publish(session, params);
+    } catch (err) {
+      if (err.statusCode === 401) {
+        // The token was revoked: forget it, so that the user can log in again
+        Window.localStorage?.removeItem(STORAGE_KEY);
+        throw new Error(SESSION_EXPIRED);
+      }
+      throw err;
+    }
+  }
 
+  async _publish(session, {html, name, overwrite = false}) {
     const {commit, createRepo, fileExists} = await import('@huggingface/hub');
     const {token: accessToken, username} = session;
     const id = `${username}/${getRepoName(name)}`;
@@ -173,11 +188,13 @@ export default class HuggingFaceProvider extends Provider {
 
     try {
       await createRepo({repo, accessToken, sdk: 'static', visibility: 'public'});
+      this._unfinishedSpaces.add(id);
     } catch (err) {
       if (err.statusCode !== 409) {
         throw err;
       }
-      if (!overwrite) {
+      // There is no page to replace yet when an earlier upload failed
+      if (!overwrite && !this._unfinishedSpaces.has(id)) {
         throw this.getFileConflictError();
       }
       isReplacing = true;
@@ -198,6 +215,7 @@ export default class HuggingFaceProvider extends Provider {
     }
 
     await commit({repo, accessToken, title: 'Publish map from kepler.gl', operations});
+    this._unfinishedSpaces.delete(id);
 
     const managementUrl = `${HUB_URL}/spaces/${id}`;
     return {url: (await this._getPageUrl(id, accessToken)) || managementUrl, managementUrl};
