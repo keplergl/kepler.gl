@@ -7,6 +7,8 @@ import {withoutStaleDrape} from '../tile-projection';
 
 /** Raster tile without elevation. Still a surface next to elevated tiles: flat, at sea level. */
 export class RasterSurfaceLayer extends RasterLayer {
+  static layerName = 'RasterSurfaceLayer';
+
   setShaderModuleProps(moduleProps: any) {
     super.setShaderModuleProps(withoutStaleDrape(this.props.operation, moduleProps));
   }
@@ -14,6 +16,8 @@ export class RasterSurfaceLayer extends RasterLayer {
 
 /** Elevated raster tile that other layers can be projected onto. */
 export class RasterSurfaceMeshLayer extends RasterMeshLayer {
+  static layerName = 'RasterSurfaceMeshLayer';
+
   /**
    * SimpleMeshLayer reports the bounds of its instance anchor, which isn't used here. The terrain
    * height map needs the area covered by the mesh. The box is part of the mesh, so its identity

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {CollisionFilterExtension} from '@deck.gl/extensions';
+
 import {
   alignCollisionFilterEffect,
   installCollisionFilterEffectAlignment,
@@ -107,6 +109,32 @@ describe('alignCollisionFilterEffect', () => {
   });
 });
 
+describe('collision pass on a terrain surface', () => {
+  test('places labels where the terrain effect draws them', () => {
+    const effect: CollisionFilterEffectLike = {
+      preRender: jest.fn(),
+      setup() {
+        this.collisionFilterPass = {getShaderModuleProps: () => ({collision: {}})};
+      }
+    };
+    alignCollisionFilterEffect(effect);
+    effect.setup?.({});
+    const terrain = {useTerrainHeightMap: true, dummyHeightMap: {id: 'dummy'}};
+    const getLayer = (effects: unknown[]) => ({
+      props: {operation: 'draw'},
+      context: {deck: {effectManager: {getEffects: () => effects}}}
+    });
+    const getProps = (layer: unknown, moduleProps: Record<string, unknown>) =>
+      effect.collisionFilterPass?.getShaderModuleProps?.(layer, [], moduleProps);
+
+    const projected = getLayer([{id: 'terrain-effect', getShaderModuleProps: () => ({terrain})}]);
+    expect(getProps(projected, {terrain: {}})).toEqual({collision: {}, terrain});
+    // Without the module, or without its effect, nothing changes.
+    expect(getProps(projected, {})).toEqual({collision: {}});
+    expect(getProps(getLayer([]), {terrain: {}})).toEqual({collision: {}});
+  });
+});
+
 describe('installCollisionFilterEffectAlignment', () => {
   test('wraps CollisionFilterEffect before Deck adds it as a default effect', () => {
     const added: unknown[] = [];
@@ -169,6 +197,18 @@ describe('snapCollisionModuleFade', () => {
     expect(collision.inject[positionHook]).toContain('collision_isVisible');
     expect(collision.inject[positionHook]).toContain('collision_fade < 0.5');
     expect(shaders.inject).toBeUndefined();
+  });
+
+  test('looks lifted labels up where the collision map has them', () => {
+    // The real shader, so that a deck.gl update that changes the line is noticed.
+    const {modules} = CollisionFilterExtension.prototype.getShaders.call({} as any) as any;
+    const collision = snapCollisionModuleFade({modules}).modules?.find(
+      (module: {name: string}) => module.name === 'collision'
+    );
+    const code = collision.inject[positionHook];
+    const lift = code.indexOf('collision_common_position.z +=');
+    expect(lift).toBeGreaterThan(code.indexOf('#ifdef MODULE_TERRAIN'));
+    expect(lift).toBeLessThan(code.indexOf('collision_getCoords(collision_common_position)'));
   });
 
   test('does not produce an object inject that deck.gl would stringify as [object Object]', () => {

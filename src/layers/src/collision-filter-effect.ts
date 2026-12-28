@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {getTerrainPassProps} from '@kepler.gl/utils';
+
 /**
  * Video export (hubble) mutates window.devicePixelRatio so MapLibre/deck draw
  * at the output resolution into a small CSS preview. CollisionFilterEffect
@@ -11,6 +13,20 @@
  * Same class of mismatch as alignExportShadowPass: size the collision map
  * from the live GL buffer and project with drawingBuffer / viewport CSS.
  */
+
+const COLLISION_ANCHOR =
+  'vec4 collision_common_position = project_position(vec4(geometry.worldPosition, 1.0));';
+
+/**
+ * Look a label up in the collision map where the map has it. The terrain module lifts labels onto
+ * the surface and keeps the position from before that in commonPos. luma.gl defines MODULE_TERRAIN
+ * only in shaders with that module.
+ */
+const LIFTED_COLLISION_ANCHOR = `${COLLISION_ANCHOR}
+#ifdef MODULE_TERRAIN
+    collision_common_position.z += geometry.position.z - commonPos.z;
+#endif
+`;
 
 /**
  * Append binary fade snapping to the collision shader *module* inject.
@@ -36,7 +52,7 @@ export function snapCollisionModuleFade(shaders: {modules?: any[]; inject?: any}
       ...module,
       inject: {
         ...module.inject,
-        [positionHook]: `${baseInjectCode}
+        [positionHook]: `${baseInjectCode.replace(COLLISION_ANCHOR, LIFTED_COLLISION_ANCHOR)}
   if (collision.enabled) {
     if (collision_fade < 0.5) {
       collision_fade = 0.0;
@@ -94,9 +110,10 @@ function getCanvasDevice(effect: CollisionFilterEffectLike): CanvasDevice | unde
  * LightingEffect installs the shadow module on every layer, but the collision
  * pass provides no shadow maps, so luma.gl reports missing shadow bindings.
  * Bind the placeholder texture and turn shading off: this pass writes picking
- * colors, which shadows must not change.
+ * colors, which shadows must not change. The terrain module needs its texture too, and labels must
+ * collide where they are drawn: on the surface.
  */
-function bindDisabledShadowMap(effect: CollisionFilterEffectLike): void {
+function bindModuleTextures(effect: CollisionFilterEffectLike): void {
   const setup = effect.setup?.bind(effect);
   if (!setup) {
     return;
@@ -110,7 +127,10 @@ function bindDisabledShadowMap(effect: CollisionFilterEffectLike): void {
       return;
     }
     pass.getShaderModuleProps = (layer, effects, moduleProps) => {
-      const props = getShaderModuleProps(layer, effects, moduleProps);
+      const props = {
+        ...getShaderModuleProps(layer, effects, moduleProps),
+        ...getTerrainPassProps(layer, moduleProps)
+      };
       return moduleProps.shadow
         ? {...props, shadow: {shadowEnabled: false, dummyShadowMap: effect.dummyCollisionMap}}
         : props;
@@ -128,7 +148,7 @@ export function alignCollisionFilterEffect(effect: CollisionFilterEffectLike): v
     return;
   }
 
-  bindDisabledShadowMap(effect);
+  bindModuleTextures(effect);
 
   let lastBufferKey = '';
 

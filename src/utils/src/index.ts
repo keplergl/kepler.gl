@@ -214,6 +214,7 @@ export * from './utils';
 export {
   computeDeckEffects,
   fixEffectOrder,
+  getTerrainPassProps,
   reorderEffectOrder,
   validateEffectParameters
 } from './effect-utils';

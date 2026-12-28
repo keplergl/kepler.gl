@@ -120,6 +120,65 @@ function trackSurface(effect: any) {
 }
 
 /**
+ * Make the terrain shader module work together with shadows, whichever is turned on first.
+ *
+ * Both modules set the vertex position, and shadows must use the lifted one. The terrain module also
+ * returns early after painting the draped shapes, which would leave the surface without shadows.
+ * deck.gl runs modules in the order they were added, so move terrain to the front.
+ */
+function applyShadowsAfterTerrain(deck: any) {
+  const modules = deck.layerManager?.context?.defaultShaderModules;
+  const terrain = modules?.find(({name}) => name === 'terrain');
+  const hook = 'fs:DECKGL_FILTER_COLOR';
+  if (typeof terrain?.inject?.[hook] !== 'string') {
+    return;
+  }
+  // Rebuilds the shaders of existing layers.
+  deck._removeDefaultShaderModule(terrain);
+  modules.unshift({
+    ...terrain,
+    inject: {
+      ...terrain.inject,
+      [hook]: terrain.inject[hook].replace(
+        /\breturn;/,
+        // The picking color of a draped shape must stay as it is.
+        'if (terrain.mode == TERRAIN_MODE_USE_COVER_ONLY) return;'
+      )
+    }
+  });
+}
+
+/**
+ * deck.gl draws the height map and the draped shapes without shadow textures, and such draws are
+ * skipped. Bind a placeholder. Shapes get their shadows later, together with the surface.
+ */
+function bindDisabledShadowMap(effect: any) {
+  const pass = effect.terrainPass;
+  const getShaderModuleProps = pass?.getShaderModuleProps?.bind(pass);
+  if (!getShaderModuleProps) {
+    return;
+  }
+  pass.getShaderModuleProps = (layer: any, effects: any, moduleProps: any) => ({
+    ...getShaderModuleProps(layer, effects, moduleProps),
+    ...(moduleProps.shadow
+      ? {shadow: {shadowEnabled: false, dummyShadowMap: effect.dummyHeightMap}}
+      : {})
+  });
+}
+
+/**
+ * deck.gl redraws the collision map of labels when the camera moves, before it updates the height
+ * map. After new heights the labels would no longer match their map, and disappear.
+ */
+function refreshCollisionMap(deck: any) {
+  const effect = deck.effectManager.getEffects().find(({id}) => id === 'collision-filter-effect');
+  if (effect) {
+    effect.lastViewport = undefined;
+    deck.layerManager?.setNeedsRedraw('Height map changed');
+  }
+}
+
+/**
  * deck.gl fits the terrain height map to the view on every camera change. The texels then slide
  * under the points, and points on slopes and roof edges jump while the map moves. Replace the
  * area it chooses with one fixed to the ground.
@@ -134,6 +193,8 @@ export function stabilizeHeightMap(deck: any): void {
   }
   stabilized.add(heightMap);
   trackSurface(effect);
+  applyShadowsAfterTerrain(deck);
+  bindDisabledShadowMap(effect);
 
   const shouldUpdate = heightMap.shouldUpdate.bind(heightMap);
   let grid: HeightGrid | null = null;
@@ -178,6 +239,9 @@ export function stabilizeHeightMap(deck: any): void {
       });
     }
     heightMap.renderViewport = renderViewport;
+    if (!isCurrent) {
+      refreshCollisionMap(deck);
+    }
     return !isCurrent;
   };
 }

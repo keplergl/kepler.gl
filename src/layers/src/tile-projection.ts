@@ -13,6 +13,8 @@ import {hasSurfaceInView, stabilizeHeightMap} from './stable-height-map';
 export const PROJECT_ON_TILES = 'projectOnTiles';
 
 class StableTerrainExtension extends TerrainExtension {
+  static extensionName = 'StableTerrainExtension';
+
   initializeState(this: DeckLayer<any>) {
     TerrainExtension.prototype.initializeState.call(this);
     stabilizeHeightMap(this.context.deck);
@@ -27,7 +29,10 @@ const isIcon = (layer: DeckLayer) =>
 
 /** Whether deck.gl draws this layer into the textures of the surface instead of on the screen. */
 const isDrapedOnScreen = (layer: DeckLayer<any>, shaderModuleProps: any): boolean =>
-  layer.state.terrainDrawMode === 'drape' && Boolean(shaderModuleProps?.terrain?.terrainSkipRender);
+  layer.state.terrainDrawMode === 'drape' &&
+  Boolean(shaderModuleProps?.terrain?.terrainSkipRender) &&
+  // Draped shapes are part of the surface and cast no shadows of their own.
+  !shaderModuleProps.shadow?.drawToShadowMap;
 
 const flatOutsideUniforms = `\
 layout(std140) uniform flatOutsideUniforms {

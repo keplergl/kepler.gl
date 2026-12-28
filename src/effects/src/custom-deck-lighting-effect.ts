@@ -5,6 +5,7 @@ import {LightingEffect, shadow} from '@deck.gl/core';
 import type {Framebuffer, Texture} from '@luma.gl/core';
 import type {ShaderModule} from '@luma.gl/shadertools';
 import {EDITOR_LAYER_ID, SHADOW_MAP_RESOLUTIONS} from '@kepler.gl/constants';
+import {getTerrainPassProps} from '@kepler.gl/utils';
 import {patchTileViewportIds} from './tile-viewport-fix';
 
 // A plain LightingEffect() — its constructor calls _applyDefaultLights()
@@ -26,6 +27,7 @@ interface LightingEffectPrivate {
       layerIndex: number,
       viewport: unknown
     ) => Record<string, unknown>;
+    getShaderModuleProps: (layer: any, effects: any, moduleProps: any) => any;
   }[];
   dummyShadowMap: Texture | null;
   _createShadowPasses(device: unknown): void;
@@ -52,6 +54,17 @@ export function patchShadowPassDepth(pass: {
   pass.getLayerParameters = (layer, layerIndex, viewport) => ({
     ...originalGetLayerParameters(layer, layerIndex, viewport),
     ...SHADOW_PASS_DEPTH_PARAMETERS
+  });
+}
+
+/** The shadow pass is drawn without other effects, so layers on a terrain surface lose its height. */
+export function patchShadowPassTerrain(pass: {
+  getShaderModuleProps: (layer: any, effects: any, moduleProps: any) => any;
+}) {
+  const getShaderModuleProps = pass.getShaderModuleProps.bind(pass);
+  pass.getShaderModuleProps = (layer, effects, moduleProps) => ({
+    ...getShaderModuleProps(layer, effects, moduleProps),
+    ...getTerrainPassProps(layer, moduleProps)
   });
 }
 
@@ -360,6 +373,7 @@ class CustomDeckLightingEffect extends LightingEffect {
       this._private._createShadowPasses(device);
       for (const shadowPass of this._private.shadowPasses) {
         patchShadowPassDepth(shadowPass);
+        patchShadowPassTerrain(shadowPass);
         alignExportShadowPass(
           shadowPass,
           () => this.isExportMode,

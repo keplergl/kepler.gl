@@ -83,6 +83,31 @@ describe('stabilizeHeightMap', () => {
     expect(heightMap.shouldUpdate({layers: [tile], viewport: far})).toBe(true);
   });
 
+  test('redraws the collision map of labels only after the heights change', () => {
+    const heightMap: any = {
+      layers: [],
+      shouldUpdate({layers}) {
+        const changed = layers[0] !== this.layers[0];
+        Object.assign(this, {layers, layersBoundsCommon: [0, 0, 512, 512], renderViewport: {}});
+        return changed;
+      }
+    };
+    const collision: any = {id: 'collision-filter-effect', lastViewport: 'last'};
+    const setNeedsRedraw = jest.fn();
+    stabilizeHeightMap({
+      effectManager: {getEffects: () => [collision, {id: 'terrain-effect', heightMap}]},
+      layerManager: {setNeedsRedraw}
+    });
+    const tile = {};
+    heightMap.shouldUpdate({layers: [tile], viewport: camera()});
+    expect(collision.lastViewport).toBeUndefined();
+
+    collision.lastViewport = 'last';
+    heightMap.shouldUpdate({layers: [tile], viewport: camera()});
+    expect(collision.lastViewport).toBe('last');
+    expect(setNeedsRedraw).toHaveBeenCalledTimes(1);
+  });
+
   test('does nothing when deck.gl has no such height map', () => {
     expect(() => stabilizeHeightMap(undefined)).not.toThrow();
     expect(() => stabilizeHeightMap({effectManager: {getEffects: () => []}})).not.toThrow();
@@ -142,5 +167,53 @@ describe('hasSurfaceInView', () => {
     effect.preRender({pass: 'screen', surfaces: [{}], draped: [{}]});
     expect(hasSurfaceInView(deck)).toBe(false);
     expect(hasSurfaceInView({effectManager: {getEffects: () => []}})).toBeUndefined();
+  });
+});
+
+describe('terrain surface with shadows', () => {
+  const paint = 'color = pixel;\n  return;\n';
+
+  function setup(moduleNames: string[]) {
+    const dummyHeightMap = {id: 'dummy'};
+    const terrainPass = {getShaderModuleProps: () => ({terrain: {}})};
+    const effect = {
+      id: 'terrain-effect',
+      dummyHeightMap,
+      terrainPass,
+      heightMap: {shouldUpdate: () => false}
+    };
+    const defaultShaderModules: any[] = moduleNames.map(name =>
+      name === 'terrain' ? {name, inject: {'fs:DECKGL_FILTER_COLOR': paint}} : {name}
+    );
+    const deck = {
+      effectManager: {getEffects: () => [effect]},
+      layerManager: {context: {defaultShaderModules}},
+      _removeDefaultShaderModule: ({name}) =>
+        defaultShaderModules.splice(
+          defaultShaderModules.findIndex(m => m.name === name),
+          1
+        )
+    };
+    stabilizeHeightMap(deck);
+    return {defaultShaderModules, dummyHeightMap, terrainPass: terrainPass as any};
+  }
+
+  test.each([[['shadow', 'terrain']], [['terrain', 'shadow']]])(
+    'runs terrain before shadows when modules were added as %j',
+    names => {
+      const [first, second] = setup(names).defaultShaderModules;
+      expect([first.name, second.name]).toEqual(['terrain', 'shadow']);
+      // Returning after the shapes are painted would skip the shadows of the surface.
+      expect(first.inject['fs:DECKGL_FILTER_COLOR']).not.toMatch(/\n\s*return;/);
+    }
+  );
+
+  test('binds a disabled shadow map in terrain passes only while shadows are installed', () => {
+    const {terrainPass, dummyHeightMap} = setup(['terrain']);
+    expect(terrainPass.getShaderModuleProps({}, [], {})).toEqual({terrain: {}});
+    expect(terrainPass.getShaderModuleProps({}, [], {shadow: {}})).toEqual({
+      terrain: {},
+      shadow: {shadowEnabled: false, dummyShadowMap: dummyHeightMap}
+    });
   });
 });
