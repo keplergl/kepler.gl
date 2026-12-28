@@ -109,15 +109,36 @@ describe('HuggingFaceProvider', () => {
     ['City map (v2).html', 'city-map-v2'],
     ['Café à Paris', 'cafe-a-paris'],
     ['--..--', 'kepler-map'],
-    ['東京', 'kepler-map'],
     ['', 'kepler-map'],
     // Chrome warns about host names that contain `kepler-gl`
     ['kepler.gl', 'kepler'],
     ['My Kepler.gl map', 'my-kepler-map'],
     ['kepler-glaciers', 'kepler-glaciers'],
-    [`${'a'.repeat(39)} b`, 'a'.repeat(39)]
+    ['a'.repeat(40), 'a'.repeat(40)]
   ])('derives a valid repo name from %p', (name, expected) => {
     expect(getRepoName(name)).toBe(expected);
+  });
+
+  test.each([
+    ['non-Latin titles', 'Моя карта', 'Другая карта'],
+    ['partly Latin titles', 'Sales 東京 2025', 'Sales 大阪 2025'],
+    ['emoji titles', '🗺️', '🚗'],
+    ['titles that differ after the length limit', `${'a '.repeat(30)}1`, `${'a '.repeat(30)}2`]
+  ])('keeps %s apart, and the same title at the same address', (_, first, second) => {
+    const names = [first, second].map(getRepoName);
+    expect(names[0]).not.toBe(names[1]);
+    expect(getRepoName(`${first}.html`)).toBe(names[0]);
+    for (const name of names) {
+      expect(name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+      expect(name.length).toBeLessThanOrEqual(40);
+    }
+  });
+
+  test('never shortens a long title to a name that contains kepler-gl', () => {
+    const title = `${'a'.repeat(22)} kepler glaciers of the north`;
+    for (let i = 0; i < 10; i++) {
+      expect(getRepoName('b'.repeat(i) + title)).not.toMatch(/\bkepler-gl\b/);
+    }
   });
 
   test('logs in through the redirect page without relying on window.opener', async () => {

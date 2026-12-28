@@ -3,6 +3,7 @@
 
 import Window from 'global/window';
 import {Provider} from '@kepler.gl/cloud-providers';
+import {generateHashIdFromString} from '@kepler.gl/utils';
 
 import HuggingFaceIcon from './hugging-face-icon';
 import {loginToHuggingFace} from './hugging-face-login';
@@ -17,21 +18,32 @@ const MAX_REPO_NAME = 40;
 
 /**
  * Turn a map title into a valid repo name: `My map (v2).html` -> `my-map-v2`.
+ * A title that does not fit (non-Latin letters, or too long) gets a hash of the full title,
+ * so that different maps do not end up under the same address and replace each other.
  * The name becomes part of the page's host name, where Chrome reads `kepler-gl` as an imitation
  * of kepler.gl and shows a "looks fake" warning instead of the map, so it is shortened to `kepler`.
  */
 export function getRepoName(name = '') {
+  const title = name
+    .replace(/\.html?$/i, '')
+    .trim()
+    .toLowerCase();
+  const latin = title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  const slug = toSlug(latin);
+  // Dropped punctuation and spaces do not count as a loss
+  const isLossy = /[^\p{ASCII}\p{P}\p{Z}]/u.test(latin) || slug.length > MAX_REPO_NAME;
+  const suffix = isLossy
+    ? `-${generateHashIdFromString(title.normalize('NFC')).replace('-', '')}`
+    : '';
+
   return (
-    name
-      .replace(/\.html?$/i, '')
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/\bkepler-gl\b/g, 'kepler')
-      .slice(0, MAX_REPO_NAME)
-      .replace(/^-+|-+$/g, '') || DEFAULT_PAGE_NAME
-  );
+    toSlug(slug.slice(0, MAX_REPO_NAME - suffix.length)).replace(/\bkepler-gl\b/g, 'kepler') ||
+    DEFAULT_PAGE_NAME
+  ).concat(suffix);
+}
+
+function toSlug(text) {
+  return text.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
 /** Space settings live in the YAML header of its README. JSON strings are valid YAML. */

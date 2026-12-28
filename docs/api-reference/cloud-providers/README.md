@@ -33,6 +33,8 @@ Cloud-providers providers can implement the following properties
 | `uploadMap` | Method called to upload map to storage | required |
 | `listMaps` | Method called to load a catalog of maps saved by the current user | required |
 | `downloadMap` | Method called to download a specific map | required |
+| `canPublishHtml` | To offer the provider under "Publish to the web" when exporting an HTML map |
+| `publishHtml` | Method called to publish an exported HTML map as a public web page | required if `canPublishHtml` returns `true` |
 
 
 ## Adding a new Cloud Provider
@@ -44,6 +46,7 @@ then passed to the kepler.gl demo app.
 Example providers:
 - [Dropbox](https://github.com/keplergl/kepler.gl/blob/master/examples/demo-app/src/cloud-providers/dropbox/dropbox-provider.js)
 - [Google Drive](https://github.com/keplergl/kepler.gl/blob/master/examples/demo-app/src/cloud-providers/google-drive/google-drive-provider.js)
+- [Hugging Face](https://github.com/keplergl/kepler.gl/blob/master/examples/demo-app/src/cloud-providers/hugging-face/hugging-face-provider.js) (only publishes HTML maps)
 
 ```js
 import {Provider} from '@kepler.gl/cloud-providers';
