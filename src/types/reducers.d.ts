@@ -26,6 +26,8 @@ export type MapState = {
   height: number;
   minZoom?: number;
   maxZoom?: number;
+  /** Zoom limits of the flat map, kept while globe mode uses its own. */
+  flatZoomLimits?: {minZoom?: number; maxZoom?: number};
   maxPitch?: number;
   maxBounds?: Bounds;
   initialState?: any;

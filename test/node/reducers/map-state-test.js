@@ -1051,6 +1051,61 @@ test('#mapStateReducer -> SET_MAP_VIEW_MODE: globe clamps zoom into range', t =>
   t.end();
 });
 
+test('#mapStateReducer -> leaving globe restores the zoom limits of the flat map', t => {
+  const limits = {minZoom: 3, maxZoom: 12};
+  const flat = {...INITIAL_MAP_STATE, ...limits, zoom: 5};
+  const pickLimits = ({minZoom, maxZoom}) => ({minZoom, maxZoom});
+  const enterGlobe = setMapViewMode(MapViewMode.MODE_GLOBE);
+  // The globe controller reports its own limits with every camera gesture.
+  const gesture = zoom => updateMap({zoom, minZoom: GLOBE_MIN_ZOOM, maxZoom: GLOBE_MAX_ZOOM}, 0);
+
+  // Selecting the globe again must not replace the remembered limits.
+  const globe = [enterGlobe, enterGlobe, gesture(6)].reduce(reducer, flat);
+  t.deepEqual(
+    pickLimits(globe),
+    {minZoom: GLOBE_MIN_ZOOM, maxZoom: GLOBE_MAX_ZOOM},
+    'globe should use its own limits'
+  );
+  for (const [name, action] of [
+    ['2D', setMapViewMode(MapViewMode.MODE_2D)],
+    ['3D', setMapViewMode(MapViewMode.MODE_3D)],
+    ['perspective toggle', togglePerspective()]
+  ]) {
+    const left = reducer(globe, action);
+    t.deepEqual(pickLimits(left), limits, `${name} should restore the limits`);
+    t.equal(left.zoom, 6, `${name} should keep a zoom within the limits`);
+    t.equal(reducer(reducer(globe, gesture(2)), action).zoom, 3, `${name} should apply minZoom`);
+    t.equal(reducer(reducer(globe, gesture(15)), action).zoom, 12, `${name} should apply maxZoom`);
+  }
+
+  // A saved globe map and a camera bookmark can also switch the globe on.
+  const globeConfig = {
+    globe: {enabled: true},
+    mapViewMode: MapViewMode.MODE_GLOBE,
+    minZoom: GLOBE_MIN_ZOOM,
+    maxZoom: GLOBE_MAX_ZOOM
+  };
+  for (const [name, action] of [
+    ['saved map', receiveMapConfig({mapState: globeConfig})],
+    ['bookmark', applyMapState(globeConfig)]
+  ]) {
+    const left = [action, setMapViewMode(MapViewMode.MODE_2D)].reduce(reducer, flat);
+    t.deepEqual(pickLimits(left), limits, `limits should survive a globe ${name}`);
+  }
+
+  // Unsynced Dual view panes keep their own copy of the limits.
+  const panes = [
+    toggleSplitMap(),
+    toggleSplitMapViewport({isViewportSynced: false}),
+    enterGlobe,
+    gesture(6),
+    setMapViewMode(MapViewMode.MODE_2D)
+  ].reduce(reducer, flat).splitMapViewports;
+  t.deepEqual(panes.map(pickLimits), [limits, limits], 'panes should restore the limits');
+
+  t.end();
+});
+
 test('#mapStateReducer -> SET_MAP_VIEW_MODE: leaving globe clears globe zoom bounds', t => {
   // enter globe (which sets min/maxZoom to globe bounds)
   const globeState = reducer(INITIAL_MAP_STATE, setMapViewMode(MapViewMode.MODE_GLOBE));

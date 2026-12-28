@@ -225,7 +225,7 @@ export const applyMapStateUpdater = (
     arrayMerge: (_destinationArray, sourceArray) => sourceArray
   });
   const applied = validateViewPort({
-    ...mergedState,
+    ...keepFlatZoomLimits(state, mergedState),
     width,
     height
   });
@@ -386,30 +386,50 @@ export const fitBoundsUpdater = (
   return newState;
 };
 
+/** Remember the flat map's zoom limits when `nextState` turns the globe on. */
+const keepFlatZoomLimits = (state: MapState, nextState: MapState): MapState =>
+  nextState.globe?.enabled && !state.globe?.enabled
+    ? {...nextState, flatZoomLimits: {minZoom: state.minZoom, maxZoom: state.maxZoom}}
+    : nextState;
+
+/**
+ * Before leaving globe mode, replace the globe-only zoom limits with those the flat map had, so
+ * that it (and consumers of mapState such as video export) isn't left clamped to the globe's.
+ */
+function restoreFlatZoomLimits(state: MapState): MapState {
+  if (!state.globe?.enabled) return state;
+
+  const {flatZoomLimits, ...globeState} = state;
+  const {minZoom, maxZoom} = flatZoomLimits ?? {};
+  const restore = <T extends {zoom?: number}>(viewport: T) => ({
+    ...viewport,
+    minZoom,
+    maxZoom,
+    ...(typeof viewport.zoom === 'number'
+      ? {zoom: Math.min(Math.max(viewport.zoom, minZoom ?? -Infinity), maxZoom ?? Infinity)}
+      : {})
+  });
+  return {
+    ...restore(globeState),
+    splitMapViewports: state.splitMapViewports.map(restore)
+  };
+}
+
 /**
  * Toggle between 3d and 2d map.
  * @memberof mapStateUpdaters
  * @public
  */
 export const togglePerspectiveUpdater = (state: MapState): MapState => {
-  // Only drop min/maxZoom when we're actually leaving globe mode, where those
-  // bounds are set to globe-only values. If globe was never enabled these are
-  // the app's own custom bounds and must be preserved.
-  const wasGlobeEnabled = Boolean(state.globe?.enabled);
-
   const newState = {
-    ...state,
+    ...restoreFlatZoomLimits(state),
     ...{
       pitch: state.dragRotate ? 0 : 50,
       bearing: state.dragRotate ? 0 : 24
     },
     dragRotate: !state.dragRotate,
     mapViewMode: state.dragRotate ? MapViewMode.MODE_2D : MapViewMode.MODE_3D,
-    globe: {...state.globe!, enabled: false},
-    // Leaving globe mode: drop globe-only zoom bounds so the flat map (and
-    // consumers of mapState such as video export) aren't left clamped. When
-    // globe was never on, keep whatever min/maxZoom the app configured.
-    ...(wasGlobeEnabled ? {minZoom: undefined, maxZoom: undefined} : {})
+    globe: {...state.globe!, enabled: false}
   };
 
   // if toggling 3d and 2d while split and unsynced
@@ -438,38 +458,29 @@ export const setMapViewModeUpdater = (
   const {mapViewMode} = action.payload;
   let nextState: MapState;
 
-  // Only clear min/maxZoom when leaving globe mode (where they hold globe-only
-  // bounds). Otherwise preserve the app's custom bounds.
-  const wasGlobeEnabled = Boolean(state.globe?.enabled);
-
   switch (mapViewMode) {
     case MapViewMode.MODE_2D:
       nextState = {
-        ...state,
+        ...restoreFlatZoomLimits(state),
         globe: {...state.globe!, enabled: false},
         pitch: 0,
         bearing: 0,
         dragRotate: false,
-        // Clear the globe-only zoom bounds so the flat map (and anything that
-        // reads mapState, e.g. video export) is not left with globe's
-        // min/maxZoom after leaving globe mode. Only when globe was actually on.
-        ...(wasGlobeEnabled ? {minZoom: undefined, maxZoom: undefined} : {}),
         mapViewMode
       };
       break;
     case MapViewMode.MODE_3D:
       nextState = {
-        ...state,
+        ...restoreFlatZoomLimits(state),
         globe: {...state.globe!, enabled: false},
         pitch: 50,
         bearing: 24,
         dragRotate: true,
-        ...(wasGlobeEnabled ? {minZoom: undefined, maxZoom: undefined} : {}),
         mapViewMode
       };
       break;
     case MapViewMode.MODE_GLOBE:
-      nextState = {
+      nextState = keepFlatZoomLimits(state, {
         ...state,
         globe: {...state.globe!, enabled: true},
         dragRotate: true,
@@ -482,7 +493,7 @@ export const setMapViewModeUpdater = (
         maxZoom: GLOBE_MAX_ZOOM,
         zoom: Math.min(Math.max(state.zoom, GLOBE_MIN_ZOOM), GLOBE_MAX_ZOOM),
         mapViewMode
-      };
+      });
       break;
     default:
       return state;
@@ -573,6 +584,7 @@ export const receiveMapConfigUpdater = (
     // https://github.com/TehShrike/deepmerge#arraymerge-example-overwrite-target-array
     arrayMerge: (_destinationArray, sourceArray) => sourceArray
   });
+  mergedState = keepFlatZoomLimits(state, mergedState);
 
   // if center map
   // center map will override mapState config
