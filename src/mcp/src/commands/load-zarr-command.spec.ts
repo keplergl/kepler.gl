@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {getLoadZarrCommand} from './load-zarr-command';
-import {getZarrMetadata} from '@kepler.gl/table';
+import {createStore, applyMiddleware} from 'redux';
+import {registerEntry, wrapTo} from '@kepler.gl/actions';
 import {DatasetType} from '@kepler.gl/constants';
-import type {KeplerContext, RoomCommandResult} from './types';
+import {keplerGlReducer} from '@kepler.gl/reducers';
+import {KeplerTable, getZarrMetadata} from '@kepler.gl/table';
+import {taskMiddleware} from '@kepler.gl/tasks';
+import {getAddLayerCommand} from './layer-creation-command';
+import {getLoadZarrCommand} from './load-zarr-command';
+import type {KeplerContext, RoomCommandResult, VisState} from './types';
 
-jest.mock('@kepler.gl/table', () => ({getZarrMetadata: jest.fn()}));
+jest.mock('@kepler.gl/table', () => ({
+  ...jest.requireActual('@kepler.gl/table'),
+  getZarrMetadata: jest.fn()
+}));
 
 const metadata = {
   url: 'https://example.com/data.zarr',
@@ -20,8 +28,14 @@ const metadata = {
   ]
 };
 function setup() {
-  const dispatch = jest.fn();
-  const command = getLoadZarrCommand({dispatch} as unknown as KeplerContext);
+  const datasets = {};
+  const dispatch = jest.fn(async action => {
+    for (const dataset of action.payload.datasets) datasets[dataset.info.id] = dataset;
+  });
+  const command = getLoadZarrCommand({
+    dispatch,
+    getVisState: () => ({datasets})
+  } as unknown as KeplerContext);
   return {
     dispatch,
     execute: async (input: unknown, signal?: AbortSignal) =>
@@ -91,5 +105,51 @@ describe('map.load-zarr', () => {
     (getZarrMetadata as jest.Mock).mockRejectedValue(new Error('Store unavailable'));
     expect(await execute(input)).toMatchObject({success: false, error: 'Store unavailable'});
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  describe('with the map reducer', () => {
+    function setupReducer() {
+      const store = createStore(keplerGlReducer, applyMiddleware(taskMiddleware));
+      store.dispatch(registerEntry({id: 'map'}));
+      const ctx = {
+        getVisState: () => (store.getState() as {map: {visState: VisState}}).map.visState,
+        dispatch: action => store.dispatch(wrapTo('map', action))
+      } as unknown as KeplerContext;
+      return {
+        ctx,
+        load: async (signal?: AbortSignal) =>
+          (await getLoadZarrCommand(ctx).execute({signal} as any, input)) as RoomCommandResult<any>
+      };
+    }
+
+    it('returns only after the dataset is ready for map.add-layer', async () => {
+      const {ctx, load} = setupReducer();
+      const result = await load();
+      expect(result.success).toBe(true);
+      expect(ctx.getVisState().datasets[result.data.datasetId]?.type).toBe(DatasetType.ZARR);
+      expect(
+        await getAddLayerCommand(ctx).execute({} as any, {
+          datasetName: result.data.datasetId,
+          layerType: 'zarr'
+        })
+      ).toMatchObject({success: true});
+    });
+
+    it('reports a dataset that could not be created', async () => {
+      const {load} = setupReducer();
+      const importData = jest
+        .spyOn(KeplerTable.prototype, 'importData')
+        .mockRejectedValueOnce(new Error('Table creation failed'));
+      const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        expect(await load()).toMatchObject({
+          success: false,
+          error: expect.stringContaining('Dataset registration failed')
+        });
+      } finally {
+        importData.mockRestore();
+        log.mockRestore();
+      }
+    });
   });
 });

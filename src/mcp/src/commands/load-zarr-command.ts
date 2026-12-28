@@ -2,9 +2,9 @@
 // Copyright contributors to the kepler.gl project
 
 import {z} from 'zod';
-import {addDataToMap} from '@kepler.gl/actions';
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {getZarrMetadata} from '@kepler.gl/table';
+import {registerRemoteDataset} from './register-dataset';
 import type {KeplerContext, RoomCommand} from './types';
 
 const inputSchema = z.object({
@@ -39,28 +39,25 @@ export function getLoadZarrCommand(ctx: KeplerContext): RoomCommand {
         });
         if (execution.signal?.aborted) throw new Error('Zarr import cancelled.');
         const datasetId = `zarr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        ctx.dispatch(
-          addDataToMap({
-            datasets: [
-              {
-                info: {
-                  id: datasetId,
-                  label: args.datasetName,
-                  type: DatasetType.ZARR,
-                  format: 'rows'
-                },
-                data: {fields: [], rows: []},
-                metadata,
-                supportedFilterTypes: [
-                  ALL_FIELD_TYPES.real,
-                  ALL_FIELD_TYPES.integer,
-                  ALL_FIELD_TYPES.boolean
-                ],
-                disableDataOperation: true
-              }
+        await registerRemoteDataset(
+          ctx,
+          {
+            info: {
+              id: datasetId,
+              label: args.datasetName,
+              type: DatasetType.ZARR,
+              format: 'rows'
+            },
+            data: {fields: [], rows: []},
+            metadata,
+            supportedFilterTypes: [
+              ALL_FIELD_TYPES.real,
+              ALL_FIELD_TYPES.integer,
+              ALL_FIELD_TYPES.boolean
             ],
-            options: {autoCreateLayers: false, centerMap: false}
-          })
+            disableDataOperation: true
+          },
+          {signal: execution.signal, source: 'Zarr'}
         );
         return {
           success: true,
