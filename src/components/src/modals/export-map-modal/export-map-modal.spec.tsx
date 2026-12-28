@@ -746,6 +746,30 @@ describe('ExportMapModal publishing', () => {
     expect(onPublishHtml).toHaveBeenLastCalledWith(publisher, {overwrite: false});
   });
 
+  test.each([
+    ['the Login button', () => button('Login')],
+    ['the provider tile', () => screen.getByText('Pages')]
+  ])('can publish again after logging in with %s when the session expires', async (_, getLogin) => {
+    const user = {name: 'Ada', email: ''};
+    const expiring = {
+      ...publisher,
+      getUser: jest.fn().mockResolvedValue(user),
+      login: jest.fn().mockResolvedValue(user)
+    };
+    await renderPublish(jest.fn().mockRejectedValue(new Error('Session expired')), [expiring]);
+    await toggleSection();
+    await click(screen.getByText('Pages'));
+
+    expiring.getUser.mockResolvedValue(null);
+    await click(button('Publish'));
+    expect(screen.queryByRole('button', {name: 'Logout'})).not.toBeInTheDocument();
+    await click(getLogin());
+
+    expect(expiring.login).toHaveBeenCalledTimes(1);
+    expect(button('Logout')).toBeInTheDocument();
+    expect(button('Publish')).toBeEnabled();
+  });
+
   test('shows why publishing failed and allows another attempt', async () => {
     await renderPublish(jest.fn().mockRejectedValue(new Error('Storage quota exceeded')));
     await toggleSection();

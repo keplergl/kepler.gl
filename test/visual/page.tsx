@@ -72,7 +72,7 @@ const getMapState = ({mapState}: Variant) => ({
 const nextFrame = () => new Promise(done => requestAnimationFrame(done));
 
 function loadVariant(variant: Variant, index: number) {
-  const {data, dataset, layers, visState} = variant;
+  const {data, dataset, layers, filters = [], visState} = variant;
   const action = addDataToMap({
     datasets: {
       info: {id: DATA_ID, label: 'data', ...(dataset ? {type: dataset.type} : {})},
@@ -87,6 +87,7 @@ function loadVariant(variant: Variant, index: number) {
         mapStyle: {styleType: NO_MAP_ID},
         visState: {
           ...visState,
+          filters: filters.map((filter, i) => ({id: `filter-${i}`, dataId: [DATA_ID], ...filter})),
           layers: layers.map((layer, i) => ({
             id: `layer-${i}`,
             type: layer.type,
@@ -161,10 +162,15 @@ const visualTest = {
   getMissing: (): string[] => {
     const variants = scenes[sceneName as string];
     const {keplerGl} = store.getState() as any;
-    return variants.flatMap(({label, layers}, index) => {
+    return variants.flatMap(({label, layers, filters = []}, index) => {
       const loaded = keplerGl[getMapId(index)]?.visState.layers ?? [];
       if (loaded.length !== layers.length) {
         return [`"${label}" has ${loaded.length} of ${layers.length} layers`];
+      }
+      // kepler.gl drops a saved filter that it cannot apply.
+      const loadedFilters = keplerGl[getMapId(index)].visState.filters;
+      if (loadedFilters.length !== filters.length) {
+        return [`"${label}" has ${loadedFilters.length} of ${filters.length} filters`];
       }
       const deckLayers: any[] = decks[index]?.layerManager?.getLayers() ?? [];
       return loaded

@@ -15,6 +15,21 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.48] - Dec 28 2026
+
+- e830b8d46 perf(layers): lay out text labels only for rows the GPU filter shows (#5054)
+- 805deb610 fix(map): restore the flat map's zoom limits after leaving the globe (#5056)
+- 94f3d4c2a fix(export): keep the colors of small features in GIF exports (#5055)
+- f9f49fa10 feat(layers): accept rendering parameters in getEditorLayer (#5053)
+- c7bf1925d fix(types): match public declarations to runtime behavior (#5051)
+- 0b9bc8d00 fix(legend): hide visibility toggles when disableEdit is set (#5052)
+- 27bf59fbb fix(layers): bind a shadow map in the label collision pass (#5050)
+- 92925af90 feat(export): publish HTML maps to Hugging Face (#5048)
+- 42b59164b fix(layers): find pattern class bounds without spreading the domain (#5049)
+- ed54d0b35 fix(demo-app-sqlrooms): load root .env before building the bundle config (#5047)
+- 3ac16434a fix(demo-app): load root .env before building the bundle config (#5046)
+- 9f957819f fix(release): require up-to-date master in release:prepare (#5045)
+
 ## [3.3.0-alpha.47] - Dec 28 2026
 
 - 9e6e03891 fix(globe): make polygon fills follow the globe surface (#4981)
