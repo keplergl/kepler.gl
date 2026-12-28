@@ -10,8 +10,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
 const esbuild = require('esbuild');
+const {JSDOM} = require('jsdom');
 const manifest = require('../package.json');
 const rootManifest = require('../../package.json');
+
+const websiteDir = path.resolve(__dirname, '..');
+const readStatic = name => fs.readFileSync(path.join(websiteDir, 'src/static', name), 'utf8');
 
 const productionEnv = {
   MapboxAccessToken: 'test-mapbox',
@@ -168,4 +172,76 @@ test('production builds retain validation, aliases, Tailwind and one-shot bundli
   assert.equal(calls.watch, 0);
   assert.equal(calls.serve.length, 0);
   assert.ok(calls.spawn[0][1].includes('--minify'));
+});
+
+test('the homepage is readable without JavaScript', () => {
+  const {document} = new JSDOM(readStatic('index.html')).window;
+  const content = document.getElementById('static-home');
+  assert.equal(content.querySelector('h1').textContent, 'kepler.gl');
+  const links = [...content.querySelectorAll('a')].map(link => link.getAttribute('href'));
+  for (const href of [
+    '/demo',
+    'https://docs.kepler.gl/docs/user-guides',
+    'https://github.com/keplergl/kepler.gl'
+  ]) {
+    assert.ok(links.includes(href), `missing link to ${href}`);
+  }
+});
+
+test('the app hides the static homepage while loading and replaces it on mount', async () => {
+  const {window} = new JSDOM(readStatic('index.html'), {
+    url: 'https://kepler.gl/demo',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true
+  });
+  const {document} = window;
+  const staticHome = document.getElementById('static-home');
+  assert.equal(window.getComputedStyle(staticHome).display, 'none');
+
+  const stubs = {
+    './routes': "import React from 'react'; export default () => <p id='app'>App</p>;",
+    './reducers': 'export default {getState: () => ({}), subscribe: () => () => {}, dispatch() {}};'
+  };
+  const {outputFiles} = await esbuild.build({
+    entryPoints: [path.join(websiteDir, 'src/main.js')],
+    bundle: true,
+    write: false,
+    define: {'process.env.NODE_ENV': '"production"'},
+    loader: {'.js': 'jsx', '.png': 'dataurl'},
+    plugins: [
+      {
+        name: 'stub-app',
+        setup(build) {
+          build.onResolve({filter: /^\.\/(routes|reducers)$/}, args => ({
+            path: args.path,
+            namespace: 'stub'
+          }));
+          build.onLoad({filter: /.*/, namespace: 'stub'}, args => ({
+            contents: stubs[args.path],
+            loader: 'jsx',
+            resolveDir: websiteDir
+          }));
+        }
+      }
+    ]
+  });
+  window.eval(outputFiles[0].text);
+  for (let i = 0; i < 100 && !document.getElementById('app'); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+
+  assert.equal(document.querySelectorAll('#root').length, 1);
+  assert.equal(document.getElementById('root').textContent, 'App');
+  assert.equal(document.getElementById('static-home'), null);
+  window.close();
+});
+
+test('static site files are published and list the public pages', () => {
+  assert.match(readStatic('robots.txt'), /^Sitemap: https:\/\/kepler\.gl\/sitemap\.xml$/m);
+  const sitemap = new JSDOM(readStatic('sitemap.xml'), {contentType: 'text/xml'}).window.document;
+  assert.deepEqual(
+    [...sitemap.querySelectorAll('url > loc')].map(loc => loc.textContent),
+    ['https://kepler.gl/', 'https://kepler.gl/demo', 'https://kepler.gl/policy']
+  );
+  assert.match(readStatic('llms.txt'), /^# kepler\.gl\n\n> /);
 });
