@@ -26,7 +26,11 @@ import {
 import {applyLegendDimming} from './layer-legend-highlight';
 import {getPatternMap} from './layer-pattern-utils';
 import {diffUpdateTriggers} from './layer-update';
-import {getMultilinePointOffset, textLabelDeckLayerId} from './layer-text-label';
+import {
+  createTextLabelRowSelector,
+  getMultilinePointOffset,
+  textLabelDeckLayerId
+} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
 import {hasExplicitSizeUnits, usesMercatorSymbolSizing} from './symbol-radius';
 import {getEndpointBrushingTarget} from './brushing';
@@ -284,6 +288,7 @@ class Layer implements KeplerLayer {
 
   private ageStyleCache?: AgeStyleAccessorCache;
   private visualChannelRowAccessor: (datum: any) => any = datum => datum;
+  private selectTextLabelRows = createTextLabelRowSelector();
 
   get supportsLegendHighlight(): boolean {
     // Both styles require source rows and per-feature color accessors.
@@ -1978,6 +1983,11 @@ class Layer implements KeplerLayer {
 
     const isArrow = isArrowTable(data.data);
     const isGlobeMode = Boolean(mapState?.globe?.enabled);
+    const labelRows = this.selectTextLabelRows(
+      data.data,
+      data.getFilterValue,
+      sharedProps?.filterRange
+    );
 
     return data.textLabels.reduce((accu, d, i) => {
       if (d.getText) {
@@ -2034,7 +2044,7 @@ class Layer implements KeplerLayer {
           new TextLayerClass({
             ...sharedProps,
             id: labelId,
-            data: data.data,
+            data: labelRows,
             visible,
             getText,
             ...(angle ? {getAngle: angle.getAngle} : {}),

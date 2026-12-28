@@ -240,6 +240,103 @@ describe('renderTextLabelLayer', () => {
   });
 });
 
+describe('rows passed to the text layer', () => {
+  type Row = {index: number; value: unknown};
+  const SIZE = 20000;
+  const HIDDEN = [-1, -1];
+  // The listed values, followed by rows outside every range used below.
+  const rowsOf = (values: unknown[], size = SIZE): Row[] =>
+    Array.from({length: size}, (_, index) => ({index, value: values[index] ?? HIDDEN}));
+
+  // One layer instance, as in a live map, where results are reused between renders.
+  function setup(rows: any) {
+    const layer = new PointLayer({id: 'point', dataId: 'data'});
+    const field = {name: 'label', type: ALL_FIELD_TYPES.string} as any;
+    layer.updateLayerConfig({textLabel: [{...DEFAULT_TEXT_LABEL, field}]});
+    const data = {
+      data: rows,
+      textLabels: [{getText: () => 'label', characterSet: ['l']}],
+      getFilterValue: (row: Row) => row.value
+    };
+    const render = (filterRange?: number[][]) =>
+      layer.renderTextLabelLayer(
+        {getPixelOffset: () => [0, 0], updateTriggers: {}, sharedProps: {filterRange}},
+        {data, mapState: {}, visible: true}
+      )[0].props.data;
+    return {data, render};
+  }
+
+  test('contain only the rows inside every filter range, bounds included', () => {
+    const rows = rowsOf([
+      [9, 5],
+      [10, 5],
+      [20, 5],
+      [21, 5],
+      [15, 0],
+      [15, 9]
+    ]);
+    const range = [
+      [10, 20],
+      [5, 5]
+    ];
+    expect(setup(rows).render(range)).toEqual([rows[1], rows[2]]);
+  });
+
+  test('compare values as 32-bit floats, like the GPU filter', () => {
+    const rows = rowsOf([[0.1], [0.2]]);
+    // 0.1 is below this minimum as a double, and equal to it as a 32-bit float.
+    expect(setup(rows).render([[0.1 + 1e-12, 0.15]])).toEqual([rows[0]]);
+  });
+
+  test('keep values that vary within a row for the GPU to filter', () => {
+    const rows = rowsOf([[[1, 2, 3]], [50]]);
+    expect(setup(rows).render([[0, 10]])).toEqual([rows[0]]);
+  });
+
+  test('stay whole for small tables, wide filter windows and missing filters', () => {
+    const small = rowsOf([[1]], 1000);
+    expect(setup(small).render([[1, 1]])).toBe(small);
+
+    const rows = rowsOf(Array.from({length: SIZE / 2}, () => [1]));
+    const {render} = setup(rows);
+    expect(render([[1, 1]])).toBe(rows);
+    expect(render(undefined)).toBe(rows);
+  });
+
+  test('do not alternate between a subset and the whole table near the limit', () => {
+    // Windows holding 9%, 11% and 4% of the rows.
+    const shares = [0.09, 0.11, 0.04];
+    const rows = rowsOf(
+      shares.flatMap((share, window) => Array.from({length: SIZE * share}, () => [window]))
+    );
+    const {render} = setup(rows);
+    const count = (window: number) => render([[window, window]]).length;
+    expect(count(0)).toBe(SIZE * 0.09);
+    expect(count(1)).toBe(SIZE);
+    expect(count(0)).toBe(SIZE);
+    expect(count(2)).toBe(SIZE * 0.04);
+    expect(count(0)).toBe(SIZE * 0.09);
+  });
+
+  test('keep the same array until the range, rows or filter accessor change', () => {
+    const {data, render} = setup(rowsOf([[1], [2], [3]]));
+    const first = render([[1, 1]]);
+    // A new array makes deck.gl lay out every label again.
+    expect(render([[1, 1]])).toBe(first);
+    expect(render([[2, 2]])).toEqual([data.data[1]]);
+
+    data.getFilterValue = row => [row.index];
+    expect(render([[2, 2]])).toEqual([data.data[2]]);
+    data.data = rowsOf([]);
+    expect(render([[2, 2]])[0]).toBe(data.data[2]);
+  });
+
+  test('leave Arrow tables whole', () => {
+    const table = new Table({value: vectorFromArray(Array.from({length: SIZE}, (_, i) => i))});
+    expect(setup(table).render([[1, 1]])).toBe(table);
+  });
+});
+
 function labelSnapshot(labels: string[], useArrow: boolean) {
   const fields = [
     {name: 'latitude', type: ALL_FIELD_TYPES.real},

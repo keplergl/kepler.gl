@@ -331,3 +331,78 @@ export function textLabelDeckLayerId(
     collisionEnabled ? '-collision' : ''
   }`;
 }
+
+// Below this size, laying out every label once is cheaper than a new layout per filter change.
+const MIN_ROWS_TO_SELECT = 10000;
+// Largest share of rows worth laying out again whenever the filter changes.
+const MAX_SELECTED_SHARE = 0.1;
+
+type TextLabelRowsCache = {
+  rows: unknown[];
+  getFilterValue: (row: any) => unknown;
+  rangeKey: string;
+  visibleRows: unknown[];
+};
+
+/**
+ * Create a function that returns the label rows inside the GPU filter range.
+ *
+ * TextLayer lays out every character of every row it receives, and the GPU filter hides glyphs
+ * only when they are drawn. Passing the visible rows avoids laying out labels nobody can see.
+ * This is limited to large tables with few visible rows. Otherwise the original array is
+ * returned, and the GPU applies filter changes without a new layout.
+ *
+ * The last result is reused, because a new array makes deck.gl lay the labels out again.
+ */
+export function createTextLabelRowSelector() {
+  let cache: TextLabelRowsCache | null = null;
+
+  return <T>(rows: T, getFilterValue: unknown, filterRange: unknown): T => {
+    if (
+      !Array.isArray(rows) ||
+      rows.length <= MIN_ROWS_TO_SELECT ||
+      typeof getFilterValue !== 'function' ||
+      !Array.isArray(filterRange) ||
+      !filterRange.length
+    ) {
+      cache = null;
+      return rows;
+    }
+
+    const rangeKey = JSON.stringify(filterRange);
+    const previous = cache?.rows === rows && cache.getFilterValue === getFilterValue ? cache : null;
+    if (previous?.rangeKey === rangeKey) {
+      return previous.visibleRows as T & unknown[];
+    }
+
+    // The GPU compares 32-bit floats. Round the same way so both agree at the bounds.
+    const bounds: number[][] = filterRange.map(range => range.map(Math.fround));
+    const isVisible = (row: unknown) => {
+      const values = getFilterValue(row);
+      return bounds.every(([min, max], channel) => {
+        const value = Array.isArray(values) ? values[channel] : channel === 0 ? values : 0;
+        // Values that vary within a row, such as trip timestamps, are left to the GPU.
+        if (typeof value !== 'number') return true;
+        const rounded = Math.fround(value);
+        return rounded >= min && rounded <= max;
+      });
+    };
+
+    // Going back to a subset takes half as many rows, so that playback near the limit does not
+    // alternate between the subset and a layout of the whole table.
+    const maxShare = previous?.visibleRows === rows ? MAX_SELECTED_SHARE / 2 : MAX_SELECTED_SHARE;
+    const maxSubsetSize = Math.floor(rows.length * maxShare);
+    let visibleRows: unknown[] = [];
+    for (const row of rows) {
+      if (!isVisible(row)) continue;
+      if (visibleRows.length === maxSubsetSize) {
+        visibleRows = rows;
+        break;
+      }
+      visibleRows.push(row);
+    }
+
+    cache = {rows, getFilterValue: getFilterValue as (row: any) => unknown, rangeKey, visibleRows};
+    return visibleRows as T & unknown[];
+  };
+}
