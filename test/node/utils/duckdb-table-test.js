@@ -6,7 +6,10 @@ import * as arrow from 'apache-arrow';
 import {processCsvData, processKeplerglJSON} from '@kepler.gl/processors';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
-import {KeplerGlDuckDbTable} from '../../../src/duckdb/src/table/duckdb-table';
+import {
+  KeplerGlDuckDbTable,
+  restoreGeoarrowMetadata
+} from '../../../src/duckdb/src/table/duckdb-table';
 
 const importRowData = (data, {db, c}) =>
   KeplerGlDuckDbTable.prototype.importRowData.call(
@@ -564,5 +567,237 @@ test('KeplerGlDuckDbTable -> restores saved GeoJSON rows as spatial data and tim
     'marks returned binary values as WKB'
   );
   t.deepEqual(table.dataContainer.valueAt(0, 2), geometry, 'keeps binary geometry for rendering');
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> getFileProcessor picks a format from the file contents', t => {
+  const point = {
+    type: 'Feature',
+    properties: {},
+    geometry: {type: 'Point', coordinates: [1, 2]}
+  };
+  const cases = [
+    ['Arrow batches', [{data: {}, schema: {}}], 'arrow'],
+    ['a kepler.gl map', {datasets: [], config: {}, info: {app: 'kepler.gl'}}, 'keplergl'],
+    ['a feature collection', {type: 'FeatureCollection', features: [point]}, 'geojson'],
+    ['row objects', [{value: 1}], 'row'],
+    ['a loader row table', {shape: 'object-row-table', data: [{value: 1}]}, 'row']
+  ];
+  cases.forEach(([label, data, format]) => {
+    const result = KeplerGlDuckDbTable.getFileProcessor(data);
+    t.equal(result.format, format, `reads ${label} as ${format}`);
+    t.equal(typeof result.processor, 'function', `has a processor for ${label}`);
+  });
+
+  t.equal(
+    KeplerGlDuckDbTable.getFileProcessor([{value: 1}], 'geojson').format,
+    'geojson',
+    'a requested format wins over the contents'
+  );
+  t.deepEqual(
+    KeplerGlDuckDbTable.getFileProcessor('text'),
+    {processor: undefined, format: undefined},
+    'has no processor for unknown contents'
+  );
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> loader row tables are unwrapped before processing', async t => {
+  const rows = [{value: 1}, {value: 2}];
+  const table = {shape: 'object-row-table', data: rows};
+  const failure = new Error('stop after sampling');
+  let sampled;
+  await withDatabase(
+    {
+      connect: async () => ({
+        query: async () => {
+          throw failure;
+        },
+        close: async () => undefined
+      }),
+      registerFileText: async (_name, contents) => {
+        sampled = contents;
+      }
+    },
+    () =>
+      KeplerGlDuckDbTable.getFileProcessor(table)
+        .processor(table)
+        .catch(error => t.equal(error, failure, 'stops at the schema query'))
+  );
+  t.ok(sampled?.includes('value'), 'samples the columns of the rows');
+  t.notOk(sampled?.includes('object-row-table'), 'does not sample the table wrapper');
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> infers the importer when the format is missing', async t => {
+  const cases = [
+    ['importGeoJsonData', {rows: {type: 'FeatureCollection', features: []}}],
+    ['importArrowData', {cols: [arrow.vectorFromArray([0, 2], new arrow.Int32())]}]
+  ];
+  for (const [importer, data] of cases) {
+    const fixture = queryFixture();
+    const imported = [];
+    await withDatabase({connect: async () => fixture.connection}, () =>
+      KeplerGlDuckDbTable.prototype.createTableAndGetArrow.call(
+        {
+          label: 'Data',
+          metadata: {},
+          [importer]: async args => {
+            imported.push(args.data);
+          }
+        },
+        data
+      )
+    );
+    t.deepEqual(imported, [data], `uses ${importer}`);
+    t.equal(fixture.getClosed(), 1, 'closes the connection');
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> returns no data without a database', async t => {
+  await withDatabase(null, async () => {
+    t.deepEqual(
+      await KeplerGlDuckDbTable.prototype.createTableAndGetArrow.call(
+        {label: 'Data', metadata: {}},
+        {rows: [[1]]}
+      ),
+      {fields: [], cols: []},
+      'does not throw'
+    );
+  });
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> failed imports reject and close the connection', async t => {
+  const error = new Error('import failed');
+  const cases = [
+    ['geojson', {rows: {type: 'FeatureCollection', features: []}}],
+    ['arrow', {rows: new arrow.Table({value: arrow.vectorFromArray([1], new arrow.Int32())})}]
+  ];
+  for (const [format, data] of cases) {
+    const table = new KeplerGlDuckDbTable({
+      info: {id: 'failing', label: 'Failing'},
+      metadata: {format}
+    });
+    let closed = 0;
+    const connection = {
+      query: async sql => {
+        if (/install spatial/.test(sql)) throw error;
+        return new arrow.Table();
+      },
+      close: async () => {
+        closed++;
+      }
+    };
+    await withDatabase(
+      {connect: async () => connection, registerFileText: async () => undefined},
+      async () => {
+        try {
+          await table.importData({data});
+          t.fail(`${format} import should reject`);
+        } catch (caught) {
+          t.equal(caught, error, `propagates the ${format} import error`);
+        }
+      }
+    );
+    t.equal(closed, 1, `closes the connection after a failed ${format} import`);
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> update replaces the values and keeps the fields', async t => {
+  const table = new KeplerGlDuckDbTable({
+    info: {id: 'live', label: 'Live'},
+    metadata: {format: 'row'}
+  });
+  let values = [0, 2];
+  const connection = {
+    query: async sql => {
+      if (sql.startsWith('PRAGMA')) {
+        return arrow.tableFromArrays({name: ['value'], type: ['INTEGER']});
+      }
+      return new arrow.Table({value: arrow.vectorFromArray(values, new arrow.Int32())});
+    },
+    close: async () => undefined
+  };
+  const data = {rows: [{value: 0}], fields: [{name: 'value', type: 'integer', format: ''}]};
+
+  await withDatabase(
+    {connect: async () => connection, registerFileText: async () => undefined},
+    async () => {
+      await table.importData({data});
+      values = [5, 6, 7];
+      await table.update(data);
+    }
+  );
+  t.deepEqual(
+    [0, 1, 2].map(row => table.dataContainer.valueAt(row, 0)),
+    [5, 6, 7],
+    'reads the new values from the database'
+  );
+  t.deepEqual(
+    table.fields.map(f => f.name),
+    ['value'],
+    'keeps the fields'
+  );
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> vector tiles do not use the database', async t => {
+  const table = new KeplerGlDuckDbTable({
+    info: {id: 'tiles', label: 'Tiles', type: 'vector-tile'},
+    metadata: {}
+  });
+  const fields = [{name: 'height', type: 'real', format: ''}];
+  let connected = 0;
+  await withDatabase(
+    {
+      connect: async () => {
+        connected++;
+        throw new Error('should not connect');
+      }
+    },
+    async () => {
+      await table.importData({data: {fields, rows: []}});
+      t.equal(await table.update({fields, rows: []}), table, 'returns the updated table');
+    }
+  );
+  t.equal(connected, 0, 'never opens a connection');
+  t.deepEqual(
+    table.fields.map(f => f.name),
+    ['height'],
+    'keeps the tile fields'
+  );
+  t.end();
+});
+
+test('restoreGeoarrowMetadata -> names the geometry type of each column', t => {
+  const list = type => new arrow.List(new arrow.Field('item', type));
+  const point = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
+  const schema = new arrow.Schema([
+    new arrow.Field('point', point),
+    new arrow.Field('line', list(point)),
+    new arrow.Field('polygon', list(list(point))),
+    new arrow.Field('multipolygon', list(list(list(point)))),
+    new arrow.Field('wkb', new arrow.Binary()),
+    new arrow.Field('bytes', new arrow.Binary()),
+    new arrow.Field('value', new arrow.Float64())
+  ]);
+  restoreGeoarrowMetadata({schema}, {wkb: 'geoarrow.wkb', value: 'geoarrow.wkb'});
+
+  t.deepEqual(
+    Object.fromEntries(schema.fields.map(f => [f.name, f.metadata.get('ARROW:extension:name')])),
+    {
+      point: 'geoarrow.point',
+      line: 'geoarrow.linestring',
+      polygon: 'geoarrow.polygon',
+      multipolygon: 'geoarrow.multipolygon',
+      wkb: 'geoarrow.wkb',
+      bytes: undefined,
+      value: undefined
+    },
+    'leaves columns without geometry alone'
+  );
   t.end();
 });
