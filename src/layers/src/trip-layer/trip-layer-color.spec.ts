@@ -160,6 +160,36 @@ describe('TripLayer TABLE mode color by field', () => {
   });
 });
 
+test('a trip label with several fields follows the trip', async () => {
+  const table = await makeTripTable([
+    ['t1', 37.77, -122.42, '2024-01-01 00:00:00', 'Uber'],
+    ['t1', 37.78, -122.41, '2024-01-01 00:00:10', 'Uber'],
+    ['t1', 37.79, -122.4, '2024-01-01 00:00:20', 'Lyft'],
+    ['t1', 37.8, -122.39, '2024-01-01 00:00:30', 'Lyft']
+  ]);
+  const layer = makeTripLayer(table);
+  const [id, latitude, , , company] = table.fields;
+  layer.updateLayerConfig({
+    textLabel: [
+      {
+        ...DEFAULT_TEXT_LABEL,
+        field: [
+          {field: company},
+          {field: latitude, format: '.1f'},
+          {field: {...id, name: 'removed'}}
+        ]
+      }
+    ]
+  });
+  const data = layer.formatLayerData({[table.id]: table}, null);
+  const domain = layer.config.animation.domain!;
+  const textAt = (currentTime: number) =>
+    data.textLabels[0].getText(data.data[0], {domain, currentTime});
+
+  expect(textAt(domain[0] + 5000)).toBe('company  Uber\nlatitude 37.8');
+  expect(textAt(domain[0] + 25000)).toBe('company  Lyft\nlatitude 37.8');
+});
+
 describe('TripLayer multi-line labels', () => {
   test('grow away from the trip head as the label text changes over time', async () => {
     const table = await makeTripTable([

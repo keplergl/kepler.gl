@@ -1390,6 +1390,38 @@ test('label captions update only their own map when both maps use the same saved
   expect(first.updateLayerTextLabel).not.toHaveBeenCalled();
 });
 
+test('lists a label with several fields as one entry that can be styled or replaced', async () => {
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  const fields = ['name', 'city'].map((name, fieldIdx) => ({
+    name,
+    displayName: name === 'city' ? 'City' : name,
+    type: 'string',
+    format: '',
+    fieldIdx
+  }));
+  await dataset.importData({data: {fields, rows: [['Pier', 'San Francisco']]}});
+  const layer = new KeplerGlLayers.PointLayer({dataId: dataset.id});
+  const [name, city] = dataset.fields;
+  layer.updateLayerConfig({
+    textLabel: [{...layer.config.textLabel[0], field: [{field: name}, {field: city}], size: 21}]
+  });
+  const {updateLayerTextLabel} = renderColumnConfigurator(layer, dataset);
+  const labels = within(
+    screen.getByText(/^labels$/i).closest('.layer-config-group') as HTMLElement
+  );
+
+  fireEvent.click(labels.getByRole('button', {name: 'Show label settings'}));
+  expect(labels.getByText('name, City')).toBeInTheDocument();
+  expect(labels.getByLabelText('Font size')).toHaveValue(21);
+
+  fireEvent.click(labels.getByRole('button', {name: 'Change field for name, City'}));
+  const picker = document.querySelector<HTMLElement>('.list-selector')!;
+  fireEvent.click(within(picker).getByText('City'));
+  expect(updateLayerTextLabel).toHaveBeenLastCalledWith(0, 'field', city);
+  fireEvent.click(labels.getByRole('button', {name: 'Remove label for name, City'}));
+  expect(updateLayerTextLabel).toHaveBeenLastCalledWith(0, 'field', null);
+});
+
 test('switches saved point labels by keyboard and lets the whole editor scroll with the sidebar', async () => {
   const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
   const fields = ['name', 'city', 'region', 'category'].map((name, fieldIdx) => ({

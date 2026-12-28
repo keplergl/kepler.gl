@@ -431,7 +431,11 @@ class TextLabelSchemaV1 extends Schema {
       [this.key]: textLabel.map(({angleField, ...tl}) => ({
         ...tl,
         ...(angleField ? {angleField} : {}),
-        field: tl.field ? pick(tl.field, ['name', 'type']) : null
+        field: Array.isArray(tl.field)
+          ? tl.field.map(({field, format}) => ({field: pick(field, ['name', 'type']), format}))
+          : tl.field
+          ? pick(tl.field, ['name', 'type'])
+          : null
       }))
     };
   }

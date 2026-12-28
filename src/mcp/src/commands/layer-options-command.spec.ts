@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {layerConfigChange} from '@kepler.gl/actions';
 import {COLUMN_MODE_TABLE, LayerClasses} from '@kepler.gl/layers';
 import KeplerTable from '@kepler.gl/table';
 import {DatasetType} from '@kepler.gl/constants';
@@ -61,6 +62,27 @@ describe('field-bound layer labels', () => {
         )) as RoomCommandResult<any>
     };
   }
+
+  it('keeps and restyles a grouped label but does not create one', async () => {
+    const {write, read, state, dataset, dispatch, layer} = await labelsContext();
+    const [month, count] = dataset.fields;
+    const group = [{field: month}, {field: count, format: '.1f'}];
+    dispatch(
+      layerConfigChange(state().layers[0], {
+        textLabel: [{...layer.config.textLabel[0], field: group, size: 24}]
+      })
+    );
+    expect(await read()).toMatchObject({data: {labels: [{field: ['month', 'count'], size: 24}]}});
+
+    const labels = [{field: 'month'}, {field: ['month', 'count'], weight: 700}];
+    expect(await write({layerId: 'layer', labels})).toMatchObject({success: true, data: {labels}});
+    expect(state().layers[0].config.textLabel[1]).toMatchObject({field: group, size: 24});
+
+    expect(await write({layerId: 'layer', labels: [{field: ['count', 'month']}]})).toMatchObject({
+      success: false,
+      error: expect.stringContaining('already on the layer')
+    });
+  });
 
   it('binds actual fields, preserves omitted styles, orders labels and clears them', async () => {
     const {write, read, state, dataset, dispatch} = await labelsContext();

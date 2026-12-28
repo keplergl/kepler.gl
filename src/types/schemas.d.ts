@@ -18,6 +18,13 @@ import {ChartConfig} from './charts';
 import {DatasetAttribution} from './datasets';
 import {CameraBookmark, CameraTour} from './camera';
 
+type SavedFieldReference = {name: string; type: string};
+
+export type SavedTextLabelField =
+  | SavedFieldReference
+  | {field: SavedFieldReference; format?: string | null}[]
+  | null;
+
 export type SavedFilter = {
   propertyTransitions?: Filter['propertyTransitions'];
   dataId: Filter['dataId'];
@@ -99,7 +106,7 @@ export type SavedLayer = {
     isIncludedInLegend?: boolean;
     propertyTransitions?: Record<string, LayerPropertyTransition[]>;
     tooltipFields?: string[];
-    textLabel: Merge<LayerTextLabel, {field: {name: string; type: string} | null}>[];
+    textLabel: Merge<LayerTextLabel, {field: SavedTextLabelField}>[];
   };
   visualChannels: SavedVisualChannels;
 };

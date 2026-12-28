@@ -22,7 +22,12 @@ import {
 } from '@kepler.gl/utils';
 import * as arrow from 'apache-arrow';
 import {drainTasksForTesting, errorTaskInTest, succeedTaskInTest} from '@kepler.gl/tasks';
-import type {PolygonFilter, RangeFilter, TimeRangeFilter} from '@kepler.gl/types';
+import type {
+  LayerTextLabelEntry,
+  PolygonFilter,
+  RangeFilter,
+  TimeRangeFilter
+} from '@kepler.gl/types';
 
 import visStateReducer from './vis-state';
 import {getLayerHoverProp} from './layer-utils';
@@ -425,7 +430,7 @@ describe('column edits', () => {
     expect(layer.config.columns.lat.value).toBe('lat');
     expect(layer.config.columns.lng.value).toBe('lng');
     expect(layer.config.colorField?.name).toBe('area');
-    expect(layer.config.textLabel[0].field?.name).toBe('area');
+    expect(layer.config.textLabel[0].field).toMatchObject({name: 'area'});
     expect(state.filters[0].name).toEqual(['area']);
     expect(state.charts[0].xAxis?.field?.name).toBe('area');
     expect(state.charts[0].yAxis?.field?.name).toBe('pop');
@@ -445,10 +450,112 @@ describe('column edits', () => {
       type: 'string'
     });
     expect(savedVisState.layers?.[0].config.columns.lat).toBe('lat');
-    expect(savedVisState.layers?.[0].config.textLabel?.[0].field?.name).toBe('area');
+    expect(savedVisState.layers?.[0].config.textLabel?.[0].field).toMatchObject({name: 'area'});
     expect(JSON.stringify(savedVisState.filters)).toContain('area');
     expect(JSON.stringify(savedVisState.filters)).not.toContain('region');
     expect(savedVisState.charts?.[0].xAxis?.field?.name).toBe('area');
+  });
+
+  test('a label with several fields follows column edits', () => {
+    let state = withCities();
+    const [, , region, pop] = state.datasets.cities.fields;
+    const labelField = () => state.layers[0].config.textLabel[0].field;
+    state = reduceVisState(
+      state,
+      VisStateActions.layerTextLabelChange(state.layers[0], 0, 'field', [
+        {field: region},
+        {field: pop}
+      ])
+    );
+
+    state = reduceVisState(state, VisStateActions.renameTableColumn('cities', 'region', 'area'));
+    expect(labelField()).toMatchObject([{field: {name: 'area'}}, {field: {name: 'pop'}}]);
+
+    state = reduceVisState(state, VisStateActions.setColumnDisplayFormat('cities', {pop: '.1f'}));
+    expect(labelField()).toMatchObject([
+      {field: {name: 'area'}},
+      {field: {name: 'pop', displayFormat: '.1f'}}
+    ]);
+    expect(state.layerData[0].textLabels[0].getText({index: 0})).toMatch(/^area.*\npop +\d+\.0$/);
+
+    // A refresh that would silently drop one of the fields is refused.
+    const {fields} = state.datasets.cities;
+    state = reduceVisState(
+      state,
+      VisStateActions.refreshDatasetSuccess('cities', {
+        notModified: false,
+        data: {fields: fields.filter(field => field.name !== 'pop'), rows: [[39, -122, 'west']]}
+      })
+    );
+    expect(state.datasets.cities.metadata?.refreshError).toContain('pop');
+
+    state = reduceVisState(state, VisStateActions.deleteTableColumn('cities', 'pop'));
+    expect(labelField()).toMatchObject({name: 'area'});
+  });
+
+  test('retyping a column drops the format it had in a grouped label', () => {
+    const table = makeTable('events', {
+      fields: [
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real},
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, format: 'x'}
+      ],
+      rows: [[37.7, -122.4, 1577836800000]]
+    });
+    let state = reduceVisState(
+      withTables(table),
+      VisStateActions.addLayer({
+        id: 'events-layer',
+        type: 'point',
+        config: {
+          dataId: 'events',
+          columns: {lat: 'lat', lng: 'lng'},
+          isVisible: true,
+          textLabel: [
+            {
+              field: [
+                {field: {name: 'lat', type: 'real'}, format: '.1f'},
+                {field: {name: 'start', type: 'timestamp'}, format: 'YYYY'}
+              ]
+            }
+          ]
+        }
+      })
+    );
+    expect(state.layers[0].config.textLabel[0].field).toMatchObject([
+      {format: '.1f'},
+      {format: 'YYYY'}
+    ]);
+
+    state = changeType(state, 'events', 'start', ALL_FIELD_TYPES.integer);
+
+    const [layer] = state.layers;
+    expect(layer.config.isVisible).toBe(true);
+    const [lat, start] = layer.config.textLabel[0].field as LayerTextLabelEntry[];
+    expect(lat.format).toBe('.1f');
+    expect(start.field.type).toBe(ALL_FIELD_TYPES.integer);
+    expect(start.format).toBeUndefined();
+    expect(state.layerData[0].textLabels[0].getText({index: 0})).toMatch(
+      /^lat +37\.7\nstart 1577836800000$/
+    );
+  });
+
+  test('choosing label fields keeps a grouped label only while all its fields are chosen', () => {
+    const state = withCities();
+    const [lat, , region, pop] = state.datasets.cities.fields;
+    const group = [{field: region}, {field: pop}];
+    const grouped = reduceVisState(
+      state,
+      VisStateActions.layerTextLabelChange(state.layers[0], 0, 'field', group)
+    );
+    const choose = (chosen: unknown[]) =>
+      reduceVisState(
+        grouped,
+        VisStateActions.layerTextLabelChange(grouped.layers[0], 'all', 'fields', chosen)
+      ).layers[0].config.textLabel.map(label => label.field);
+
+    expect(choose([region, pop, lat])).toEqual([group, lat]);
+    expect(choose([region])).toEqual([region]);
   });
 
   test('delete drops references and refuses the last column', () => {
