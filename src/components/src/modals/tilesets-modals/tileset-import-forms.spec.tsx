@@ -3,7 +3,7 @@
 
 import React from 'react';
 import {act, fireEvent, waitFor} from '@testing-library/react';
-import {DatasetType, PMTilesType, RasterTileType} from '@kepler.gl/constants';
+import {DatasetType, PMTilesType, RasterTileType, RemoteTileFormat} from '@kepler.gl/constants';
 import {
   getApplicationConfig,
   getBitmapBoundsFromMapState,
@@ -13,14 +13,17 @@ import {getWMSCapabilities, wmsCapabilitiesToDatasetMetadata} from '@kepler.gl/t
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import useDetectCOGUrl from '../../hooks/use-detect-cog-url';
 import useFetchMetadata from '../../hooks/use-fetch-raster-tile-metadata';
+import useFetchVectorMetadata from '../../hooks/use-fetch-vector-tile-metadata';
 import TilesetTile3DForm from './tileset-tile3d-form';
 import TilesetBitmapForm from './tileset-bitmap-form';
 import TilesetRasterForm from './tileset-raster-form';
 import TilesetWMSForm from './tileset-wms-form';
 import TilesetArcGISForm from './tileset-arcgis-form';
+import TilesetVectorForm from './tileset-vector-form';
 
 jest.mock('../../hooks/use-detect-cog-url');
 jest.mock('../../hooks/use-fetch-raster-tile-metadata');
+jest.mock('../../hooks/use-fetch-vector-tile-metadata');
 jest.mock('@kepler.gl/table', () => ({
   ...jest.requireActual('@kepler.gl/table'),
   getWMSCapabilities: jest.fn(),
@@ -817,5 +820,145 @@ describe('WMS service naming', () => {
       loading: false
     });
     expect(getWMSCapabilities).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('vector tileset import', () => {
+  const TILES = 'https://example.com/roads/{z}/{x}/{y}.pbf';
+  const METADATA = 'https://example.com/roads/metadata.json';
+  const PMTILES = 'https://example.com/buildings.pmtiles';
+  const idle = {data: null, loading: false, error: null};
+
+  beforeEach(() => jest.mocked(useFetchVectorMetadata).mockReturnValue(idle));
+
+  function renderForm() {
+    const setResponse = jest.fn();
+    const view = renderWithTheme(<TilesetVectorForm setResponse={setResponse} />);
+    return {
+      ...view,
+      name: view.getByLabelText('Name'),
+      url: view.getByLabelText('Tileset URL'),
+      metadata: view.getByLabelText('Tileset metadata URL'),
+      last: () => lastResponse(setResponse)
+    };
+  }
+  const enter = (input: HTMLElement, value: string) =>
+    act(async () => {
+      change(input, value);
+    });
+
+  it('finds the metadata next to the tiles and names the dataset after the URL', async () => {
+    jest.mocked(fetch).mockResolvedValue(response({}));
+    const form = renderForm();
+    expect(form.last().dataset).toBeNull();
+    await enter(form.url, TILES);
+    expect(fetch).toHaveBeenCalledWith(METADATA);
+    expect(form.metadata).toHaveValue(METADATA);
+    expect(form.last()).toMatchObject({
+      error: null,
+      dataset: {
+        name: '{y}.pbf',
+        type: DatasetType.VECTOR_TILE,
+        metadata: {
+          remoteTileFormat: RemoteTileFormat.MVT,
+          tilesetDataUrl: TILES,
+          tilesetMetadataUrl: METADATA
+        }
+      }
+    });
+  });
+
+  it('keeps the name and metadata URL that the user entered', async () => {
+    const form = renderForm();
+    const customMetadata = 'https://example.com/custom.json';
+    await enter(form.name, 'Roads');
+    await enter(form.metadata, customMetadata);
+    await enter(form.url, TILES);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(form.last().dataset).toMatchObject({
+      name: 'Roads',
+      metadata: {tilesetDataUrl: TILES, tilesetMetadataUrl: customMetadata}
+    });
+  });
+
+  it('reports missing metadata but still offers the tileset', async () => {
+    jest.mocked(fetch).mockResolvedValue({ok: false, status: 404, statusText: 'Not Found'} as any);
+    const form = renderForm();
+    await enter(form.url, TILES);
+    expect(form.metadata).toHaveValue('');
+    expect(form.last().error.message).toBe('Metadata loading failed: 404 Not Found');
+    expect(form.last().dataset.metadata.tilesetDataUrl).toBe(TILES);
+
+    await enter(form.url, 'not a tileset');
+    expect(form.last().error).toBeNull();
+  });
+
+  it('reads PMTiles metadata from the archive without checking for a separate file', async () => {
+    const form = renderForm();
+    await enter(form.url, PMTILES);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(useFetchVectorMetadata).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        metadataUrl: PMTILES,
+        tilesetUrl: PMTILES,
+        remoteTileFormat: RemoteTileFormat.PMTILES
+      })
+    );
+    expect(form.last().dataset).toMatchObject({
+      name: 'buildings.pmtiles',
+      metadata: {remoteTileFormat: RemoteTileFormat.PMTILES, tilesetMetadataUrl: PMTILES}
+    });
+  });
+
+  it('sends raster PMTiles to the raster form', async () => {
+    const data = {pmtilesType: PMTilesType.RASTER} as any;
+    jest.mocked(useFetchVectorMetadata).mockReturnValue({...idle, data});
+    const form = renderForm();
+    await enter(form.url, PMTILES);
+    expect(form.last().dataset).toBeNull();
+    expect(form.last().error.message).toMatch(/Raster Tile form/);
+  });
+
+  it('uses the name from the metadata once it loads', async () => {
+    const form = renderForm();
+    jest.mocked(useFetchVectorMetadata).mockReturnValue({...idle, loading: true});
+    await enter(form.url, PMTILES);
+    expect(form.last().loading).toBe(true);
+    const data = {name: 'NZ Buildings', pmtilesType: PMTilesType.MVT} as any;
+    jest.mocked(useFetchVectorMetadata).mockReturnValue({...idle, data});
+    await enter(form.url, `${PMTILES}?v=2`);
+    expect(form.name).toHaveValue('NZ Buildings');
+    expect(form.last()).toMatchObject({
+      loading: false,
+      metadata: data,
+      dataset: {name: 'NZ Buildings'}
+    });
+  });
+
+  it('passes on a metadata error', async () => {
+    const error = new Error('Failed to fetch metadata');
+    jest.mocked(useFetchVectorMetadata).mockReturnValue({...idle, error});
+    const form = renderForm();
+    expect(form.last()).toMatchObject({dataset: null, error});
+    await enter(form.url, PMTILES);
+    expect(form.last().error).toBe(error);
+  });
+
+  it('fills the form from an example and restores it when its URL is clicked', async () => {
+    initApplicationConfig({showInlineTilesetExamples: true});
+    const form = renderForm();
+    fireEvent.click(form.getByText('US Zip Codes'));
+    const example = (form.url as HTMLInputElement).value;
+    expect(example).toMatch(/\.pmtiles$/);
+    expect(form.name).toHaveValue('US Zip Codes');
+    expect(form.metadata).toHaveValue(example);
+
+    await enter(form.name, 'Renamed');
+    fireEvent.click(form.getByText(example));
+    expect(form.name).toHaveValue('US Zip Codes');
+
+    fireEvent.click(form.getByText('USA Population'));
+    expect(form.last().dataset.metadata.remoteTileFormat).toBe(RemoteTileFormat.MVT);
+    expect((form.metadata as HTMLInputElement).value).toMatch(/\/metadata\.json$/);
   });
 });
