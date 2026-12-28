@@ -7,6 +7,7 @@ import {generateHashIdFromString} from '@kepler.gl/utils';
 
 import HuggingFaceIcon from './hugging-face-icon';
 import {loginToHuggingFace} from './hugging-face-login';
+import {getMapLoaderHtml} from './hugging-face-map-loader';
 
 const NAME = 'hugging-face';
 const DISPLAY_NAME = 'Hugging Face';
@@ -15,6 +16,11 @@ const STORAGE_KEY = 'hugging-face';
 const DEFAULT_PAGE_NAME = 'kepler-map';
 // Repo names allow 96 characters, but owner and name also share one 63 character DNS label.
 const MAX_REPO_NAME = 40;
+const PAGE_PATH = 'index.html';
+const LARGE_MAP_PATH = 'map.html';
+// Hugging Face moves files over 10 MB to a CDN that makes browsers download a page instead of
+// showing it. Stay below that limit: it is not documented exactly.
+const MAX_PAGE_SIZE = 9 * 1000 * 1000;
 
 /**
  * Turn a map title into a valid repo name: `My map (v2).html` -> `my-map-v2`.
@@ -60,6 +66,19 @@ pinned: false
 
 Interactive map made with [kepler.gl](https://kepler.gl).
 `;
+}
+
+/** A page that is too large to be shown directly is stored next to a small page that loads it. */
+function getPageFiles(html, title) {
+  const page = new Blob([html], {type: 'text/html'});
+  if (page.size <= MAX_PAGE_SIZE) {
+    return [{path: PAGE_PATH, content: page}];
+  }
+  const loader = new Blob([getMapLoaderHtml(title, LARGE_MAP_PATH)], {type: 'text/html'});
+  return [
+    {path: PAGE_PATH, content: loader},
+    {path: LARGE_MAP_PATH, content: page}
+  ];
 }
 
 /**
@@ -145,10 +164,12 @@ export default class HuggingFaceProvider extends Provider {
       throw new Error('Hugging Face session expired. Please log in again.');
     }
 
-    const {createRepo, uploadFiles} = await import('@huggingface/hub');
+    const {commit, createRepo, fileExists} = await import('@huggingface/hub');
     const {token: accessToken, username} = session;
     const id = `${username}/${getRepoName(name)}`;
     const repo = {type: 'space', name: id};
+    const title = name || DEFAULT_PAGE_NAME;
+    let isReplacing = false;
 
     try {
       await createRepo({repo, accessToken, sdk: 'static', visibility: 'public'});
@@ -159,17 +180,24 @@ export default class HuggingFaceProvider extends Provider {
       if (!overwrite) {
         throw this.getFileConflictError();
       }
+      isReplacing = true;
     }
 
-    await uploadFiles({
-      repo,
-      accessToken,
-      commitTitle: 'Publish map from kepler.gl',
-      files: [
-        {path: 'README.md', content: new Blob([getReadme(name || DEFAULT_PAGE_NAME)])},
-        {path: 'index.html', content: new Blob([html], {type: 'text/html'})}
-      ]
-    });
+    const files = [
+      {path: 'README.md', content: new Blob([getReadme(title)])},
+      ...getPageFiles(html, title)
+    ];
+    const operations = files.map(file => ({operation: 'addOrUpdate', ...file}));
+    // Data of a replaced large map must not stay public next to the new page
+    if (
+      isReplacing &&
+      !files.some(({path}) => path === LARGE_MAP_PATH) &&
+      (await fileExists({repo, path: LARGE_MAP_PATH, accessToken}))
+    ) {
+      operations.push({operation: 'delete', path: LARGE_MAP_PATH});
+    }
+
+    await commit({repo, accessToken, title: 'Publish map from kepler.gl', operations});
 
     const managementUrl = `${HUB_URL}/spaces/${id}`;
     return {url: (await this._getPageUrl(id, accessToken)) || managementUrl, managementUrl};
