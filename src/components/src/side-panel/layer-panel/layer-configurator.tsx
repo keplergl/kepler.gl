@@ -332,10 +332,12 @@ const BitmapImageSourceSection: React.FC<BitmapImageSourceProps> = ({dataset, on
   }, []);
 
   const onUrlBlur = useCallback(() => {
-    if (url) {
+    const current = dataset?.metadata as BitmapDatasetMetadata | undefined;
+    // An emptied field clears the previous URL, but never a loaded local file.
+    if (url || (current?.imageUrl && !current.isDataUri)) {
       updateImage(url, false);
     }
-  }, [url, updateImage]);
+  }, [url, dataset, updateImage]);
 
   const handleFile = useCallback(
     (file: File) => {
@@ -383,6 +385,8 @@ const BitmapImageSourceSection: React.FC<BitmapImageSourceProps> = ({dataset, on
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = e.target.files;
       if (files && files.length > 0) handleFile(files[0]);
+      // Browsers fire no change event when the input already holds the selected file.
+      e.target.value = '';
     },
     [handleFile]
   );
