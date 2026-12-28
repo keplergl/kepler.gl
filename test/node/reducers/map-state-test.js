@@ -1078,7 +1078,7 @@ test('#mapStateReducer -> leaving globe restores the zoom limits of the flat map
     t.equal(reducer(reducer(globe, gesture(15)), action).zoom, 12, `${name} should apply maxZoom`);
   }
 
-  // A saved globe map and a camera bookmark can also switch the globe on.
+  // A saved map and the viewport JSON editor can also switch the globe on.
   const globeConfig = {
     globe: {enabled: true},
     mapViewMode: MapViewMode.MODE_GLOBE,
@@ -1087,10 +1087,31 @@ test('#mapStateReducer -> leaving globe restores the zoom limits of the flat map
   };
   for (const [name, action] of [
     ['saved map', receiveMapConfig({mapState: globeConfig})],
-    ['bookmark', applyMapState(globeConfig)]
+    ['viewport JSON', applyMapState(globeConfig)]
   ]) {
     const left = [action, setMapViewMode(MapViewMode.MODE_2D)].reduce(reducer, flat);
     t.deepEqual(pickLimits(left), limits, `limits should survive a globe ${name}`);
+  }
+
+  // They can switch it off too. The globe's limits must not become the flat map's.
+  const flatConfig = {globe: {enabled: false}, mapViewMode: MapViewMode.MODE_2D};
+  const ownLimits = {minZoom: 4, maxZoom: 10};
+  for (const [name, load] of [
+    ['saved map', mapState => receiveMapConfig({mapState})],
+    ['viewport JSON', applyMapState]
+  ]) {
+    for (const expected of [limits, {minZoom: undefined, maxZoom: undefined}]) {
+      const label = `${name} (${expected.minZoom ? 'with' : 'without'} app limits)`;
+      const loaded = [enterGlobe, load(flatConfig)].reduce(reducer, {...flat, ...expected});
+      t.deepEqual(pickLimits(loaded), expected, `flat ${label} should restore the limits`);
+      const left = [enterGlobe, setMapViewMode(MapViewMode.MODE_2D)].reduce(reducer, loaded);
+      t.deepEqual(pickLimits(left), expected, `flat ${label} should not keep the globe's limits`);
+    }
+    t.deepEqual(
+      pickLimits([enterGlobe, load({...flatConfig, ...ownLimits})].reduce(reducer, flat)),
+      ownLimits,
+      `flat ${name} should keep the limits it specifies`
+    );
   }
 
   // Unsynced Dual view panes keep their own copy of the limits.

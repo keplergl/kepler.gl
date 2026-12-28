@@ -221,11 +221,8 @@ export const applyMapStateUpdater = (
     }));
   }
 
-  const mergedState = deepmerge<MapState>(state, nextConfig, {
-    arrayMerge: (_destinationArray, sourceArray) => sourceArray
-  });
   const applied = validateViewPort({
-    ...keepFlatZoomLimits(state, mergedState),
+    ...mergeMapConfig(state, nextConfig),
     width,
     height
   });
@@ -415,6 +412,22 @@ function restoreFlatZoomLimits(state: MapState): MapState {
   };
 }
 
+/** Merge a partial config into the map state, switching zoom limits if it turns the globe on or off. */
+function mergeMapConfig(state: MapState, config: Partial<MapState>): MapState {
+  const leavesGlobe = config.globe?.enabled === false;
+  const mergedState = deepmerge<MapState>(
+    leavesGlobe ? restoreFlatZoomLimits(state) : state,
+    config,
+    {
+      // note: deepmerge by default will merge arrays by concatenating them
+      // but we need to overwrite destination arrays with source arrays, if present
+      // https://github.com/TehShrike/deepmerge#arraymerge-example-overwrite-target-array
+      arrayMerge: (_destinationArray, sourceArray) => sourceArray
+    }
+  );
+  return keepFlatZoomLimits(state, mergedState);
+}
+
 /**
  * Toggle between 3d and 2d map.
  * @memberof mapStateUpdaters
@@ -578,13 +591,7 @@ export const receiveMapConfigUpdater = (
   // merged received mapState with previous state
   // state also may include properties that are new to an existing, saved project's mapState
 
-  let mergedState = deepmerge<MapState>(state, receivedMapState, {
-    // note: deepmerge by default will merge arrays by concatenating them
-    // but we need to overwrite destination arrays with source arrays, if present
-    // https://github.com/TehShrike/deepmerge#arraymerge-example-overwrite-target-array
-    arrayMerge: (_destinationArray, sourceArray) => sourceArray
-  });
-  mergedState = keepFlatZoomLimits(state, mergedState);
+  let mergedState = mergeMapConfig(state, receivedMapState);
 
   // if center map
   // center map will override mapState config
