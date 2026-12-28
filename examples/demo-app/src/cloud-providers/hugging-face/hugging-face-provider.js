@@ -170,8 +170,11 @@ export default class HuggingFaceProvider extends Provider {
       return await this._publish(session, params);
     } catch (err) {
       if (err.statusCode === 401) {
-        // The token was revoked: forget it, so that the user can log in again
-        Window.localStorage?.removeItem(STORAGE_KEY);
+        // The token was revoked: forget it, so that the user can log in again.
+        // Keep a newer login made during the upload.
+        if (this._getSession()?.token === session.token) {
+          Window.localStorage?.removeItem(STORAGE_KEY);
+        }
         throw new Error(SESSION_EXPIRED);
       }
       throw err;

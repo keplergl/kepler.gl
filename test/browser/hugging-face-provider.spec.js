@@ -336,6 +336,19 @@ describe('HuggingFaceProvider', () => {
     }
   );
 
+  test('keeps a newer login when an upload with the old token is rejected', async () => {
+    saveSession();
+    mockHub.commit.mockImplementation(async () => {
+      const session = JSON.parse(window.localStorage.getItem('hugging-face'));
+      window.localStorage.setItem('hugging-face', JSON.stringify({...session, token: 'hf_new'}));
+      throw httpError(401);
+    });
+    await expect(provider.publishHtml({html: 'map', name: 'City map'})).rejects.toThrow(
+      'log in again'
+    );
+    expect(await provider.getAccessToken()).toBe('hf_new');
+  });
+
   test('passes on other failures', async () => {
     saveSession();
     mockHub.createRepo.mockRejectedValue(httpError(403));
