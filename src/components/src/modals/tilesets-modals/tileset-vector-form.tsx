@@ -187,11 +187,10 @@ const TilesetVectorForm: React.FC<TilesetVectorFormProps> = ({setResponse}) => {
       } else {
         setInitialFetchError(null);
       }
-      if (!tileName) {
-        setTileName(newTileUrl.split('/').pop() || newTileUrl);
-      }
+      // the name can be typed while waiting for the response
+      setTileName(name => name || newTileUrl.split('/').pop() || newTileUrl);
     },
-    [setTileUrl, tileName, setMetadataUrl, metadataUrl]
+    [setTileUrl, setMetadataUrl, metadataUrl]
   );
 
   const onExampleClick = useCallback((url: string, name: string) => {

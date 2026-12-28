@@ -923,6 +923,20 @@ describe('vector tileset import', () => {
     });
   });
 
+  it.each([
+    ['is rejected', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['returns 404', () => Promise.resolve({ok: false, status: 404, statusText: 'Not Found'})]
+  ])('keeps a name typed before the metadata request %s', async (_, settle) => {
+    const pending = deferred<any>();
+    jest.mocked(fetch).mockReturnValue(pending.promise);
+    const form = renderForm();
+    await enter(form.url, TILES);
+    await enter(form.name, 'My roads');
+    await act(async () => pending.resolve(settle()));
+    expect(form.last().warning.message).toMatch(/Metadata loading failed/);
+    expect(form.name).toHaveValue('My roads');
+  });
+
   it('reads PMTiles metadata from the archive without checking for a separate file', async () => {
     const form = renderForm();
     await enter(form.url, PMTILES);
