@@ -264,6 +264,56 @@ describe('GlobeGeoJsonLayer', () => {
     manager.finalize();
   });
 
+  test('reports a fill that fails when the map switches to globe, without breaking the draw', () => {
+    const errors: {message: string; id?: string}[] = [];
+    const manager = new LayerManager(new NullDevice({}) as any, {viewport: flat});
+    manager.setProps({
+      onError: (error, source) => errors.push({message: error.message, id: source?.id})
+    } as any);
+    const layer = (id: string, features: ReturnType<typeof feature>[]) =>
+      new GlobeGeoJsonLayer({
+        id,
+        data: features as any,
+        stroked: false,
+        _subLayerProps: {'polygons-fill': {type: OffsetSolidPolygonLayer}}
+      });
+    // Rounding can put a vertex just past the pole, which the flat map cannot project.
+    const pastPole = feature([box(-60, -90.00000000000003, 60, -70)], 1);
+    manager.setLayers([layer('bad', [wide, pastPole]), layer('good', [wide])]);
+    manager.updateLayers();
+    expect(errors.length).toBeGreaterThan(0);
+    errors.length = 0;
+
+    const fills = manager.getLayers().filter(({id}) => id.endsWith('polygons-fill'));
+    expect(fills).toHaveLength(2);
+    manager.activateViewport(globe);
+    // deck.gl does this while it draws a frame. An error thrown here stops the whole map.
+    const draw = (viewport: typeof globe) => fills.forEach(fill => fill.activateViewport(viewport));
+    expect(() => draw(globe)).not.toThrow();
+    expect(errors).toEqual([
+      {message: expect.stringContaining('invalid latitude'), id: 'bad-polygons-fill'}
+    ]);
+    const good = fills.find(({id}) => id === 'good-polygons-fill');
+    expect((good?.state as any).polygonTesselator.vertexCount / 3).toBeGreaterThan(200);
+
+    // The failed fill is not rebuilt again on every frame.
+    const moved = new KeplerGlobeView({resolution: RESOLUTION}).makeViewport({
+      ...size,
+      viewState: {...viewState, longitude: 80}
+    })!;
+    expect(() => draw(moved)).not.toThrow();
+    expect(errors).toHaveLength(1);
+
+    // New data brings the fill back.
+    manager.setLayers([layer('bad', [wide]), layer('good', [wide])]);
+    manager.updateLayers();
+    const fixed = manager.getLayers().find(({id}) => id === 'bad-polygons-fill');
+    expect(fixed?.state).toMatchObject({tessellationFailed: false});
+    expect((fixed?.state as any).polygonTesselator.vertexCount / 3).toBeGreaterThan(200);
+    expect(errors).toHaveLength(1);
+    manager.finalize();
+  });
+
   test('draws GeoJSON features with projected coordinates whole on the globe', () => {
     const errors: Error[] = [];
     const manager = new LayerManager(new NullDevice({}) as any, {viewport: globe});

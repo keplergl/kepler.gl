@@ -128,20 +128,37 @@ export default class OffsetSolidPolygonLayer<DataT = any> extends SolidPolygonLa
   }
 
   protected updateGeometry(params: UpdateParameters<this>): void {
-    if (!this.isTessellationOutdated()) {
+    const {tessellationFailed} = this.state as {tessellationFailed?: boolean};
+    if (!this.isTessellationOutdated() && !(tessellationFailed && params.changeFlags.dataChanged)) {
       super.updateGeometry(params);
       return;
     }
-    // Rebuild every polygon, even when only some of the data changed.
-    super.updateGeometry({
-      ...params,
-      changeFlags: {
-        ...params.changeFlags,
-        dataChanged: false,
-        updateTriggersChanged: {all: true}
-      }
+    let failed = false;
+    try {
+      // Rebuild every polygon, even when only some of the data changed.
+      super.updateGeometry({
+        ...params,
+        changeFlags: {
+          ...params.changeFlags,
+          dataChanged: false,
+          updateTriggersChanged: {all: true}
+        }
+      });
+    } catch (error) {
+      // deck.gl switches viewports while it draws, where an uncaught error stops the whole map.
+      failed = true;
+      this.raiseError(error as Error, `update of ${this}`);
+    }
+    // Record a failure too, so that it is not repeated on every frame.
+    this.setState({
+      tessellationResolution: this.context.viewport.resolution,
+      tessellationFailed: failed
     });
-    this.setState({tessellationResolution: this.context.viewport.resolution});
+  }
+
+  draw(opts: Parameters<SolidPolygonLayer['draw']>[0]): void {
+    // A failed rebuild leaves the geometry incomplete.
+    if (!(this.state as {tessellationFailed?: boolean}).tessellationFailed) super.draw(opts);
   }
 }
 

@@ -263,6 +263,8 @@ type GlobeFillState = {
 
 /** GeoJsonLayer whose precomputed (binary) polygon fills follow the globe. */
 export default class GlobeGeoJsonLayer extends GeoJsonLayer {
+  static layerName = 'GlobeGeoJsonLayer';
+
   shouldUpdateState(params: UpdateParameters<this>): boolean {
     const {polygonFillData, polygonFillResolution} = this.state as GlobeFillState;
     return (
