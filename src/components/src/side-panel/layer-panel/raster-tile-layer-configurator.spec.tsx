@@ -184,3 +184,16 @@ test('a newly enabled maximum band value starts empty and accepts an intentional
   fireEvent.blur(input);
   expect(onChange).toHaveBeenCalledWith({valueThreshold: 0});
 });
+
+test('offers 3D terrain for PMTiles only when an elevation source is available', () => {
+  const pmtiles = {pmtilesType: 'raster', rasterTileServerUrls: []};
+  const {view} = renderConfigurator({}, pmtiles);
+  expect(screen.queryByText('Enable 3D terrain')).not.toBeInTheDocument();
+  view.unmount();
+
+  renderConfigurator(
+    {},
+    {...pmtiles, rasterElevationSource: {url: 'https://dem.test/{z}/{x}/{y}.png'}}
+  );
+  expect(screen.getByText('Enable 3D terrain')).toBeInTheDocument();
+});

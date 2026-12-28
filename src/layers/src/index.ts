@@ -107,6 +107,7 @@ export {
   PRESET_OPTIONS
 } from './raster-tile/config';
 export {getCategoricalColormapDataUrl} from './raster-tile/image';
+export {getRasterElevationSource, isRasterElevationAvailable} from './raster-tile/dem-terrain';
 export {
   computeDerivedValue,
   computeRasterZonalStats,

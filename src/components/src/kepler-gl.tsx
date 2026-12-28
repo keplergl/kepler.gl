@@ -388,6 +388,10 @@ export const datasetAttributionSelector = createSelector(
   }
 );
 
+/** Credits for the layer data and for its optional elevation source */
+const getLayerAttributions = (layer: any): AttributionWithStyle[] =>
+  [layer.meta?.attribution, layer.meta?.elevationAttribution].filter(credit => credit?.title);
+
 /**
  * Serialize the attributions of the layers drawn at `animationTimeMs`, or in the saved
  * state when no time is given. Comparing values lets createSelector detect in-place
@@ -400,12 +404,11 @@ const layerAttributionKeySelector = (state: any, animationTimeMs?: number | null
     layers
       .filter(
         layer =>
-          layer.meta?.attribution?.title &&
           layer.config &&
           !hiddenByGroup.has(layer.id) &&
           getAnimatedVisibility(layer.config, animationTimeMs)
       )
-      .map(layer => layer.meta.attribution)
+      .flatMap(getLayerAttributions)
   );
 };
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {initApplicationConfig} from '@kepler.gl/utils';
+import {initApplicationConfig, MAPTERHORN_ELEVATION_SOURCE} from '@kepler.gl/utils';
 
 import {CLOUD_PROVIDERS_CONFIGURATION, setMapConfigUrl} from '../constants/default-settings';
 import {getRuntimeConfigHref} from './get-runtime-config-href';
@@ -67,6 +67,7 @@ const CREDENTIAL_TO_CLOUD_KEY = {
 export function applyDemoApplicationDefaults() {
   initApplicationConfig({
     enableZarrLayer: true,
+    rasterElevationSource: MAPTERHORN_ELEVATION_SOURCE,
     customIcons: [
       {
         id: 'custom-star',

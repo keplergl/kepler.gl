@@ -30,7 +30,7 @@ import {
 
 import {notNullorUndefined, withPublicTitilerCorsCacheKey} from '@kepler.gl/common-utils';
 import {Datasets, KeplerTable as KeplerDataset, VectorTileMetadata} from '@kepler.gl/table';
-import {getApplicationConfig} from '@kepler.gl/utils';
+import {RasterElevationSource} from '@kepler.gl/utils';
 import type {Feature, Polygon} from 'geojson';
 
 import {
@@ -39,6 +39,7 @@ import {
   DATA_SOURCE_COLOR_DEFAULTS,
   HIGH_BIT_COLOR_DEFAULTS
 } from './config';
+import {getRasterElevationSource, isRasterElevationAvailable} from './dem-terrain';
 import {getModules} from './gpu-utils';
 import {getSTACImageRequests, loadImages, loadTerrain} from './image';
 import RasterIcon from './raster-tile-icon';
@@ -137,14 +138,17 @@ export const getNumRasterTilesBeingLoaded = () => {
 export const LOAD_ELEVATION_AFTER_ZOOM = 8.9;
 
 const getShouldLoadTerrain = (stac, mapState, visConfig) => {
+  // Dense meshes built from DEM tiles turn into noise on the globe when zoomed in
+  if (mapState.globe?.enabled && getRasterElevationSource(stac)) {
+    return false;
+  }
   return Boolean(
-    // we need a raster tile server for elevations even when we user PMTiles
-    stac.rasterTileServerUrls?.length > 0 &&
+    // either DEM tiles or a raster tile server with elevation support, also for PMTiles
+    isRasterElevationAvailable(stac) &&
       // check the switch from the layer configurator
       visConfig.enableTerrain &&
       // disabled in Top view by default
-      (mapState.dragRotate || visConfig.enableTerrainTopView) &&
-      (stac.rasterServerSupportsElevation ?? getApplicationConfig().rasterServerSupportsElevation)
+      (mapState.dragRotate || visConfig.enableTerrainTopView)
   );
 };
 
@@ -186,6 +190,7 @@ export type RasterTileLayerVisConfigSettings = RasterTileLayerVisConfigCommonSet
 type RasterTileLayerMeta = {
   zRange: number[] | null;
   isPMTiles?: boolean;
+  elevationAttribution?: RasterElevationSource['attribution'];
 };
 
 export default class RasterTileLayer extends KeplerLayer {
@@ -707,7 +712,10 @@ export default class RasterTileLayer extends KeplerLayer {
     }
 
     const stac = dataset.metadata;
-    this.updateMeta({isPMTiles: stac.pmtilesType === PMTilesType.RASTER});
+    this.updateMeta({
+      isPMTiles: stac.pmtilesType === PMTilesType.RASTER,
+      elevationAttribution: getRasterElevationSource(stac as ExtendedKeplerSTAC)?.attribution
+    });
     if (stac.pmtilesType === PMTilesType.RASTER) {
       const meta: Record<string, any> = {bounds: stac.bounds};
       const firstAttribution =
@@ -1182,6 +1190,7 @@ export default class RasterTileLayer extends KeplerLayer {
           boundsForGeometry: [west, north, east, south],
           index: props.index,
           signal: props.signal,
+          rasterElevationSource: getRasterElevationSource(props.stac),
           rasterTileServerUrls: props.stac.rasterTileServerUrls || [],
           rasterServerMaxRetries: props.stac.rasterServerMaxRetries,
           rasterServerRetryDelay: props.stac.rasterServerRetryDelay,
@@ -1208,6 +1217,7 @@ export default class RasterTileLayer extends KeplerLayer {
               boundsForGeometry: [west, north, east, south],
               index: props.index,
               signal: props.signal,
+              rasterElevationSource: getRasterElevationSource(props.stac),
               rasterTileServerUrls: props.stac.rasterTileServerUrls || [],
               rasterServerMaxRetries: props.stac.rasterServerMaxRetries,
               rasterServerRetryDelay: props.stac.rasterServerRetryDelay,
@@ -1255,6 +1265,7 @@ export default class RasterTileLayer extends KeplerLayer {
     props: GetTileDataDefaultProps & {
       shouldLoadTerrain: boolean;
       metadata: {
+        rasterElevationSource?: RasterElevationSource | null;
         rasterTileServerUrls: string[];
         rasterServerMaxRetries?: number;
         rasterServerRetryDelay?: number;
@@ -1289,6 +1300,7 @@ export default class RasterTileLayer extends KeplerLayer {
               boundsForGeometry: [west, north, east, south],
               index: props.index,
               signal: props.signal,
+              rasterElevationSource: getRasterElevationSource(metadata),
               rasterTileServerUrls: metadata.rasterTileServerUrls,
               rasterServerMaxRetries: metadata.rasterServerMaxRetries,
               rasterServerRetryDelay: metadata.rasterServerRetryDelay,
