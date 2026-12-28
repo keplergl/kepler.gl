@@ -127,7 +127,8 @@ export function getTextLabelFields(field: TextLabelField): Field[] {
 }
 
 /**
- * Replace the fields of a label. In a grouped label, fields without a replacement are dropped.
+ * Replace the fields of a label. In a grouped label, fields without a replacement are dropped,
+ * and a format chosen for another column type is not kept.
  * Returns the same value when nothing changes.
  */
 export function mapTextLabelField(
@@ -142,7 +143,8 @@ export function mapTextLabelField(
     const field = replace(entry.field);
     if (field === entry.field) return [entry];
     changed = true;
-    return field ? [{...entry, field}] : [];
+    if (!field) return [];
+    return [field.type === entry.field.type ? {...entry, field} : {field}];
   });
   if (!changed) return labelField;
   return entries.length ? entries : null;
@@ -195,11 +197,20 @@ const getTextLabelFormat = (field: any, format?: string | null): string | null |
   return labelFormat;
 };
 
+/** A saved format may not fit the column. Show the plain value then, instead of failing the layer. */
+const getTextLabelFormatter = (field: any, format?: string | null) => {
+  try {
+    return getFormatter(getTextLabelFormat(field, format), field);
+  } catch {
+    return getFormatter();
+  }
+};
+
 export const getSingleTextLabelValue = (
   {field, format}: {field: any; format?: string | null},
   datum: {index: number} | any[] | null
 ): string => {
-  const fmt = getFormatter(getTextLabelFormat(field, format), field);
+  const fmt = getTextLabelFormatter(field, format);
   const val = datum ? field.valueAccessor(datum, true) : null;
   return (notNullorUndefined(val) ? fmt(val) : null) ?? '';
 };

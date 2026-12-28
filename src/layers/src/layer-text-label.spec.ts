@@ -169,6 +169,17 @@ describe('labels that show several fields', () => {
     expect(getText({index: 0})).toBe('3.50');
   });
 
+  test('show the plain value when a format does not fit the column', async () => {
+    const table = await makeTable();
+    const [time, value] = [findField(table, 'time')!, findField(table, 'value')!];
+    const [{getText}] = getTextLabels(table, [
+      {field: time, format: 'YYYY'},
+      {field: value, format: 'YYYY-MM-DD'}
+    ]);
+
+    expect(getText({index: 0})).toBe('time  2021\nvalue  3.5');
+  });
+
   test('are not drawn without fields', async () => {
     expect(getTextLabels(await makeTable(), [])).toEqual([{getText: null, characterSet: []}]);
   });

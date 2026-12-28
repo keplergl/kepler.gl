@@ -22,7 +22,12 @@ import {
 } from '@kepler.gl/utils';
 import * as arrow from 'apache-arrow';
 import {drainTasksForTesting, errorTaskInTest, succeedTaskInTest} from '@kepler.gl/tasks';
-import type {PolygonFilter, RangeFilter, TimeRangeFilter} from '@kepler.gl/types';
+import type {
+  LayerTextLabelEntry,
+  PolygonFilter,
+  RangeFilter,
+  TimeRangeFilter
+} from '@kepler.gl/types';
 
 import visStateReducer from './vis-state';
 import {getLayerHoverProp} from './layer-utils';
@@ -486,6 +491,53 @@ describe('column edits', () => {
 
     state = reduceVisState(state, VisStateActions.deleteTableColumn('cities', 'pop'));
     expect(labelField()).toMatchObject({name: 'area'});
+  });
+
+  test('retyping a column drops the format it had in a grouped label', () => {
+    const table = makeTable('events', {
+      fields: [
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real},
+        {name: 'start', type: ALL_FIELD_TYPES.timestamp, format: 'x'}
+      ],
+      rows: [[37.7, -122.4, 1577836800000]]
+    });
+    let state = reduceVisState(
+      withTables(table),
+      VisStateActions.addLayer({
+        id: 'events-layer',
+        type: 'point',
+        config: {
+          dataId: 'events',
+          columns: {lat: 'lat', lng: 'lng'},
+          isVisible: true,
+          textLabel: [
+            {
+              field: [
+                {field: {name: 'lat', type: 'real'}, format: '.1f'},
+                {field: {name: 'start', type: 'timestamp'}, format: 'YYYY'}
+              ]
+            }
+          ]
+        }
+      })
+    );
+    expect(state.layers[0].config.textLabel[0].field).toMatchObject([
+      {format: '.1f'},
+      {format: 'YYYY'}
+    ]);
+
+    state = changeType(state, 'events', 'start', ALL_FIELD_TYPES.integer);
+
+    const [layer] = state.layers;
+    expect(layer.config.isVisible).toBe(true);
+    const [lat, start] = layer.config.textLabel[0].field as LayerTextLabelEntry[];
+    expect(lat.format).toBe('.1f');
+    expect(start.field.type).toBe(ALL_FIELD_TYPES.integer);
+    expect(start.format).toBeUndefined();
+    expect(state.layerData[0].textLabels[0].getText({index: 0})).toMatch(
+      /^lat +37\.7\nstart 1577836800000$/
+    );
   });
 
   test('choosing label fields keeps a grouped label only while all its fields are chosen', () => {
