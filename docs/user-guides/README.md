@@ -43,6 +43,7 @@ This guide will teach you how to perform data analysis in Kepler.gl by adding da
 * [Raster Tile Layer](./c-types-of-layers/n-raster-tile-layer.md)
 * [Zarr Layer](./c-types-of-layers/s-zarr-layer.md)
 * [WMS Layer](./c-types-of-layers/o-wms-layer.md)
+* [ArcGIS Image Layer](./c-types-of-layers/u-arcgis-image-layer.md)
 
 #### [Layer attributes](./d-layer-attributes.md)
 

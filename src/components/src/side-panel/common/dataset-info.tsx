@@ -225,6 +225,8 @@ export default function DatasetInfoFactory() {
               ? 'datasetInfo.rasterTile'
               : dataset.type === DatasetType.WMS_TILE
               ? 'datasetInfo.wmsTile'
+              : dataset.type === DatasetType.ARCGIS_IMAGE
+              ? 'datasetInfo.arcgisImage'
               : dataset.type === DatasetType.TILE_3D
               ? 'datasetInfo.tile3d'
               : dataset.type === DatasetType.BITMAP

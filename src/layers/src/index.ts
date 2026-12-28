@@ -130,6 +130,7 @@ export * from './raster-tile/raster-tile-utils';
 
 export {default as WMSLayerIcon} from './wms-layer/wms-layer-icon';
 export {getWMSChartValues} from './wms-layer/wms-layer';
+export {default as ArcGISImageLayerIcon} from './arcgis-image-layer/arcgis-image-layer-icon';
 
 import {LAYER_TYPES} from '@kepler.gl/constants';
 export {parseGeoJsonRawFeature} from './geojson-layer/geojson-utils';
@@ -168,6 +169,7 @@ export const KeplerGlLayers = {
   VectorTileLayer,
   RasterTileLayer,
   WMSLayer,
+  ArcGISImageLayer,
   Tile3DLayer,
   BitmapOverlayLayer,
   ZarrLayer
@@ -198,6 +200,7 @@ export const LayerClasses = {
   [LAYER_TYPES['vectorTile']]: VectorTileLayer,
   [LAYER_TYPES['rasterTile']]: RasterTileLayer,
   [LAYER_TYPES.wms]: WMSLayer,
+  [LAYER_TYPES.arcgisImage]: ArcGISImageLayer,
   [LAYER_TYPES.tile3d]: Tile3DLayer,
   [LAYER_TYPES.bitmap]: BitmapOverlayLayer,
   [LAYER_TYPES.zarr]: ZarrLayer
@@ -233,6 +236,7 @@ import {
   getCursor
 } from './editor-layer/editor-layer-utils';
 import WMSLayer from './wms-layer/wms-layer';
+import ArcGISImageLayer from './arcgis-image-layer/arcgis-image-layer';
 export const EditorLayerUtils = {
   isDrawingActive,
   onClick,

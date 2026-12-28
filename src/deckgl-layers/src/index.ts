@@ -29,6 +29,7 @@ export {default as RasterMeshLayer} from './raster/raster-mesh-layer/raster-mesh
 export * as RasterWebGL from './raster/webgl';
 
 export {default as WMSLayer} from './wms/wms-layer';
+export {default as ArcGISImageSource} from './wms/arcgis-image-source';
 
 export * from './layer-utils/shader-utils';
 export * from './layer-utils/aggregation-utils';

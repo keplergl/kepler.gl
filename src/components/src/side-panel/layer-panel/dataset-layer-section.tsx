@@ -64,6 +64,7 @@ function DatasetLayerSectionFactory(
     // temp patch to hide layers that are in development
     const enableRasterTileLayer = getApplicationConfig().enableRasterTileLayer;
     const enableWMSLayer = getApplicationConfig().enableWMSLayer;
+    const enableArcGISLayer = getApplicationConfig().enableArcGISLayer;
     const enableFlowLayer = getApplicationConfig().enableFlowLayer;
     const enableBitmapLayer = getApplicationConfig().enableBitmapLayer;
     const enableA5Layer = getApplicationConfig().enableA5Layer;
@@ -79,6 +80,10 @@ function DatasetLayerSectionFactory(
       }
       if (!enableWMSLayer) {
         const {wms: _wms, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
+      if (!enableArcGISLayer) {
+        const {arcgisImage: _arcgisImage, ...rest} = filteredClasses;
         filteredClasses = rest as LayerClassesType;
       }
       if (!enableFlowLayer) {
@@ -109,6 +114,7 @@ function DatasetLayerSectionFactory(
     }, [
       enableRasterTileLayer,
       enableWMSLayer,
+      enableArcGISLayer,
       enableFlowLayer,
       enableBitmapLayer,
       enableA5Layer,

@@ -11,6 +11,7 @@ import {
   VectorTileIcon,
   RasterTileIcon,
   WMSLayerIcon,
+  ArcGISImageLayerIcon,
   Tile3DLayerIcon,
   BitmapLayerIcon,
   ZarrLayerIcon
@@ -27,6 +28,7 @@ import TilesetVectorForm from './tileset-vector-form';
 import TilesetRasterForm from './tileset-raster-form';
 
 import TilesetWMSForm from './tileset-wms-form';
+import TilesetArcGISForm from './tileset-arcgis-form';
 import TilesetTile3DForm from './tileset-tile3d-form';
 import TilesetBitmapForm from './tileset-bitmap-form';
 import TilesetZarrForm from './tileset-zarr-form';
@@ -49,7 +51,7 @@ const Container = styled.div`
 
 const TilesetTypeContainer = styled.div`
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, ${WIDTH_ICON}));
+  grid-template-columns: repeat(7, minmax(0, ${WIDTH_ICON}));
   gap: 6px;
   margin-bottom: 20px;
 
@@ -161,6 +163,12 @@ const TILE_TYPES = [
     Component: TilesetWMSForm
   },
   {
+    id: 'arcgis',
+    label: 'ArcGIS',
+    Icon: ArcGISImageLayerIcon,
+    Component: TilesetArcGISForm
+  },
+  {
     id: 'tile3d',
     label: '3D Tile',
     Icon: Tile3DLayerIcon,
@@ -230,6 +238,7 @@ function LoadTilesetTabFactory() {
     // temp patch to hide raster tile layer while in development
     const enableRasterTileLayer = getApplicationConfig().enableRasterTileLayer;
     const enableWMSLayer = getApplicationConfig().enableWMSLayer;
+    const enableArcGISLayer = getApplicationConfig().enableArcGISLayer;
     const enableBitmapLayer = getApplicationConfig().enableBitmapLayer;
     const enableZarrLayer = getApplicationConfig().enableZarrLayer;
 
@@ -242,6 +251,9 @@ function LoadTilesetTabFactory() {
         if (tileType.id === 'wms') {
           return enableWMSLayer;
         }
+        if (tileType.id === 'arcgis') {
+          return enableArcGISLayer;
+        }
         if (tileType.id === 'bitmap') {
           return enableBitmapLayer;
         }
@@ -251,7 +263,13 @@ function LoadTilesetTabFactory() {
         return true; // Include all other types by default
       });
       return types;
-    }, [enableRasterTileLayer, enableWMSLayer, enableBitmapLayer, enableZarrLayer]);
+    }, [
+      enableRasterTileLayer,
+      enableWMSLayer,
+      enableArcGISLayer,
+      enableBitmapLayer,
+      enableZarrLayer
+    ]);
     const [typeIndex, setTypeIndex] = useState<number>(() =>
       Math.max(
         0,

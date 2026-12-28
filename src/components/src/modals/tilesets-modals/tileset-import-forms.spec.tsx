@@ -17,6 +17,7 @@ import TilesetTile3DForm from './tileset-tile3d-form';
 import TilesetBitmapForm from './tileset-bitmap-form';
 import TilesetRasterForm from './tileset-raster-form';
 import TilesetWMSForm from './tileset-wms-form';
+import TilesetArcGISForm from './tileset-arcgis-form';
 
 jest.mock('../../hooks/use-detect-cog-url');
 jest.mock('../../hooks/use-fetch-raster-tile-metadata');
@@ -537,6 +538,70 @@ describe('WMS import', () => {
         dataset: {name: 'Custom service'}
       })
     );
+  });
+});
+
+describe('ArcGIS import', () => {
+  const service = (name: string) => `https://example.com/arcgis/rest/services/${name}/MapServer`;
+
+  it('loads the service, derives the name, and builds the dataset', async () => {
+    jest.mocked(fetch).mockResolvedValue(response({capabilities: 'Map', layers: []}));
+    const setResponse = jest.fn();
+    const {getByLabelText} = renderWithTheme(<TilesetArcGISForm setResponse={setResponse} />);
+    change(getByLabelText('ArcGIS service URL'), 'invalid');
+    expect(fetch).not.toHaveBeenCalled();
+    change(getByLabelText('ArcGIS service URL'), service('Roads'));
+    expect(lastResponse(setResponse)).toMatchObject({loading: true, dataset: null});
+    await waitFor(() =>
+      expect(lastResponse(setResponse)).toMatchObject({
+        loading: false,
+        error: null,
+        dataset: {
+          name: 'Roads',
+          type: DatasetType.ARCGIS_IMAGE,
+          metadata: {serviceType: 'MapServer', serviceUrl: service('Roads')}
+        }
+      })
+    );
+  });
+
+  it('ignores a slow response for a URL that was replaced', async () => {
+    const slow = deferred<Response>();
+    jest
+      .mocked(fetch)
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(response({capabilities: 'Map', layers: []}));
+    const setResponse = jest.fn();
+    const {getByLabelText} = renderWithTheme(<TilesetArcGISForm setResponse={setResponse} />);
+    change(getByLabelText('ArcGIS service URL'), service('Old'));
+    change(getByLabelText('ArcGIS service URL'), service('New'));
+    await waitFor(() => expect(lastResponse(setResponse).dataset?.name).toBe('New'));
+    await act(async () => slow.resolve(response({error: {code: 500, message: 'Old failed'}})));
+    expect(lastResponse(setResponse)).toMatchObject({error: null, dataset: {name: 'New'}});
+  });
+
+  it('offers the examples as buttons that show which one is selected', async () => {
+    initApplicationConfig({showInlineTilesetExamples: true});
+    jest.mocked(fetch).mockResolvedValue(response({capabilities: 'Image'}));
+    const setResponse = jest.fn();
+    const {getByRole} = renderWithTheme(<TilesetArcGISForm setResponse={setResponse} />);
+    const landsat = getByRole('button', {name: 'Landsat 8'});
+    expect(landsat).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(landsat);
+    expect(landsat).toHaveAttribute('aria-pressed', 'true');
+    expect(getByRole('button', {name: /Landsat8_Views\/ImageServer$/})).toBeInTheDocument();
+    await waitFor(() => expect(lastResponse(setResponse).dataset?.name).toBe('Landsat 8'));
+  });
+
+  it('blocks adding a service that needs a token', async () => {
+    jest.mocked(fetch).mockResolvedValue(response({error: {code: 499, message: 'Token Required'}}));
+    const setResponse = jest.fn();
+    const {getByLabelText} = renderWithTheme(<TilesetArcGISForm setResponse={setResponse} />);
+    change(getByLabelText('ArcGIS service URL'), service('Private'));
+    await waitFor(() =>
+      expect(lastResponse(setResponse).error?.message).toMatch(/requires sign-in/)
+    );
+    expect(lastResponse(setResponse).dataset).toBeNull();
   });
 });
 

@@ -203,6 +203,7 @@ export default {
       vectortile: 'mosaico vectorial',
       rastertile: 'mosaico ráster',
       wms: 'WMS',
+      arcgisimage: 'Imagen ArcGIS',
       tile3d: 'mosaico 3D',
       bitmap: 'mapa de bits',
       zarr: 'Zarr'
@@ -770,6 +771,7 @@ export default {
     vectorTile: 'Mosaico vectorial',
     rasterTile: 'Mosaico ráster',
     wmsTile: 'Mosaico WMS',
+    arcgisImage: 'Imagen ArcGIS',
     tile3d: 'Mosaico 3D',
     bitmap: 'Imagen de mapa de bits',
     zarr: 'Zarr',

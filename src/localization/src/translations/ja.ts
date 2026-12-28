@@ -203,6 +203,7 @@ export default {
       vectortile: 'ベクタータイル',
       rastertile: 'ラスタータイル',
       wms: 'WMS',
+      arcgisimage: 'ArcGIS画像',
       tile3d: '3D タイル',
       bitmap: 'ビットマップ',
       zarr: 'Zarr'
@@ -747,6 +748,7 @@ export default {
     vectorTile: 'ベクタータイル',
     rasterTile: 'ラスタータイル',
     wmsTile: 'WMSタイル',
+    arcgisImage: 'ArcGIS画像',
     tile3d: '3Dタイル',
     bitmap: 'ビットマップ画像',
     zarr: 'Zarr',

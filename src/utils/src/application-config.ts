@@ -179,6 +179,11 @@ export type KeplerApplicationConfig = {
   // WMS layer is under development and not ready for production use. Disabled by default.
   enableWMSLayer?: boolean;
 
+  // ArcGIS map and image service layer config
+  // Enabled by default. Set false to hide ArcGIS in Add Data and layer type pickers.
+  // Existing ArcGIS layers in saved maps can still render.
+  enableArcGISLayer?: boolean;
+
   // Zarr layer config -- Experimental
   // Enabled by default. Set false to hide Zarr in Add Data and layer type pickers.
   // Existing Zarr layers in saved maps can still render.
@@ -555,6 +560,9 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   // WMS layer config
   enableWMSLayer: true,
+
+  // ArcGIS map and image service layer config
+  enableArcGISLayer: true,
 
   // Zarr layer config -- experimental, disable via initApplicationConfig
   enableZarrLayer: true,
