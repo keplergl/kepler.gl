@@ -74,6 +74,7 @@ initApplicationConfig({
 ```
 
 - Supported encodings are Terrarium and Mapbox Terrain-RGB.
+- Terrain from DEM tiles isn't available in globe view. Raster tiles stay flat there.
 - Where the source has no tile at the current zoom level, the closest available parent tile is used.
 - Tiles must be served with CORS headers.
 - The source is saved with tilesets added by URL. Don't put private access tokens in it.

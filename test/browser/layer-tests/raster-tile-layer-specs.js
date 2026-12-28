@@ -3329,6 +3329,10 @@ test('#RasterTileLayer -> elevation from DEM tiles without a raster tile server'
       await getTerrain(dataset, {...view3d, dragRotate: false}),
       'should not load terrain in top view'
     );
+    t.notOk(
+      await getTerrain(dataset, {...view3d, globe: {enabled: true}}),
+      'should not load terrain in globe view'
+    );
     const withoutSource = {
       ...dataset,
       metadata: {...metadata, rasterElevationSource: undefined}

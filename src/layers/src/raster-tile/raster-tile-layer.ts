@@ -138,6 +138,10 @@ export const getNumRasterTilesBeingLoaded = () => {
 export const LOAD_ELEVATION_AFTER_ZOOM = 8.9;
 
 const getShouldLoadTerrain = (stac, mapState, visConfig) => {
+  // Dense meshes built from DEM tiles turn into noise on the globe when zoomed in
+  if (mapState.globe?.enabled && getRasterElevationSource(stac)) {
+    return false;
+  }
   return Boolean(
     // either DEM tiles or a raster tile server with elevation support, also for PMTiles
     isRasterElevationAvailable(stac) &&
