@@ -57,8 +57,14 @@ export function getPatternClasses(
   if (!patterns.length || !values.length) {
     return [];
   }
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  // A quantile domain holds every value of the column, which can be more arguments than
+  // Math.min(...values) accepts, so find the bounds in one pass instead.
+  let min = values[0];
+  let max = values[0];
+  for (const value of values) {
+    if (value < min) min = value;
+    if (value > max) max = value;
+  }
   const scale = getScaleFunction(
     scaleType,
     patterns,
