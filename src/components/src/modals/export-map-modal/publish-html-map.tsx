@@ -10,7 +10,12 @@ import {CloudListProvider, useCloudListProvider} from '../../hooks/use-cloud-lis
 import {ProviderSelect} from '../cloud-components/provider-select';
 import {SharingUrl} from '../share-map-modal';
 import StatusPanel from '../status-panel';
-import {ExportMapLink, ExportMapNotice, StyledExportMapSection} from './components';
+import {
+  CollapsibleExportMapSection,
+  ExportMapLink,
+  ExportMapNotice,
+  StyledExportMapSection
+} from './components';
 
 export type OnPublishHtml = (
   provider: Provider,
@@ -111,25 +116,26 @@ const PublishSection: React.FC<PublishHtmlMapProps> = props => {
   const {provider, cloudProviders} = useCloudListProvider();
 
   return (
-    <div className="export-map-modal__publish">
+    <CollapsibleExportMapSection
+      id="export-map-publish"
+      title={<FormattedMessage id="modal.exportMap.publish.title" />}
+      keepMounted
+    >
       <StyledExportMapSection>
         <div className="description">
-          <div className="title">
-            <FormattedMessage id="modal.exportMap.publish.title" />
-          </div>
           <div className="subtitle">
             <FormattedMessage id="modal.exportMap.publish.subtitle" />
           </div>
         </div>
         <div className="selection">
-          <ProviderSelect cloudProviders={cloudProviders} />
+          <ProviderSelect cloudProviders={cloudProviders} compact />
           <ExportMapNotice>
             <FormattedMessage id="modal.exportMap.publish.warning" />
           </ExportMapNotice>
         </div>
       </StyledExportMapSection>
       {provider ? <PublishControls key={provider.name} provider={provider} {...props} /> : null}
-    </div>
+    </CollapsibleExportMapSection>
   );
 };
 

@@ -189,12 +189,15 @@ type CollapsibleExportMapSectionProps = {
   id: string;
   title: React.ReactNode;
   children: React.ReactNode;
+  /** Hide the content instead of unmounting it, so that collapsing does not reset its state */
+  keepMounted?: boolean;
 };
 
 export const CollapsibleExportMapSection = ({
   id,
   title,
-  children
+  children,
+  keepMounted = false
 }: CollapsibleExportMapSectionProps) => {
   const [expanded, setExpanded] = useState(false);
   const contentId = `${id}-content`;
@@ -212,8 +215,13 @@ export const CollapsibleExportMapSection = ({
         <ArrowRight aria-hidden height="12px" />
         {title}
       </StyledCollapsibleHeader>
-      {expanded ? (
-        <StyledCollapsibleContent id={contentId} role="region" aria-labelledby={headerId}>
+      {expanded || keepMounted ? (
+        <StyledCollapsibleContent
+          id={contentId}
+          role="region"
+          aria-labelledby={headerId}
+          hidden={!expanded}
+        >
           {children}
         </StyledCollapsibleContent>
       ) : null}

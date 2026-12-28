@@ -573,6 +573,7 @@ describe('ExportMapModal publishing', () => {
   }
   const click = target => act(async () => void fireEvent.click(target));
   const button = name => screen.getByRole('button', {name});
+  const toggleSection = () => click(button('Publish to the web'));
 
   test('is hidden without a provider that can publish', async () => {
     await renderPublish(jest.fn(), [storage, legacy]);
@@ -590,9 +591,25 @@ describe('ExportMapModal publishing', () => {
     expect(screen.queryByText('Publish to the web')).not.toBeInTheDocument();
   });
 
+  test('is collapsed by default and keeps the published address when collapsed again', async () => {
+    await renderPublish(jest.fn().mockResolvedValue(page));
+    expect(button('Publish to the web')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Pages')).not.toBeVisible();
+
+    await toggleSection();
+    await click(screen.getByText('Pages'));
+    await click(button('Publish'));
+    await toggleSection();
+    expect(screen.getByDisplayValue(page.url)).not.toBeVisible();
+
+    await toggleSection();
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+  });
+
   test('warns about public data and shows the address of the published page', async () => {
     const onPublishHtml = jest.fn().mockResolvedValue(page);
     await renderPublish(onPublishHtml);
+    await toggleSection();
     expect(screen.queryByText('Drive')).not.toBeInTheDocument();
     expect(screen.getByText(/Anyone can open the published page/)).toBeVisible();
     expect(screen.queryByRole('button', {name: 'Publish'})).not.toBeInTheDocument();
@@ -614,6 +631,7 @@ describe('ExportMapModal publishing', () => {
       .mockRejectedValueOnce(new Error(FILE_CONFLICT_MSG))
       .mockResolvedValueOnce(page);
     await renderPublish(onPublishHtml);
+    await toggleSection();
     await click(screen.getByText('Pages'));
     await click(button('Publish'));
     expect(screen.getByText(/already have a page with this name/)).toBeVisible();
@@ -626,6 +644,7 @@ describe('ExportMapModal publishing', () => {
   test('asks again when the page name changes after a conflict', async () => {
     const onPublishHtml = jest.fn().mockRejectedValue(new Error(FILE_CONFLICT_MSG));
     await renderPublish(onPublishHtml, [publisher]);
+    await toggleSection();
     await click(screen.getByText('Pages'));
     await click(button('Publish'));
     expect(button('Replace page')).toBeVisible();
@@ -638,6 +657,7 @@ describe('ExportMapModal publishing', () => {
 
   test('shows why publishing failed and allows another attempt', async () => {
     await renderPublish(jest.fn().mockRejectedValue(new Error('Storage quota exceeded')));
+    await toggleSection();
     await click(screen.getByText('Pages'));
     await click(button('Publish'));
     expect(screen.getByText('Storage quota exceeded')).toBeVisible();

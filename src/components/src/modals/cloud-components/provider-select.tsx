@@ -9,8 +9,9 @@ import {dataTestIds} from '@kepler.gl/constants';
 
 const StyledProviderSection = styled.div.attrs({
   className: 'provider-selection'
-})`
+})<{$compact: boolean}>`
   display: flex;
+  flex-direction: ${props => (props.$compact ? 'column' : 'row')};
   gap: 8px;
 `;
 
@@ -20,14 +21,19 @@ export const isStorageProvider = (provider: Provider): boolean =>
 
 type ProviderSelectProps = {
   cloudProviders: Provider[];
+  /** Show each provider as a single row instead of a tall tile */
+  compact?: boolean;
 };
 
-export const ProviderSelect: React.FC<ProviderSelectProps> = ({cloudProviders = []}) => (
-  <div data-testid={dataTestIds.providerSelect}>
+export const ProviderSelect: React.FC<ProviderSelectProps> = ({
+  cloudProviders = [],
+  compact = false
+}) => (
+  <div data-testid={dataTestIds.providerSelect} style={compact ? {width: '100%'} : undefined}>
     {cloudProviders.length ? (
-      <StyledProviderSection>
+      <StyledProviderSection $compact={compact}>
         {cloudProviders.map(provider => (
-          <CloudTile key={provider.name} provider={provider} />
+          <CloudTile key={provider.name} provider={provider} compact={compact} />
         ))}
       </StyledProviderSection>
     ) : (
