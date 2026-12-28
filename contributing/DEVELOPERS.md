@@ -438,9 +438,10 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 ### Publish kepler.gl package to NPM
 
-1. **Prepare the release PR** from an up-to-date checkout of `master`. The release commit includes local edits and untracked, non-ignored files. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
+1. **Prepare the release PR** from up-to-date `master`. The command fetches `origin/master` and stops before changing any file if the current commit is not the latest one there, for example on an old release branch whose PR was squash-merged. If your `master` has unpushed commits, run `git switch --detach origin/master` instead of pulling. The release commit includes uncommitted local edits and untracked, non-ignored files. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
 
    ```bash
+   git switch master && git pull
    git fetch --tags
    yarn release:prepare 3.3.0-alpha.24
    ```
