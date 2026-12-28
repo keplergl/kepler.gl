@@ -113,6 +113,7 @@ export type GetEditorLayerProps = {
     layerParameters?: Record<string, string | boolean>;
     useMercatorSymbolSizing?: boolean;
   };
+  renderingParameters?: DeckLayerProps['parameters'];
 };
 
 /**
@@ -125,6 +126,7 @@ export type GetEditorLayerProps = {
  * @param params.viewport Current viewport.
  * @param params.featureCollection Feature collection with an array of features
  * @param params.selectedFeatureIndexes An array with index of currently selected feature.
+ * @param params.renderingParameters Rendering parameters merged over the defaults for the current view.
  */
 export function getEditorLayer({
   editorMenuActive,
@@ -136,7 +138,8 @@ export function getEditorLayer({
   featureCollection,
   selectedFeatureIndexes,
   viewport,
-  mapState
+  mapState,
+  renderingParameters
 }: GetEditorLayerProps): DeckLayer<DeckLayerProps> {
   const {mode: editorMode} = editor;
   const sketchesEnabled = getApplicationConfig().enableDrawOnMapSketches;
@@ -285,9 +288,12 @@ export function getEditorLayer({
     // Globe mode needs explicit depth testing so the editor overlay is occluded
     // by the sphere; in flat 2D/3D keep deck.gl's default (empty parameters) so
     // this matches the pre-globe behavior exactly.
-    parameters: mapState?.globe?.enabled
-      ? {depthCompare: 'less-equal', ...(mapState?.layerParameters ?? {})}
-      : {},
+    parameters: {
+      ...(mapState?.globe?.enabled
+        ? {depthCompare: 'less-equal', ...mapState.layerParameters}
+        : {}),
+      ...renderingParameters
+    },
     shadowEnabled: false,
     _subLayerProps: {
       geojson: {

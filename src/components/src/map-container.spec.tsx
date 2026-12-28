@@ -4310,6 +4310,25 @@ test('the polygon editor depth-tests against the globe while keeping flat defaul
   expect(globe.props.parameters?.depthCompare).toBe('less-equal');
 });
 
+test('host rendering parameters extend and override the polygon editor defaults', () => {
+  const options = {
+    editorMenuActive: true,
+    editor: INITIAL_VIS_STATE.editor,
+    onSetFeatures: jest.fn(),
+    setSelectedFeature: jest.fn(),
+    featureCollection: {type: 'FeatureCollection', features: []},
+    selectedFeatureIndexes: [],
+    viewport: new WebMercatorViewport({width: 400, height: 400}),
+    renderingParameters: {depthCompare: 'always', cullMode: 'back'} as const
+  };
+  expect(getEditorLayer(options).props.parameters).toEqual(options.renderingParameters);
+  const mapState = {globe: {enabled: true}, layerParameters: {depthWriteEnabled: false}};
+  expect(getEditorLayer({...options, mapState}).props.parameters).toEqual({
+    depthWriteEnabled: false,
+    ...options.renderingParameters
+  });
+});
+
 test('deleting a polygon by key only affects the map that has focus', () => {
   const EditorMap = MapContainerFactory(
     Empty as any,
