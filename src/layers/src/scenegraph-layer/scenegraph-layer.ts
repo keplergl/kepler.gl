@@ -331,7 +331,7 @@ export default class ScenegraphLayer extends Layer {
     );
   }
 
-  get type(): '3D' {
+  get type(): string {
     return '3D';
   }
 
