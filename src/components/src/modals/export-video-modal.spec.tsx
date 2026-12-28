@@ -2182,6 +2182,22 @@ describe('Camera Animation video export', () => {
     }
   );
 
+  test('every GIF export samples enough pixels to keep the colors of small features', () => {
+    const {ExportVideoPanelContainer} = jest.requireActual('@hubble.gl/react');
+    const {GlobeExportVideoPanelContainer} = jest.requireActual('./globe-export-video-container');
+    const {SwipeExportVideoPanelContainer} = jest.requireActual('./swipe-export-video-container');
+    for (const Container of [
+      withCameraTourExport(ExportVideoPanelContainer),
+      GlobeExportVideoPanelContainer,
+      SwipeExportVideoPanelContainer
+    ]) {
+      const {gif} = Container.prototype.getFormatConfigs.call({
+        getCanvasSize: () => ({width: 960, height: 540})
+      });
+      expect(gif).toEqual({sampleInterval: 10, width: 960, height: 540});
+    }
+  });
+
   test('restores the camera and clears saving after a native encoding failure', () => {
     const encoders = require('./native-webm-encoder');
     let hooks;

@@ -10,6 +10,7 @@ import {Button} from '../common';
 import {StyledModalInputFootnote} from '../common/styled-components';
 import {createNativeWebMEncoder} from './native-webm-encoder';
 import {
+  GIF_SAMPLE_INTERVAL,
   NATIVE_WEBM_FORMAT,
   NATIVE_WEBM_FALLBACK,
   VIDEO_ENCODING_ERROR
@@ -255,7 +256,7 @@ export class GlobeExportVideoPanelContainer extends Component<
       webm: {quality: 0.8},
       jpeg: {quality: 0.8},
       png: {},
-      gif: {sampleInterval: 1000, width, height}
+      gif: {sampleInterval: GIF_SAMPLE_INTERVAL, width, height}
     };
   }
 
