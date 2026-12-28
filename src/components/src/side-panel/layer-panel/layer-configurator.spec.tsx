@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import {ThemeProvider} from 'styled-components';
 import {appInjector} from '@kepler.gl/components';
 import {layerConfigChange, layerVisConfigChange} from '@kepler.gl/actions';
-import {SCALE_TYPES} from '@kepler.gl/constants';
+import {DatasetType, SCALE_TYPES} from '@kepler.gl/constants';
 import {KeplerGlLayers, Layer} from '@kepler.gl/layers';
 import {
   INITIAL_VIS_STATE,
@@ -1721,6 +1721,122 @@ test('bitmap controls rotate, refine and reset the active warp', () => {
     editBounds: false,
     alignMode: false,
     editWarp: false
+  });
+});
+
+describe('bitmap image source edits', () => {
+  const OLD_URL = 'https://example.com/old.png';
+
+  type ImageMetadata = {imageUrl?: string; isDataUri?: boolean};
+
+  function makeImageDataset(id: string, metadata: ImageMetadata) {
+    const dataset = new KeplerTable({info: {id, label: id}, color: [0, 0, 0]});
+    dataset.type = DatasetType.BITMAP;
+    dataset.metadata = metadata as any;
+    return dataset;
+  }
+
+  function renderImageSource(metadata: ImageMetadata, otherMetadata: ImageMetadata = {}) {
+    const dataset = makeImageDataset('scan', metadata);
+    const other = makeImageDataset('other scan', otherMetadata);
+    const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+    const updateLayerVisConfig = jest.fn();
+    const Panel = () => {
+      const [, refresh] = React.useReducer((revision: number) => revision + 1, 0);
+      return (
+        <IntlWrapper>
+          <LayerConfigurator
+            layer={layer}
+            datasets={{[dataset.id]: dataset, [other.id]: other}}
+            layerTypeOptions={[]}
+            openModal={jest.fn()}
+            updateLayerConfig={config => {
+              layer.updateLayerConfig(config);
+              refresh();
+            }}
+            updateLayerType={jest.fn()}
+            updateLayerVisConfig={config => {
+              updateLayerVisConfig(config);
+              refresh();
+            }}
+            updateLayerVisualChannelConfig={jest.fn()}
+            updateLayerColorUI={jest.fn()}
+            updateLayerTextLabel={jest.fn()}
+          />
+        </IntlWrapper>
+      );
+    };
+    const {container} = renderWithTheme(<Panel />);
+    return {
+      updateLayerVisConfig,
+      urlInput: screen.getByPlaceholderText('Image URL (PNG, JPEG, etc.)'),
+      fileInput: container.querySelector('input[type="file"]') as HTMLInputElement
+    };
+  }
+
+  test('emptying the URL clears the image once editing ends', async () => {
+    const user = userEvent.setup();
+    const metadata = {imageUrl: OLD_URL, isDataUri: false};
+    const {updateLayerVisConfig, urlInput} = renderImageSource(metadata);
+
+    await user.clear(urlInput);
+    expect(metadata.imageUrl).toBe(OLD_URL);
+    await user.tab();
+    expect(metadata).toEqual({imageUrl: '', isDataUri: false});
+    expect(updateLayerVisConfig).toHaveBeenCalledTimes(1);
+
+    // The field is already empty now, so leaving it again changes nothing.
+    fireEvent.blur(urlInput);
+    expect(updateLayerVisConfig).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['there is no image', {}],
+    ['a local file is loaded', {imageUrl: 'data:image/png;base64,AAAA', isDataUri: true}]
+  ])('leaving an empty URL changes nothing when %s', (_, initial) => {
+    const metadata = {...initial};
+    const {updateLayerVisConfig, urlInput} = renderImageSource(metadata);
+    expect(urlInput).toHaveValue('');
+    fireEvent.blur(urlInput);
+    expect(metadata).toEqual(initial);
+    expect(updateLayerVisConfig).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['has a URL', {imageUrl: OLD_URL, isDataUri: false}],
+    ['has no image', {imageUrl: '', isDataUri: false}]
+  ])('switching from a dataset that %s keeps the image of the next one', (_, initial) => {
+    const metadata = {...initial};
+    const nextUrl = 'https://example.com/next.png';
+    const otherMetadata = {imageUrl: nextUrl, isDataUri: false};
+    renderImageSource(metadata, otherMetadata);
+    fireEvent.keyDown(screen.getByRole('button', {name: 'scan'}), {key: 'Enter'});
+    fireEvent.click(screen.getByText('other scan'));
+
+    const urlInput = screen.getByPlaceholderText('Image URL (PNG, JPEG, etc.)');
+    expect(urlInput).toHaveValue(nextUrl);
+    fireEvent.blur(urlInput);
+    expect(otherMetadata.imageUrl).toBe(nextUrl);
+    expect(metadata).toEqual(initial);
+  });
+
+  test('the same file can be selected again after clearing it', async () => {
+    const user = userEvent.setup();
+    const metadata: ImageMetadata = {};
+    const {fileInput} = renderImageSource(metadata);
+    const file = new File(['pixels'], 'scan.png', {type: 'image/png'});
+
+    // Like a browser, upload() fires no change event if the input already holds this file.
+    await user.upload(fileInput, file);
+    await user.click(await screen.findByRole('button', {name: 'Clear image'}));
+    expect(metadata).toEqual({imageUrl: '', isDataUri: false});
+
+    await user.upload(fileInput, file);
+    expect(await screen.findByRole('button', {name: 'Clear image'})).toBeInTheDocument();
+    expect(metadata).toEqual({
+      imageUrl: expect.stringMatching(/^data:image\/png;base64,/),
+      isDataUri: true
+    });
   });
 });
 
