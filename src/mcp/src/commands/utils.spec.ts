@@ -209,7 +209,8 @@ describe('previews for the LLM', () => {
 
     // A single row can be longer than the whole budget.
     const wide = tableToLLMResult([{a: 'x'.repeat(500)}], 120, 500);
-    expect(wide).toHaveLength(120 + '\n...'.length);
+    expect(wide).toHaveLength(120);
+    expect(wide.endsWith('x\n...')).toBe(true);
   });
 
   it('says when there are no rows', () => {
