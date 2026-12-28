@@ -127,7 +127,7 @@ export interface HistogramPlotProps {
   isEnlarged?: boolean;
   value: number[];
   isMasked?: number;
-  brushComponent?: ReactElement;
+  brushComponent?: ReactElement | null;
   histogramsByGroup: Bins;
   colorsByGroup?: null | {[dataId: string]: string};
   countProp?: string;
@@ -144,7 +144,7 @@ export interface HistogramPlotProps {
   datasets?: Record<string, {label?: string}>;
 }
 
-function HistogramPlotFactory() {
+function HistogramPlotFactory(): React.FC<HistogramPlotProps> {
   const HistogramPlot = ({
     width,
     height,

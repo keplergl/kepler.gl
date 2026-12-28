@@ -222,7 +222,7 @@ export type LayerVisualChannelConfigChangeUpdaterAction = {
  */
 export function layerVisualChannelConfigChange(
   oldLayer: Layer,
-  newConfig: Partial<LayerBaseConfig>,
+  newConfig: Partial<Layer['config']>,
   channel: string,
   newVisConfig?: Partial<LayerVisConfig>
 ): Merge<

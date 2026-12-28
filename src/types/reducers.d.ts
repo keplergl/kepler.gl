@@ -49,9 +49,9 @@ export type MapState = {
     enabled: boolean;
     config: {
       atmosphere: boolean;
-      hugeHalo: boolean;
-      hugeHaloRadius: number;
-      hugeHaloOpacity: number;
+      hugeHalo?: boolean;
+      hugeHaloRadius?: number;
+      hugeHaloOpacity?: number;
       azimuth: boolean;
       azimuthAngle: number;
       terminator: boolean;
@@ -65,8 +65,8 @@ export type MapState = {
       waterColor: [number, number, number];
       surfaceColor: [number, number, number];
       surface: boolean;
-      backgroundColor: [number, number, number];
-      stars: boolean;
+      backgroundColor?: [number, number, number];
+      stars?: boolean;
     };
   };
   /** The current split map mode (single, dual, swipe) */
@@ -157,14 +157,17 @@ export type PlotGroupBy = {
 };
 
 export type LineChart = {
-  series: {x: number; y: number}[] | LineChartSeries;
-  yDomain: number[] | undefined[];
+  series: LineChartSeries;
+  yDomain: [number, number] | [undefined, undefined];
   xDomain: number[];
 
   // Is this a valid part of LineChart?
   aggregation: string;
   interval: string | number | null;
-  yAxis: string;
+  title: string;
+  fieldType: string;
+  yAxis: string | null;
+  allTime: {title: string; value: number | undefined};
   bins?: Bins | Bin[];
   /** Cache key for timeline series grouping. Null when the plot is a single series. */
   groupBy?: LineChartGroupBy | null;
@@ -259,10 +262,10 @@ export type TimeRangeFilter = FilterBase<LineChart> &
     plotType: {
       [key: string]: any;
     };
-    syncedWithLayerTimeline: boolean;
-    syncTimelineMode: SyncTimelineMode;
+    syncedWithLayerTimeline?: boolean;
+    syncTimelineMode?: SyncTimelineMode;
     animationWindow: string;
-    invertTrendColor: boolean;
+    invertTrendColor?: boolean;
     /**
      * When set, a feature is visible while the playback window overlaps
      * [startField, endField] rather than requiring a single timestamp in range.
@@ -831,25 +834,9 @@ export type TypedMultiSelectFilter = FilterBaseOmitRedudant &
     value: string[];
   };
 
-export type TypedTimeRangeFilter = FilterBaseOmitRedudant &
-  TimeRangeFieldDomain & {
-    type: 'timeRange';
-    fieldType: 'timestamp';
-    fixedDomain: true;
-    value: [number, number];
-    plotType: {
-      [key: string]: any;
-    };
-    animationWindow: string;
-    invertTrendColor: boolean;
-  };
+export type TypedTimeRangeFilter = TimeRangeFilter;
 
-export type TypedPolygonFilter = FilterBaseOmitRedudant & {
-  layerId: string[];
-  type: 'polygon';
-  fixedDomain: true;
-  value: Feature;
-};
+export type TypedPolygonFilter = PolygonFilter;
 
 export type TypedFilter =
   | TypedRangeFilter

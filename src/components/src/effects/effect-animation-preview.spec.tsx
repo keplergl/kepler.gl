@@ -5,7 +5,7 @@ import React, {useContext} from 'react';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {Provider, useSelector} from 'react-redux';
 import {createStore} from 'redux';
-import {IntlProvider, useIntl} from 'react-intl';
+import {IntlProvider} from 'react-intl';
 import {ThemeProvider} from 'styled-components';
 import {createEffect} from '@kepler.gl/effects';
 import {addEffect, receiveMapConfig} from '@kepler.gl/actions';
@@ -182,7 +182,6 @@ function setup(
     ) : null;
   }
   function Content({active, showManager}: {active: boolean; showManager: boolean}) {
-    const intl = useIntl();
     const saved = useSelector((state: typeof initialState) => state.visState.effects);
     return (
       <EffectAnimationPreviewProvider
@@ -201,7 +200,7 @@ function setup(
           updateMap={updateMap}
           enabled
         >
-          {showManager && <Manager intl={intl} />}
+          {showManager && <Manager />}
           <CameraControls />
           <MapPreview />
         </CameraTourPlaybackProvider>

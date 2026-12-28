@@ -82,7 +82,8 @@ const PrepareSpinner = styled.span.attrs({
 export type ItemSelectorProps<Option> = {
   selectedItems?: ReadonlyArray<Option> | string | number | boolean | object | null;
   options: ReadonlyArray<Option>;
-  onChange: (items: ReadonlyArray<Option> | string | number | boolean | object | null) => void;
+  /** Receives the `getOptionValue` result, or an array of them with `multiSelect`. */
+  onChange: (items: any) => void;
   fixedOptions?: ReadonlyArray<Option> | null;
   erasable?: boolean;
   showArrow?: boolean;

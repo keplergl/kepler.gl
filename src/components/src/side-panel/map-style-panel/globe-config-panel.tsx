@@ -433,7 +433,7 @@ function GlobeConfigPanelFactory(
             <ColorPickerSlot>
               <LayerGroupColorPicker
                 slug="globe-background"
-                color={globeConfig.backgroundColor}
+                color={globeConfig.backgroundColor ?? DEFAULT_GLOBE_CONFIG.backgroundColor}
                 onColorChange={(color: RGBColor) => onColorChange('backgroundColor', color)}
                 extraMarginRight={true}
                 disabled={false}
@@ -453,7 +453,7 @@ function GlobeConfigPanelFactory(
                 active={globeConfig.stars}
                 flush
               />
-              <LayerLabel $active={globeConfig.stars}>
+              <LayerLabel $active={Boolean(globeConfig.stars)}>
                 <FormattedMessage id="mapLayers.stars" />
               </LayerLabel>
             </PanelLabelWrapper>

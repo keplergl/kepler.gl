@@ -1558,7 +1558,7 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
         return accu;
       }, init);
 
-  const yDomain = extent<{y: any}>(series, d => d.y);
+  const yDomain = extent<{y: any}, number>(series, d => d.y);
   const xDomain = bins?.length ? [bins[0].x0, bins[bins.length - 1].x1] : [];
 
   // treat missing data as another series
@@ -1566,13 +1566,10 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
   const aggrName = AGGREGATION_NAME[aggregation];
 
   return {
-    // @ts-ignore
     yDomain,
-    // @ts-ignore
     xDomain,
     interval: binning,
     aggregation,
-    // @ts-ignore
     series: split,
     title: `${aggrName}${' of '}${yAxis ? yAxis.name : 'Count'}`,
     fieldType: yAxis ? yAxis.type : 'integer',

@@ -30,7 +30,7 @@ export type SidePanelItem = {
   id: string;
   label: string;
   iconComponent: React.ComponentType<any>;
-  component: React.ComponentType<any>;
+  component?: React.ComponentType<any>;
 };
 
 export type SidePanelProps = {

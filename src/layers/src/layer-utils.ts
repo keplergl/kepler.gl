@@ -43,7 +43,7 @@ import {
 } from './geojson-layer/geojson-utils';
 
 export type FindDefaultLayerProps = {
-  label: string;
+  label?: string;
   color?: RGBColor;
   isVisible?: boolean;
   columns?: Record<string, LayerColumn>;

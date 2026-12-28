@@ -35,7 +35,7 @@ const StyledFieldSelector = styled.div`
 `;
 export type FieldListItemFactoryProps = {
   value: Field;
-  displayOption: (field: Field) => string;
+  displayOption?: (field: Field) => string;
 };
 
 FieldListItemFactoryFactory.deps = [FieldTokenFactory];
