@@ -174,6 +174,7 @@ declare module '@deck.gl/extensions' {
   export {default as ClipExtension} from '@deck.gl/extensions/dist/clip/clip-extension';
   export {default as CollisionFilterExtension} from '@deck.gl/extensions/dist/collision-filter/collision-filter-extension';
   export {default as MaskExtension} from '@deck.gl/extensions/dist/mask/mask-extension';
+  export {default as _TerrainExtension} from '@deck.gl/extensions/dist/terrain/terrain-extension';
 
   export type {BrushingExtensionProps} from '@deck.gl/extensions/dist/brushing/brushing-extension';
   export type {

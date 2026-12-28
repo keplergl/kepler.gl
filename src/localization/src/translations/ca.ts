@@ -422,6 +422,9 @@ export default {
     invertHeightDescription: 'Assigna l’alçada més gran als valors més baixos',
     fixedElevation: 'Elevació fixa',
     fixedElevationDescription: "Utilitza el desplaçament d'elevació sense modificacions",
+    projectOnTiles: 'Projecta sobre superfície 3D',
+    projectOnTilesDescription:
+      'La capa segueix una capa visible de tessel·les 3D o ràster amb elevació. Les formes planes ignoren l’altitud.',
     allowHover: 'Mostra la informació emergent',
     allowHoverDescription:
       'Mostra o amaga la informació emergent en passar el cursor per sobre de les entitats de la capa',

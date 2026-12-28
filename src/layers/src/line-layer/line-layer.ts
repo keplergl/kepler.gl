@@ -27,6 +27,7 @@ import {
   VisConfigSelection,
   LayerColumn
 } from '@kepler.gl/types';
+import {getTileProjectionVisConfigs} from '../tile-projection';
 import {createTargetArrowLayers} from '../arc-layer/target-arrow';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {DataContainerInterface, maybeHexToGeo} from '@kepler.gl/utils';
@@ -218,7 +219,7 @@ export default class LineLayer extends ArcLayer {
   constructor(props) {
     super(props);
 
-    this.registerVisConfig(lineVisConfigs);
+    this.registerVisConfig({...lineVisConfigs, ...getTileProjectionVisConfigs()});
     this.getPositionAccessor = (dataContainer: DataContainerInterface) =>
       linePosAccessor(this.config.columns, this.config.columnMode)(dataContainer);
   }

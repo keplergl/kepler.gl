@@ -415,6 +415,9 @@ export default {
     invertHeightDescription: 'Map the lowest values to the greatest height',
     fixedElevation: 'Fixed elevation',
     fixedElevationDescription: 'Use elevation offset without modifications',
+    projectOnTiles: 'Project onto 3D surface',
+    projectOnTilesDescription:
+      'Make this layer follow a visible 3D Tile layer or raster layer with elevation. Flat shapes ignore altitude.',
     allowHover: 'Allow hover',
     allowHoverDescription: 'Show or hide tooltip when hovering over layer features',
     showNeighborOnHover: 'Highlight Neighbors On Hover',

@@ -67,6 +67,7 @@ import {
   FindDefaultLayerProps,
   getGeoArrowPointCoords
 } from '../layer-utils';
+import {getTileProjectionVisConfigs} from '../tile-projection';
 import {getGeojsonPointDataMaps, GeojsonPointDataMaps} from '../geojson-layer/geojson-utils';
 import {
   ColorRange,
@@ -525,7 +526,7 @@ export default class PointLayer extends Layer {
   constructor(props) {
     super(props);
 
-    this.registerVisConfig(pointVisConfigs);
+    this.registerVisConfig({...pointVisConfigs, ...getTileProjectionVisConfigs()});
     this.getPositionAccessor = (dataContainer: DataContainerInterface) => {
       switch (this.config.columnMode) {
         case COLUMN_MODE_GEOARROW:

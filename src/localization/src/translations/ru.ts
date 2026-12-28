@@ -420,6 +420,9 @@ export default {
     invertHeightDescription: 'Сопоставить наименьшим значениям наибольшую высоту',
     fixedElevation: 'Фиксированное возвышение',
     fixedElevationDescription: 'Использовать смещение высоты без изменений',
+    projectOnTiles: 'Проецировать на 3D-поверхность',
+    projectOnTilesDescription:
+      'Слой повторяет видимый слой 3D-тайлов или растровый слой с высотами. Плоские фигуры не учитывают высоту.',
     allowHover: 'Показать подсказку',
     allowHoverDescription: 'Показать или скрыть подсказку при наведении на объекты слоя',
     flow: {

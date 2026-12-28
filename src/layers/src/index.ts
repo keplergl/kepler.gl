@@ -256,5 +256,6 @@ export {
 
 export * from './layer-update';
 export * from './layer-utils';
+export {drawProjectedLayersLast, projectDeckLayersOnTiles} from './tile-projection';
 export * from './layer-pattern-utils';
 export {getSymbolRadiusProps, usesMercatorSymbolSizing} from './symbol-radius';

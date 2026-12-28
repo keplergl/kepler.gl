@@ -416,6 +416,9 @@ export default {
     invertHeightDescription: 'Näytä pienimmät arvot suurimpana korkeutena',
     fixedElevation: 'Kiinteä korkeuspoikkeama',
     fixedElevationDescription: 'Käytä korkeuspoikkeamaa ilman muutoksia',
+    projectOnTiles: 'Projisoi 3D-pinnalle',
+    projectOnTilesDescription:
+      'Taso seuraa näkyvää 3D-laattatasoa tai korkeustietoja sisältävää rasteritasoa. Litteät muodot eivät huomioi korkeutta.',
     allowHover: 'Näytä työkaluvihje',
     allowHoverDescription: 'Näytä tai piilota työkaluvihje, kun osoitin on tason kohteiden päällä',
     flow: {

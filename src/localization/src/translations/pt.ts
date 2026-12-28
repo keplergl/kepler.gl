@@ -424,6 +424,9 @@ export default {
     invertHeightDescription: 'Associa os valores mais baixos à maior altura',
     fixedElevation: 'Elevação fixa',
     fixedElevationDescription: 'Use o deslocamento de elevação sem modificações',
+    projectOnTiles: 'Projetar em superfície 3D',
+    projectOnTilesDescription:
+      'A camada acompanha uma camada visível de blocos 3D ou raster com elevação. Formas planas ignoram a altitude.',
     allowHover: 'Mostrar dica de ferramenta',
     allowHoverDescription:
       'Mostrar ou ocultar dica de ferramenta ao passar o cursor sobre as entidades da camada',

@@ -431,6 +431,7 @@ export type LayerVisConfigSettings = {
   invertHeight: VisConfigBoolean;
   fixedElevation: VisConfigBoolean;
   allowHover: VisConfigBoolean;
+  projectOnTiles: VisConfigBoolean;
   showNeighborOnHover: VisConfigBoolean;
   showHighlightColor: VisConfigBoolean;
   scenegraph: VisConfigInput;
