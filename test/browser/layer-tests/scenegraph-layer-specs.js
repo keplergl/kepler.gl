@@ -811,7 +811,7 @@ test('#ScenegraphLayer -> model by field', t => {
   // deck.gl hides the URL of a model until it loads, but the layer id contains it.
   const summarize = layers =>
     layers.map(({id, props}) => [
-      id === 'layer' ? 'layer model' : id.match(/\w+\.glb/)[0],
+      ['layer', 'layer-model-base'].includes(id) ? 'layer model' : id.match(/\w+\.glb/)[0],
       props.data.map(d => d.index),
       props.visible
     ]);
@@ -867,6 +867,7 @@ test('#ScenegraphLayer -> model by field', t => {
   t.equal(new Set(deckLayers.map(({id}) => id)).size, 3, 'deck.gl layer ids are unique');
   deckLayers.forEach(layer => {
     t.equal(layer.props.keplerLayerId, 'layer', 'picks resolve to the Kepler layer');
+    t.notEqual(layer.id, 'layer', 'an error in one model is not an error of the whole layer');
     t.ok(
       state.layers[0].isLayerHovered({picked: true, layer}),
       'every model counts as the hovered layer'
@@ -926,7 +927,16 @@ test('#ScenegraphLayer -> model by field', t => {
     {modelMap: []},
     'another field starts without the assignments of the old one'
   );
+  t.deepEqual(
+    render().map(({id}) => id),
+    ['layer'],
+    'a field that picks no models leaves one model that is the whole layer'
+  );
   setModelField(null);
-  t.equal(render().length, 1, 'clearing the field goes back to one model');
+  t.deepEqual(
+    render().map(({id}) => id),
+    ['layer'],
+    'clearing the field goes back to one model that is the whole layer'
+  );
   t.end();
 });

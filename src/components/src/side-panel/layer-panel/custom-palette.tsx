@@ -655,6 +655,10 @@ export type CategoricalSelectorProps = {
   editable?: boolean;
 };
 
+// React renders nothing for a boolean
+const displayCategoricalValue = (value: unknown) =>
+  typeof value === 'boolean' ? String(value) : (value as React.ReactNode);
+
 // Categorical values selector for editing categorical values
 export const CategoricalSelector: React.FC<CategoricalSelectorProps> = ({
   index,
@@ -716,13 +720,13 @@ export const CategoricalSelector: React.FC<CategoricalSelectorProps> = ({
         {selectedValues.length === 0
           ? 'Add Value'
           : selectedValues.length === 1
-          ? selectedValues[0]
+          ? displayCategoricalValue(selectedValues[0])
           : `${selectedValues.length} selected`}
         {selectedValues.length > 1 && (
           <Tooltip id={`category-values-${index}`} place="top" interactive={true}>
             <StyledTooltipContent>
               {selectedValues.slice(0, NUMBER_VALUES_IN_TOOLTIP).map((value, i) => (
-                <div key={i}>{value}</div>
+                <div key={i}>{displayCategoricalValue(value)}</div>
               ))}
               {selectedValues.length > NUMBER_VALUES_IN_TOOLTIP && <div>...</div>}
             </StyledTooltipContent>

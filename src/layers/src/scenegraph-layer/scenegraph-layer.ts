@@ -738,7 +738,13 @@ export default class ScenegraphLayer extends Layer {
     return modelGroups.flatMap(({key, data: groupData}: ScenegraphModelGroup<any>) => {
       const props = {...data, data: groupData};
       if (key === null) {
-        return this._renderModel(opts, baseModel, props);
+        // Next to other models, the layer's own model is only a part of the layer: with an id
+        // of its own, an error in it does not disable the models that did load.
+        return this._renderModel(
+          opts,
+          baseModel,
+          modelGroups.length > 1 ? {...props, id: this._getModelLayerId('base')} : props
+        );
       }
       // Points whose model cannot be loaded use the layer's own model.
       const model = valueModels.failed.has(key) ? baseModel : valueModels.models.get(key);
