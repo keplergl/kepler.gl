@@ -41,6 +41,22 @@ export type ProviderProps = {
   thumbnail?: Thumbnail;
 };
 
+export type PublishHtmlParams = {
+  /** Complete standalone HTML document */
+  html: string;
+  /** Human readable page name. Providers derive the page address from it. */
+  name: string;
+  /** Replace a page previously published under the same name */
+  overwrite?: boolean;
+};
+
+export type PublishedPage = {
+  /** Public address of the page */
+  url: string;
+  /** Where the user can edit or delete the page */
+  managementUrl?: string;
+};
+
 export interface IconProps {
   height?: string;
   width?: string;
@@ -201,6 +217,26 @@ export default class Provider {
     options: ExportFileOptions;
   }): Promise<MapListItem> {
     return Promise.reject('You must implement uploadMap');
+  }
+
+  /**
+   * Whether this provider can publish an exported HTML map as a public web page.
+   * If truthy, the provider is offered in the HTML section of the export map modal.
+   * @public
+   */
+  canPublishHtml(): boolean {
+    return false;
+  }
+
+  /**
+   * Publish an exported HTML map to a public web page owned by the logged in user.
+   * Reject with `this.getFileConflictError()` when a page with that name already exists
+   * and `overwrite` is not set, so the user can confirm replacing it.
+   * @public
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async publishHtml(params: PublishHtmlParams): Promise<PublishedPage> {
+    return Promise.reject(new Error('You must implement publishHtml'));
   }
 
   /**

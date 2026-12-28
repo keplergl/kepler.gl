@@ -331,7 +331,8 @@ export function resolveMapboxTokenForExport(
   return userMapboxToken?.trim() || exportMapboxAccessToken?.trim() || undefined;
 }
 
-export function exportHtml(state, options) {
+/** Build the standalone HTML page for a map, without downloading it. */
+export function getMapHtml(state, options): string {
   const {
     userMapboxToken,
     exportMapboxAccessToken,
@@ -355,7 +356,11 @@ export function exportHtml(state, options) {
     appNameColor
   };
 
-  const fileBlob = new Blob([exportMapToHTML(data)], {type: 'text/html'});
+  return exportMapToHTML(data);
+}
+
+export function exportHtml(state, options) {
+  const fileBlob = new Blob([getMapHtml(state, options)], {type: 'text/html'});
   downloadFile(
     fileBlob,
     getExportFileName(

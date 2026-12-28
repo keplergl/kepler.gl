@@ -14,6 +14,10 @@ const StyledProviderSection = styled.div.attrs({
   gap: 8px;
 `;
 
+/** Providers that can hold saved maps, as opposed to only publishing HTML pages. */
+export const isStorageProvider = (provider: Provider): boolean =>
+  provider.hasPrivateStorage() || provider.hasSharingUrl();
+
 type ProviderSelectProps = {
   cloudProviders: Provider[];
 };

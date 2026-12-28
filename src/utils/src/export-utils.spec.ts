@@ -7,7 +7,8 @@ import {
   exportImage,
   exportMap,
   exportJson,
-  exportToJsonString
+  exportToJsonString,
+  getMapHtml
 } from './export-utils';
 import {exportMapToHTML} from './export-map-html';
 import {getApplicationConfig} from './application-config';
@@ -239,6 +240,19 @@ describe('export file delivery', () => {
       })
     );
     expect(save.mock.calls[0][1]).toBe('My app.html');
+  });
+
+  test('builds the HTML page without downloading it', () => {
+    expect(getMapHtml(state(), {includeLayerApiKeys: false, mode: 'read'})).toBe(
+      '<html>map</html>'
+    );
+    expect(exportMapToHTML).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'read',
+        datasets: [{data: {metadata: {tilesetUrl: 'https://tiles.test'}}}]
+      })
+    );
+    expect(save).not.toHaveBeenCalled();
   });
 
   test('returns a thumbnail with a full saved map without starting a download', () => {

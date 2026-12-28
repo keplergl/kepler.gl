@@ -31,6 +31,7 @@ import {
 } from './components';
 import ExportHtmlMapFactory from './export-html-map';
 import ExportJsonMapFactory from './export-json-map';
+import PublishHtmlMap, {OnPublishHtml} from './publish-html-map';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
   ActionHandler,
@@ -68,6 +69,8 @@ interface ExportMapModalFactoryProps {
   onChangeExportMapFileName?: ActionHandler<typeof setExportMapFileName>;
   /** Latest name and description. Applied when the map is exported, not while typing. */
   onMapInfoDraft?: (info: {title: string; description: string}) => void;
+  /** Publishes the exported HTML page. The publish section is hidden when omitted. */
+  onPublishHtml?: OnPublishHtml;
   mapFormat?: string;
 }
 
@@ -210,6 +213,7 @@ function ExportMapModalFactory(
     onChangeExportMapFileName = NO_OP,
     onEditUserMapboxAccessToken = NO_OP,
     onMapInfoDraft = NO_OP,
+    onPublishHtml,
     mapInfo,
     options = {format: ''}
   }: ExportMapModalFactoryProps) => {
@@ -469,6 +473,12 @@ function ExportMapModalFactory(
               </>
             ) : null}
           </CollapsibleExportMapSection>
+          {onPublishHtml && options.format === EXPORT_MAP_FORMATS.HTML ? (
+            <PublishHtmlMap
+              onPublish={onPublishHtml}
+              pageName={options.fileName?.trim() || draftTitle}
+            />
+          ) : null}
         </div>
       </StyledExportMapModalContent>
     );

@@ -21,6 +21,7 @@
     "@geoda/core": "^0.0.22",
     "@geoda/lisa": "^0.0.22",
     "@geoda/regression": "^0.0.22",
+    "@huggingface/hub": "^2.19.0",
     "@kepler.gl/actions": "^3.3.0-alpha.44",
     "@kepler.gl/cloud-providers": "^3.3.0-alpha.44",
     "@kepler.gl/components": "^3.3.0-alpha.44",

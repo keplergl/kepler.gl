@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import {FILE_CONFLICT_MSG} from '@kepler.gl/cloud-providers';
+import HuggingFaceProvider, {
+  getRepoName
+} from '../../examples/demo-app/src/cloud-providers/hugging-face/hugging-face-provider';
+import {relayHuggingFaceLogin} from '../../examples/demo-app/src/cloud-providers/hugging-face/hugging-face-login';
+
+const mockHub = {
+  createRepo: jest.fn(),
+  uploadFiles: jest.fn(),
+  oauthLoginUrl: jest.fn(),
+  oauthHandleRedirect: jest.fn()
+};
+// The demo app has its own dependencies, which are not installed for the root tests
+jest.mock('@huggingface/hub', () => mockHub, {virtual: true});
+jest.mock(
+  '../../examples/demo-app/src/cloud-providers/hugging-face/hugging-face-icon',
+  () => () => null
+);
+
+// jsdom has no BroadcastChannel
+class MockBroadcastChannel {
+  static open = new Set();
+  constructor(name) {
+    this.name = name;
+    MockBroadcastChannel.open.add(this);
+  }
+  postMessage(data) {
+    MockBroadcastChannel.open.forEach(channel => {
+      if (channel !== this && channel.name === this.name) {
+        channel.onmessage?.({data});
+      }
+    });
+  }
+  close() {
+    MockBroadcastChannel.open.delete(this);
+  }
+}
+
+const HOST = 'https://ada-city-map.static.hf.space';
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+const httpError = statusCode => Object.assign(new Error(`status ${statusCode}`), {statusCode});
+const readBlob = blob =>
+  new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.readAsText(blob);
+  });
+
+function saveSession(expiresAt = Date.now() + 60000) {
+  window.localStorage.setItem(
+    'hugging-face',
+    JSON.stringify({token: 'token', username: 'ada', expiresAt, user: {name: 'ada', email: ''}})
+  );
+}
+
+function redirectTo(nonce, state = 'hugging-face') {
+  const params = new URLSearchParams({code: 'code', state: JSON.stringify({nonce, state})});
+  window.history.replaceState(null, '', `/auth?${params}`);
+}
+
+describe('HuggingFaceProvider', () => {
+  let provider;
+  let popups;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
+    MockBroadcastChannel.open.clear();
+    global.BroadcastChannel = MockBroadcastChannel;
+    global.fetch = jest.fn().mockResolvedValue({ok: true, json: async () => ({host: HOST})});
+    popups = [];
+    window.open = jest.fn(() => {
+      const popup = {location: {href: ''}, close: jest.fn()};
+      popups.push(popup);
+      return popup;
+    });
+    window.close = jest.fn();
+    let logins = 0;
+    mockHub.oauthLoginUrl.mockImplementation(async ({localStorage}) => {
+      logins++;
+      Object.assign(localStorage, {nonce: `nonce-${logins}`, codeVerifier: `verifier-${logins}`});
+      return `https://huggingface.co/oauth/authorize?attempt=${logins}`;
+    });
+    mockHub.oauthHandleRedirect.mockResolvedValue({
+      accessToken: 'token',
+      accessTokenExpiresAt: new Date(Date.now() + 60000),
+      userInfo: {preferred_username: 'ada', picture: 'ada.png'}
+    });
+    provider = new HuggingFaceProvider('client-id');
+  });
+
+  afterEach(() => {
+    delete global.BroadcastChannel;
+    delete global.fetch;
+  });
+
+  test('only offers publishing, and only when a client id is configured', () => {
+    expect(provider.canPublishHtml()).toBe(true);
+    expect(new HuggingFaceProvider('').canPublishHtml()).toBe(false);
+    expect(provider.hasPrivateStorage()).toBe(false);
+    expect(provider.hasSharingUrl()).toBe(false);
+  });
+
+  test.each([
+    ['City map (v2).html', 'city-map-v2'],
+    ['Café à Paris', 'cafe-a-paris'],
+    ['--..--', 'kepler-map'],
+    ['東京', 'kepler-map'],
+    ['', 'kepler-map'],
+    // Chrome warns about host names that contain `kepler-gl`
+    ['kepler.gl', 'kepler'],
+    ['My Kepler.gl map', 'my-kepler-map'],
+    ['kepler-glaciers', 'kepler-glaciers'],
+    [`${'a'.repeat(39)} b`, 'a'.repeat(39)]
+  ])('derives a valid repo name from %p', (name, expected) => {
+    expect(getRepoName(name)).toBe(expected);
+  });
+
+  test('logs in through the redirect page without relying on window.opener', async () => {
+    const login = provider.login();
+    expect(window.open).toHaveBeenCalledTimes(1); // synchronously, or it would be blocked
+    await flush();
+    expect(popups[0].location.href).toContain('huggingface.co/oauth/authorize');
+    expect(mockHub.oauthLoginUrl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clientId: 'client-id',
+        scopes: 'openid profile contribute-repos',
+        redirectUrl: 'http://localhost/auth'
+      })
+    );
+
+    redirectTo('someone-else');
+    relayHuggingFaceLogin();
+    expect(mockHub.oauthHandleRedirect).not.toHaveBeenCalled();
+
+    redirectTo('nonce-1');
+    expect(relayHuggingFaceLogin()).toBe(true);
+    await expect(login).resolves.toMatchObject({name: 'ada'});
+    expect(mockHub.oauthHandleRedirect).toHaveBeenCalledWith({
+      redirectedUrl: window.location.href,
+      nonce: 'nonce-1',
+      codeVerifier: 'verifier-1'
+    });
+    expect(await provider.getUser()).toMatchObject({name: 'ada'});
+    expect(MockBroadcastChannel.open.size).toBe(0);
+  });
+
+  test('leaves redirects of other providers alone', () => {
+    window.history.replaceState(null, '', '/auth#access_token=dropbox');
+    expect(relayHuggingFaceLogin()).toBe(false);
+    redirectTo('nonce', 'other');
+    expect(relayHuggingFaceLogin()).toBe(false);
+  });
+
+  test('a repeated login settles the abandoned one', async () => {
+    const abandoned = provider.login();
+    await flush();
+    const latest = provider.login();
+    await flush();
+    redirectTo('nonce-2');
+    relayHuggingFaceLogin();
+    await expect(Promise.all([abandoned, latest])).resolves.toEqual([
+      expect.objectContaining({name: 'ada'}),
+      expect.objectContaining({name: 'ada'})
+    ]);
+  });
+
+  test('a login repeated before the popup has loaded also settles both', async () => {
+    const logins = Promise.all([provider.login(), provider.login()]);
+    await flush();
+    expect(popups[0].close).toHaveBeenCalled();
+    redirectTo('nonce-2');
+    relayHuggingFaceLogin();
+    await expect(logins).resolves.toHaveLength(2);
+  });
+
+  test('reports a blocked popup', async () => {
+    window.open.mockReturnValue(null);
+    await expect(provider.login()).rejects.toThrow('popup was blocked');
+  });
+
+  test('publishes a public static page and returns its address', async () => {
+    saveSession();
+    await expect(
+      provider.publishHtml({html: '<html>map</html>', name: 'City "map"'})
+    ).resolves.toEqual({url: HOST, managementUrl: 'https://huggingface.co/spaces/ada/city-map'});
+    const repo = {type: 'space', name: 'ada/city-map'};
+    expect(mockHub.createRepo).toHaveBeenCalledWith({
+      repo,
+      accessToken: 'token',
+      sdk: 'static',
+      visibility: 'public'
+    });
+    const {files, ...upload} = mockHub.uploadFiles.mock.calls[0][0];
+    expect(upload).toMatchObject({repo, accessToken: 'token'});
+    expect(files.map(({path}) => path)).toEqual(['README.md', 'index.html']);
+    expect(await readBlob(files[0].content)).toContain('title: "City \\"map\\""');
+    expect(await readBlob(files[1].content)).toBe('<html>map</html>');
+  });
+
+  test('does not touch an existing page unless asked to replace it', async () => {
+    saveSession();
+    mockHub.createRepo.mockRejectedValue(httpError(409));
+    await expect(provider.publishHtml({html: 'new', name: 'City map'})).rejects.toThrow(
+      FILE_CONFLICT_MSG
+    );
+    expect(mockHub.uploadFiles).not.toHaveBeenCalled();
+
+    await provider.publishHtml({html: 'new', name: 'City map', overwrite: true});
+    expect(mockHub.uploadFiles).toHaveBeenCalledTimes(1);
+  });
+
+  test('passes on other failures', async () => {
+    saveSession();
+    mockHub.createRepo.mockRejectedValue(httpError(403));
+    await expect(
+      provider.publishHtml({html: 'new', name: 'City map', overwrite: true})
+    ).rejects.toThrow('status 403');
+    expect(mockHub.uploadFiles).not.toHaveBeenCalled();
+  });
+
+  test('links to the Space when the page address is unavailable', async () => {
+    saveSession();
+    global.fetch.mockRejectedValue(new Error('offline'));
+    const managementUrl = 'https://huggingface.co/spaces/ada/city-map';
+    await expect(provider.publishHtml({html: 'map', name: 'City map'})).resolves.toEqual({
+      url: managementUrl,
+      managementUrl
+    });
+  });
+
+  test('asks to log in again once the session has expired', async () => {
+    saveSession(Date.now() - 1);
+    expect(await provider.getUser()).toBeNull();
+    await expect(provider.publishHtml({html: 'map', name: 'City map'})).rejects.toThrow(
+      'log in again'
+    );
+  });
+
+  test('logout forgets the session even when revoking the token fails', async () => {
+    saveSession();
+    global.fetch.mockRejectedValue(new Error('offline'));
+    await provider.logout();
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://huggingface.co/oauth/revoke',
+      expect.objectContaining({method: 'POST'})
+    );
+    expect(await provider.getAccessToken()).toBeNull();
+  });
+});

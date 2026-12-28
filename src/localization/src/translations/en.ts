@@ -1129,6 +1129,18 @@ export default {
         read: 'View only',
         edit: 'View and edit'
       },
+      publish: {
+        title: 'Publish to the web',
+        subtitle: 'Create a public page on your own account.',
+        warning:
+          'Anyone can open the published page and read all of its map data, including any Mapbox token or layer API keys in the export.',
+        publish: 'Publish',
+        conflict:
+          'You already have a page with this name. Replace it, or change the file name to publish a separate page.',
+        replace: 'Replace page',
+        published: 'Your map is published',
+        manage: 'Manage page'
+      },
       json: {
         configTitle: 'Map Config',
         configDisclaimer:

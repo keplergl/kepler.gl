@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, within} from '@testing-library/react';
+import {act, fireEvent, screen, within} from '@testing-library/react';
 
 import {
   DatasetType,
@@ -11,12 +11,14 @@ import {
   EXPORT_MAP_FORMATS,
   PMTilesType
 } from '@kepler.gl/constants';
+import {FILE_CONFLICT_MSG} from '@kepler.gl/cloud-providers';
 import {messages} from '@kepler.gl/localization';
 import {INITIAL_UI_STATE} from '@kepler.gl/reducers';
 import {exportMapToHTML, initApplicationConfig} from '@kepler.gl/utils';
 import {IntlProvider} from 'react-intl';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
+import {CloudListProvider} from '../../hooks/use-cloud-list-provider';
 import ExportHtmlMapFactory from './export-html-map';
 import ExportJsonMapFactory from './export-json-map';
 import ExportMapModalFactory from './export-map-modal';
@@ -540,5 +542,105 @@ describe('ExportMapModal', () => {
     expect(defaultProps.onChangeExportMapBranding).toHaveBeenCalledWith({
       appWebsite: 'https://updated.atlas.test'
     });
+  });
+});
+
+describe('ExportMapModal publishing', () => {
+  const publisher = {
+    name: 'pages',
+    displayName: 'Pages',
+    getUser: () => Promise.resolve({name: 'Ada', email: ''}),
+    canPublishHtml: () => true
+  };
+  const storage = {...publisher, name: 'drive', displayName: 'Drive', canPublishHtml: () => false};
+  // Host apps may pass providers that predate the publish hook
+  const legacy = {...publisher, name: 'legacy', displayName: 'Legacy', canPublishHtml: undefined};
+  const page = {url: 'https://pages.test/city', managementUrl: 'https://pages.test/manage/city'};
+  const getModal = (props, providers) => (
+    <IntlProvider locale="en" messages={messages.en}>
+      <CloudListProvider providers={providers}>
+        <ExportMapModal {...defaultProps} {...props} />
+      </CloudListProvider>
+    </IntlProvider>
+  );
+
+  async function renderPublish(onPublishHtml, providers: any[] = [storage, legacy, publisher]) {
+    let view;
+    await act(async () => {
+      view = renderWithTheme(getModal({onPublishHtml}, providers));
+    });
+    return view;
+  }
+  const click = target => act(async () => void fireEvent.click(target));
+  const button = name => screen.getByRole('button', {name});
+
+  test('is hidden without a provider that can publish', async () => {
+    await renderPublish(jest.fn(), [storage, legacy]);
+    expect(screen.queryByText('Publish to the web')).not.toBeInTheDocument();
+  });
+
+  test('is hidden for JSON exports', async () => {
+    await act(async () => {
+      renderWithTheme(
+        getModal({onPublishHtml: jest.fn(), options: {format: EXPORT_MAP_FORMATS.JSON}}, [
+          publisher
+        ])
+      );
+    });
+    expect(screen.queryByText('Publish to the web')).not.toBeInTheDocument();
+  });
+
+  test('warns about public data and shows the address of the published page', async () => {
+    const onPublishHtml = jest.fn().mockResolvedValue(page);
+    await renderPublish(onPublishHtml);
+    expect(screen.queryByText('Drive')).not.toBeInTheDocument();
+    expect(screen.getByText(/Anyone can open the published page/)).toBeVisible();
+    expect(screen.queryByRole('button', {name: 'Publish'})).not.toBeInTheDocument();
+
+    await click(screen.getByText('Pages'));
+    await click(button('Publish'));
+
+    expect(onPublishHtml).toHaveBeenCalledWith(publisher, {overwrite: false});
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+    expect(screen.getByRole('link', {name: 'Manage page'})).toHaveAttribute(
+      'href',
+      page.managementUrl
+    );
+  });
+
+  test('replaces an existing page only after confirmation', async () => {
+    const onPublishHtml = jest
+      .fn()
+      .mockRejectedValueOnce(new Error(FILE_CONFLICT_MSG))
+      .mockResolvedValueOnce(page);
+    await renderPublish(onPublishHtml);
+    await click(screen.getByText('Pages'));
+    await click(button('Publish'));
+    expect(screen.getByText(/already have a page with this name/)).toBeVisible();
+
+    await click(button('Replace page'));
+    expect(onPublishHtml).toHaveBeenLastCalledWith(publisher, {overwrite: true});
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+  });
+
+  test('asks again when the page name changes after a conflict', async () => {
+    const onPublishHtml = jest.fn().mockRejectedValue(new Error(FILE_CONFLICT_MSG));
+    await renderPublish(onPublishHtml, [publisher]);
+    await click(screen.getByText('Pages'));
+    await click(button('Publish'));
+    expect(button('Replace page')).toBeVisible();
+
+    await click(button('Map details'));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Name'}), {target: {value: 'Other map'}});
+    await click(button('Publish'));
+    expect(onPublishHtml).toHaveBeenLastCalledWith(publisher, {overwrite: false});
+  });
+
+  test('shows why publishing failed and allows another attempt', async () => {
+    await renderPublish(jest.fn().mockRejectedValue(new Error('Storage quota exceeded')));
+    await click(screen.getByText('Pages'));
+    await click(button('Publish'));
+    expect(screen.getByText('Storage quota exceeded')).toBeVisible();
+    expect(button('Publish')).toBeEnabled();
   });
 });

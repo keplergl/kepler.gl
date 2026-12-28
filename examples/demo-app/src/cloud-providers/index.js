@@ -7,6 +7,7 @@ import DropboxProvider from './dropbox/dropbox-provider';
 import CartoProvider from './carto/carto-provider';
 import FoursquareProvider from './foursquare/foursquare-provider';
 import GoogleDriveProvider from './google-drive/google-drive-provider';
+import HuggingFaceProvider from './hugging-face/hugging-face-provider';
 
 const {
   DROPBOX_CLIENT_ID,
@@ -15,7 +16,8 @@ const {
   FOURSQUARE_DOMAIN,
   FOURSQUARE_API_URL,
   FOURSQUARE_USER_MAPS_URL,
-  GOOGLE_DRIVE_CLIENT_ID
+  GOOGLE_DRIVE_CLIENT_ID,
+  HUGGING_FACE_CLIENT_ID
 } = CLOUD_PROVIDERS_CONFIGURATION;
 
 const DROPBOX_CLIENT_NAME = 'Kepler.gl Demo App';
@@ -36,7 +38,8 @@ export const CLOUD_PROVIDERS = [
     clientId: GOOGLE_DRIVE_CLIENT_ID,
     appName: GOOGLE_DRIVE_APP_NAME
   }),
-  new CartoProvider(CARTO_CLIENT_ID)
+  new CartoProvider(CARTO_CLIENT_ID),
+  new HuggingFaceProvider(HUGGING_FACE_CLIENT_ID)
 ];
 
 export function getCloudProvider(providerName) {

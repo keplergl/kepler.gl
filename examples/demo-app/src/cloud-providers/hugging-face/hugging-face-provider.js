@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import Window from 'global/window';
+import {Provider} from '@kepler.gl/cloud-providers';
+
+import HuggingFaceIcon from './hugging-face-icon';
+import {loginToHuggingFace} from './hugging-face-login';
+
+const NAME = 'hugging-face';
+const DISPLAY_NAME = 'Hugging Face';
+const HUB_URL = 'https://huggingface.co';
+const STORAGE_KEY = 'hugging-face';
+const DEFAULT_PAGE_NAME = 'kepler-map';
+// Repo names allow 96 characters, but owner and name also share one 63 character DNS label.
+const MAX_REPO_NAME = 40;
+
+/**
+ * Turn a map title into a valid repo name: `My map (v2).html` -> `my-map-v2`.
+ * The name becomes part of the page's host name, where Chrome reads `kepler-gl` as an imitation
+ * of kepler.gl and shows a "looks fake" warning instead of the map, so it is shortened to `kepler`.
+ */
+export function getRepoName(name = '') {
+  return (
+    name
+      .replace(/\.html?$/i, '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/\bkepler-gl\b/g, 'kepler')
+      .slice(0, MAX_REPO_NAME)
+      .replace(/^-+|-+$/g, '') || DEFAULT_PAGE_NAME
+  );
+}
+
+/** Space settings live in the YAML header of its README. JSON strings are valid YAML. */
+function getReadme(title) {
+  return `---
+title: ${JSON.stringify(title)}
+emoji: 🗺️
+colorFrom: blue
+colorTo: indigo
+sdk: static
+app_file: index.html
+pinned: false
+---
+
+Interactive map made with [kepler.gl](https://kepler.gl).
+`;
+}
+
+/**
+ * Publishes exported HTML maps as public static Hugging Face Spaces.
+ * It does not store maps, so it is not offered in the save, load and share dialogs.
+ */
+export default class HuggingFaceProvider extends Provider {
+  constructor(clientId) {
+    super({name: NAME, displayName: DISPLAY_NAME, icon: HuggingFaceIcon});
+    this.clientId = clientId;
+    this._loginController = null;
+    this._currentLogin = null;
+  }
+
+  hasPrivateStorage() {
+    return false;
+  }
+
+  hasSharingUrl() {
+    return false;
+  }
+
+  canPublishHtml() {
+    return Boolean(this.clientId);
+  }
+
+  login() {
+    // The user may close the popup and try again: the latest attempt settles the earlier ones
+    this._loginController?.abort();
+    const controller = new AbortController();
+    this._loginController = controller;
+    this._currentLogin = this._login(controller.signal).catch(err => {
+      if (controller.signal.aborted) {
+        return this._currentLogin;
+      }
+      throw err;
+    });
+    return this._currentLogin;
+  }
+
+  async _login(signal) {
+    const result = await loginToHuggingFace(this.clientId, signal);
+    const session = {
+      token: result.accessToken,
+      expiresAt: result.accessTokenExpiresAt.getTime(),
+      username: result.userInfo.preferred_username,
+      user: {
+        name: result.userInfo.preferred_username,
+        email: result.userInfo.email || '',
+        thumbnail: result.userInfo.picture
+      }
+    };
+    Window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(session));
+    return session.user;
+  }
+
+  async logout() {
+    const session = this._getSession();
+    Window.localStorage?.removeItem(STORAGE_KEY);
+    if (session) {
+      try {
+        await fetch(`${HUB_URL}/oauth/revoke`, {
+          method: 'POST',
+          body: new URLSearchParams({token: session.token, client_id: this.clientId})
+        });
+      } catch (err) {
+        // The local session is gone either way, and the token expires on its own
+      }
+    }
+  }
+
+  async getUser() {
+    return this._getSession()?.user || null;
+  }
+
+  async getAccessToken() {
+    return this._getSession()?.token || null;
+  }
+
+  async publishHtml({html, name, overwrite = false}) {
+    const session = this._getSession();
+    if (!session) {
+      throw new Error('Hugging Face session expired. Please log in again.');
+    }
+
+    const {createRepo, uploadFiles} = await import('@huggingface/hub');
+    const {token: accessToken, username} = session;
+    const id = `${username}/${getRepoName(name)}`;
+    const repo = {type: 'space', name: id};
+
+    try {
+      await createRepo({repo, accessToken, sdk: 'static', visibility: 'public'});
+    } catch (err) {
+      if (err.statusCode !== 409) {
+        throw err;
+      }
+      if (!overwrite) {
+        throw this.getFileConflictError();
+      }
+    }
+
+    await uploadFiles({
+      repo,
+      accessToken,
+      commitTitle: 'Publish map from kepler.gl',
+      files: [
+        {path: 'README.md', content: new Blob([getReadme(name || DEFAULT_PAGE_NAME)])},
+        {path: 'index.html', content: new Blob([html], {type: 'text/html'})}
+      ]
+    });
+
+    const managementUrl = `${HUB_URL}/spaces/${id}`;
+    return {url: (await this._getPageUrl(id, accessToken)) || managementUrl, managementUrl};
+  }
+
+  /** Hugging Face picks the page host name, so ask for it instead of guessing. */
+  async _getPageUrl(id, accessToken) {
+    try {
+      const response = await fetch(`${HUB_URL}/api/spaces/${id}`, {
+        headers: {Authorization: `Bearer ${accessToken}`}
+      });
+      const {host} = response.ok ? await response.json() : {};
+      return host || null;
+    } catch (err) {
+      // The map is already published: do not report a failure
+      return null;
+    }
+  }
+
+  _getSession() {
+    try {
+      const session = JSON.parse(Window.localStorage?.getItem(STORAGE_KEY));
+      return session?.expiresAt > Date.now() ? session : null;
+    } catch (err) {
+      return null;
+    }
+  }
+}

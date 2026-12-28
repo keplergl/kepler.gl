@@ -127,6 +127,7 @@ interface CloudTileProps {
 const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
   const [user, setUser] = useState<CloudUser | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [loginFailed, setLoginFailed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const {provider: currentProvider, setProvider} = useCloudListProvider();
   const isSelected = provider === currentProvider;
@@ -137,6 +138,7 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
     }
     let cancelled = false;
     setError(null);
+    setLoginFailed(false);
     setIsLoading(true);
     provider
       .getUser()
@@ -163,6 +165,7 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
 
   const onLogin = useCallback(async () => {
     setError(null);
+    setLoginFailed(false);
     setIsLoading(true);
     try {
       const nextUser = await provider.login();
@@ -172,6 +175,7 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
     } catch (error) {
       // Swallow: also used as LoginButton onClick (must not reject)
       setError(error as Error);
+      setLoginFailed(true);
       return null;
     } finally {
       setIsLoading(false);
@@ -242,7 +246,12 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
         )}
         {isSelected ? <CheckMark /> : null}
       </StyledTileWrapper>
-      {user || error ? <LogoutButton onClick={onLogout} /> : <LoginButton onClick={onLogin} />}
+      {/* Other errors keep Logout, to clear a broken session. A failed login has none: offer a retry. */}
+      {user || (error && !loginFailed) ? (
+        <LogoutButton onClick={onLogout} />
+      ) : (
+        <LoginButton onClick={onLogin} />
+      )}
       {error ? <StyledWarning>{error.message}</StyledWarning> : null}
     </StyledBox>
   );

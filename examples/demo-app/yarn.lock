@@ -1670,6 +1670,46 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@huggingface/blake3-jit@npm:0.0.2":
+  version: 0.0.2
+  resolution: "@huggingface/blake3-jit@npm:0.0.2"
+  checksum: 10c0/ba8d06a416783653c0e2abcc52529325eb776fe41781de24ec6ee3720fa299e675cd153f90880d77027e5735fcee6a5a9ae7e73410667978898dd1a66a1eeaaf
+  languageName: node
+  linkType: hard
+
+"@huggingface/hub@npm:^2.19.0":
+  version: 2.19.0
+  resolution: "@huggingface/hub@npm:2.19.0"
+  dependencies:
+    "@huggingface/tasks": "npm:^0.22.67"
+    "@huggingface/xetchunk-wasm": "npm:^0.2.0"
+    cli-progress: "npm:^3.12.0"
+  dependenciesMeta:
+    cli-progress:
+      optional: true
+  bin:
+    hfjs: dist/cli.js
+  checksum: 10c0/fad3d081a07c81fc669d39f49f686033da429f94478e8caca278a385ba52fc59665cd481aeba45ec003807357a58015ed7117fbe8d8819331aaeeccc489a997f
+  languageName: node
+  linkType: hard
+
+"@huggingface/tasks@npm:^0.22.67":
+  version: 0.22.77
+  resolution: "@huggingface/tasks@npm:0.22.77"
+  checksum: 10c0/8c155c5dc320f2b50b2100193991506b38a04c152eb72e1b33422ec9a63e65cac645f894eaf313514692b862680ebedab2ebe790edbb855e0c95169684f11f8f
+  languageName: node
+  linkType: hard
+
+"@huggingface/xetchunk-wasm@npm:^0.2.0":
+  version: 0.2.0
+  resolution: "@huggingface/xetchunk-wasm@npm:0.2.0"
+  dependencies:
+    "@huggingface/blake3-jit": "npm:0.0.2"
+    gearhash-jit: "npm:1.0.2"
+  checksum: 10c0/25a4e3522275ac975da35b6a9cd4402bbfeb5db7bef5d2b01b8d4ee6ddcbf6e4abe051df38741d360765026a06f8fc3350bd176cc4ca7a93692509b2ea70b0e7
+  languageName: node
+  linkType: hard
+
 "@icons/material@npm:^0.2.4":
   version: 0.2.4
   resolution: "@icons/material@npm:0.2.4"
@@ -10362,6 +10402,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"cli-progress@npm:^3.12.0":
+  version: 3.12.0
+  resolution: "cli-progress@npm:3.12.0"
+  dependencies:
+    string-width: "npm:^4.2.3"
+  checksum: 10c0/f464cb19ebde2f3880620a2adfaeeefaec6cb15c8e610c8a659ca1047ee90d69f3bf2fdabbb1fe33ac408678e882e3e0eecdb84ab5df0edf930b269b8a72682d
+  languageName: node
+  linkType: hard
+
 "clone-response@npm:^1.0.2":
   version: 1.0.3
   resolution: "clone-response@npm:1.0.3"
@@ -12260,6 +12309,13 @@ __metadata:
   version: 0.1.3
   resolution: "fuzzy@npm:0.1.3"
   checksum: 10c0/584fcd57a03431707a6d0c1c4a41f17368cdb23d37dcb176d6cbbeeaecaac51be15dec229b3547acfb7db052cb066fcd86db907d40112ac4a3d3a368f88e7105
+  languageName: node
+  linkType: hard
+
+"gearhash-jit@npm:1.0.2":
+  version: 1.0.2
+  resolution: "gearhash-jit@npm:1.0.2"
+  checksum: 10c0/e0bad0f1fc8b89e881b2c1074685a63d81ee2441b42263d66c549c69cd9d068742d7198ccbe14a9eee0134249c90d2f7ab1c9c6f3068e8677a6417ac8c6b57b6
   languageName: node
   linkType: hard
 
@@ -16970,6 +17026,7 @@ __metadata:
     "@geoda/core": "npm:^0.0.22"
     "@geoda/lisa": "npm:^0.0.22"
     "@geoda/regression": "npm:^0.0.22"
+    "@huggingface/hub": "npm:^2.19.0"
     "@kepler.gl/actions": "npm:^3.3.0-alpha.44"
     "@kepler.gl/cloud-providers": "npm:^3.3.0-alpha.44"
     "@kepler.gl/components": "npm:^3.3.0-alpha.44"
@@ -17427,7 +17484,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"string-width-cjs@npm:string-width@^4.2.0, string-width@npm:^4.1.0":
+"string-width-cjs@npm:string-width@^4.2.0, string-width@npm:^4.1.0, string-width@npm:^4.2.3":
   version: 4.2.3
   resolution: "string-width@npm:4.2.3"
   dependencies:

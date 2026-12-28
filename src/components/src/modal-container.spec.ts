@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, screen} from '@testing-library/react';
+import {act, fireEvent, screen} from '@testing-library/react';
 import {PMTilesSource} from '@loaders.gl/pmtiles';
 
 import {
@@ -545,5 +545,47 @@ describe('map export failures', () => {
     expect(download).toHaveBeenCalledTimes(1);
     expect(setMapInfo).toHaveBeenCalledWith({title: 'Edited title', description: 'Draft'});
     expect(toggleModal).toHaveBeenCalledWith(null);
+  });
+});
+
+describe('ModalContainer HTML publishing', () => {
+  test('publishes the exported page with the draft map name and keeps the modal open', async () => {
+    const dependencies = ModalContainerFactory.deps.map(() => () => null) as unknown as Parameters<
+      typeof ModalContainerFactory
+    >;
+    let modalProps: any;
+    dependencies[6] = (props => {
+      modalProps = props;
+      return null;
+    }) as any;
+    dependencies[9] = (({children}) => children) as any;
+    const ModalContainer = ModalContainerFactory(...dependencies);
+    const save = jest.fn(() => ({datasets: [], config: {version: 'v1', config: {}}, info: {}}));
+    const setMapInfo = jest.fn();
+    const toggleModal = jest.fn();
+    renderWithTheme(
+      React.createElement(ModalContainer, {
+        rootNode: document.body,
+        uiState: {...INITIAL_UI_STATE, currentModal: EXPORT_MAP_ID},
+        visState: {...INITIAL_VIS_STATE, schema: {getConfigToSave: () => ({}), save}},
+        visStateActions: {setMapInfo},
+        uiStateActions: {toggleModal}
+      } as any)
+    );
+
+    const page = {url: 'https://pages.test/my-map'};
+    const provider = {publishHtml: jest.fn().mockResolvedValue(page)};
+    await act(async () => {
+      modalProps.onMapInfoDraft({title: 'My map', description: ''});
+      await expect(modalProps.onPublishHtml(provider, {overwrite: false})).resolves.toBe(page);
+    });
+
+    expect(provider.publishHtml).toHaveBeenCalledWith({
+      html: expect.stringContaining('<!DOCTYPE html>'),
+      name: 'My map',
+      overwrite: false
+    });
+    expect(setMapInfo).toHaveBeenCalledWith({title: 'My map', description: ''});
+    expect(toggleModal).not.toHaveBeenCalled();
   });
 });
