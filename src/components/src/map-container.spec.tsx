@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {createRef, StrictMode, useContext, useState} from 'react';
-import {act, createEvent, fireEvent, render, screen} from '@testing-library/react';
+import {act, cleanup, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 import {
@@ -27,11 +27,19 @@ import {
   GLOBE_MIN_ZOOM,
   GLOBE_MAX_ZOOM,
   LEGEND_FADE_FACTOR,
-  MapViewMode
+  MapViewMode,
+  NO_MAP_ID
 } from '@kepler.gl/constants';
 import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
 import {createEffect} from '@kepler.gl/effects';
-import {BitmapOverlayLayer, getEditorLayer, KeplerGlLayers, type Layer} from '@kepler.gl/layers';
+import {
+  BitmapOverlayLayer,
+  EditorLayerUtils,
+  getEditorLayer,
+  KeplerGlLayers,
+  TILE3D_LOAD_ERROR_MESSAGE,
+  type Layer
+} from '@kepler.gl/layers';
 import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
 import EditorFactory from './editor/editor';
@@ -4389,4 +4397,671 @@ test('deleting a polygon by key only affects the map that has focus', () => {
   fireEvent.keyDown(secondRoot, {key: 'Backspace', keyCode: 8});
   expect(first.deleteFeature).not.toHaveBeenCalled();
   expect(second.deleteFeature).toHaveBeenCalledWith(second.selectedFeature);
+});
+
+describe('connecting the map to its state', () => {
+  const originalConfig = {...getApplicationConfig()};
+  afterEach(() => {
+    jest.useRealTimers();
+    initApplicationConfig(originalConfig);
+  });
+
+  /** The parts of a MapLibre or Mapbox map the container uses, with events the test can fire. */
+  class FakeMap {
+    listeners: [string, (event?: any) => void][] = [];
+    // Raw style sources, and the attributions known once each TileJSON has loaded.
+    sources: Record<string, any> = {base: {url: 'https://example.com/tiles.json'}};
+    attributions: Record<string, string> = {};
+    data: Record<string, any> = {};
+    layers: Record<string, any> = {};
+    on = (type: string, listener: (event?: any) => void) => {
+      this.listeners.push([type, listener]);
+    };
+    off = (type: string, listener: (event?: any) => void) => {
+      this.listeners = this.listeners.filter(
+        ([itemType, item]) => itemType !== type || item !== listener
+      );
+    };
+    fire = (type: string, event?: any) =>
+      act(() => {
+        for (const [itemType, listener] of [...this.listeners]) {
+          if (itemType === type) listener(event);
+        }
+      });
+    count = (type: string) => this.listeners.filter(([itemType]) => itemType === type).length;
+    isStyleLoaded = () => true;
+    getStyle = () => ({sources: this.sources});
+    getSource = (id: string) =>
+      this.data[id] ?? (this.sources[id] && {attribution: this.attributions[id]});
+    getTerrain = () => null;
+    addSource = jest.fn((id: string, source: any) => {
+      this.data[id] = {...source, setData: jest.fn()};
+    });
+    getLayer = (id: string) => this.layers[id];
+    addLayer = jest.fn((config: any) => {
+      this.layers[config.id] = config;
+    });
+    removeLayer = jest.fn((id: string) => {
+      delete this.layers[id];
+    });
+    setLayoutProperty = jest.fn();
+  }
+
+  function renderPane(overrides: Record<string, any> = {}) {
+    (MapContainer.prototype._renderMap as jest.Mock).mockRestore();
+    const seen: {controls?: any; editor?: any; deck?: any; basemap?: any; layerArgs?: any} = {};
+    const Pane = MapContainerFactory(
+      Empty as any,
+      (props => {
+        seen.controls = props;
+        return null;
+      }) as any,
+      (props => {
+        seen.editor = props;
+        return null;
+      }) as any,
+      Empty as any
+    ) as any;
+    const renderDeck = Pane.prototype._renderDeckOverlay;
+    jest
+      .spyOn(Pane.prototype, '_renderDeckOverlay')
+      .mockImplementation(function (this: any, ...args: any[]) {
+        const overlay = renderDeck.apply(this, args);
+        seen.basemap = args[1].children;
+        seen.deck = (
+          React.Children.toArray(overlay.props.children)[0] as React.ReactElement<any>
+        ).props;
+        return <div />;
+      });
+    const actions = (...names: string[]) =>
+      Object.fromEntries(names.map(name => [name, jest.fn()])) as Record<string, jest.Mock>;
+    const visStateActions = actions(
+      'onLayerHover',
+      'layerConfigChange',
+      'layerFilteredItemsChange',
+      'layerVisConfigChange',
+      'toggleLayerForMap',
+      'interactionConfigChange',
+      'extractDataFromFeature',
+      'setLoadingIndicator',
+      'wmsFeatureInfo'
+    );
+    const uiStateActions = actions('addNotification', 'removeNotification', 'toggleMapControl');
+    const mapStateActions = actions('updateMap', 'fitBounds');
+    const ref = createRef<any>();
+    let props: any = {
+      primary: true,
+      index: 0,
+      theme,
+      mapState: {...INITIAL_MAP_STATE, width: 640, height: 480},
+      mapStyle: INITIAL_MAP_STYLE,
+      mapControls: INITIAL_UI_STATE.mapControls,
+      visState: INITIAL_VIS_STATE,
+      visStateActions,
+      uiStateActions,
+      mapStateActions,
+      generateDeckGLLayers: (...args: any[]) => {
+        seen.layerArgs = args;
+        return [];
+      },
+      ...overrides
+    };
+    const element = () => (
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={props.mapState}>
+            <Pane ref={ref} {...props} />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    const view = render(element());
+    return {
+      seen,
+      visStateActions,
+      uiStateActions,
+      mapStateActions,
+      pane: ref,
+      view,
+      layerCallbacks: () => seen.layerArgs[2],
+      attach: (map: FakeMap | null) =>
+        act(() => ref.current._setMapRef(map && {getMap: () => map})),
+      camera: () => ref.current.context.getInternalViewState(0),
+      setProps: (next: Record<string, any>) => {
+        props = {...props, ...next};
+        view.rerender(element());
+      }
+    };
+  }
+
+  describe('basemap attribution', () => {
+    const PROVIDER = '<a href="https://example.com/credits">Example Tiles</a>';
+    const provider = () => screen.queryByRole('link', {name: 'Example Tiles'});
+
+    test('waits for the source metadata before crediting the provider', () => {
+      const map = new FakeMap();
+      const pane = renderPane();
+      pane.attach(map);
+      map.fire('style.load', {});
+      expect(provider()).not.toBeInTheDocument();
+
+      map.attributions.base = PROVIDER;
+      map.fire('sourcedata', {isSourceLoaded: false, sourceDataType: 'content'});
+      expect(provider()).not.toBeInTheDocument();
+      map.fire('sourcedata', {sourceDataType: 'metadata'});
+      expect(provider()).toHaveAttribute('href', 'https://example.com/credits');
+      expect(map.count('sourcedata')).toBe(0);
+    });
+
+    test('credits the provider when the map settles without a metadata event', () => {
+      const map = new FakeMap();
+      renderPane().attach(map);
+      const idleListeners = map.count('idle');
+      map.fire('style.load', {});
+      map.attributions.base = PROVIDER;
+      map.fire('idle');
+      expect(provider()).toBeInTheDocument();
+      expect(map.count('sourcedata')).toBe(0);
+      expect(map.count('idle')).toBe(idleListeners);
+    });
+
+    test('stops listening to a style that never supplies a credit', () => {
+      const map = new FakeMap();
+      renderPane().attach(map);
+      map.fire('style.load', {});
+      expect(map.count('sourcedata')).toBe(1);
+      for (let index = 0; index < 50; index++) map.fire('sourcedata', {isSourceLoaded: true});
+      expect(map.count('sourcedata')).toBe(0);
+      expect(provider()).not.toBeInTheDocument();
+    });
+
+    test('credits OpenStreetMap when only the raw style declares it', () => {
+      const map = new FakeMap();
+      renderPane().attach(map);
+      const osm = {attribution: 'Data from https://www.openstreetmap.org'};
+      map.fire('style.load', {style: {stylesheet: {sources: {osm}}}});
+      expect(screen.getByRole('link', {name: 'OpenStreetMap'})).toHaveAttribute(
+        'href',
+        'https://www.openstreetmap.org/copyright'
+      );
+    });
+
+    test('drops the credits without a basemap and collects them again with one', () => {
+      const map = new FakeMap();
+      map.attributions.base = PROVIDER;
+      const pane = renderPane();
+      pane.attach(map);
+      map.fire('style.load', {});
+      expect(provider()).toBeInTheDocument();
+
+      pane.setProps({mapStyle: {...INITIAL_MAP_STYLE, styleType: NO_MAP_ID}});
+      expect(provider()).not.toBeInTheDocument();
+      expect(map.count('sourcedata')).toBe(0);
+
+      pane.setProps({mapStyle: INITIAL_MAP_STYLE});
+      expect(provider()).toBeInTheDocument();
+    });
+  });
+
+  test('moves every listener to the new map when the map library changes', () => {
+    const getMapboxRef = jest.fn();
+    const onMapStyleLoaded = jest.fn();
+    const pane = renderPane({getMapboxRef, onMapStyleLoaded});
+    const first = new FakeMap();
+    pane.attach(first);
+    first.fire('style.load', {});
+    expect(onMapStyleLoaded).toHaveBeenLastCalledWith(first);
+    expect(first.listeners).not.toHaveLength(0);
+
+    const second = new FakeMap();
+    pane.attach(second);
+    expect(first.listeners).toEqual([]);
+    second.fire('style.load', {});
+    expect(onMapStyleLoaded).toHaveBeenLastCalledWith(second);
+
+    getMapboxRef.mockClear();
+    pane.attach(null);
+    expect(getMapboxRef).toHaveBeenCalledWith(null, 0);
+  });
+
+  test('puts Mapbox layers back after the basemap style reloads', () => {
+    const map = new FakeMap();
+    const config = {id: 'heat', type: 'heatmap', source: 'points'};
+    const data = {type: 'FeatureCollection', features: []};
+    const overlay = {id: 'heat', sourceId: 'points', isVisible: true, config, data};
+    const pane = renderPane({generateMapboxLayers: () => ({heat: overlay})});
+    pane.attach(map);
+    map.fire('style.load', {});
+    expect(map.layers.heat).toBe(config);
+    expect(map.addSource).toHaveBeenCalledWith('points', {type: 'geojson', data});
+
+    // A new style starts empty.
+    map.layers = {};
+    map.data = {};
+    map.fire('style.load', {});
+    expect(map.layers.heat).toBe(config);
+    expect(map.data.points.data).toBe(data);
+    expect(map.setLayoutProperty).toHaveBeenLastCalledWith('heat', 'visibility', 'visible');
+  });
+
+  test('passes the right-to-left text plugin to the basemap only when it is set', () => {
+    const pane = renderPane();
+    expect(pane.seen.basemap.props).not.toHaveProperty('RTLTextPlugin');
+    pane.setProps({RTLTextPlugin: false});
+    expect(pane.seen.basemap.props.RTLTextPlugin).toBe(false);
+  });
+
+  describe('layer callbacks', () => {
+    const layer = {
+      id: 'cells',
+      type: 'grid',
+      config: {isVisible: true, visConfig: {}},
+      shouldRenderLayer: () => false
+    };
+    const withLayer = {visState: {...INITIAL_VIS_STATE, layers: [layer], layerOrder: ['cells']}};
+
+    test('stores a computed color domain with its bins', () => {
+      const pane = renderPane(withLayer);
+      const {onSetLayerDomain} = pane.layerCallbacks();
+      const {layerConfigChange} = pane.visStateActions;
+      onSetLayerDomain(0, [1, 9]);
+      expect(layerConfigChange).toHaveBeenLastCalledWith(layer, {colorDomain: [1, 9]});
+      const aggregatedBins = {0: {i: 0, value: 4, counts: 2}};
+      onSetLayerDomain(0, {domain: [2, 8], aggregatedBins});
+      expect(layerConfigChange).toHaveBeenLastCalledWith(layer, {
+        colorDomain: [2, 8],
+        aggregatedBins
+      });
+      // The layer can be removed while its aggregation is still running.
+      layerConfigChange.mockClear();
+      onSetLayerDomain(5, [1, 9]);
+      expect(layerConfigChange).not.toHaveBeenCalled();
+    });
+
+    test('reports hover, filtered items and bounds for this map', () => {
+      const pane = renderPane({...withLayer, index: 1});
+      const callbacks = pane.layerCallbacks();
+      const info = {picked: true, index: 3};
+      callbacks.onLayerHover(0, info);
+      expect(pane.visStateActions.onLayerHover).toHaveBeenCalledWith(info, 1);
+      callbacks.onFilteredItemsChange(0, {id: 'cells', count: 7});
+      expect(pane.visStateActions.layerFilteredItemsChange).toHaveBeenCalledWith(layer, {
+        id: 'cells',
+        count: 7
+      });
+      callbacks.onFitBounds(0, [-10, -5, 10, 5]);
+      expect(pane.mapStateActions.fitBounds).toHaveBeenCalledWith([-10, -5, 10, 5]);
+      callbacks.onLayerVisConfigChange(0, {opacity: 0.4});
+      expect(pane.visStateActions.layerVisConfigChange).toHaveBeenCalledWith(layer, {
+        opacity: 0.4
+      });
+    });
+
+    test('shows one notification per 3D tileset and clears it once the tiles load', () => {
+      const pane = renderPane(withLayer);
+      const {onTilesetLoadError} = pane.layerCallbacks();
+      const {addNotification, removeNotification} = pane.uiStateActions;
+      onTilesetLoadError(0, 'token');
+      onTilesetLoadError(0, 'generic');
+      const [[token], [generic]] = addNotification.mock.calls;
+      expect(token).toMatchObject({type: 'error', message: TILE3D_LOAD_ERROR_MESSAGE.token});
+      expect(generic.message).toBe(TILE3D_LOAD_ERROR_MESSAGE.generic);
+      expect(generic.id).toBe(token.id);
+      expect(removeNotification).not.toHaveBeenCalled();
+
+      onTilesetLoadError(0, null);
+      expect(removeNotification).toHaveBeenCalledWith(token.id);
+      expect(addNotification).toHaveBeenCalledTimes(2);
+    });
+
+    test('ignores a WMS response for a click that is no longer selected', () => {
+      const coordinate = [10, 20];
+      const pane = renderPane({
+        visState: {...withLayer.visState, clicked: {coordinate, layer: {props: {idx: 0}}}}
+      });
+      const {onWMSFeatureInfo} = pane.layerCallbacks();
+      onWMSFeatureInfo(0, {featureInfo: 'old', coordinate: [10, 20]});
+      expect(pane.visStateActions.wmsFeatureInfo).not.toHaveBeenCalled();
+      onWMSFeatureInfo(0, {featureInfo: 'new', coordinate});
+      expect(pane.visStateActions.wmsFeatureInfo).toHaveBeenCalledWith(layer, 'new', coordinate);
+    });
+  });
+
+  test('draws enabled polygon filters alongside sketched shapes', () => {
+    const shape = (id: string) => ({
+      type: 'Feature',
+      id,
+      properties: {},
+      geometry: {type: 'Polygon', coordinates: []}
+    });
+    const polygonFilter = (id: string, enabled: boolean) => ({
+      id,
+      type: 'polygon',
+      dataId: [],
+      layerId: [],
+      enabled,
+      value: shape(id)
+    });
+    const pane = renderPane({
+      visState: {
+        ...INITIAL_VIS_STATE,
+        editor: {...INITIAL_VIS_STATE.editor, features: [shape('sketch')]},
+        filters: [polygonFilter('on', true), polygonFilter('off', false)]
+      }
+    });
+    const {featureCollection} = pane.seen.layerArgs[1].editorInfo;
+    expect(featureCollection.features.map(feature => feature.id)).toEqual(['sketch', 'on']);
+  });
+
+  describe('map controls', () => {
+    test('toggle a layer on this map or on every map', () => {
+      const pane = renderPane({index: 1});
+      pane.seen.controls.onMapToggleLayer('cells');
+      expect(pane.visStateActions.toggleLayerForMap).toHaveBeenCalledWith(1, 'cells');
+      const layer = {id: 'cells', config: {isVisible: true}};
+      pane.seen.controls.onToggleLayerVisibility(layer);
+      expect(pane.visStateActions.layerConfigChange).toHaveBeenCalledWith(layer, {
+        isVisible: false
+      });
+    });
+
+    test('extract data for the layer picked in the shape menu', () => {
+      const pane = renderPane();
+      pane.seen.editor.onExtractData({id: 'cells', config: {}});
+      expect(pane.visStateActions.extractDataFromFeature).toHaveBeenCalledWith({layerId: 'cells'});
+    });
+
+    test.each([
+      {active: false, enabled: false, changed: true},
+      {active: true, enabled: true, changed: true},
+      {active: false, enabled: true, changed: false}
+    ])(
+      'the legend button keeps the legend setting in step (active=$active, enabled=$enabled)',
+      ({active, enabled, changed}) => {
+        const legend = {...INITIAL_VIS_STATE.interactionConfig.legend, enabled};
+        const pane = renderPane({
+          mapControls: {
+            ...INITIAL_UI_STATE.mapControls,
+            mapLegend: {...INITIAL_UI_STATE.mapControls.mapLegend, active}
+          },
+          visState: {
+            ...INITIAL_VIS_STATE,
+            interactionConfig: {...INITIAL_VIS_STATE.interactionConfig, legend}
+          }
+        });
+        pane.seen.controls.onToggleMapControl('mapLegend');
+        expect(pane.uiStateActions.toggleMapControl).toHaveBeenCalledWith('mapLegend', 0);
+        expect(pane.visStateActions.interactionConfigChange.mock.calls).toEqual(
+          changed ? [[{...legend, enabled: !active}]] : []
+        );
+      }
+    );
+  });
+
+  describe('camera updates', () => {
+    const globeState = {
+      ...INITIAL_MAP_STATE,
+      width: 640,
+      height: 480,
+      globe: {...INITIAL_MAP_STATE.globe!, enabled: true}
+    };
+    const move = (pane, longitude: number, interactionState?: Record<string, boolean>) =>
+      act(() =>
+        pane.pane.current._onViewportChange({
+          viewState: {...pane.camera(), longitude},
+          interactionState
+        })
+      );
+    beforeEach(() => jest.useFakeTimers());
+
+    test('a globe follows a drag at once, including the update that ends it', () => {
+      const pane = renderPane({mapState: globeState});
+      move(pane, 10, {isPanning: true});
+      expect(pane.camera().longitude).toBe(10);
+      move(pane, 11, {isPanning: false});
+      expect(pane.camera().longitude).toBe(11);
+    });
+
+    test('a globe defers updates that deck.gl sends while rendering', () => {
+      const pane = renderPane({mapState: globeState});
+      const {longitude} = pane.camera();
+      move(pane, 25, {isPanning: false});
+      expect(pane.camera().longitude).toBe(longitude);
+      act(() => {
+        jest.advanceTimersByTime(0);
+      });
+      expect(pane.camera().longitude).toBe(25);
+    });
+
+    test('a flat map follows every update and shares the settled camera once', () => {
+      const pane = renderPane();
+      pane.mapStateActions.updateMap.mockClear();
+      move(pane, 30);
+      move(pane, 31);
+      expect(pane.camera().longitude).toBe(31);
+      expect(pane.mapStateActions.updateMap).not.toHaveBeenCalled();
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      expect(pane.mapStateActions.updateMap).toHaveBeenCalledTimes(1);
+      expect(pane.mapStateActions.updateMap.mock.calls[0][0]).toMatchObject({
+        longitude: 31,
+        width: 640,
+        height: 480
+      });
+    });
+
+    test('an image export never moves the live map', () => {
+      const pane = renderPane({isExport: true});
+      const {longitude} = pane.camera();
+      move(pane, 40, {isPanning: true});
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+      expect(pane.camera().longitude).toBe(longitude);
+      expect(pane.mapStateActions.updateMap).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deck.gl lifecycle', () => {
+    test('forwards load, device and render events to the embedding app', () => {
+      const callbacks = {onDeckLoad: jest.fn(), onDeckAfterRender: jest.fn()};
+      const onDeckInitialized = jest.fn();
+      const pane = renderPane({deckRenderCallbacks: callbacks, onDeckInitialized});
+      const deck = {isInitialized: true};
+      pane.pane.current._deck = deck;
+      pane.seen.deck.onLoad();
+      expect(callbacks.onDeckLoad).toHaveBeenCalledTimes(1);
+      const device = {type: 'webgl'};
+      pane.seen.deck.onDeviceInitialized(device);
+      expect(onDeckInitialized).toHaveBeenCalledWith(deck, device);
+      act(() => pane.seen.deck.onAfterRender());
+      expect(callbacks.onDeckAfterRender).toHaveBeenCalledWith(
+        expect.objectContaining({layers: expect.any(Array)})
+      );
+    });
+
+    test('refreshes the loading indicator only when layer loading starts or stops', () => {
+      jest.useFakeTimers();
+      const tiles = {id: 'tiles', internalState: {}, isLoaded: false};
+      const pane = renderPane({generateDeckGLLayers: () => [tiles]});
+      const {setLoadingIndicator} = pane.visStateActions;
+      const renderFrame = () =>
+        act(() => {
+          pane.seen.deck.onAfterRender();
+          jest.advanceTimersByTime(200);
+        });
+      renderFrame();
+      renderFrame();
+      expect(setLoadingIndicator).toHaveBeenCalledTimes(1);
+      // No change is requested; the action only makes the indicator update.
+      expect(setLoadingIndicator).toHaveBeenCalledWith({change: 0});
+      tiles.isLoaded = true;
+      renderFrame();
+      renderFrame();
+      expect(setLoadingIndicator).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+      {x: -1, y: 20},
+      {x: 20, y: -1},
+      {x: undefined, y: 20}
+    ])('shows no editor tooltip for a pointer outside the map: %j', position => {
+      const getTooltip = jest.spyOn(EditorLayerUtils, 'getTooltip').mockReturnValue({text: 'tip'});
+      const pane = renderPane();
+      expect(pane.seen.deck.getTooltip(position)).toBeNull();
+      expect(getTooltip).not.toHaveBeenCalled();
+      expect(pane.seen.deck.getTooltip({x: 0, y: 0})).toEqual({text: 'tip'});
+    });
+  });
+});
+
+describe('map context menu actions', () => {
+  const originalConfig = {...getApplicationConfig()};
+  afterEach(() => initApplicationConfig(originalConfig));
+
+  const note = (id: string, isVisible: boolean) => ({id, kind: AnnotationKind.TEXT, isVisible});
+
+  function renderMenuPane({
+    annotations = [] as ReturnType<typeof note>[],
+    annotationActive = false,
+    index = 0,
+    deck = null as any,
+    children = null as React.ReactNode
+  } = {}) {
+    initApplicationConfig({enableAnnotations: true});
+    (MapContainer.prototype._renderMap as jest.Mock).mockReturnValue(<div>{children}</div>);
+    const visStateActions = {updateAnnotation: jest.fn(), addAnnotation: jest.fn()};
+    const uiStateActions = {toggleMapControl: jest.fn()};
+    const ref = createRef<any>();
+    const mapState = {...INITIAL_MAP_STATE, width: 400, height: 300};
+    const element = (extraVisState = {}) => (
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={mapState}>
+            <MapContainer
+              ref={ref}
+              index={index}
+              mapState={mapState}
+              mapStyle={INITIAL_MAP_STYLE}
+              mapControls={{
+                ...INITIAL_UI_STATE.mapControls,
+                annotation: {...INITIAL_UI_STATE.mapControls.annotation, active: annotationActive}
+              }}
+              visState={{...INITIAL_VIS_STATE, annotations, ...extraVisState}}
+              visStateActions={visStateActions}
+              uiStateActions={uiStateActions}
+              mapStateActions={{updateMap: jest.fn()}}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    const view = render(element());
+    ref.current._deck = deck;
+    const map = view.container.firstElementChild as HTMLElement;
+    jest
+      .spyOn(map, 'getBoundingClientRect')
+      .mockReturnValue({left: 0, top: 0, width: 400, height: 300} as DOMRect);
+    return {
+      map,
+      visStateActions,
+      uiStateActions,
+      update: (extraVisState: Record<string, any>) => view.rerender(element(extraVisState)),
+      rightClick: (target: Element = map, from = {clientX: 200, clientY: 150}) => {
+        // jsdom has no PointerEvent, so fireEvent.pointerDown would lose the button and position.
+        fireEvent(target, new MouseEvent('pointerdown', {bubbles: true, button: 2, ...from}));
+        fireEvent.contextMenu(target, {clientX: 200, clientY: 150});
+      }
+    };
+  }
+  const menu = () => screen.queryByRole('menu');
+
+  test.each([
+    {annotationActive: false, index: 1},
+    {annotationActive: true, index: 0}
+  ])(
+    'adds an annotation at the clicked point (panel open=$annotationActive, map $index)',
+    ({annotationActive, index}) => {
+      const pane = renderMenuPane({
+        annotations: [note('hidden', false), note('shown', true)],
+        annotationActive,
+        index
+      });
+      pane.rightClick();
+      fireEvent.click(screen.getByRole('menuitem', {name: 'Add Annotation'}));
+      const [[added]] = pane.visStateActions.addAnnotation.mock.calls;
+      expect(added.mapIndex).toBe(index);
+      // The click was in the middle of the map.
+      expect(added.anchorPoint[0]).toBeCloseTo(INITIAL_MAP_STATE.longitude, 4);
+      expect(added.anchorPoint[1]).toBeCloseTo(INITIAL_MAP_STATE.latitude, 4);
+      // Hidden annotations come back so the new one does not appear alone.
+      expect(pane.visStateActions.updateAnnotation.mock.calls).toEqual([
+        ['hidden', {isVisible: true}]
+      ]);
+      expect(pane.uiStateActions.toggleMapControl.mock.calls).toEqual(
+        annotationActive ? [] : [['annotation', index]]
+      );
+      expect(menu()).not.toBeInTheDocument();
+    }
+  );
+
+  test('hides every visible annotation, or shows them all once all are hidden', () => {
+    const some = renderMenuPane({annotations: [note('a', true), note('b', false)]});
+    some.rightClick();
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Hide Annotations'}));
+    expect(some.visStateActions.updateAnnotation.mock.calls).toEqual([['a', {isVisible: false}]]);
+    expect(menu()).not.toBeInTheDocument();
+    cleanup();
+
+    const none = renderMenuPane({annotations: [note('a', false), note('b', false)]});
+    none.rightClick();
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Show Annotations'}));
+    expect(none.visStateActions.updateAnnotation.mock.calls).toEqual([
+      ['a', {isVisible: true}],
+      ['b', {isVisible: true}]
+    ]);
+  });
+
+  test('stays closed after a right-drag and over controls drawn on the map', () => {
+    const pane = renderMenuPane({children: <div className="map-control">Legend</div>});
+    pane.rightClick();
+    expect(menu()).toBeInTheDocument();
+    pane.rightClick(pane.map, {clientX: 150, clientY: 150});
+    expect(menu()).not.toBeInTheDocument();
+    pane.rightClick(screen.getByText('Legend'));
+    expect(menu()).not.toBeInTheDocument();
+  });
+
+  test('leaves a right-click on a drawn shape to the shape menu', () => {
+    const pickMultipleObjects = jest.fn(() => [{object: {id: 'shape'}}]);
+    const canvas = {getBoundingClientRect: () => ({left: 20, top: 10})};
+    const pane = renderMenuPane({deck: {canvas, pickMultipleObjects}});
+    pane.rightClick();
+    expect(menu()).not.toBeInTheDocument();
+    expect(pickMultipleObjects).toHaveBeenCalledWith(expect.objectContaining({x: 180, y: 140}));
+
+    pickMultipleObjects.mockReturnValue([]);
+    pane.rightClick();
+    expect(menu()).toBeInTheDocument();
+  });
+
+  test('still opens when deck.gl cannot pick', () => {
+    const pickMultipleObjects = () => {
+      throw new Error('Deck is not ready');
+    };
+    const canvas = {getBoundingClientRect: () => ({left: 0, top: 0})};
+    renderMenuPane({deck: {canvas, pickMultipleObjects}}).rightClick();
+    expect(menu()).toBeInTheDocument();
+  });
+
+  test('closes when a tooltip appears and does not reopen after it goes away', () => {
+    const pane = renderMenuPane();
+    pane.rightClick();
+    expect(menu()).toBeInTheDocument();
+    pane.update({hoverInfo: {layer: {id: 'points'}}});
+    expect(menu()).not.toBeInTheDocument();
+    pane.update({hoverInfo: undefined});
+    expect(menu()).not.toBeInTheDocument();
+  });
 });
