@@ -64,16 +64,17 @@ Create a `.env` file at the root directory by copying from `.env.template`:
 cp .env.template .env
 ```
 
-Then update the following environment variables in your `.env` file:
+Then update the following environment variables in your `.env` file, and remove the ones you do not use:
 
 ```sh
-MAPBOX_ACCESS_TOKEN=<your_mapbox_token>
-DROPBOX_CLIENT_ID=<your_dropbox_client_id>
-MAPBOX_EXPORT_TOKEN=<your_mapbox_export_token>
-CARTO_CLIENT_ID=<your_carto_client_id>
-FOURSQUARE_CLIENT_ID=<your_foursquare_client_id>
-FOURSQUARE_DOMAIN=<your_foursquare_domain>
-FOURSQUARE_USER_MAPS_URL=<your_foursquare_user_map_url>
+MapboxAccessToken=<your_mapbox_token>
+DropboxClientId=<your_dropbox_client_id>
+MapboxExportToken=<your_mapbox_export_token>
+CartoClientId=<your_carto_client_id>
+FoursquareClientId=<your_foursquare_client_id>
+FoursquareDomain=<your_foursquare_domain>
+FoursquareAPIURL=<your_foursquare_api_url>
+FoursquareUserMapsURL=<your_foursquare_user_map_url>
 GoogleDriveClientId=<your_google_oauth_web_client_id>
 ```
 
