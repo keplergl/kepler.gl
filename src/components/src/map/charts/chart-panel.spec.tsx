@@ -15,6 +15,7 @@ import {
   createBarChart,
   createBigNumberChart,
   createHeatmapChart,
+  createHorizontalBarChart,
   createLayerChart,
   createLineChart,
   createPivotTableChart,
@@ -28,7 +29,12 @@ import {ChartsSchema, chartPropsV1, KeplerGlSchema, VisState} from '@kepler.gl/s
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
-import {generatePolygonFilter, getApplicationConfig, initApplicationConfig, nextDown} from '@kepler.gl/utils';
+import {
+  generatePolygonFilter,
+  getApplicationConfig,
+  initApplicationConfig,
+  nextDown
+} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
 import {ChartPanelContentFactory} from './chart-panel';
@@ -530,7 +536,12 @@ describe('ChartManager reactivity', () => {
     const saved = KeplerGlSchema.getConfigToSave(store.getState());
     const restored = visStateUpdaters.receiveMapConfigUpdater(
       {...INITIAL_VIS_STATE, datasets: {d1: makeTable()}},
-      {payload: {config: KeplerGlSchema.parseSavedConfig(saved)!, options: {keepExistingConfig: true}}}
+      {
+        payload: {
+          config: KeplerGlSchema.parseSavedConfig(saved)!,
+          options: {keepExistingConfig: true}
+        }
+      }
     );
     expect(mapRows(restored.datasets.d1)).toEqual(selected);
 
@@ -659,7 +670,8 @@ test('loads old object bar selections and groups by object content after clearin
     pinned: true,
     axis: {field, aggregation: 'countUnique'}
   });
-  const reload = charts => schema.load(JSON.parse(JSON.stringify(schema.save(charts))).charts).charts;
+  const reload = charts =>
+    schema.load(JSON.parse(JSON.stringify(schema.save(charts))).charts).charts;
   const {getByRole, store, dispatch} = renderManager({
     ...INITIAL_VIS_STATE,
     datasets: {d1: dataset},
@@ -833,8 +845,19 @@ const TestSourceSelector = ({datasets, dataId, onSelect}) => (
     ))}
   </select>
 );
-const TestColorSelector = ({colorUI, setColorUI}) => (
+const PICKED_RANGE = {
+  name: 'Picked',
+  type: 'sequential',
+  category: 'Custom',
+  colors: ['#000000', '#777777', '#ffffff']
+};
+const TestColorSelector = ({colorSets, colorUI, setColorUI}) => (
   <>
+    <output aria-label="Selected color">{JSON.stringify(colorSets[0].selectedColor)}</output>
+    <output aria-label="Palette steps">{colorUI.colorRangeConfig.steps}</output>
+    <button onClick={() => colorSets[0].setColor(colorSets[0].isRange ? PICKED_RANGE : [1, 2, 3])}>
+      Pick color
+    </button>
     <button
       onClick={() => setColorUI({colorRangeConfig: {reversed: !colorUI.colorRangeConfig.reversed}})}
     >
@@ -848,10 +871,15 @@ const EditableChartPanel = ChartPanelContentFactory(
   TestFieldSelector as any,
   TestSourceSelector as any,
   TestColorSelector as any,
-  EmptyControl as any
+  (({onClose}) => <button onClick={onClose}>Close JSON editor</button>) as any
 );
 
-function renderEditable(chartConfig, datasets = {d1: makeDataset()}) {
+function renderEditable(
+  chartConfig,
+  datasets: Record<string, KeplerTable> = {d1: makeDataset()},
+  layers: any[] = [],
+  display: Record<string, boolean> = {isConfigActive: true}
+) {
   const updateChart = jest.fn();
   const removeChart = jest.fn();
   return {
@@ -860,9 +888,9 @@ function renderEditable(chartConfig, datasets = {d1: makeDataset()}) {
     ...renderWithTheme(
       <IntlProvider locale="en" messages={messages.en}>
         <EditableChartPanel
-          charts={[{...chartConfig, display: {isConfigActive: true}}]}
+          charts={[{...chartConfig, display}]}
           datasets={datasets}
-          layers={[]}
+          layers={layers}
           visStateActions={{updateChart, removeChart} as any}
         />
       </IntlProvider>
@@ -1138,5 +1166,517 @@ describe('chart-owned GPU filter exclusion', () => {
     dispatch(VisStateActions.setFilter(0, 'value', [3, 3]));
     const updated = jest.mocked(computeChart).mock.calls;
     expect(updated[updated.length - 1][1]?.filteredIndex).toEqual([2]);
+  });
+});
+
+const TYPED_FIELDS = [
+  {name: 'name', type: 'string'},
+  {name: 'price', type: 'real'},
+  {name: 'start', type: 'timestamp'},
+  {name: 'end', type: 'timestamp'}
+];
+const field = (name: string) => {
+  const {type} = TYPED_FIELDS.find(item => item.name === name) as {type: string};
+  return {name, type};
+};
+
+function makeTypedDataset(id = 'd1') {
+  return new KeplerTable({info: {id}, color: [0, 0, 0]}).updateSchema({
+    fields: TYPED_FIELDS as any,
+    rows: [
+      ['A', 1.5, 1577836800000, 1577923200000],
+      ['B', 2.5, 1580515200000, 1580601600000],
+      ['C', 3.5, 1583020800000, 1583107200000]
+    ]
+  });
+}
+
+/** Open the dropdown in the settings row with this label. */
+function openDropdown(container: HTMLElement, label: string): HTMLElement[] {
+  const row = within(container).getByText(label).closest('.side-panel-panel__label')
+    ?.parentElement as HTMLElement;
+  fireEvent.click(row.querySelector('.item-selector__dropdown') as HTMLElement);
+  return Array.from(document.querySelectorAll<HTMLElement>('.list__item'));
+}
+
+function chooseOption(container: HTMLElement, label: string, option: string) {
+  const item = openDropdown(container, label).find(node => node.textContent === option);
+  fireEvent.click(item as HTMLElement);
+}
+
+describe('chart settings controls', () => {
+  const originalIntersectionObserver = window.IntersectionObserver;
+
+  beforeAll(() => {
+    window.IntersectionObserver = class {
+      observe() {
+        return undefined;
+      }
+      unobserve() {
+        return undefined;
+      }
+      disconnect() {
+        return undefined;
+      }
+    } as unknown as typeof IntersectionObserver;
+  });
+
+  afterAll(() => {
+    window.IntersectionObserver = originalIntersectionObserver;
+  });
+
+  const selectField = (view, index: number, value: string) =>
+    fireEvent.change(view.getAllByLabelText('Chart field')[index], {target: {value}});
+
+  test.each([
+    {kind: 'big number', createChart: createBigNumberChart, axis: 'axis'},
+    {kind: 'horizontal bar', createChart: createHorizontalBarChart, axis: 'xAxis'},
+    {kind: 'vertical bar', createChart: createBarChart, axis: 'yAxis'},
+    {kind: 'line', createChart: createLineChart, axis: 'yAxis'},
+    {kind: 'heatmap', createChart: createHeatmapChart, axis: 'value'},
+    {kind: 'pivot table', createChart: createPivotTableChart, axis: 'value'}
+  ])('changing the $kind aggregation keeps the measured field', ({createChart, axis}) => {
+    const measure = {field: field('price'), aggregation: 'sum', title: 'price'};
+    const view = renderEditable(
+      createChart({id: 'editable', dataId: 'd1', [axis]: measure} as any),
+      {d1: makeTypedDataset()}
+    );
+    chooseOption(view.container, 'Aggregation', 'Maximum');
+    expect(view.updateChart).toHaveBeenCalledTimes(1);
+    expect(view.updateChart).toHaveBeenCalledWith('editable', {
+      [axis]: {...measure, aggregation: 'maximum'}
+    });
+  });
+
+  test.each([
+    {name: 'price', aggregation: BinType.numericBin},
+    {name: 'start', aggregation: BinType.timeBin},
+    {name: 'name', aggregation: BinType.uniqueBin},
+    {name: '', aggregation: BinType.uniqueBin}
+  ])('groups X values by $aggregation for field "$name"', ({name, aggregation}) => {
+    const initial = name === 'name' ? 'price' : 'name';
+    const view = renderEditable(
+      createLineChart({
+        id: 'editable',
+        dataId: 'd1',
+        xAxis: {field: field(initial), aggregation: BinType.uniqueBin}
+      }),
+      {d1: makeTypedDataset()}
+    );
+    selectField(view, 0, name);
+    expect(view.updateChart.mock.calls[0][1].xAxis).toMatchObject({
+      field: name ? field(name) : null,
+      aggregation
+    });
+  });
+
+  test.each([
+    ['axis', {interval: 'month'}, {}],
+    ['chart display', {}, {interval: 'month'}]
+  ])('keeps the period from the %s when switching time fields', (_, axis, chartDisplay) => {
+    const view = renderEditable(
+      createLineChart({
+        id: 'editable',
+        dataId: 'd1',
+        xAxis: {field: field('start'), aggregation: BinType.timeBin, ...axis} as any,
+        chartDisplay
+      }),
+      {d1: makeTypedDataset()}
+    );
+    selectField(view, 0, 'end');
+    expect(view.updateChart.mock.calls[0][1].xAxis).toMatchObject({
+      field: field('end'),
+      interval: 'month'
+    });
+    selectField(view, 0, 'price');
+    expect(view.updateChart.mock.calls[1][1].xAxis.interval).toBeUndefined();
+  });
+
+  test('sets the time period on both places that read it and clears it with Auto', () => {
+    const xAxis = {field: field('start'), aggregation: BinType.timeBin, interval: 'day'} as any;
+    const view = renderEditable(
+      createLineChart({id: 'editable', dataId: 'd1', xAxis, chartDisplay: {showLegend: true}}),
+      {d1: makeTypedDataset()}
+    );
+    chooseOption(view.container, 'Period', 'Month');
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      xAxis: {...xAxis, interval: 'month'},
+      chartDisplay: {showLegend: true, interval: 'month'}
+    });
+    chooseOption(view.container, 'Period', 'Auto');
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      xAxis: {...xAxis, interval: null},
+      chartDisplay: {showLegend: true, interval: undefined}
+    });
+  });
+
+  test.each([
+    {
+      name: 'time field',
+      xAxis: {field: field('start'), aggregation: BinType.uniqueBin},
+      shown: true
+    },
+    {
+      name: 'text field',
+      xAxis: {field: field('name'), aggregation: BinType.uniqueBin},
+      shown: false
+    },
+    {name: 'missing axis', xAxis: undefined, shown: false}
+  ])('offers a period only for time axes ($name)', ({xAxis, shown}) => {
+    const chart = createLineChart({id: 'editable', dataId: 'd1'});
+    const view = renderEditable({...chart, xAxis}, {d1: makeTypedDataset()});
+    expect(Boolean(view.queryByText('Period'))).toBe(shown);
+  });
+
+  test('changing a line chart measure keeps its aggregation', () => {
+    const view = renderEditable(
+      createLineChart({
+        id: 'editable',
+        dataId: 'd1',
+        yAxis: {field: null, aggregation: 'average'}
+      }),
+      {d1: makeTypedDataset()}
+    );
+    selectField(view, 1, 'price');
+    expect(view.updateChart).toHaveBeenCalledWith('editable', {
+      yAxis: {field: field('price'), aggregation: 'average', title: 'price'}
+    });
+  });
+
+  test.each([
+    {kind: 'heatmap', createChart: createHeatmapChart},
+    {kind: 'pivot table', createChart: createPivotTableChart}
+  ])('edits the Y and value fields of a $kind independently', ({createChart}) => {
+    const view = renderEditable(
+      createChart({id: 'editable', dataId: 'd1', value: {field: null, aggregation: 'average'}}),
+      {d1: makeTypedDataset()}
+    );
+    selectField(view, 1, 'name');
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      yAxis: {field: field('name'), aggregation: BinType.uniqueBin, title: 'name'}
+    });
+    selectField(view, 2, 'price');
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      value: {field: field('price'), aggregation: 'average', title: 'price'}
+    });
+  });
+
+  test('sets and clears the feature id field without losing other display settings', () => {
+    const chart = createLayerChart('layer-1', LayerChartType.TIME_SERIES, {
+      id: 'editable',
+      dataId: 'd1',
+      chartDisplay: {idField: 'price', numEntries: 7} as any
+    });
+    const view = renderEditable(chart, {d1: makeTypedDataset()});
+    selectField(view, 2, 'name');
+    expect(view.updateChart.mock.calls[0][1].chartDisplay).toMatchObject({
+      idField: 'name',
+      numEntries: 7
+    });
+    selectField(view, 2, '');
+    expect(view.updateChart.mock.calls[1][1].chartDisplay).toMatchObject({
+      idField: null,
+      numEntries: 7
+    });
+  });
+
+  test('moves a layer chart to another layer and its dataset', () => {
+    const layers = [
+      {id: 'layer-1', type: 'point', config: {label: 'Stations', dataId: 'd1'}},
+      {id: 'layer-2', type: 'point', config: {label: '', dataId: 'd2'}}
+    ];
+    const chart = createLayerChart('layer-1', LayerChartType.TIME_SERIES, {
+      id: 'editable',
+      dataId: 'd1',
+      title: 'My series'
+    });
+    const view = renderEditable(
+      chart,
+      {d1: makeTypedDataset(), d2: makeTypedDataset('d2')},
+      layers
+    );
+    // A layer without a label is listed by id.
+    chooseOption(view.container, 'Layer', 'layer-2');
+    expect(view.updateChart).toHaveBeenCalledWith(
+      'editable',
+      expect.objectContaining({layerId: 'layer-2', dataId: 'd2', title: 'My series'})
+    );
+  });
+
+  test('offers only layers that can supply the values of a coordinate chart', () => {
+    const layers = [
+      {id: 'points', type: 'point', config: {label: 'Points', dataId: 'd1'}},
+      {id: 'raster', type: 'rasterTile', config: {label: 'Raster', dataId: 'd1'}}
+    ];
+    const view = renderEditable(
+      createLayerChart('raster', LayerChartType.POINT_VALUES, {id: 'editable', dataId: 'd1'}),
+      {d1: makeTypedDataset()},
+      layers
+    );
+    expect(openDropdown(view.container, 'Layer').map(item => item.textContent)).toEqual(['Raster']);
+  });
+
+  test('switches a bar chart between a palette and a single color', () => {
+    const chart = createBarChart({
+      id: 'editable',
+      dataId: 'd1',
+      chartDisplay: {colorRange: PICKED_RANGE, showLegend: true} as any
+    });
+    const view = renderEditable(chart);
+    fireEvent.click(view.getByText('Pick color'));
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      chartDisplay: {...chart.chartDisplay, colorRange: PICKED_RANGE}
+    });
+    chooseOption(view.container, 'Color by', 'Single color');
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {colorBy: 'none'});
+    view.unmount();
+
+    const single = renderEditable({...chart, colorBy: 'none'});
+    const defaultColor = JSON.parse(single.getByLabelText('Selected color').textContent as string);
+    expect(defaultColor).toHaveLength(3);
+    fireEvent.click(single.getByText('Pick color'));
+    expect(single.updateChart).toHaveBeenLastCalledWith('editable', {
+      chartDisplay: {...chart.chartDisplay, color: [1, 2, 3]}
+    });
+    single.unmount();
+
+    const saved = renderEditable({
+      ...chart,
+      colorBy: 'none',
+      chartDisplay: {color: [9, 8, 7, 255]}
+    });
+    expect(saved.getByLabelText('Selected color')).toHaveTextContent('[9,8,7]');
+  });
+
+  test('heatmap palette picks update the chart and the step count shown', () => {
+    const chart = createHeatmapChart({
+      id: 'editable',
+      dataId: 'd1',
+      chartDisplay: {showLegend: true}
+    });
+    const view = renderEditable(chart);
+    expect(view.getByLabelText('Palette steps')).toHaveTextContent('20');
+    fireEvent.click(view.getByText('Open palette'));
+    expect(view.updateChart).not.toHaveBeenCalled();
+
+    fireEvent.click(view.getByText('Pick color'));
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      chartDisplay: {...chart.chartDisplay, colorRange: PICKED_RANGE}
+    });
+    expect(view.getByLabelText('Palette steps')).toHaveTextContent('3');
+  });
+
+  test('a heatmap without a saved palette starts from a sequential one and can be reversed', () => {
+    const chart = {...createHeatmapChart({id: 'editable', dataId: 'd1'}), chartDisplay: {}};
+    const view = renderEditable(chart);
+    const initial = JSON.parse(view.getByLabelText('Selected color').textContent as string);
+    expect(initial.type).toBe('sequential');
+    expect(initial.colors).toHaveLength(20);
+
+    fireEvent.click(view.getByText('Reverse palette'));
+    const {colorRange} = view.updateChart.mock.calls[0][1].chartDisplay;
+    expect(colorRange.reversed).toBe(true);
+    expect(colorRange.colors).toEqual([...initial.colors].reverse());
+
+    fireEvent.click(view.getByText('Use three colors'));
+    expect(view.updateChart.mock.calls[1][1].chartDisplay.colorRange.colors).toHaveLength(3);
+  });
+
+  test('keeps a palette that already has one color per bar', () => {
+    const colors = ['#111111', '#222222', '#333333'];
+    const view = renderEditable(
+      createBarChart({
+        id: 'editable',
+        dataId: 'd1',
+        chartDisplay: {colorRange: {...PICKED_RANGE, colors}} as any
+      }),
+      {d1: makeTypedDataset()}
+    );
+    selectField(view, 0, 'name');
+    expect(view.updateChart.mock.calls[0][1].chartDisplay.colorRange.colors).toEqual(colors);
+    // Without a field there are no bars to match, so the palette is not touched.
+    view.unmount();
+    const cleared = renderEditable(
+      createBarChart({
+        id: 'editable',
+        dataId: 'd1',
+        xAxis: {field: field('name'), aggregation: BinType.uniqueBin}
+      }),
+      {d1: makeTypedDataset()}
+    );
+    selectField(cleared, 0, '');
+    expect(cleared.updateChart.mock.calls[0][1]).toEqual({
+      xAxis: {field: null, aggregation: BinType.uniqueBin, title: null}
+    });
+  });
+
+  test('formats a big number with the chosen tick format', () => {
+    const chart = createBigNumberChart({
+      id: 'editable',
+      dataId: 'd1',
+      axis: {field: {name: 'value', type: 'integer'}, aggregation: 'sum'}
+    });
+    const datasets = {d1: makeDataset([[1200], [34]])};
+    const view = renderEditable(chart, datasets);
+    const options = openDropdown(view.container, 'Format Ticks');
+    const percent = options.find(item => item.textContent?.includes('%')) as HTMLElement;
+    fireEvent.click(percent);
+    const update = view.updateChart.mock.calls[0][1];
+    expect(update.chartDisplay).toMatchObject({showCaption: true});
+    view.unmount();
+
+    const formatted = renderEditable({...chart, ...update}, datasets);
+    expect(formatted.getByText(/^123,?400(\.0+)?%$/)).toBeInTheDocument();
+    formatted.unmount();
+
+    const plain = renderEditable({...chart, chartDisplay: {format: 'NONE'}}, datasets);
+    expect(plain.queryByText(/%$/)).not.toBeInTheDocument();
+    expect(plain.getByText(/^1,?234$/)).toBeInTheDocument();
+  });
+
+  test.each([
+    [undefined, false],
+    [false, true]
+  ])('toggles the pinned caption (showCaption=%s)', (showCaption, expected) => {
+    const chart = createBigNumberChart({id: 'editable', dataId: 'd1'});
+    const view = renderEditable({...chart, chartDisplay: {format: 'NONE', showCaption}});
+    fireEvent.click(
+      view.getByLabelText(expected ? 'Show caption when pinned' : 'Hide caption when pinned')
+    );
+    expect(view.updateChart).toHaveBeenCalledWith('editable', {
+      chartDisplay: {format: 'NONE', showCaption: expected}
+    });
+  });
+
+  test.each([
+    {kind: 'big number', createChart: createBigNumberChart},
+    {kind: 'bar', createChart: createBarChart}
+  ])('pins and unpins a $kind chart from its header and its settings', ({createChart}) => {
+    for (const pinned of [true, false]) {
+      const view = renderEditable(createChart({id: 'editable', dataId: 'd1', pinned}));
+      fireEvent.click(view.getByLabelText(pinned ? 'Unpin chart' : 'Pin chart'));
+      fireEvent.click(view.container.querySelector('#editable-pinned') as HTMLInputElement);
+      expect(view.updateChart.mock.calls).toEqual([
+        ['editable', {pinned: !pinned}],
+        ['editable', {pinned: !pinned}]
+      ]);
+      view.unmount();
+    }
+  });
+
+  test('settings and the JSON editor replace each other', () => {
+    const chart = createBarChart({id: 'editable', dataId: 'd1'});
+    const view = renderEditable(chart, undefined, undefined, {
+      isConfigActive: false,
+      isJsonEditorActive: true
+    });
+    expect(view.queryByText('Options')).not.toBeInTheDocument();
+    fireEvent.click(
+      view.container.querySelector('[data-for="chart-settings_editable"]') as Element
+    );
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      display: {isConfigActive: true, isJsonEditorActive: false}
+    });
+    fireEvent.click(view.getByText('Close JSON editor'));
+    expect(view.updateChart).toHaveBeenLastCalledWith('editable', {
+      display: {isConfigActive: false, isJsonEditorActive: false}
+    });
+    view.unmount();
+
+    const settings = renderEditable(chart);
+    fireEvent.click(settings.getByLabelText('Edit chart JSON'));
+    expect(settings.updateChart).toHaveBeenLastCalledWith('editable', {
+      display: {isConfigActive: false, isJsonEditorActive: true}
+    });
+  });
+
+  test('toggles map filters on a bar chart', () => {
+    const view = renderEditable(
+      createBarChart({id: 'editable', dataId: 'd1', applyFilters: false})
+    );
+    fireEvent.click(view.container.querySelector('#editable-apply-filters') as HTMLInputElement);
+    expect(view.updateChart).toHaveBeenCalledWith('editable', {applyFilters: true});
+  });
+
+  test('turning cross-filtering on and off starts without a selection', () => {
+    const chart = createHeatmapChart({
+      id: 'editable',
+      dataId: 'd1',
+      xAxis: {field: field('name'), aggregation: BinType.uniqueBin},
+      yAxis: {field: field('price'), aggregation: BinType.uniqueBin}
+    });
+    const toggle = view =>
+      fireEvent.click(view.container.querySelector('#editable-cross-filter') as HTMLInputElement);
+    const datasets = {d1: makeTypedDataset()};
+    const off = renderEditable(chart, datasets);
+    toggle(off);
+    const {crossFilter} = off.updateChart.mock.calls[0][1];
+    expect(crossFilter).toEqual({
+      enabled: true,
+      filterId: expect.stringMatching(/^chart-editable-.+/),
+      fieldNames: {x: 'name', y: 'price'},
+      value: {}
+    });
+    off.unmount();
+
+    const on = renderEditable({...chart, crossFilter: {...crossFilter, value: {x: 'A'}}}, datasets);
+    toggle(on);
+    expect(on.updateChart).toHaveBeenCalledWith('editable', {
+      crossFilter: {...crossFilter, enabled: false, value: {}}
+    });
+  });
+});
+
+describe('chart-owned CPU filter exclusion', () => {
+  const makeCategoryState = (charts): VisState => ({
+    ...INITIAL_VIS_STATE,
+    datasets: {
+      d1: new KeplerTable({info: {id: 'd1'}, color: [0, 0, 0]}).updateSchema({
+        fields: [
+          {name: 'group', type: 'string'},
+          {name: 'region', type: 'string'},
+          {name: 'active', type: 'boolean'}
+        ] as any,
+        rows: [
+          ['A', 'north', true],
+          ['A', 'south', false],
+          ['B', 'north', true],
+          ['B', 'north', false],
+          ['C', 'south', true]
+        ]
+      })
+    },
+    charts
+  });
+  const barChart = (name: string, type: string) =>
+    createBarChart({
+      id: 'bars',
+      dataId: 'd1',
+      pinned: true,
+      xAxis: {field: {name, type}, aggregation: BinType.uniqueBin}
+    });
+
+  test('a selected bar keeps its siblings visible but still respects other CPU filters', () => {
+    const state = visStateUpdaters.createOrUpdateFilterUpdater(
+      makeCategoryState([barChart('group', 'string')]),
+      {id: 'region', dataId: 'd1', field: 'region', value: ['north']}
+    );
+    const {container, getByRole, store} = renderManager(state);
+    const labels = () =>
+      Array.from(container.querySelectorAll('.bar-chart [role="button"]'))
+        .map(bar => bar.getAttribute('aria-label'))
+        .sort();
+    expect(labels()).toEqual(['A: 1', 'B: 2']);
+
+    fireEvent.click(getByRole('button', {name: 'B: 2'}));
+    expect(store.getState().visState.datasets.d1.filteredIndex).toEqual([2, 3]);
+    expect(labels()).toEqual(['A: 1', 'B: 2']);
+  });
+
+  test('selecting a boolean bar filters the map by that value', () => {
+    const {getByRole, store} = renderManager(makeCategoryState([barChart('active', 'boolean')]));
+    fireEvent.click(getByRole('button', {name: 'false: 2'}));
+    expect(store.getState().visState.filters[0].value).toBe(false);
+    expect(store.getState().visState.datasets.d1.filteredIndex).toEqual([1, 3]);
   });
 });
