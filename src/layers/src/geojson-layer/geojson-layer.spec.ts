@@ -1247,6 +1247,12 @@ describe('GeoJsonLayer centroid row alignment', () => {
       [0, 0]
     ]);
     expect(data.textLabelData.map(row => row.index)).toEqual([1, 6, 7, 8]);
+    // A new array would lay out every label again, for example on each step of filter playback.
+    const updated = layer.formatLayerData({[dataset.id]: dataset}, data) as any;
+    expect(updated.textLabelData).toBe(data.textLabelData);
+    const filtered = copyTableAndUpdate(dataset, {filteredIndex: [0, 6, 7]});
+    const filteredData = layer.formatLayerData({[dataset.id]: filtered}, updated) as any;
+    expect(filteredData.textLabelData.map(row => row.index)).toEqual([6, 7]);
     expect(data.textLabelData.map(data.getPosition)).toEqual([
       [10, 10],
       [12.125, 12.125],

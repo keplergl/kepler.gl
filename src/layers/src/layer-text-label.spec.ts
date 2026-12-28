@@ -366,14 +366,15 @@ describe('rows passed to the text layer', () => {
     } as any);
 
     let data: any = null;
-    const update = (max: number) => {
+    let valuesRead = 0;
+    const update = (max: number, domain = [0, SIZE]) => {
       const filter = {
         id: 'filter',
         dataId: [table.id],
         name: ['value'],
         fieldIdx: [2],
         type: 'range',
-        domain: [0, SIZE],
+        domain,
         value: [0, max],
         gpu: true,
         gpuChannel: [0],
@@ -381,10 +382,15 @@ describe('rows passed to the text layer', () => {
       };
       table.filterTable([filter as any], [layer]);
       data = layer.formatLayerData({[table.id]: table}, data);
+      const readValue = data.getFilterValue;
+      data.getFilterValue = row => {
+        valuesRead++;
+        return readValue(row);
+      };
       return layer.renderTextLabelLayer(
         {
           getPixelOffset: () => [0, 0],
-          updateTriggers: {},
+          updateTriggers: {getFilterValue: table.gpuFilter.filterValueUpdateTriggers},
           sharedProps: {filterRange: table.gpuFilter.filterRange}
         },
         {data, mapState: {}, visible: true}
@@ -398,6 +404,11 @@ describe('rows passed to the text layer', () => {
     expect(update(SIZE * 0.11)).toBe(data.data);
     expect(update(SIZE * 0.09)).toBe(data.data);
     expect(update(SIZE * 0.04)).toHaveLength(SIZE * 0.04 + 1);
+    // Reading every row on each step makes playback of a large table slow.
+    expect(valuesRead).toBe(SIZE);
+    // Values are offsets from the start of the domain, so they have to be read again.
+    expect(update(SIZE * 0.04, [-10, SIZE])).toHaveLength(SIZE * 0.04 + 1);
+    expect(valuesRead).toBe(SIZE * 2);
   });
 
   test('are not selected when no label is active', () => {

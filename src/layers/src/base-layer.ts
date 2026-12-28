@@ -1985,7 +1985,12 @@ class Layer implements KeplerLayer {
     const isGlobeMode = Boolean(mapState?.globe?.enabled);
     // Layers without an active label also get here. Skip the scan of the rows for them.
     const labelRows = data.textLabels.some(({getText}) => getText)
-      ? this.selectTextLabelRows(data.data, data.getFilterValue, sharedProps?.filterRange)
+      ? this.selectTextLabelRows(
+          data.data,
+          data.getFilterValue,
+          sharedProps?.filterRange,
+          updateTriggers?.getFilterValue
+        )
       : data.data;
 
     return data.textLabels.reduce((accu, d, i) => {
