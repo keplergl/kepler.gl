@@ -331,3 +331,125 @@ export function textLabelDeckLayerId(
     collisionEnabled ? '-collision' : ''
   }`;
 }
+
+// Below this size, laying out every label once is cheaper than a new layout per filter change.
+const MIN_ROWS_TO_SELECT = 10000;
+// Largest share of rows worth laying out again whenever the filter changes.
+const MAX_SELECTED_SHARE = 0.1;
+// Largest number of rows to lay out again, so that filter playback on very large tables stays smooth.
+const MAX_SELECTED_ROWS = 5000;
+
+type TextLabelRowsCache = {
+  rows: unknown[];
+  // Filter values of every row, one group of channels after another, and what they depend on.
+  values: Float32Array;
+  valuesKey: unknown;
+  rangeKey: string;
+  visibleRows: unknown[];
+};
+
+/**
+ * Read the filter values of every row as the GPU filter gets them: 32-bit floats, with 0 in place
+ * of NaN and infinite values. NaN marks a value that varies within a row, such as trip timestamps.
+ */
+function readFilterValues(
+  rows: unknown[],
+  getFilterValue: (row: any) => unknown,
+  channels: number
+): Float32Array {
+  const result = new Float32Array(rows.length * channels);
+  rows.forEach((row, index) => {
+    const values = getFilterValue(row);
+    for (let channel = 0; channel < channels; channel++) {
+      const value = Array.isArray(values) ? values[channel] : channel === 0 ? values : 0;
+      result[index * channels + channel] =
+        typeof value !== 'number' ? NaN : Number.isFinite(value) ? value : 0;
+    }
+  });
+  return result;
+}
+
+/**
+ * Create a function that returns the label rows inside the GPU filter range.
+ *
+ * TextLayer lays out every character of every row it receives, and the GPU filter hides glyphs
+ * only when they are drawn. Passing the visible rows avoids laying out labels nobody can see.
+ * This is limited to large tables with few visible rows. Otherwise the original array is
+ * returned, and the GPU applies filter changes without a new layout.
+ *
+ * The last result is reused, because a new array makes deck.gl lay the labels out again. The filter
+ * values are read again only when the rows or `filterValueTrigger` change, as in deck.gl, because
+ * reading them for a large table on every step of filter playback is slow.
+ */
+export function createTextLabelRowSelector() {
+  let cache: TextLabelRowsCache | null = null;
+
+  return <T>(
+    rows: T,
+    getFilterValue: unknown,
+    filterRange: unknown,
+    filterValueTrigger?: unknown
+  ): T => {
+    if (
+      !Array.isArray(rows) ||
+      rows.length <= MIN_ROWS_TO_SELECT ||
+      typeof getFilterValue !== 'function' ||
+      !Array.isArray(filterRange) ||
+      !filterRange.length
+    ) {
+      cache = null;
+      return rows;
+    }
+
+    const rangeKey = JSON.stringify(filterRange);
+    // Layers create a new filter accessor on every update, so prefer the trigger.
+    const valuesKey = filterValueTrigger ? JSON.stringify(filterValueTrigger) : getFilterValue;
+    const previous = cache?.rows === rows ? cache : null;
+    const sameValues = previous?.valuesKey === valuesKey;
+    if (previous && sameValues && previous.rangeKey === rangeKey) {
+      return previous.visibleRows as T & unknown[];
+    }
+
+    const channels = filterRange.length;
+    const values =
+      previous && sameValues
+        ? previous.values
+        : readFilterValues(rows, getFilterValue as (row: any) => unknown, channels);
+    const bounds: number[][] = filterRange.map(range => range.map(Math.fround));
+    const isVisible = (index: number) => {
+      for (let channel = 0; channel < channels; channel++) {
+        const value = values[index * channels + channel];
+        // Comparisons with NaN are false, so values that vary within a row are left to the GPU.
+        if (value < bounds[channel][0] || value > bounds[channel][1]) return false;
+      }
+      return true;
+    };
+
+    // Going back to a subset takes half as many rows, so that playback near the limit does not
+    // alternate between the subset and a layout of the whole table.
+    const limit = Math.min(rows.length * MAX_SELECTED_SHARE, MAX_SELECTED_ROWS);
+    const maxSubsetSize = Math.floor(previous?.visibleRows === rows ? limit / 2 : limit);
+    let visibleRows: unknown[] = [];
+    for (let index = 0; index < rows.length; index++) {
+      if (!isVisible(index)) continue;
+      if (visibleRows.length === maxSubsetSize) {
+        visibleRows = rows;
+        break;
+      }
+      visibleRows.push(rows[index]);
+    }
+
+    // The same rows can pass after a small filter step.
+    const previousRows = previous?.visibleRows;
+    if (
+      visibleRows !== rows &&
+      previousRows?.length === visibleRows.length &&
+      visibleRows.every((row, index) => row === previousRows[index])
+    ) {
+      visibleRows = previousRows;
+    }
+
+    cache = {rows, values, valuesKey, rangeKey, visibleRows};
+    return visibleRows as T & unknown[];
+  };
+}

@@ -240,6 +240,198 @@ describe('renderTextLabelLayer', () => {
   });
 });
 
+describe('rows passed to the text layer', () => {
+  type Row = {index: number; value: unknown};
+  const SIZE = 20000;
+  const HIDDEN = [-1, -1];
+  // The listed values, followed by rows outside every range used below.
+  const rowsOf = (values: unknown[], size = SIZE): Row[] =>
+    Array.from({length: size}, (_, index) => ({index, value: values[index] ?? HIDDEN}));
+
+  // One layer instance, as in a live map, where results are reused between renders.
+  function setup(rows: any) {
+    const layer = new PointLayer({id: 'point', dataId: 'data'});
+    const field = {name: 'label', type: ALL_FIELD_TYPES.string} as any;
+    layer.updateLayerConfig({textLabel: [{...DEFAULT_TEXT_LABEL, field}]});
+    const data = {
+      data: rows,
+      textLabels: [{getText: () => 'label', characterSet: ['l']}],
+      getFilterValue: (row: Row) => row.value
+    };
+    const render = (filterRange?: number[][]) =>
+      layer.renderTextLabelLayer(
+        {getPixelOffset: () => [0, 0], updateTriggers: {}, sharedProps: {filterRange}},
+        {data, mapState: {}, visible: true}
+      )[0].props.data;
+    return {data, render};
+  }
+
+  test('contain only the rows inside every filter range, bounds included', () => {
+    const rows = rowsOf([
+      [9, 5],
+      [10, 5],
+      [20, 5],
+      [21, 5],
+      [15, 0],
+      [15, 9]
+    ]);
+    const range = [
+      [10, 20],
+      [5, 5]
+    ];
+    expect(setup(rows).render(range)).toEqual([rows[1], rows[2]]);
+  });
+
+  test('compare values as 32-bit floats, like the GPU filter', () => {
+    const rows = rowsOf([[0.1], [0.2]]);
+    // 0.1 is below this minimum as a double, and equal to it as a 32-bit float.
+    expect(setup(rows).render([[0.1 + 1e-12, 0.15]])).toEqual([rows[0]]);
+  });
+
+  test('treat values that are not finite as 0, like the GPU filter', () => {
+    const rows = rowsOf([[NaN], [Infinity], [5]]);
+    const {render} = setup(rows);
+    expect(render([[0, 1]])).toEqual([rows[0], rows[1]]);
+    expect(render([[5, 6]])).toEqual([rows[2]]);
+  });
+
+  test('keep values that vary within a row for the GPU to filter', () => {
+    const rows = rowsOf([[[1, 2, 3]], [50]]);
+    expect(setup(rows).render([[0, 10]])).toEqual([rows[0]]);
+  });
+
+  test('stay whole for small tables, wide filter windows and missing filters', () => {
+    const small = rowsOf([[1]], 1000);
+    expect(setup(small).render([[1, 1]])).toBe(small);
+
+    const rows = rowsOf(Array.from({length: SIZE / 2}, () => [1]));
+    const {render} = setup(rows);
+    expect(render([[1, 1]])).toBe(rows);
+    expect(render(undefined)).toBe(rows);
+  });
+
+  test('stay whole when a small share of a very large table is still many rows', () => {
+    // 6% of the rows, which is within the share limit.
+    const rows = rowsOf(
+      Array.from({length: 6000}, () => [1]),
+      100000
+    );
+    expect(setup(rows).render([[1, 1]])).toBe(rows);
+  });
+
+  test('do not alternate between a subset and the whole table near the limit', () => {
+    // Windows holding 9%, 11% and 4% of the rows.
+    const shares = [0.09, 0.11, 0.04];
+    const rows = rowsOf(
+      shares.flatMap((share, window) => Array.from({length: SIZE * share}, () => [window]))
+    );
+    const {render} = setup(rows);
+    const count = (window: number) => render([[window, window]]).length;
+    expect(count(0)).toBe(SIZE * 0.09);
+    expect(count(1)).toBe(SIZE);
+    expect(count(0)).toBe(SIZE);
+    expect(count(2)).toBe(SIZE * 0.04);
+    expect(count(0)).toBe(SIZE * 0.09);
+  });
+
+  test('keep the same array until the range, rows or filter accessor change', () => {
+    const {data, render} = setup(rowsOf([[1], [2], [3]]));
+    const first = render([[1, 1]]);
+    // A new array makes deck.gl lay out every label again.
+    expect(render([[1, 1]])).toBe(first);
+    expect(render([[2, 2]])).toEqual([data.data[1]]);
+
+    data.getFilterValue = row => [row.index];
+    expect(render([[2, 2]])).toEqual([data.data[2]]);
+    data.data = rowsOf([]);
+    expect(render([[2, 2]])[0]).toBe(data.data[2]);
+  });
+
+  test('stay stable through real filter updates, which recreate the filter accessor', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        rows: Array.from({length: SIZE}, (_, i) => [37, -122, i]),
+        fields: ['lat', 'lng', 'value'].map(name => ({name, type: ALL_FIELD_TYPES.real}))
+      } as any
+    });
+    const layer = new PointLayer({id: 'point', dataId: table.id});
+    layer.updateLayerConfig({
+      columns: {
+        ...layer.config.columns,
+        lat: {value: 'lat', fieldIdx: 0},
+        lng: {value: 'lng', fieldIdx: 1}
+      },
+      textLabel: [{...DEFAULT_TEXT_LABEL, field: table.fields[2]}]
+    } as any);
+
+    let data: any = null;
+    let valuesRead = 0;
+    const update = (max: number, domain = [0, SIZE]) => {
+      const filter = {
+        id: 'filter',
+        dataId: [table.id],
+        name: ['value'],
+        fieldIdx: [2],
+        type: 'range',
+        domain,
+        value: [0, max],
+        gpu: true,
+        gpuChannel: [0],
+        enabled: true
+      };
+      table.filterTable([filter as any], [layer]);
+      data = layer.formatLayerData({[table.id]: table}, data);
+      const readValue = data.getFilterValue;
+      data.getFilterValue = row => {
+        valuesRead++;
+        return readValue(row);
+      };
+      return layer.renderTextLabelLayer(
+        {
+          getPixelOffset: () => [0, 0],
+          updateTriggers: {getFilterValue: table.gpuFilter.filterValueUpdateTriggers},
+          sharedProps: {filterRange: table.gpuFilter.filterRange}
+        },
+        {data, mapState: {}, visible: true}
+      )[0].props.data;
+    };
+
+    const subset = update(SIZE * 0.09);
+    expect(subset).toHaveLength(SIZE * 0.09 + 1);
+    // The same rows pass, as after a color change.
+    expect(update(SIZE * 0.09)).toBe(subset);
+    expect(update(SIZE * 0.11)).toBe(data.data);
+    expect(update(SIZE * 0.09)).toBe(data.data);
+    expect(update(SIZE * 0.04)).toHaveLength(SIZE * 0.04 + 1);
+    // Reading every row on each step makes playback of a large table slow.
+    expect(valuesRead).toBe(SIZE);
+    // Values are offsets from the start of the domain, so they have to be read again.
+    expect(update(SIZE * 0.04, [-10, SIZE])).toHaveLength(SIZE * 0.04 + 1);
+    expect(valuesRead).toBe(SIZE * 2);
+  });
+
+  test('are not selected when no label is active', () => {
+    const getFilterValue = jest.fn(() => [1]);
+    const layer = new PointLayer({id: 'point', dataId: 'data'});
+    const labels = layer.renderTextLabelLayer(
+      {getPixelOffset: () => [0, 0], updateTriggers: {}, sharedProps: {filterRange: [[1, 1]]}},
+      {
+        data: {data: rowsOf([]), textLabels: [{getText: null, characterSet: []}], getFilterValue},
+        mapState: {},
+        visible: true
+      }
+    );
+    expect(labels).toEqual([]);
+    expect(getFilterValue).not.toHaveBeenCalled();
+  });
+
+  test('leave Arrow tables whole', () => {
+    const table = new Table({value: vectorFromArray(Array.from({length: SIZE}, (_, i) => i))});
+    expect(setup(table).render([[1, 1]])).toBe(table);
+  });
+});
+
 function labelSnapshot(labels: string[], useArrow: boolean) {
   const fields = [
     {name: 'latitude', type: ALL_FIELD_TYPES.real},

@@ -592,6 +592,11 @@ export default class GeoJsonLayer extends Layer {
   filteredIndex: Uint8ClampedArray | null = null;
   filteredIndexTrigger: number[] | null = null;
   centroids: Array<number[] | null> = [];
+  private textLabelRows?: {
+    data?: GeojsonDataMaps;
+    centroids: Array<number[] | null>;
+    rows: {index: number}[];
+  };
   private _geometryDataRevision: number | undefined;
   private _geometryColumnIndex: number | undefined;
   private _geometryArrowChunks: arrow.Data[] = [];
@@ -1052,11 +1057,7 @@ export default class GeoJsonLayer extends Layer {
     const supportsTextLabels =
       this.config.columnMode === COLUMN_MODE_GEOJSON && this.centroids.length > 0;
 
-    const textLabelData = supportsTextLabels
-      ? ((data as GeojsonDataMaps) || [])
-          .filter(d => d && 'properties' in d && this.centroids[d.properties?.index])
-          .map(d => ({index: (d as Feature).properties?.index}))
-      : [];
+    const textLabelData = supportsTextLabels ? this.getTextLabelRows(data) : [];
 
     const textLabels = formatTextLabelData({
       textLabel,
@@ -1107,6 +1108,19 @@ export default class GeoJsonLayer extends Layer {
       textLabels,
       ...accessors
     };
+  }
+
+  /** Rows with a label anchor. A new array makes deck.gl lay out every label again, so reuse it. */
+  private getTextLabelRows(data?: GeojsonDataMaps): {index: number}[] {
+    const {centroids, textLabelRows: previous} = this;
+    if (previous && previous.data === data && previous.centroids === centroids) {
+      return previous.rows;
+    }
+    const rows = (data || [])
+      .filter(d => d && 'properties' in d && centroids[d.properties?.index])
+      .map(d => ({index: (d as Feature).properties?.index}));
+    this.textLabelRows = {data, centroids, rows};
+    return rows;
   }
 
   isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon>): boolean {
