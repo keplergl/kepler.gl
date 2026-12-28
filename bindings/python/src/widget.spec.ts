@@ -385,6 +385,106 @@ describe('notebook widget', () => {
       expect(map.visState().layers).toHaveLength(1);
     });
 
+    describe('with charts and layer settings', () => {
+      const range = (id: string, name: string, value: number[]) => ({
+        ...valueFilter,
+        id,
+        name: [name],
+        value
+      });
+      const chart = (id: string, filterId: string, props = {}) => ({
+        id,
+        type: 'barChart',
+        title: id,
+        dataId: 'cities',
+        xAxis: {field: {name: 'value', type: 'integer'}},
+        crossFilter: {enabled: true, filterId, fieldNames: {x: 'value'}, value: {x: [5, 9]}},
+        ...props
+      });
+      const heatmap = chart('heatmap', 'cells', {
+        type: 'heatmapChart',
+        yAxis: {field: {name: 'lat', type: 'real'}}
+      });
+      const assignVisState = (map: Awaited<ReturnType<typeof displayMap>>, visState: object) =>
+        map.assignConfig({version: 'v1', config: {visState}});
+      const filterIds = (map: Awaited<ReturnType<typeof displayMap>>) =>
+        map.visState().filters.map(({id}) => id);
+      const selections = (map: Awaited<ReturnType<typeof displayMap>>) =>
+        map.visState().charts.map(({crossFilter}) => crossFilter?.value);
+
+      test('replaces the two filters that a heatmap selection owns', async () => {
+        const map = await displayMap();
+        const cells = [range('cells-x', 'value', [5, 9]), range('cells-y', 'lat', [37, 38])];
+        assignVisState(map, {charts: [heatmap], filters: [valueFilter, ...cells]});
+        expect(filterIds(map)).toEqual(['by-value', 'cells-x', 'cells-y']);
+
+        assignVisState(map, {filters: cells});
+        expect(filterIds(map)).toEqual(['cells-x', 'cells-y']);
+        expect(selections(map)).toEqual([{x: [5, 9]}]);
+
+        assignVisState(map, {filters: []});
+        expect(filterIds(map)).toEqual([]);
+        expect(selections(map)).toEqual([{}]);
+      });
+
+      test('removes the filters of removed charts and keeps the others', async () => {
+        const map = await displayMap();
+        const kept = chart('kept', 'kept-filter');
+        assignVisState(map, {
+          charts: [kept, chart('gone', 'gone-filter')],
+          filters: [
+            valueFilter,
+            range('kept-filter', 'value', [5, 9]),
+            range('gone-filter', 'lat', [37.75, 38])
+          ]
+        });
+        assignVisState(map, {charts: [{...kept, title: 'Renamed'}]});
+        expect(map.visState().charts.map(({title}) => title)).toEqual(['Renamed']);
+        expect(filterIds(map)).toEqual(['by-value', 'kept-filter']);
+        expect(selections(map)).toEqual([{x: [5, 9]}]);
+
+        assignVisState(map, {charts: [{...kept, crossFilter: undefined}]});
+        expect(filterIds(map)).toEqual(['by-value']);
+      });
+
+      test('keeps the settings of layers that come back under the same id', async () => {
+        const map = await displayMap();
+        const layerChart = (id: string, layerId: string) =>
+          chart(id, `${id}-filter`, {type: 'layerChart', layerId, crossFilter: undefined});
+        assignVisState(map, {
+          layers: [pointLayer('stays'), pointLayer('goes')],
+          splitMaps: [{layers: {stays: true, goes: true}}, {layers: {stays: false, goes: true}}],
+          charts: [layerChart('stays-chart', 'stays'), layerChart('goes-chart', 'goes')],
+          interactionConfig: {
+            zoomOpacity: {
+              enabled: true,
+              controllers: [
+                {
+                  id: 'fade',
+                  layerIds: ['stays', 'goes'],
+                  stops: [
+                    [1, 0],
+                    [9, 1]
+                  ]
+                }
+              ]
+            }
+          }
+        });
+        assignVisState(map, {layers: [pointLayer('stays'), pointLayer('new')]});
+
+        const {splitMaps, charts, interactionConfig} = map.visState();
+        expect(splitMaps.map(({layers}) => layers)).toEqual([
+          {stays: true, new: true},
+          {stays: false, new: true}
+        ]);
+        expect(charts.map(({id}) => id)).toEqual(['stays-chart']);
+        const {controllers} = interactionConfig.zoomOpacity.config;
+        expect(controllers.map(({layerIds}) => layerIds)).toEqual([['stays']]);
+        expect(renderedRows(map.visState())).toEqual([2, 2]);
+      });
+    });
+
     test('does not duplicate annotations, drawings, effects or bookmarks', async () => {
       const map = await displayMap();
       const camera = {longitude: 0, latitude: 0, zoom: 1, bearing: 0, pitch: 0};
