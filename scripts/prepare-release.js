@@ -20,6 +20,33 @@ function isVersion(value) {
   );
 }
 
+// The changelog and release branch both come from HEAD, so a stale checkout or an old
+// squash-merged release branch would omit merged commits and conflict with master.
+// Uncommitted changes are allowed because the release commit includes them.
+function assertAtLatestMaster(git) {
+  try {
+    git(['fetch', '--quiet', 'origin', '+refs/heads/master:refs/remotes/origin/master']);
+  } catch (error) {
+    throw new Error(`Could not fetch origin/master to check the current commit. ${error.message}`);
+  }
+  const [ahead, behind] = git([
+    'rev-list',
+    '--left-right',
+    '--count',
+    'HEAD...refs/remotes/origin/master'
+  ])
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  if (ahead || behind) {
+    const branch = git(['branch', '--show-current']).trim() || 'detached HEAD';
+    throw new Error(
+      `The current commit (${branch}) is not at the latest origin/master: ${behind} behind, ${ahead} ahead. ` +
+        'Releases must be prepared from up-to-date master. Run git switch master && git pull, then retry.'
+    );
+  }
+}
+
 function prepareRelease(
   version,
   {repoRoot = path.resolve(__dirname, '..'), date = new Date()} = {}
@@ -39,9 +66,11 @@ function prepareRelease(
     throw new Error(`CHANGELOG.md already contains version ${version}.`);
   }
 
+  const git = args => execFileSync('git', args, {cwd: repoRoot, encoding: 'utf8', stdio: 'pipe'});
+  assertAtLatestMaster(git);
+
   const previousVersion = sections[0][1];
   const tag = `v${previousVersion}`;
-  const git = args => execFileSync('git', args, {cwd: repoRoot, encoding: 'utf8', stdio: 'pipe'});
   let baseline;
   try {
     baseline = git(['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]).trim();
@@ -118,6 +147,7 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
     console.log(usage);
+    console.log('Run from up-to-date master: HEAD must match the latest origin/master.');
     console.log('Uses the first CHANGELOG.md release heading and its local v<version> Git tag.');
     console.log('Use an authenticated GitHub CLI (gh). The release commit includes local changes.');
     console.log(
