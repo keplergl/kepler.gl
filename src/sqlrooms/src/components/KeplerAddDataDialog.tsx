@@ -23,7 +23,6 @@ import {
 import {FileDropInput} from './FileDropInput';
 import {getKeplerFactory} from './KeplerInjector';
 import {KeplerProvider} from './KeplerProvider';
-// import type {KeplerS3BrowserProps} from './KeplerS3Browser';
 import {useIntl} from 'react-intl';
 
 const DEFAULT_ACCEPTED_FORMATS = [
@@ -70,8 +69,7 @@ function LoadTileSetContent({
 
 export enum AddDataMethods {
   Upload = 'upload',
-  TileSet = 'tileset',
-  S3 = 's3'
+  TileSet = 'tileset'
 }
 const ADD_DATA_METHODS = [
   {
@@ -82,10 +80,6 @@ const ADD_DATA_METHODS = [
     label: 'Tiles',
     value: AddDataMethods.TileSet
   }
-  // {
-  //   label: 'S3',
-  //   value: AddDataMethods.S3,
-  // },
 ];
 
 export type KeplerAddDataDialogProps = {
@@ -94,18 +88,12 @@ export type KeplerAddDataDialogProps = {
   loadFiles: (files: FileList | string[]) => Promise<void>;
   method?: AddDataMethods;
   acceptedFormats?: string[];
-}; // & KeplerS3BrowserProps;
+};
 
 export const KeplerAddDataDialog = ({
   addDataModal,
   loadTileSet,
   loadFiles,
-  // listS3Files,
-  // loadS3Files,
-  // saveS3Credentials,
-  // loadS3Credentials,
-  // deleteS3Credentials,
-  // s3Browser,
   method = AddDataMethods.Upload,
   acceptedFormats = DEFAULT_ACCEPTED_FORMATS
 }: KeplerAddDataDialogProps) => {
@@ -117,13 +105,6 @@ export const KeplerAddDataDialog = ({
     },
     [loadFiles, addDataModal]
   );
-  // const onLoadS3Files = useCallback(
-  //   async (...args: Parameters<KeplerS3BrowserProps['loadS3Files']>) => {
-  //     await loadS3Files(...args);
-  //     addDataModal.onClose();
-  //   },
-  //   [loadS3Files, addDataModal],
-  // );
   return (
     <KeplerProvider mapId={''}>
       <Dialog
@@ -173,20 +154,6 @@ export const KeplerAddDataDialog = ({
             >
               <LoadTileSetContent loadTileSet={loadTileSet} onClose={addDataModal.onClose} />
             </TabsContent>
-            {/** S3 */}
-            {/* <TabsContent
-              value={AddDataMethods.S3}
-              className="h-full w-full data-[state=inactive]:hidden"
-            >
-              <KeplerS3Browser
-                listS3Files={listS3Files}
-                s3Browser={s3Browser}
-                loadS3Files={onLoadS3Files}
-                saveS3Credentials={saveS3Credentials}
-                loadS3Credentials={loadS3Credentials}
-                deleteS3Credentials={deleteS3Credentials}
-              />
-            </TabsContent> */}
           </Tabs>
         </DialogContent>
       </Dialog>

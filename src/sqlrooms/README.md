@@ -29,7 +29,7 @@ installs them, so the app and Kepler share one Zustand room store:
 
 ```bash
 npm install @kepler.gl/sqlrooms \
-  @sqlrooms/room-shell @sqlrooms/ui @sqlrooms/duckdb-core @sqlrooms/s3-browser
+  @sqlrooms/room-shell @sqlrooms/ui @sqlrooms/duckdb-core
 ```
 
 Install every `@sqlrooms/*` package at one version that satisfies the peer range
