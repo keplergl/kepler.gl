@@ -77,7 +77,7 @@ export function CustomFilterPanelHeaderFactory(): React.ComponentType<FilterPane
               className="hover:bg-foreground/10 h-8 w-8"
               onClick={() => {
                 if (!mapId || filterIdx === undefined) {
-                  throw new Error('Filter index not found by id ${filter.id}');
+                  throw new Error(`Filter index not found by id ${filter.id}`);
                 }
                 return dispatchAction(mapId, removeFilter(filterIdx));
               }}
