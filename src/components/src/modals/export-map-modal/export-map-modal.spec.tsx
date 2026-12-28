@@ -564,10 +564,14 @@ describe('ExportMapModal publishing', () => {
     </IntlProvider>
   );
 
-  async function renderPublish(onPublishHtml, providers: any[] = [storage, legacy, publisher]) {
+  async function renderPublish(
+    onPublishHtml,
+    providers: any[] = [storage, legacy, publisher],
+    props = {}
+  ) {
     let view;
     await act(async () => {
-      view = renderWithTheme(getModal({onPublishHtml}, providers));
+      view = renderWithTheme(getModal({onPublishHtml, ...props}, providers));
     });
     return view;
   }
@@ -632,6 +636,60 @@ describe('ExportMapModal publishing', () => {
       'href',
       page.managementUrl
     );
+  });
+
+  const KEY_WARNING = /contain access keys that will be public/;
+  const mapWith = (metadata, mapStyle = {}, layerConfig = {}) => ({
+    datasets: {a: {label: 'Roads', metadata}},
+    config: {
+      config: {
+        visState: {layers: [{config: {label: 'Trees', ...layerConfig}}]},
+        mapStyle: {mapStyles: {custom: {label: 'My style', ...mapStyle}}}
+      }
+    }
+  });
+
+  test.each([
+    ['a tile template', mapWith({tilesetDataUrl: 'https://{s}.t.test/{z}/{x}?api_key=k'}), 'Roads'],
+    ['a signed link', mapWith({source: 'https://s3.test/a.csv?X-Amz-Signature=k'}), 'Roads'],
+    [
+      'a nested address',
+      mapWith({tiles: [`https://r.test/?url=${encodeURIComponent('https://c.test/a?token=k')}`]}),
+      'Roads'
+    ],
+    ['a password', mapWith({source: 'https://me:pass@files.test/a.csv'}), 'Roads'],
+    ['a style token', mapWith({}, {accessToken: 'pk.k'}), 'My style'],
+    ['a style address', mapWith({}, {url: 'https://m.test/style.json?key=k'}), 'My style'],
+    ['a layer model', mapWith({}, {}, {visConfig: {model: 'https://m.test/?apiKey=k'}}), 'Trees']
+  ])('names what makes an access key public: %s', async (_, props, name) => {
+    await renderPublish(jest.fn(), [publisher], props);
+    await toggleSection();
+    expect(screen.getByText(KEY_WARNING)).toBeVisible();
+    expect(screen.getByText(KEY_WARNING)).toHaveTextContent(name);
+  });
+
+  test('does not warn about maps without access keys', async () => {
+    const metadata = {
+      source: 'https://files.test/a.csv?version=2&keyword=tokens',
+      tilesetDataUrl: 'https://t.test/{z}/{x}/{y}.pbf?key=',
+      description: 'Which key? None.'
+    };
+    await renderPublish(jest.fn(), [publisher], mapWith(metadata, {accessToken: ''}));
+    expect(screen.queryByText(KEY_WARNING)).not.toBeInTheDocument();
+  });
+
+  test('warns about 3D tiles tokens only when they are included', async () => {
+    const map = mapWith({tile3dAccessToken: 'k', tilesetUrl: 'https://t.test/tileset.json'});
+    const options = {...INITIAL_UI_STATE.exportMap, includeLayerApiKeys: false};
+    const {unmount} = await renderPublish(jest.fn(), [publisher], {...map, options});
+    expect(screen.queryByText(KEY_WARNING)).not.toBeInTheDocument();
+    unmount();
+
+    await renderPublish(jest.fn(), [publisher], {
+      ...map,
+      options: {...options, includeLayerApiKeys: true}
+    });
+    expect(screen.getByText(KEY_WARNING)).toHaveTextContent('Roads');
   });
 
   test('replaces an existing page only after confirmation', async () => {

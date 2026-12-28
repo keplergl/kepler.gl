@@ -31,6 +31,7 @@ import {
 } from './components';
 import ExportHtmlMapFactory from './export-html-map';
 import ExportJsonMapFactory from './export-json-map';
+import {getExposedKeySources} from './exposed-keys';
 import PublishHtmlMap, {OnPublishHtml} from './publish-html-map';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
@@ -477,6 +478,11 @@ function ExportMapModalFactory(
             <PublishHtmlMap
               onPublish={onPublishHtml}
               pageName={options.fileName?.trim() || draftTitle}
+              exposedKeySources={getExposedKeySources({
+                datasets,
+                config,
+                includeLayerApiKeys: options.includeLayerApiKeys
+              })}
             />
           ) : null}
         </div>

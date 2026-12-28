@@ -28,6 +28,8 @@ type PublishHtmlMapProps = {
   onPublish: OnPublishHtml;
   /** Name the page will be published under */
   pageName?: string;
+  /** Names of the datasets, layers and map styles that put access keys into the page */
+  exposedKeySources?: string[];
 };
 
 type PublishState = {
@@ -40,11 +42,9 @@ type PublishState = {
 
 const IDLE: PublishState = {status: 'idle'};
 
-const PublishControls: React.FC<PublishHtmlMapProps & {provider: Provider}> = ({
-  provider,
-  onPublish,
-  pageName = ''
-}) => {
+const PublishControls: React.FC<
+  Pick<PublishHtmlMapProps, 'onPublish' | 'pageName'> & {provider: Provider}
+> = ({provider, onPublish, pageName = ''}) => {
   const [{status, page, error, conflictName}, setState] = useState<PublishState>(IDLE);
   const isPublishing = status === 'publishing';
   const isConflict = status === 'conflict' && conflictName === pageName;
@@ -122,7 +122,7 @@ const PublishHelp: React.FC = () => {
       id="export-map-publish-help"
       label={intl.formatMessage({id: 'modal.exportMap.publish.helpLabel'})}
     >
-      {['how', 'what', 'after'].map(topic => (
+      {['how', 'what', 'keys', 'after'].map(topic => (
         <div key={topic}>
           <strong>
             <FormattedMessage id={`modal.exportMap.publish.${topic}Title`} />:
@@ -134,7 +134,7 @@ const PublishHelp: React.FC = () => {
   );
 };
 
-const PublishSection: React.FC<PublishHtmlMapProps> = props => {
+const PublishSection: React.FC<PublishHtmlMapProps> = ({exposedKeySources = [], ...props}) => {
   const {provider, cloudProviders} = useCloudListProvider();
 
   return (
@@ -155,6 +155,14 @@ const PublishSection: React.FC<PublishHtmlMapProps> = props => {
           <ExportMapNotice>
             <FormattedMessage id="modal.exportMap.publish.warning" />
           </ExportMapNotice>
+          {exposedKeySources.length ? (
+            <ExportMapNotice>
+              <FormattedMessage
+                id="modal.exportMap.publish.exposedKeys"
+                values={{names: exposedKeySources.join(', ')}}
+              />
+            </ExportMapNotice>
+          ) : null}
         </div>
       </StyledExportMapSection>
       {provider ? <PublishControls key={provider.name} provider={provider} {...props} /> : null}

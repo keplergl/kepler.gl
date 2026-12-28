@@ -1148,12 +1148,16 @@ export default {
           'Inicia la sessió en un servei d’allotjament. El navegador envia la pàgina directament al teu compte; kepler.gl no en guarda cap còpia.',
         whatTitle: 'Què es publica',
         whatHelp:
-          'La mateixa pàgina interactiva que l’exportació HTML: totes les dades carregades, incloses les files amagades pels filtres, amb les capes, la configuració, el nom i la descripció del mapa. També conté el token de Mapbox, si n’hi ha, i les claus d’API de les capes si les inclous.',
+          'La mateixa pàgina interactiva que l’exportació HTML: totes les dades carregades, incloses les files amagades pels filtres, amb les capes, la configuració, el nom i la descripció del mapa. Els fitxers remots vinculats al mapa es publiquen com a enllaços.',
+        keysTitle: 'Claus d’accés',
+        keysHelp:
+          'La pàgina també conté el token de Mapbox, els tokens dels estils de mapa personalitzats i les claus incloses a les adreces de tessel·les, fitxers o estils de mapa. «Inclou les claus d’API de les capes» només controla els tokens introduïts per separat per a les tessel·les 3D.',
         afterTitle: 'Després de publicar',
         afterHelp:
-          'Els canvis al mapa no apareixen a la pàgina fins que el tornis a publicar. Pots eliminar la pàgina des del teu compte del servei d’allotjament.',
+          'Els canvis al mapa no apareixen a la pàgina fins que el tornis a publicar. Les versions substituïdes poden quedar a l’historial de la pàgina. Per eliminar les dades del tot, elimina la pàgina des del teu compte del servei d’allotjament.',
         warning:
           'Qualsevol persona pot obrir la pàgina publicada i llegir totes les dades del mapa, inclosos el token de Mapbox o les claus d’API de les capes que contingui l’exportació.',
+        exposedKeys: 'Aquests elements contenen claus d’accés que seran públiques: {names}.',
         publish: 'Publica',
         conflict:
           'Ja tens una pàgina amb aquest nom. Substitueix-la o canvia el nom del fitxer per publicar una pàgina diferent.',

@@ -1136,12 +1136,16 @@ export default {
           'Kirjaudu sisään julkaisupalveluun. Selaimesi lähettää sivun suoraan omalle tilillesi; kepler.gl ei säilytä kopiota.',
         whatTitle: 'Mitä julkaistaan',
         whatHelp:
-          'Sama vuorovaikutteinen sivu kuin HTML-viennissä: kaikki ladatut tiedot, myös suodattimien piilottamat rivit, sekä kartan tasot, asetukset, nimi ja kuvaus. Sivu sisältää myös mahdollisen Mapbox-tunnisteen sekä tasojen API-avaimet, jos otat ne mukaan.',
+          'Sama vuorovaikutteinen sivu kuin HTML-viennissä: kaikki ladatut tiedot, myös suodattimien piilottamat rivit, sekä kartan tasot, asetukset, nimi ja kuvaus. Karttaan linkitetyt etätiedostot julkaistaan linkkeinä.',
+        keysTitle: 'Käyttöavaimet',
+        keysHelp:
+          'Sivu sisältää myös Mapbox-tunnisteen, mukautettujen karttatyylien tunnisteet sekä karttatiilien, tiedostojen ja karttatyylien osoitteissa olevat avaimet. ”Sisällytä tasojen API-avaimet” koskee vain 3D-tiilille erikseen annettuja tunnisteita.',
         afterTitle: 'Julkaisun jälkeen',
         afterHelp:
-          'Karttaan tehdyt muutokset näkyvät sivulla vasta, kun julkaiset sen uudelleen. Voit poistaa sivun julkaisupalvelun tililtäsi.',
+          'Karttaan tehdyt muutokset näkyvät sivulla vasta, kun julkaiset sen uudelleen. Korvatut versiot voivat jäädä sivun historiaan. Jos haluat poistaa tiedot kokonaan, poista sivu julkaisupalvelun tililtäsi.',
         warning:
           'Kuka tahansa voi avata julkaistun sivun ja lukea kaikki sen karttatiedot, mukaan lukien viennin mahdollisen Mapbox-tunnisteen ja tasojen API-avaimet.',
+        exposedKeys: 'Nämä sisältävät käyttöavaimia, joista tulee julkisia: {names}.',
         publish: 'Julkaise',
         conflict:
           'Sinulla on jo tämänniminen sivu. Korvaa se tai julkaise erillinen sivu vaihtamalla tiedostonimi.',
