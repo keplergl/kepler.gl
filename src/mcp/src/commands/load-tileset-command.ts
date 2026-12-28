@@ -3,7 +3,6 @@
 
 import {z} from 'zod';
 import {PMTilesSource} from '@loaders.gl/pmtiles';
-import {addDataToMap} from '@kepler.gl/actions';
 import {
   ALL_FIELD_TYPES,
   DatasetType,
@@ -22,6 +21,7 @@ import {
   wmsCapabilitiesToDatasetMetadata,
   buildWmsGetCapabilitiesUrl
 } from '@kepler.gl/table';
+import {registerRemoteDataset} from './register-dataset';
 import type {KeplerContext, RoomCommand} from './types';
 
 function isGoogleTileset(url: string): boolean {
@@ -246,60 +246,29 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
           bitmap: DatasetType.BITMAP
         };
         const datasetId = `tileset_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        await new Promise<void>((resolve, reject) => {
-          const onAbort = () =>
-            reject(
-              new Error('Tileset import cancelled; pending table creation may still complete.')
-            );
-          const finish = () => {
-            try {
-              checkCancelled();
-              if (!ctx.getVisState().datasets[datasetId]) {
-                throw new Error(
-                  'Dataset registration failed. The host must return the task middleware completion promise from dispatch.'
-                );
-              }
-              resolve();
-            } catch (error) {
-              reject(error);
-            }
-          };
-          execution.signal?.addEventListener('abort', onAbort, {once: true});
-          // The task middleware resolves only after its reducer continuations commit.
-          // Check the dataset too: table-creation failures become error notifications.
-          Promise.resolve()
-            .then(() => {
-              checkCancelled();
-              return ctx.dispatch(
-                addDataToMap({
-                  datasets: [
-                    {
-                      info: {
-                        id: datasetId,
-                        label: args.datasetName,
-                        type: types[args.type],
-                        format: 'rows'
-                      },
-                      data: {fields: metadata.fields ?? [], rows: []},
-                      metadata,
-                      supportedFilterTypes: [
-                        ALL_FIELD_TYPES.real,
-                        ALL_FIELD_TYPES.integer,
-                        ALL_FIELD_TYPES.boolean,
-                        ...(args.type === 'vectorTile'
-                          ? [ALL_FIELD_TYPES.string, ALL_FIELD_TYPES.timestamp]
-                          : [])
-                      ],
-                      disableDataOperation: true
-                    }
-                  ],
-                  options: {autoCreateLayers: false, centerMap: false}
-                })
-              );
-            })
-            .then(finish, reject)
-            .finally(() => execution.signal?.removeEventListener('abort', onAbort));
-        });
+        await registerRemoteDataset(
+          ctx,
+          {
+            info: {
+              id: datasetId,
+              label: args.datasetName,
+              type: types[args.type],
+              format: 'rows'
+            },
+            data: {fields: metadata.fields ?? [], rows: []},
+            metadata,
+            supportedFilterTypes: [
+              ALL_FIELD_TYPES.real,
+              ALL_FIELD_TYPES.integer,
+              ALL_FIELD_TYPES.boolean,
+              ...(args.type === 'vectorTile'
+                ? [ALL_FIELD_TYPES.string, ALL_FIELD_TYPES.timestamp]
+                : [])
+            ],
+            disableDataOperation: true
+          },
+          {signal: execution.signal, source: 'Tileset'}
+        );
         return {
           success: true,
           commandId: id,
