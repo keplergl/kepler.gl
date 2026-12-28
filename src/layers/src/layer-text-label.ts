@@ -336,6 +336,8 @@ export function textLabelDeckLayerId(
 const MIN_ROWS_TO_SELECT = 10000;
 // Largest share of rows worth laying out again whenever the filter changes.
 const MAX_SELECTED_SHARE = 0.1;
+// Largest number of rows to lay out again, so that filter playback on very large tables stays smooth.
+const MAX_SELECTED_ROWS = 5000;
 
 type TextLabelRowsCache = {
   rows: unknown[];
@@ -370,8 +372,10 @@ export function createTextLabelRowSelector() {
     }
 
     const rangeKey = JSON.stringify(filterRange);
-    const previous = cache?.rows === rows && cache.getFilterValue === getFilterValue ? cache : null;
-    if (previous?.rangeKey === rangeKey) {
+    // Layers create a new filter accessor on every update, so the rows alone decide whether the
+    // previous result still matters.
+    const previous = cache?.rows === rows ? cache : null;
+    if (previous?.rangeKey === rangeKey && previous.getFilterValue === getFilterValue) {
       return previous.visibleRows as T & unknown[];
     }
 
@@ -383,15 +387,16 @@ export function createTextLabelRowSelector() {
         const value = Array.isArray(values) ? values[channel] : channel === 0 ? values : 0;
         // Values that vary within a row, such as trip timestamps, are left to the GPU.
         if (typeof value !== 'number') return true;
-        const rounded = Math.fround(value);
+        // deck.gl uploads 0 in place of NaN and infinite values.
+        const rounded = Number.isFinite(value) ? Math.fround(value) : 0;
         return rounded >= min && rounded <= max;
       });
     };
 
     // Going back to a subset takes half as many rows, so that playback near the limit does not
     // alternate between the subset and a layout of the whole table.
-    const maxShare = previous?.visibleRows === rows ? MAX_SELECTED_SHARE / 2 : MAX_SELECTED_SHARE;
-    const maxSubsetSize = Math.floor(rows.length * maxShare);
+    const limit = Math.min(rows.length * MAX_SELECTED_SHARE, MAX_SELECTED_ROWS);
+    const maxSubsetSize = Math.floor(previous?.visibleRows === rows ? limit / 2 : limit);
     let visibleRows: unknown[] = [];
     for (const row of rows) {
       if (!isVisible(row)) continue;
@@ -400,6 +405,16 @@ export function createTextLabelRowSelector() {
         break;
       }
       visibleRows.push(row);
+    }
+
+    // The same rows can pass after a style change or a small filter step.
+    const previousRows = previous?.visibleRows;
+    if (
+      visibleRows !== rows &&
+      previousRows?.length === visibleRows.length &&
+      visibleRows.every((row, index) => row === previousRows[index])
+    ) {
+      visibleRows = previousRows;
     }
 
     cache = {rows, getFilterValue: getFilterValue as (row: any) => unknown, rangeKey, visibleRows};

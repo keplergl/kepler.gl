@@ -1983,11 +1983,10 @@ class Layer implements KeplerLayer {
 
     const isArrow = isArrowTable(data.data);
     const isGlobeMode = Boolean(mapState?.globe?.enabled);
-    const labelRows = this.selectTextLabelRows(
-      data.data,
-      data.getFilterValue,
-      sharedProps?.filterRange
-    );
+    // Layers without an active label also get here. Skip the scan of the rows for them.
+    const labelRows = data.textLabels.some(({getText}) => getText)
+      ? this.selectTextLabelRows(data.data, data.getFilterValue, sharedProps?.filterRange)
+      : data.data;
 
     return data.textLabels.reduce((accu, d, i) => {
       if (d.getText) {
