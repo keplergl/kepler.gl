@@ -10,12 +10,15 @@ import {
   createBitmapUrl,
   createModelUrl,
   fewPoints,
+  fewPointsWithEmptyValues,
   flows,
   geohashCells,
   globeH3Cells,
   globePoints,
+  globePointsWithEmptyValues,
   globePolygons,
   h3Cells,
+  h3CellsWithEmptyValues,
   mixedGeometries,
   points,
   polygons,
@@ -34,6 +37,16 @@ export type SceneLayer = {
   config?: Record<string, unknown>;
 };
 
+/** Saved filter of the scene's dataset. */
+export type SceneFilter = {
+  type: string;
+  value: unknown;
+  /** Field names */
+  name?: string[];
+  /** Polygon filters: the layers to filter, `layer-<index>` */
+  layerId?: string[];
+};
+
 /** One map in the screenshot. */
 export type Variant = {
   label: string;
@@ -41,6 +54,7 @@ export type Variant = {
   /** Dataset info and metadata, for datasets without rows */
   dataset?: {type: string; metadata: Record<string, unknown>};
   layers: SceneLayer[];
+  filters?: SceneFilter[];
   mapState?: Record<string, unknown>;
   visState?: Record<string, unknown>;
 };
@@ -56,6 +70,30 @@ const STROKE_RANGE = {
   type: 'sequential',
   category: 'Custom',
   colors: ['#00939c', '#85c4c8', '#feeee8', '#ec9370', '#c22e00']
+};
+// Uneven breaks and groups, so that they differ from the ones of the other scales.
+const CUSTOM_BREAKS_RANGE = {
+  name: 'visual-breaks',
+  type: 'custom',
+  category: 'Custom',
+  colors: ['#2c105c', '#b63679', '#fdae78', '#00939c'],
+  colorMap: [
+    [15, '#2c105c'],
+    [30, '#b63679'],
+    [75, '#fdae78'],
+    [null, '#00939c']
+  ]
+};
+const CUSTOM_CATEGORIES_RANGE = {
+  name: 'visual-categories',
+  type: 'customOrdinal',
+  category: 'Custom',
+  colors: ['#00939c', '#fcfdbf', '#c22e00'],
+  colorMap: [
+    ['delta', '#00939c'],
+    [['alpha', 'gamma'], '#fcfdbf'],
+    ['beta', '#c22e00']
+  ]
 };
 
 const VALUE = {name: 'value', type: 'real'};
@@ -82,6 +120,43 @@ const GLOBE_NO_ATMOSPHERE = createGlobe({atmosphere: false, terminator: false});
 
 const byValue = {colorField: VALUE, colorScale: 'quantile'};
 const byCategory = {colorField: CATEGORY, colorScale: 'ordinal'};
+const byJenks = {colorField: VALUE, colorScale: 'jenks'};
+const byCustomBreaks = {colorField: VALUE, colorScale: 'custom'};
+const byCustomCategories = {colorField: CATEGORY, colorScale: 'customOrdinal'};
+
+// Most layers apply range and time filters on the GPU. Category and polygon filters run on the CPU.
+const VALUE_FILTER: SceneFilter = {name: ['value'], type: 'range', value: [20, 70]};
+const CATEGORY_FILTER: SceneFilter = {
+  name: ['category'],
+  type: 'multiSelect',
+  value: ['alpha', 'gamma']
+};
+const TIME_FILTER: SceneFilter = {
+  name: ['time'],
+  type: 'timeRange',
+  value: [(TRIP_START + 40 * 60) * 1000, (TRIP_START + 90 * 60) * 1000]
+};
+const POLYGON_FILTER: SceneFilter = {
+  type: 'polygon',
+  // The other layers of the map must keep all their rows.
+  layerId: ['layer-0', 'layer-1'],
+  value: {
+    id: 'filter-area',
+    type: 'Feature',
+    properties: {isVisible: true},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122.44, 37.75],
+          [-122.38, 37.74],
+          [-122.4, 37.8],
+          [-122.44, 37.75]
+        ]
+      ]
+    }
+  }
+};
 
 const createTextLabel = (label: Record<string, unknown>) => [
   {
@@ -137,7 +212,8 @@ const createCellVariants = (type: string, data: SceneData) =>
     {data, columns: {token: 'id'}},
     {
       'fill by value': {channels: byValue},
-      'stroke only': {
+      'stroke only, range filter': {
+        filters: [VALUE_FILTER],
         visConfig: {filled: false, thickness: 2, strokeColorRange: STROKE_RANGE},
         channels: {strokeColorField: VALUE, strokeColorScale: 'quantile'}
       },
@@ -164,6 +240,15 @@ const createAggregationVariants = (type: string) =>
         visConfig: {enable3d: true, elevationScale: 5, sizeAggregation: 'maximum'},
         channels: {...byValue, sizeField: HEIGHT, sizeScale: 'linear'},
         mapState: TILTED
+      },
+      'point count, range filter': {filters: [VALUE_FILTER]},
+      'average value, jenks': {
+        visConfig: {colorAggregation: 'average'},
+        channels: byJenks
+      },
+      'average value, custom breaks': {
+        visConfig: {colorAggregation: 'average', colorRange: CUSTOM_BREAKS_RANGE},
+        channels: byCustomBreaks
       }
     }
   );
@@ -199,6 +284,12 @@ const globeHexagonLayer: SceneLayer = {
       offset: [0, 18]
     })
   }
+};
+const globeH3Layer: SceneLayer = {
+  type: 'hexagonId',
+  columns: {hex_id: 'id'},
+  visConfig: {colorRange: COLOR_RANGE},
+  channels: byValue
 };
 const globePolygonLayer: SceneLayer = {
   type: 'geojson',
@@ -276,8 +367,9 @@ export const createScenes = (): Record<string, Variant[]> => ({
         visConfig: {fixedRadius: true, opacity: 0.4},
         channels: {sizeField: HEIGHT, sizeScale: 'linear'}
       },
-      'text labels': {
+      'text labels, range filter': {
         data: fewPoints,
+        filters: [VALUE_FILTER],
         visConfig: {radius: 12},
         config: {
           textLabel: createTextLabel({outlineWidth: 1, background: true})
@@ -296,6 +388,19 @@ export const createScenes = (): Record<string, Variant[]> => ({
       },
       'arrows, faded source': {
         visConfig: {targetArrowEnabled: true, sourceOpacity: 0.1, thickness: 3}
+      },
+      'arrows, range filter': {
+        filters: [VALUE_FILTER],
+        visConfig: {targetArrowEnabled: true, thickness: 3}
+      },
+      'jenks color, log width': {
+        visConfig: {sizeRange: [1, 10]},
+        channels: {...byJenks, sizeField: VALUE, sizeScale: 'log'}
+      },
+      'empty values': {
+        data: fewPointsWithEmptyValues,
+        visConfig: {sizeRange: [2, 10]},
+        channels: {...byValue, sizeField: VALUE, sizeScale: 'linear'}
       }
     }
   ),
@@ -310,6 +415,18 @@ export const createScenes = (): Record<string, Variant[]> => ({
       },
       'arrows, faded source': {
         visConfig: {targetArrowEnabled: true, sourceOpacity: 0.1, thickness: 3}
+      },
+      'arrows, category filter': {
+        filters: [CATEGORY_FILTER],
+        visConfig: {targetArrowEnabled: true, thickness: 3}
+      },
+      'custom breaks': {
+        visConfig: {thickness: 4, colorRange: CUSTOM_BREAKS_RANGE},
+        channels: byCustomBreaks
+      },
+      'custom categories': {
+        visConfig: {thickness: 4, colorRange: CUSTOM_CATEGORIES_RANGE},
+        channels: byCustomCategories
       }
     }
   ),
@@ -328,8 +445,9 @@ export const createScenes = (): Record<string, Variant[]> => ({
         visConfig: {filled: true, thickness: 1.5, radius: 20},
         channels: byCategory
       },
-      'stroke by value, dashed lines': {
+      'stroke by value, dashed lines, range filter': {
         data: mixedGeometries,
+        filters: [VALUE_FILTER],
         visConfig: {dashedLines: true, thickness: 1.5, strokeColorRange: STROKE_RANGE},
         channels: {strokeColorField: VALUE, strokeColorScale: 'quantile'}
       },
@@ -358,7 +476,8 @@ export const createScenes = (): Record<string, Variant[]> => ({
       'maximum value, small radius': {
         visConfig: {clusterRadius: 15, radiusRange: [4, 20], colorAggregation: 'maximum'},
         channels: byValue
-      }
+      },
+      'point count, range filter': {filters: [VALUE_FILTER]}
     }
   ),
   donut: createVariants(
@@ -380,6 +499,10 @@ export const createScenes = (): Record<string, Variant[]> => ({
             ]
           }
         }
+      },
+      'clustered, range filter': {
+        filters: [VALUE_FILTER],
+        visConfig: {composition: {categories: [{field: 'bikes'}, {field: 'cars'}]}}
       }
     }
   ),
@@ -394,6 +517,16 @@ export const createScenes = (): Record<string, Variant[]> => ({
       },
       'rotated by angle': {
         columns: {...LAT_LNG, icon: 'icon', angle: 'angle'},
+        visConfig: {radius: 30},
+        channels: byCategory
+      },
+      'range filter': {filters: [VALUE_FILTER], visConfig: {radius: 30}},
+      'custom categories': {
+        visConfig: {radius: 30, colorRange: CUSTOM_CATEGORIES_RANGE},
+        channels: byCustomCategories
+      },
+      'empty values': {
+        data: fewPointsWithEmptyValues,
         visConfig: {radius: 30},
         channels: byCategory
       }
@@ -428,7 +561,8 @@ export const createScenes = (): Record<string, Variant[]> => ({
     {data: fewPoints, columns: LAT_LNG},
     {
       'fill by value': {channels: byValue},
-      'stroke only': {visConfig: {filled: false, strokeColor: [255, 200, 0], thickness: 2}}
+      'stroke only': {visConfig: {filled: false, strokeColor: [255, 200, 0], thickness: 2}},
+      'range filter': {filters: [VALUE_FILTER], channels: byValue}
     }
   ),
   hexagonId: createVariants(
@@ -444,7 +578,10 @@ export const createScenes = (): Record<string, Variant[]> => ({
         visConfig: {enable3d: true, elevationScale: 5},
         channels: {...byValue, sizeField: HEIGHT, sizeScale: 'linear'},
         mapState: TILTED
-      }
+      },
+      'range filter': {filters: [VALUE_FILTER], channels: byValue},
+      'empty values': {data: h3CellsWithEmptyValues, channels: byValue},
+      'custom breaks': {visConfig: {colorRange: CUSTOM_BREAKS_RANGE}, channels: byCustomBreaks}
     }
   ),
   s2: createCellVariants('s2', s2Cells),
@@ -464,7 +601,8 @@ export const createScenes = (): Record<string, Variant[]> => ({
           scenegraphColorEnabled: true,
           scenegraphColor: [255, 90, 0]
         }
-      }
+      },
+      'range filter': {filters: [VALUE_FILTER], visConfig: {...customModel, sizeScale: 1200}}
     }
   ),
   trip: createVariants(
@@ -478,6 +616,11 @@ export const createScenes = (): Record<string, Variant[]> => ({
       'solid trail, width by value': {
         visConfig: {fadeTrail: false, trailLength: 1000, sizeRange: [1, 10]},
         channels: {...byValue, sizeField: VALUE, sizeScale: 'linear'}
+      },
+      'trails and models, range filter': {
+        filters: [VALUE_FILTER],
+        visConfig: {...customModel, scenegraphEnabled: true, sizeScale: 10, trailLength: 300},
+        channels: byCategory
       }
     }
   ).map(variant => ({
@@ -493,7 +636,10 @@ export const createScenes = (): Record<string, Variant[]> => ({
     },
     {
       straight: {},
-      curved: {visConfig: {flowLinesRenderingMode: 'curved', flowLineThicknessScale: 2}},
+      'curved, range filter': {
+        filters: [{name: ['count'], type: 'range', value: [30, 90]}],
+        visConfig: {flowLinesRenderingMode: 'curved', flowLineThicknessScale: 2}
+      },
       'light mode, no totals': {
         visConfig: {darkBaseMapEnabled: false, flowLocationTotalsEnabled: false}
       }
@@ -553,28 +699,50 @@ export const createScenes = (): Record<string, Variant[]> => ({
     )
   ),
   // Layers of different types on one map: layer order, depth and blending.
-  combined: ['normal', 'additive', 'subtractive'].map(layerBlending => ({
-    label: `${layerBlending} blending`,
-    data: points,
-    visState: {layerBlending},
-    mapState: TILTED,
-    layers: [
-      {
-        type: 'point',
-        columns: LAT_LNG,
-        visConfig: {colorRange: COLOR_RANGE, radius: 20},
-        channels: byCategory
-      },
-      {type: 'line', columns: LAT_LNG_PAIR, visConfig: {thickness: 1, opacity: 0.4}},
-      {
-        type: 'hexagon',
-        columns: LAT_LNG,
-        visConfig: {colorRange: COLOR_RANGE, enable3d: true, elevationScale: 5},
-        channels: {sizeField: HEIGHT, sizeScale: 'linear'}
-      },
-      {type: 'heatmap', columns: LAT_LNG, visConfig: {colorRange: STROKE_RANGE}}
-    ]
-  })),
+  combined: [
+    ...['normal', 'additive', 'subtractive'].map(layerBlending => ({
+      label: `${layerBlending} blending`,
+      data: points,
+      visState: {layerBlending},
+      mapState: TILTED,
+      layers: [
+        {
+          type: 'point',
+          columns: LAT_LNG,
+          visConfig: {colorRange: COLOR_RANGE, radius: 20},
+          channels: byCategory
+        },
+        {type: 'line', columns: LAT_LNG_PAIR, visConfig: {thickness: 1, opacity: 0.4}},
+        {
+          type: 'hexagon',
+          columns: LAT_LNG,
+          visConfig: {colorRange: COLOR_RANGE, enable3d: true, elevationScale: 5},
+          channels: {sizeField: HEIGHT, sizeScale: 'linear'}
+        },
+        {type: 'heatmap', columns: LAT_LNG, visConfig: {colorRange: STROKE_RANGE}}
+      ]
+    })),
+    // The same filter on layers of different types.
+    ...Object.entries({
+      'time filter': [TIME_FILTER],
+      'range and category filters': [VALUE_FILTER, CATEGORY_FILTER],
+      'polygon filter': [POLYGON_FILTER]
+    }).map(([label, filters]) => ({
+      label,
+      filters,
+      data: points,
+      layers: [
+        {
+          type: 'point',
+          columns: LAT_LNG,
+          visConfig: {colorRange: COLOR_RANGE, radius: 20},
+          channels: byCategory
+        },
+        {type: 'line', columns: LAT_LNG_PAIR, visConfig: {thickness: 1, opacity: 0.4}},
+        {type: 'heatmap', columns: LAT_LNG, visConfig: {colorRange: STROKE_RANGE}}
+      ]
+    }))
+  ],
   globePoint: [
     {label: 'labels', layers: [globePointLayer()], mapState: GLOBE},
     {
@@ -592,8 +760,20 @@ export const createScenes = (): Record<string, Variant[]> => ({
       layers: [globePointLayer()],
       mapState: GLOBE,
       visState: {editor: globeEditor}
+    },
+    {
+      label: 'label backgrounds, range filter',
+      layers: [globePointLayer({background: true})],
+      filters: [VALUE_FILTER],
+      mapState: GLOBE
+    },
+    {
+      label: 'empty values',
+      data: globePointsWithEmptyValues,
+      layers: [globePointLayer()],
+      mapState: GLOBE
     }
-  ].map(variant => ({...variant, data: globePoints})),
+  ].map(variant => ({data: globePoints, ...variant})),
   globeLine: [
     {label: 'arcs', layers: [globeArcLayer], mapState: GLOBE},
     {label: 'lines', layers: [globeLineLayer], mapState: GLOBE},
@@ -619,14 +799,7 @@ export const createScenes = (): Record<string, Variant[]> => ({
     {
       label: 'H3 cells',
       data: globeH3Cells,
-      layers: [
-        {
-          type: 'hexagonId',
-          columns: {hex_id: 'id'},
-          visConfig: {colorRange: COLOR_RANGE},
-          channels: byValue
-        }
-      ],
+      layers: [globeH3Layer],
       mapState: GLOBE
     },
     {
@@ -634,12 +807,27 @@ export const createScenes = (): Record<string, Variant[]> => ({
       data: globePoints,
       layers: [globeHexagonLayer],
       mapState: GLOBE
+    },
+    {
+      label: 'filled polygons, range filter',
+      data: globePolygons,
+      layers: [globePolygonLayer],
+      filters: [VALUE_FILTER],
+      mapState: GLOBE
+    },
+    {
+      label: 'H3 cells, range filter',
+      data: globeH3Cells,
+      layers: [globeH3Layer],
+      filters: [VALUE_FILTER],
+      mapState: GLOBE
     }
   ],
   // Layers of different types on one globe: layer order, depth and blending.
   globeCombined: [
     {label: 'normal blending', mapState: GLOBE},
-    {label: 'additive blending', mapState: GLOBE, visState: {layerBlending: 'additive'}}
+    {label: 'additive blending', mapState: GLOBE, visState: {layerBlending: 'additive'}},
+    {label: 'range filter', mapState: GLOBE, filters: [VALUE_FILTER]}
   ].map(variant => ({
     ...variant,
     data: globePoints,
