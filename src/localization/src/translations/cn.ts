@@ -1069,6 +1069,17 @@ export default {
         read: '仅查看',
         edit: '查看和编辑'
       },
+      publish: {
+        title: '发布到网络',
+        subtitle: '在您自己的账户中创建公开页面。',
+        warning:
+          '任何人都可以打开已发布的页面并读取其中的全部地图数据，包括导出内容中的 Mapbox 令牌或图层 API 密钥。',
+        publish: '发布',
+        conflict: '您已有同名页面。请替换该页面，或更改文件名以发布为单独的页面。',
+        replace: '替换页面',
+        published: '您的地图已发布',
+        manage: '管理页面'
+      },
       json: {
         configTitle: '地图配置',
         configDisclaimer:

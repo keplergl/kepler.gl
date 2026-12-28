@@ -66,7 +66,7 @@ describe('LoadStorageMap', () => {
   test('offers providers that store or share maps, but not ones that only publish pages', () => {
     const provider = (name, hasPrivateStorage, hasSharingUrl) => ({
       name,
-      getUser: () => new Promise(() => {}),
+      getUser: () => new Promise(jest.fn()), // stays loading
       hasPrivateStorage: () => hasPrivateStorage,
       hasSharingUrl: () => hasSharingUrl
     });

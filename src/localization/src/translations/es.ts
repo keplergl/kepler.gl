@@ -1142,6 +1142,18 @@ export default {
         read: 'Solo ver',
         edit: 'Ver y editar'
       },
+      publish: {
+        title: 'Publicar en la web',
+        subtitle: 'Crea una página pública en tu propia cuenta.',
+        warning:
+          'Cualquiera puede abrir la página publicada y leer todos los datos del mapa, incluidos el token de Mapbox o las claves de API de las capas que contenga la exportación.',
+        publish: 'Publicar',
+        conflict:
+          'Ya tienes una página con este nombre. Reemplázala o cambia el nombre del archivo para publicar una página distinta.',
+        replace: 'Reemplazar página',
+        published: 'Tu mapa está publicado',
+        manage: 'Gestionar página'
+      },
       json: {
         configTitle: 'Configuración del mapa',
         configDisclaimer:

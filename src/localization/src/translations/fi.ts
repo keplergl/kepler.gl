@@ -1127,6 +1127,18 @@ export default {
         read: 'Vain katselu',
         edit: 'Katselu ja muokkaus'
       },
+      publish: {
+        title: 'Julkaise verkossa',
+        subtitle: 'Luo julkinen sivu omalle tilillesi.',
+        warning:
+          'Kuka tahansa voi avata julkaistun sivun ja lukea kaikki sen karttatiedot, mukaan lukien viennin mahdollisen Mapbox-tunnisteen ja tasojen API-avaimet.',
+        publish: 'Julkaise',
+        conflict:
+          'Sinulla on jo tämänniminen sivu. Korvaa se tai julkaise erillinen sivu vaihtamalla tiedostonimi.',
+        replace: 'Korvaa sivu',
+        published: 'Karttasi on julkaistu',
+        manage: 'Hallinnoi sivua'
+      },
       json: {
         configTitle: 'Kartan asetukset',
         configDisclaimer:

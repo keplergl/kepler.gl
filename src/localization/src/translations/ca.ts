@@ -1139,6 +1139,18 @@ export default {
         read: 'Només veure',
         edit: 'Veure i editar'
       },
+      publish: {
+        title: 'Publica al web',
+        subtitle: 'Crea una pàgina pública al teu propi compte.',
+        warning:
+          'Qualsevol persona pot obrir la pàgina publicada i llegir totes les dades del mapa, inclosos el token de Mapbox o les claus d’API de les capes que contingui l’exportació.',
+        publish: 'Publica',
+        conflict:
+          'Ja tens una pàgina amb aquest nom. Substitueix-la o canvia el nom del fitxer per publicar una pàgina diferent.',
+        replace: 'Substitueix la pàgina',
+        published: 'El teu mapa s’ha publicat',
+        manage: 'Gestiona la pàgina'
+      },
       json: {
         configTitle: 'Configuració del mapa',
         configDisclaimer:

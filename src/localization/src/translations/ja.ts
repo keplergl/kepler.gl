@@ -1116,6 +1116,18 @@ export default {
         read: '閲覧のみ',
         edit: '閲覧と編集'
       },
+      publish: {
+        title: 'ウェブに公開',
+        subtitle: '自分のアカウントに公開ページを作成します。',
+        warning:
+          '公開したページは誰でも開くことができ、出力に含まれるMapboxトークンやレイヤのAPIキーを含め、すべての地図データを読み取ることができます。',
+        publish: '公開',
+        conflict:
+          '同じ名前のページがすでにあります。置換するか、ファイル名を変更して別のページとして公開してください。',
+        replace: 'ページを置換',
+        published: '地図を公開しました',
+        manage: 'ページを管理'
+      },
       json: {
         configTitle: '地図の設定',
         configDisclaimer:
