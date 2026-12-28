@@ -167,6 +167,7 @@ export {
   dataURItoBlob,
   downloadFile,
   exportHtml,
+  getMapHtml,
   exportImage,
   exportJson,
   exportMap,

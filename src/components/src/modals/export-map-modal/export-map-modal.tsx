@@ -31,6 +31,8 @@ import {
 } from './components';
 import ExportHtmlMapFactory from './export-html-map';
 import ExportJsonMapFactory from './export-json-map';
+import {getExposedKeySources} from './exposed-keys';
+import PublishHtmlMap, {OnPublishHtml} from './publish-html-map';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
   ActionHandler,
@@ -68,6 +70,10 @@ interface ExportMapModalFactoryProps {
   onChangeExportMapFileName?: ActionHandler<typeof setExportMapFileName>;
   /** Latest name and description. Applied when the map is exported, not while typing. */
   onMapInfoDraft?: (info: {title: string; description: string}) => void;
+  /** Publishes the exported HTML page. The publish section is hidden when omitted. */
+  onPublishHtml?: OnPublishHtml;
+  /** The current basemap only works with a Mapbox token, which the user must provide to publish. */
+  needsMapboxToken?: boolean;
   mapFormat?: string;
 }
 
@@ -210,6 +216,8 @@ function ExportMapModalFactory(
     onChangeExportMapFileName = NO_OP,
     onEditUserMapboxAccessToken = NO_OP,
     onMapInfoDraft = NO_OP,
+    onPublishHtml,
+    needsMapboxToken = false,
     mapInfo,
     options = {format: ''}
   }: ExportMapModalFactoryProps) => {
@@ -469,6 +477,18 @@ function ExportMapModalFactory(
               </>
             ) : null}
           </CollapsibleExportMapSection>
+          {onPublishHtml && options.format === EXPORT_MAP_FORMATS.HTML ? (
+            <PublishHtmlMap
+              onPublish={onPublishHtml}
+              pageName={options.fileName?.trim() || draftTitle}
+              isMapboxTokenMissing={needsMapboxToken && !htmlOptions.userMapboxToken?.trim()}
+              exposedKeySources={getExposedKeySources({
+                datasets,
+                config,
+                includeLayerApiKeys: options.includeLayerApiKeys
+              })}
+            />
+          ) : null}
         </div>
       </StyledExportMapModalContent>
     );

@@ -1144,6 +1144,34 @@ export default {
         read: 'Somente visualizar',
         edit: 'Visualizar e editar'
       },
+      publish: {
+        title: 'Publicar na web',
+        subtitle: 'Crie uma página pública na sua própria conta.',
+        helpLabel: 'Sobre a publicação',
+        howTitle: 'Como funciona',
+        howHelp:
+          'Entre em um serviço de hospedagem. Seu navegador envia a página diretamente para a sua conta; o kepler.gl não guarda nenhuma cópia.',
+        whatTitle: 'O que é publicado',
+        whatHelp:
+          'A mesma página interativa da exportação em HTML: todos os dados carregados, incluindo as linhas ocultadas por filtros, com as camadas, as configurações, o nome e a descrição do mapa. Os arquivos remotos vinculados ao mapa são publicados como links.',
+        keysTitle: 'Chaves de acesso',
+        keysHelp:
+          'A página também contém a sua chave de acesso do Mapbox, se informada, as chaves dos estilos de mapa personalizados e quaisquer chaves presentes nos endereços de tiles, arquivos ou estilos de mapa. “Incluir chaves de API das camadas” controla apenas as chaves informadas separadamente para tiles 3D.',
+        afterTitle: 'Depois de publicar',
+        afterHelp:
+          'As alterações no mapa só aparecem na página quando você publicar novamente. As versões substituídas podem permanecer no histórico da página. Para remover os dados por completo, exclua a página na sua conta do serviço de hospedagem.',
+        warning:
+          'Qualquer pessoa pode abrir a página publicada e ler todos os dados do mapa, incluindo a chave de acesso do Mapbox ou as chaves de API das camadas presentes na exportação.',
+        tokenRequired:
+          'Este mapa usa um mapa base do Mapbox. Informe acima a sua própria chave de acesso do Mapbox para publicá-lo.',
+        exposedKeys: 'Estes itens contêm chaves de acesso que ficarão públicas: {names}.',
+        publish: 'Publicar',
+        conflict:
+          'Você já tem uma página com este nome. Substitua-a ou altere o nome do arquivo para publicar uma página separada.',
+        replace: 'Substituir página',
+        published: 'Seu mapa foi publicado',
+        manage: 'Gerenciar página'
+      },
       json: {
         configTitle: 'Configurações do Mapa',
         configDisclaimer:

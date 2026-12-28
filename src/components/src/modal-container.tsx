@@ -16,7 +16,14 @@ import {
   ProviderState
 } from '@kepler.gl/reducers';
 import {remoteDatasetFromUrl} from '@kepler.gl/processors';
-import {exportHtml, exportMap, exportJson, exportImage} from '@kepler.gl/utils';
+import {
+  exportHtml,
+  exportMap,
+  exportJson,
+  exportImage,
+  getBaseMapLibrary,
+  getMapHtml
+} from '@kepler.gl/utils';
 
 import ModalDialogFactory from './modals/modal-dialog';
 
@@ -28,6 +35,7 @@ import LoadDataModalFactory from './modals/load-data-modal';
 import ExportImageModalFactory from './modals/export-image-modal';
 import ExportDataModalFactory from './modals/export-data-modal';
 import ExportMapModalFactory from './modals/export-map-modal/export-map-modal';
+import type {OnPublishHtml} from './modals/export-map-modal/publish-html-map';
 import ExportVideoModalFactory from './modals/export-video-modal';
 import type {MapContainerProps} from './map-container';
 import type {CustomGlobeBasemap} from './map/globe-basemap';
@@ -43,6 +51,7 @@ import {
   EXPORT_DATA_TYPE_OPTIONS,
   EXPORT_MAP_FORMATS,
   KeyEvent,
+  MAP_LIB_OPTIONS,
   ADD_DATA_ID,
   DATA_TABLE_ID,
   DELETE_DATA_ID,
@@ -385,22 +394,39 @@ export default function ModalContainerFactory(
       });
     };
 
+    _getExportMapOptions = (format: string) => {
+      const {exportMap: options} = this.props.uiState;
+      const {includeLayerApiKeys, fileName, appName, appWebsite, appIcon, appNameColor} = options;
+      return {
+        ...(options[format] || {}),
+        includeLayerApiKeys,
+        fileName,
+        appName,
+        appWebsite,
+        appIcon,
+        appNameColor
+      };
+    };
+
+    _onPublishHtml: OnPublishHtml = async (provider, {overwrite}) => {
+      const props = this._propsWithMapInfoDraft();
+      const options = this._getExportMapOptions(EXPORT_MAP_FORMATS.HTML);
+      // Published pages are public, so they only contain the user's own Mapbox token.
+      const html = getMapHtml(props, {...options, exportMapboxAccessToken: undefined});
+      this._commitMapInfoDraft();
+      return provider.publishHtml({
+        html,
+        name: options.fileName?.trim() || props.visState.mapInfo?.title || '',
+        overwrite
+      });
+    };
+
     _onExportMap = () => {
-      const {uiState} = this._propsWithMapInfoDraft();
-      const {format, includeLayerApiKeys, fileName, appName, appWebsite, appIcon, appNameColor} =
-        uiState.exportMap;
+      const {format} = this.props.uiState.exportMap;
       try {
         (format === EXPORT_MAP_FORMATS.HTML ? exportHtml : exportJson)(
           this._propsWithMapInfoDraft(),
-          {
-            ...(uiState.exportMap[format] || {}),
-            includeLayerApiKeys,
-            fileName,
-            appName,
-            appWebsite,
-            appIcon,
-            appNameColor
-          }
+          this._getExportMapOptions(format)
         );
         this._commitMapInfoDraft();
         this._closeModal();
@@ -646,9 +672,14 @@ export default function ModalContainerFactory(
               mapState,
               uiState
             });
+            const baseMapStyle = mapStyle?.mapStyles?.[mapStyle.styleType];
             template = (
               <ExportMapModal
                 datasets={visState.datasets}
+                needsMapboxToken={
+                  getBaseMapLibrary(baseMapStyle) === MAP_LIB_OPTIONS.MAPBOX &&
+                  !baseMapStyle?.accessToken
+                }
                 appName={this.props.appName}
                 appWebsite={this.props.appWebsite}
                 config={keplerGlConfig}
@@ -661,6 +692,7 @@ export default function ModalContainerFactory(
                 onChangeExportIncludeLayerApiKeys={uiStateActions.setExportIncludeLayerApiKeys}
                 onChangeExportMapFileName={uiStateActions.setExportMapFileName}
                 onMapInfoDraft={this._onMapInfoDraft}
+                onPublishHtml={this._onPublishHtml}
               />
             );
             modalProps = {

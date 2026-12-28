@@ -7,7 +7,8 @@ import {
   exportImage,
   exportMap,
   exportJson,
-  exportToJsonString
+  exportToJsonString,
+  getMapHtml
 } from './export-utils';
 import {exportMapToHTML} from './export-map-html';
 import {getApplicationConfig} from './application-config';
@@ -239,6 +240,54 @@ describe('export file delivery', () => {
       })
     );
     expect(save.mock.calls[0][1]).toBe('My app.html');
+  });
+
+  test('builds the HTML page without downloading it', () => {
+    expect(getMapHtml(state(), {includeLayerApiKeys: false, mode: 'read'})).toBe(
+      '<html>map</html>'
+    );
+    expect(exportMapToHTML).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'read',
+        datasets: [{data: {metadata: {tilesetUrl: 'https://tiles.test'}}}]
+      })
+    );
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  describe('previews of custom map styles in the HTML page', () => {
+    const url = 'mapbox://styles/me/abc';
+    const icon = token =>
+      `https://api.mapbox.com/styles/v1/me/abc?access_token=${token}&logo=false`;
+    const exportIcon = (style, options) => {
+      const mapStyles = {custom: {id: 'custom', custom: 'MANAGED', ...style}};
+      const saved = {...map, config: {version: 'v1', config: {mapStyle: {mapStyles}}}};
+      const save = () => saved;
+      getMapHtml({...state(), visState: {schema: {save}}}, options);
+      expect(saved.config.config.mapStyle.mapStyles.custom.icon).toBe(style.icon);
+      const {config} = (exportMapToHTML as jest.Mock).mock.calls.at(-1)[0];
+      return config.config.mapStyle.mapStyles.custom.icon;
+    };
+
+    test.each([
+      ['the token of the page', {url}, {userMapboxToken: 'mine'}, icon('mine')],
+      [
+        'the token of the style',
+        {url, accessToken: 'style'},
+        {userMapboxToken: 'mine'},
+        icon('style')
+      ],
+      ['no preview without a token', {url}, {}, undefined],
+      ['other style hosts as they are', {url: 'https://a.test/style.json'}, {}, icon('site')]
+    ])('use %s', (_, style, options, expected) => {
+      expect(exportIcon({...style, icon: icon('site')}, options)).toBe(expected);
+    });
+
+    test('keep images that are stored in the map', () => {
+      expect(exportIcon({url, icon: 'data:image/png;base64,AA'}, {})).toBe(
+        'data:image/png;base64,AA'
+      );
+    });
   });
 
   test('returns a thumbnail with a full saved map without starting a download', () => {

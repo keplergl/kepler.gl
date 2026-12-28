@@ -8,12 +8,14 @@ import {dotenvRun} from '@dotenv-run/esbuild';
 import process from 'node:process';
 import fs from 'node:fs';
 import {execFileSync, execSync, spawn} from 'node:child_process';
+import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import KeplerPackage from '../../package.json' with {type: 'json'};
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 
 const args = process.argv;
 
@@ -215,6 +217,7 @@ const config = {
     'process.env.FoursquareAPIURL': JSON.stringify(process.env.FoursquareAPIURL || ''),
     'process.env.FoursquareUserMapsURL': JSON.stringify(process.env.FoursquareUserMapsURL || ''),
     'process.env.GoogleDriveClientId': JSON.stringify(process.env.GoogleDriveClientId || ''),
+    'process.env.HuggingFaceClientId': JSON.stringify(process.env.HuggingFaceClientId || ''),
     'process.env.NODE_ENV': NODE_ENV
   },
   plugins: [
@@ -224,6 +227,17 @@ const config = {
       __PACKAGE_VERSION__: KeplerPackage.version,
       include: /constants\/src\/default-settings\.ts/
     }),
+    // @huggingface/hub maps its Node build to a browser build with the `browser` field,
+    // which esbuild ignores for packages that also have an `exports` map.
+    {
+      name: 'resolve-hugging-face-hub-browser',
+      setup(build) {
+        build.onResolve({filter: /^@huggingface\/hub$/}, args => {
+          const entry = require.resolve('@huggingface/hub', {paths: [args.resolveDir]});
+          return {path: join(dirname(entry), 'browser', 'index.mjs')};
+        });
+      }
+    },
     // Resolve monaco-editor subpath imports (missing .js extension) used by @sqlrooms packages
     {
       name: 'resolve-monaco-editor',

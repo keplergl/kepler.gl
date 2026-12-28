@@ -39,6 +39,8 @@ To save and export your current map as HTML file, click on __Export Map__ and su
 When prompted provide your own mapbox token to be used in the newly generated file. If you don't provide a Mapbox Token,
 Kepler.gl will use a default one which can expire at anytime without any communication and therefore break your existing map.
 
+Maps published with __Publish to the web__ never contain the default token. To publish a map with a Mapbox basemap, provide your own token.
+
 #### How to update an exported map token
 In order to edit the mapbox token in your html file you simply need to perform the following steps:
 1. [Create a new mapbox token](https://docs.mapbox.com/help/how-mapbox-works/access-tokens/) or use your existing one.

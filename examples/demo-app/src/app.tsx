@@ -44,6 +44,7 @@ import {
   toggleModal
 } from '@kepler.gl/actions';
 import {CLOUD_PROVIDERS} from './cloud-providers';
+import {relayHuggingFaceLogin} from './cloud-providers/hugging-face/hugging-face-login';
 import {Panel, PanelGroup, PanelResizeHandle} from 'react-resizable-panels';
 
 const KeplerGl = require('@kepler.gl/components').injectComponents([
@@ -196,6 +197,9 @@ const App = props => {
 
   // Handle OAuth callback on /auth route
   useEffect(() => {
+    if (location.pathname === '/auth' && relayHuggingFaceLogin()) {
+      return;
+    }
     if (location.pathname === '/auth' && window.opener) {
       const {getCloudProvider, DEFAULT_CLOUD_PROVIDER} = require('./cloud-providers');
       const authProvider = getCloudProvider(DEFAULT_CLOUD_PROVIDER);

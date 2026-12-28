@@ -24,6 +24,7 @@ export {getRuntimeConfigHref};
  * @property {string} [credentials.FoursquareAPIURL]
  * @property {string} [credentials.FoursquareUserMapsURL]
  * @property {string} [credentials.GoogleDriveClientId]
+ * @property {string} [credentials.HuggingFaceClientId]
  * @property {import('@kepler.gl/utils').KeplerApplicationConfig} [applicationConfig]
  * @property {{mapStyles?: object, styleType?: string}} [mapStyle]
  * @property {Array<object>} [mapStyles] KeplerGl prop form (array of styles)
@@ -45,7 +46,8 @@ const CREDENTIAL_TO_CLOUD_KEY = {
   FoursquareDomain: 'FOURSQUARE_DOMAIN',
   FoursquareAPIURL: 'FOURSQUARE_API_URL',
   FoursquareUserMapsURL: 'FOURSQUARE_USER_MAPS_URL',
-  GoogleDriveClientId: 'GOOGLE_DRIVE_CLIENT_ID'
+  GoogleDriveClientId: 'GOOGLE_DRIVE_CLIENT_ID',
+  HuggingFaceClientId: 'HUGGING_FACE_CLIENT_ID'
 };
 
 /**
