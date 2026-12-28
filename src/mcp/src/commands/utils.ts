@@ -425,7 +425,9 @@ export function tableToLLMResult(
 
   let result = lines.join('\n');
   if (result.length > maxTotalLength) {
-    result = `${result.slice(0, maxTotalLength)}\n...`;
+    // The marker counts toward the budget too.
+    const marker = '\n...';
+    result = `${result.slice(0, Math.max(0, maxTotalLength - marker.length))}${marker}`;
   }
   return result;
 }
