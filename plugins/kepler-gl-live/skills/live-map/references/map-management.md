@@ -66,7 +66,7 @@ not this one.
 | `map.create-table`       | Create a NEW dataset via SQL (original untouched — call `map.add-layer`). |
 | `map.get-dataset-context` | List all loaded datasets with their fields and layer configurations. |
 | `map.get-boundary`       | Read the current map view's bounding box.                      |
-| `map.load-tileset`       | Import vector/raster tiles, WMS, 3D tiles or a bitmap (then call `map.add-layer`). |
+| `map.load-tileset`       | Import vector/raster tiles, WMS, ArcGIS, 3D tiles or a bitmap (then call `map.add-layer`). |
 | `map.load-zarr`          | Import a remote Zarr store's metadata (then call `map.add-layer`). |
 | `map.camera-bookmarks`   | List, save, remove, or go to a saved camera view.               |
 | `map.camera-tour`        | Get/set location-animation stops, seek, play or pause. |
@@ -570,10 +570,11 @@ and `icon` column mappings. Models use `"3D"` with `lat`/`lng` (optional
 For remote layers, call `map.load-tileset` with `datasetName`, `type`, and
 `url`, then `map.add-layer` with the returned `datasetId` and `layerType`.
 Types are `vectorTile` (MVT/PMTiles), `rasterTile` (STAC/PMTiles), `wms`,
-`tile3d` (tileset JSON), and `bitmap` (also requires `[west,south,east,north]`
+`arcgisImage` (public ArcGIS MapServer or ImageServer), `tile3d` (tileset JSON), and `bitmap` (also requires `[west,south,east,north]`
 `bounds`). Vector tiles optionally take `metadataUrl`; STAC rasters require
 `rasterTileServerUrls` unless the host configures a TiTiler server. For WMS, select a returned service-layer name using
-`map.set-layer-options.wmsLayer`. Preserve source URLs when exporting.
+`map.set-layer-options.wmsLayer`. For ArcGIS, pass a returned `name` (a sublayer id or raster function) as
+`map.set-layer-options.arcgisLayer`; an empty string restores the default view. Preserve source URLs when exporting.
 
 For Google Photorealistic 3D Tiles, first configure a Google dataset and its
 access token through the native 3D Tiles importer. Use that dataset's ID as
