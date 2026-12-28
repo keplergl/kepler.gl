@@ -195,6 +195,7 @@ const additionalLayerTypes = [
   'vectorTile',
   'rasterTile',
   'wms',
+  'arcgisImage',
   'tile3d'
 ] as const;
 const explicitColumns = z.record(z.string(), z.string().min(1));
@@ -214,6 +215,7 @@ function buildAdditionalLayer(
     vectorTile: DatasetType.VECTOR_TILE,
     rasterTile: DatasetType.RASTER_TILE,
     wms: DatasetType.WMS_TILE,
+    arcgisImage: DatasetType.ARCGIS_IMAGE,
     tile3d: DatasetType.TILE_3D
   };
   if (datasetTypes[type] && dataset.type !== datasetTypes[type]) {
@@ -589,7 +591,7 @@ LAYER TYPES:
 - icon: Markers with named icons at points or geometry centroids (columns.lat/lng/icon or geojson/icon)
 - donut: Clustered composition rings at points or geometry centroids; each segment sums a numeric field (columns.lat/lng or geojson; required donut.categories)
 - 3D: glTF models at points or geometry centroids (columns, options.scenegraph)
-- bitmap/vectorTile/rasterTile/wms/tile3d: Matching datasets imported with map.load-tileset
+- bitmap/vectorTile/rasterTile/wms/arcgisImage/tile3d: Matching datasets imported with map.load-tileset
 - contour: Density contours or a scalar surface (lat/lng or geometry; optional contour.weightColumn)
 - voronoi: Nearest-site mosaic (lat/lng or geometry centroids; voronoi.boundsPadding)
 - zarr: Raster variable from a Zarr dataset imported with map.load-zarr (zarr.variable, dimensionIndexes, axis, frame, rescale)

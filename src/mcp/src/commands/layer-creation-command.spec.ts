@@ -912,6 +912,7 @@ describe('map.add-layer (additional layers)', () => {
     ['vectorTile', DatasetType.VECTOR_TILE, {}],
     ['rasterTile', DatasetType.RASTER_TILE, {}],
     ['wms', DatasetType.WMS_TILE, {layers: [{name: 'roads'}]}],
+    ['arcgisImage', DatasetType.ARCGIS_IMAGE, {layers: [{name: '', title: 'Default view'}]}],
     ['tile3d', DatasetType.TILE_3D, {}]
   ])('creates %s from the matching remote dataset', async (layerType, type, metadata) => {
     const table = new KeplerTable({info: {id: 'remote', type}, metadata} as any);

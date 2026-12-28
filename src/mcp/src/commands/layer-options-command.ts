@@ -72,6 +72,12 @@ const inputSchema = z.object({
     .optional()
     .describe(
       'For WMS: a service layer name returned by map.get-layer-options or map.load-tileset.'
+    ),
+  arcgisLayer: z
+    .string()
+    .optional()
+    .describe(
+      'For ArcGIS: the name of a map sublayer (its id) or raster function returned by map.get-layer-options or map.load-tileset. An empty string selects the default view.'
     )
 });
 
@@ -257,6 +263,12 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
               : {}),
             ...(layer.type === 'wms'
               ? {wmsLayers: ctx.getVisState().datasets[layer.config.dataId]?.metadata?.layers}
+              : {}),
+            ...(layer.type === 'arcgisImage'
+              ? {
+                  arcgisLayer: layer.config.visConfig.arcgisLayer?.name ?? '',
+                  arcgisLayers: dataset?.metadata?.layers
+                }
               : {})
           }
         };
@@ -356,6 +368,15 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
           const serviceLayer = dataset.metadata?.layers?.find(item => item.name === args.wmsLayer);
           if (!serviceLayer) throw new Error(`WMS service layer "${args.wmsLayer}" not found.`);
           options.wmsLayer = serviceLayer;
+        }
+        if (args.arcgisLayer !== undefined) {
+          if (layer.type !== 'arcgisImage')
+            throw new Error('arcgisLayer requires an ArcGIS image layer.');
+          const serviceLayer = dataset.metadata?.layers?.find(
+            item => item.name === args.arcgisLayer
+          );
+          if (!serviceLayer) throw new Error(`ArcGIS layer "${args.arcgisLayer}" not found.`);
+          options.arcgisLayer = serviceLayer;
         }
         if (!bindings.length && !Object.keys(options).length)
           throw new Error('Provide options, ageStyle, donut or zarr settings to update.');

@@ -11,7 +11,7 @@ import {
   REMOTE_TILE,
   RemoteTileFormat
 } from '@kepler.gl/constants';
-import {getApplicationConfig} from '@kepler.gl/utils';
+import {getApplicationConfig, getArcGISImageMetadata} from '@kepler.gl/utils';
 import {
   getMetaUrl,
   getMVTMetadata,
@@ -41,9 +41,9 @@ const httpUrl = z
   .refine(value => ['http:', 'https:'].includes(new URL(value).protocol), 'URL must use HTTP(S).');
 const inputSchema = z.object({
   datasetName: z.string().trim().min(1),
-  type: z.enum(['vectorTile', 'rasterTile', 'wms', 'tile3d', 'bitmap']),
+  type: z.enum(['vectorTile', 'rasterTile', 'wms', 'arcgisImage', 'tile3d', 'bitmap']),
   url: httpUrl.describe(
-    'MVT template or PMTiles archive, raster STAC/PMTiles URL, WMS service, 3D tileset JSON, or image URL.'
+    'MVT template or PMTiles archive, raster STAC/PMTiles URL, WMS service, public ArcGIS MapServer or ImageServer (optionally MapServer/<sublayer id>), 3D tileset JSON, or image URL.'
   ),
   credentialDatasetId: z
     .string()
@@ -81,7 +81,7 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
     name: 'Load remote tileset or image',
     group: 'Map',
     description:
-      'Import remote layer metadata without downloading the whole dataset. Then call map.add-layer using the returned datasetId and layerType. URLs must be accessible from the browser (CORS). Raster supports STAC items/collections and PMTiles; 3D tiles accepts a tileset JSON URL. Google 3D Tiles uses credentialDatasetId to reuse a configured credential.',
+      'Import remote layer metadata without downloading the whole dataset. Then call map.add-layer using the returned datasetId and layerType. URLs must be accessible from the browser (CORS). Raster supports STAC items/collections and PMTiles; 3D tiles accepts a tileset JSON URL. Google 3D Tiles uses credentialDatasetId to reuse a configured credential. For Zarr stores, use map.load-zarr.',
     metadata: {readOnly: false, riskLevel: 'medium'},
     inputSchema,
     execute: async (execution, input) => {
@@ -147,6 +147,8 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
             tilesetMetadataUrl: buildWmsGetCapabilitiesUrl(args.url)
           };
           if (!metadata.layers?.length) throw new Error('WMS service has no named layers.');
+        } else if (args.type === 'arcgisImage') {
+          metadata = await getArcGISImageMetadata(args.url);
         } else if (args.type === 'tile3d') {
           const response = await fetch(args.url, {
             signal: execution.signal,
@@ -239,6 +241,7 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
           vectorTile: DatasetType.VECTOR_TILE,
           rasterTile: DatasetType.RASTER_TILE,
           wms: DatasetType.WMS_TILE,
+          arcgisImage: DatasetType.ARCGIS_IMAGE,
           tile3d: DatasetType.TILE_3D,
           bitmap: DatasetType.BITMAP
         };
@@ -304,7 +307,7 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
             datasetId,
             layerType: args.type,
             fields: metadata.fields ?? [],
-            ...(args.type === 'wms'
+            ...(args.type === 'wms' || args.type === 'arcgisImage'
               ? {layers: metadata.layers.map(layer => ({name: layer.name, title: layer.title}))}
               : {})
           }

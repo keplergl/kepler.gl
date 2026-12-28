@@ -408,7 +408,8 @@ describe('layer visual options', () => {
     {options: {glowEnabled: true, unsupported: 1}},
     {layerId: 'missing', options: {glowEnabled: true}},
     {zarr: {opacity: 0.2}},
-    {wmsLayer: 'missing'}
+    {wmsLayer: 'missing'},
+    {arcgisLayer: ''}
   ])('rejects invalid options atomically: %j', async args => {
     const {set, dispatch} = setup();
     expect((await set({layerId: 'layer', ...args})).success).toBe(false);
@@ -420,6 +421,29 @@ describe('layer visual options', () => {
     const {set, state} = setup('wms', {layers: [serviceLayer]});
     expect((await set({layerId: 'layer', wmsLayer: 'elevation'})).success).toBe(true);
     expect(state().layers[0].config.visConfig.wmsLayer).toEqual(serviceLayer);
+  });
+
+  it('lists and selects ArcGIS sublayers, including the unnamed default view', async () => {
+    const defaultView = {name: '', title: 'Default view'};
+    const states = {name: '2', title: 'States'};
+    const {ctx, set, state, dispatch} = setup('arcgisImage', {layers: [defaultView, states]});
+    const selected = () => state().layers[0].config.visConfig.arcgisLayer;
+
+    expect((await set({layerId: 'layer', arcgisLayer: '2'})).success).toBe(true);
+    expect(selected()).toEqual(states);
+    expect(await getLayerOptionsCommand(ctx).execute({} as any, {layerId: 'layer'})).toMatchObject({
+      data: {arcgisLayer: '2', arcgisLayers: [defaultView, states]}
+    });
+
+    dispatch.mockClear();
+    expect(await set({layerId: 'layer', arcgisLayer: '9'})).toMatchObject({
+      success: false,
+      error: 'ArcGIS layer "9" not found.'
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+
+    expect((await set({layerId: 'layer', arcgisLayer: ''})).success).toBe(true);
+    expect(selected()).toEqual(defaultView);
   });
 });
 
