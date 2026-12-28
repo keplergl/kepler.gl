@@ -506,6 +506,25 @@ test('standalone ungrouped eyes toggle the layer or the selected split map witho
   ]);
 });
 
+test.each([false, true])('a read-only legend has no visibility eyes (split=%s)', isSplit => {
+  const legend = (disableEdit: boolean) => (
+    <MapLegend
+      layers={[layer]}
+      disableEdit={disableEdit}
+      onToggleLayerVisibility={jest.fn()}
+      isSplit={isSplit}
+      splitMaps={isSplit ? [{layers: {[layer.id]: true}}, {layers: {[layer.id]: true}}] : []}
+      onMapToggleLayer={jest.fn()}
+    />
+  );
+  const view = renderLegend(legend(false));
+  const eyes = () => view.container.querySelectorAll('.data-ex-icons-eyeseen');
+  expect(eyes()).toHaveLength(isSplit ? 2 : 1);
+  view.rerender(legend(true));
+  expect(eyes()).toHaveLength(0);
+  expect(screen.getByText('Points')).toBeInTheDocument();
+});
+
 const ColorLegend = ColorLegendFactory(
   LegendRowFactory(LegendColorDisplayFactory(), LegendRowEditorFactory(), ResetColorLabelFactory())
 );

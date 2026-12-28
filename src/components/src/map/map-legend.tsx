@@ -1014,10 +1014,10 @@ function MapLegendFactory(
           options={options}
           layer={layer}
           hiddenByGroup={hiddenByGroup}
-          onToggleLayerVisibility={onToggleLayerVisibility}
+          onToggleLayerVisibility={disableEdit ? undefined : onToggleLayerVisibility}
           isSplit={isSplit}
           splitMaps={splitMaps}
-          onMapToggleLayer={onMapToggleLayer}
+          onMapToggleLayer={disableEdit ? undefined : onMapToggleLayer}
           isExpanded={isExpanded}
           onToggleExpanded={isExport ? undefined : handleToggleExpanded}
         />
