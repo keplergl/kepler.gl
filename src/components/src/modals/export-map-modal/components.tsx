@@ -150,7 +150,15 @@ const StyledCollapsibleSection = styled.div`
   `};
 `;
 
-const StyledCollapsibleHeader = styled.button.attrs({type: 'button'})<{$expanded: boolean}>`
+const StyledCollapsibleHeaderRow = styled.div`
+  align-items: center;
+  display: flex;
+`;
+
+const StyledCollapsibleHeader = styled.button.attrs({type: 'button'})<{
+  $expanded: boolean;
+  $hasHelp: boolean;
+}>`
   align-items: center;
   background: transparent;
   border: 0;
@@ -163,7 +171,7 @@ const StyledCollapsibleHeader = styled.button.attrs({type: 'button'})<{$expanded
   min-height: 42px;
   padding: 10px 0 10px 4px;
   text-align: left;
-  width: 100%;
+  width: ${props => (props.$hasHelp ? 'auto' : '100%')};
 
   &:hover {
     background-color: ${props => props.theme.panelBackgroundLT};
@@ -188,6 +196,8 @@ const StyledCollapsibleContent = styled.div`
 type CollapsibleExportMapSectionProps = {
   id: string;
   title: React.ReactNode;
+  /** Help button shown next to the title, also while the section is collapsed */
+  help?: React.ReactNode;
   children: React.ReactNode;
   /** Hide the content instead of unmounting it, so that collapsing does not reset its state */
   keepMounted?: boolean;
@@ -196,6 +206,7 @@ type CollapsibleExportMapSectionProps = {
 export const CollapsibleExportMapSection = ({
   id,
   title,
+  help,
   children,
   keepMounted = false
 }: CollapsibleExportMapSectionProps) => {
@@ -203,18 +214,30 @@ export const CollapsibleExportMapSection = ({
   const contentId = `${id}-content`;
   const headerId = `${id}-header`;
 
+  const header = (
+    <StyledCollapsibleHeader
+      id={headerId}
+      $expanded={expanded}
+      $hasHelp={Boolean(help)}
+      aria-controls={contentId}
+      aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}
+    >
+      <ArrowRight aria-hidden height="12px" />
+      {title}
+    </StyledCollapsibleHeader>
+  );
+
   return (
     <StyledCollapsibleSection className="export-map-modal__collapsible-section">
-      <StyledCollapsibleHeader
-        id={headerId}
-        $expanded={expanded}
-        aria-controls={contentId}
-        aria-expanded={expanded}
-        onClick={() => setExpanded(value => !value)}
-      >
-        <ArrowRight aria-hidden height="12px" />
-        {title}
-      </StyledCollapsibleHeader>
+      {help ? (
+        <StyledCollapsibleHeaderRow>
+          {header}
+          {help}
+        </StyledCollapsibleHeaderRow>
+      ) : (
+        header
+      )}
       {expanded || keepMounted ? (
         <StyledCollapsibleContent
           id={contentId}

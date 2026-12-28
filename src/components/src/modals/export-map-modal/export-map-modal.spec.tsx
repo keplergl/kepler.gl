@@ -606,6 +606,15 @@ describe('ExportMapModal publishing', () => {
     expect(screen.getByDisplayValue(page.url)).toBeVisible();
   });
 
+  test('explains publishing next to the title without opening the section', async () => {
+    await renderPublish(jest.fn());
+    const help = button('About publishing');
+    expect(help).toHaveAttribute('aria-describedby', 'export-map-publish-help');
+
+    await click(help);
+    expect(button('Publish to the web')).toHaveAttribute('aria-expanded', 'false');
+  });
+
   test('warns about public data and shows the address of the published page', async () => {
     const onPublishHtml = jest.fn().mockResolvedValue(page);
     await renderPublish(onPublishHtml);

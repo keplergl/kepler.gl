@@ -1072,6 +1072,15 @@ export default {
       publish: {
         title: '发布到网络',
         subtitle: '在您自己的账户中创建公开页面。',
+        helpLabel: '关于发布',
+        howTitle: '工作原理',
+        howHelp: '登录托管服务。浏览器会将页面直接发送到您在该服务的账户；kepler.gl 不会保留副本。',
+        whatTitle: '发布的内容',
+        whatHelp:
+          '与 HTML 导出相同的交互式页面：所有已加载的数据（包括被筛选器隐藏的行），以及图层、地图设置、名称和描述。如有 Mapbox 令牌，也会包含在内；图层 API 密钥仅在您选择包含时才会包含。',
+        afterTitle: '发布之后',
+        afterHelp:
+          '对地图的更改在您重新发布之前不会显示在页面上。您可以在托管服务的账户中删除该页面。',
         warning:
           '任何人都可以打开已发布的页面并读取其中的全部地图数据，包括导出内容中的 Mapbox 令牌或图层 API 密钥。',
         publish: '发布',

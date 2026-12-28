@@ -1130,6 +1130,16 @@ export default {
       publish: {
         title: 'Julkaise verkossa',
         subtitle: 'Luo julkinen sivu omalle tilillesi.',
+        helpLabel: 'Tietoja julkaisemisesta',
+        howTitle: 'Näin se toimii',
+        howHelp:
+          'Kirjaudu sisään julkaisupalveluun. Selaimesi lähettää sivun suoraan omalle tilillesi; kepler.gl ei säilytä kopiota.',
+        whatTitle: 'Mitä julkaistaan',
+        whatHelp:
+          'Sama vuorovaikutteinen sivu kuin HTML-viennissä: kaikki ladatut tiedot, myös suodattimien piilottamat rivit, sekä kartan tasot, asetukset, nimi ja kuvaus. Sivu sisältää myös mahdollisen Mapbox-tunnisteen sekä tasojen API-avaimet, jos otat ne mukaan.',
+        afterTitle: 'Julkaisun jälkeen',
+        afterHelp:
+          'Karttaan tehdyt muutokset näkyvät sivulla vasta, kun julkaiset sen uudelleen. Voit poistaa sivun julkaisupalvelun tililtäsi.',
         warning:
           'Kuka tahansa voi avata julkaistun sivun ja lukea kaikki sen karttatiedot, mukaan lukien viennin mahdollisen Mapbox-tunnisteen ja tasojen API-avaimet.',
         publish: 'Julkaise',

@@ -4,6 +4,7 @@
 import React, {useCallback, useState} from 'react';
 import {FILE_CONFLICT_MSG, Provider, PublishedPage} from '@kepler.gl/cloud-providers';
 import {FormattedMessage} from '@kepler.gl/localization';
+import {useIntl} from 'react-intl';
 
 import {Button} from '../../common/styled-components';
 import {CloudListProvider, useCloudListProvider} from '../../hooks/use-cloud-list-provider';
@@ -12,6 +13,7 @@ import {SharingUrl} from '../share-map-modal';
 import StatusPanel from '../status-panel';
 import {
   CollapsibleExportMapSection,
+  ExportMapHelp,
   ExportMapLink,
   ExportMapNotice,
   StyledExportMapSection
@@ -112,6 +114,26 @@ const PublishControls: React.FC<PublishHtmlMapProps & {provider: Provider}> = ({
   );
 };
 
+const PublishHelp: React.FC = () => {
+  const intl = useIntl();
+
+  return (
+    <ExportMapHelp
+      id="export-map-publish-help"
+      label={intl.formatMessage({id: 'modal.exportMap.publish.helpLabel'})}
+    >
+      {['how', 'what', 'after'].map(topic => (
+        <div key={topic}>
+          <strong>
+            <FormattedMessage id={`modal.exportMap.publish.${topic}Title`} />:
+          </strong>{' '}
+          <FormattedMessage id={`modal.exportMap.publish.${topic}Help`} />
+        </div>
+      ))}
+    </ExportMapHelp>
+  );
+};
+
 const PublishSection: React.FC<PublishHtmlMapProps> = props => {
   const {provider, cloudProviders} = useCloudListProvider();
 
@@ -119,6 +141,7 @@ const PublishSection: React.FC<PublishHtmlMapProps> = props => {
     <CollapsibleExportMapSection
       id="export-map-publish"
       title={<FormattedMessage id="modal.exportMap.publish.title" />}
+      help={<PublishHelp />}
       keepMounted
     >
       <StyledExportMapSection>

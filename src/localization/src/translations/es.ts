@@ -1145,6 +1145,16 @@ export default {
       publish: {
         title: 'Publicar en la web',
         subtitle: 'Crea una página pública en tu propia cuenta.',
+        helpLabel: 'Acerca de la publicación',
+        howTitle: 'Cómo funciona',
+        howHelp:
+          'Inicia sesión en un servicio de alojamiento. Tu navegador envía la página directamente a tu cuenta; kepler.gl no guarda ninguna copia.',
+        whatTitle: 'Qué se publica',
+        whatHelp:
+          'La misma página interactiva que la exportación HTML: todos los datos cargados, incluidas las filas ocultas por filtros, con las capas, los ajustes, el nombre y la descripción del mapa. También contiene el token de Mapbox, si lo hay, y las claves de API de las capas si las incluyes.',
+        afterTitle: 'Después de publicar',
+        afterHelp:
+          'Los cambios en el mapa no aparecen en la página hasta que vuelvas a publicarlo. Puedes eliminar la página desde tu cuenta del servicio de alojamiento.',
         warning:
           'Cualquiera puede abrir la página publicada y leer todos los datos del mapa, incluidos el token de Mapbox o las claves de API de las capas que contenga la exportación.',
         publish: 'Publicar',
