@@ -165,10 +165,12 @@ import {
 } from '@kepler.gl/constants';
 import {
   AGGREGATION_COUNT_LAYER_TYPES,
+  getTextLabelFields,
   isPointCountLabel,
   LAYER_ID_LENGTH,
   Layer,
-  LayerClasses
+  LayerClasses,
+  mapTextLabelField
 } from '@kepler.gl/layers';
 import {
   apply_,
@@ -983,7 +985,14 @@ function placeNewTextLabels(existing: LayerTextLabel[], fields: Field[], templat
 }
 
 function addOrRemoveTextLabels(newFields, textLabel, defaultTextLabel = DEFAULT_TEXT_LABEL) {
-  const currentFields = textLabel.map(tl => tl.field && tl.field.name).filter(d => d);
+  // A grouped label stays only while all of its fields are selected.
+  const kept = textLabel.filter(tl => {
+    const labelFields = getTextLabelFields(tl.field);
+    return (
+      labelFields.length && labelFields.every(({name}) => newFields.some(f => f?.name === name))
+    );
+  });
+  const currentFields = kept.flatMap(tl => getTextLabelFields(tl.field).map(({name}) => name));
 
   const addFields = newFields.filter(
     (field, index) =>
@@ -992,7 +1001,6 @@ function addOrRemoveTextLabels(newFields, textLabel, defaultTextLabel = DEFAULT_
       !currentFields.includes(field.name) &&
       newFields.findIndex(other => other && other.name === field.name) === index
   );
-  const kept = textLabel.filter(tl => tl.field && newFields.some(f => f?.name === tl.field.name));
   const added = placeNewTextLabels(kept, addFields, {
     ...defaultTextLabel,
     collisionEnabled: Boolean(
@@ -4373,7 +4381,9 @@ function getMissingRefreshBindings(
       if (layer.config.visConfig.drawOrderEnabled) check(layer.config.visConfig.drawOrderField);
     }
     Object.values(layer.visualChannels).forEach(({field}) => check(layer.config[field]?.name));
-    layer.config.textLabel?.forEach(label => check(label.field?.name));
+    layer.config.textLabel?.forEach(label =>
+      getTextLabelFields(label.field).forEach(({name}) => check(name))
+    );
   }
   return [...missing];
 }
@@ -5362,10 +5372,14 @@ function reconcileLayerWithNewSchema(
   // follow renamed or re-typed text-label fields
   if (layer.config.textLabel?.length) {
     configPatch.textLabel = layer.config.textLabel.map(tl => {
-      const name = tl.field?.name;
-      const field =
-        name && newTable.fields.find(candidate => candidate.name === (renames[name] ?? name));
-      return field && (field.name !== name || field.type !== tl.field?.type) ? {...tl, field} : tl;
+      const field = mapTextLabelField(tl.field, labelField => {
+        const {name, type} = labelField;
+        const updated = newTable.fields.find(
+          candidate => candidate.name === (renames[name] ?? name)
+        );
+        return updated && (updated.name !== name || updated.type !== type) ? updated : labelField;
+      });
+      return field === tl.field ? tl : {...tl, field: field ?? null};
     });
   }
 
@@ -7082,10 +7096,12 @@ export function setColumnDisplayFormatUpdater(
           : null;
       // Text labels also keep field copies instead of reading dataset.fields at render time.
       const textLabel = layer.config.textLabel.map(label => {
-        const {field} = label;
-        return field?.name && field.name in formats
-          ? {...label, field: {...field, displayFormat: formats[field.name]}}
-          : label;
+        const field = mapTextLabelField(label.field, labelField =>
+          labelField.name in formats
+            ? {...labelField, displayFormat: formats[labelField.name]}
+            : labelField
+        );
+        return field === label.field ? label : {...label, field: field ?? null};
       });
       const updateTextLabel = textLabel.some(
         (label, index) => label !== layer.config.textLabel[index]

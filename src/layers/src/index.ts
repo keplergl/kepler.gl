@@ -253,6 +253,7 @@ export {
   isPointCountLabel,
   POINT_COUNT_FIELD_NAME
 } from './aggregation-count-label';
+export {getTextLabelFields, mapTextLabelField} from './layer-text-label';
 
 export * from './layer-update';
 export * from './layer-utils';

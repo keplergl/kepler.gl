@@ -44,10 +44,12 @@ export function createPointCountLabelField(displayName = 'Point Count'): Field {
 }
 
 export function isPointCountLabel(
-  textLabel: {field?: {name?: string; fieldIdx?: number} | null} | null | undefined
+  textLabel: {field?: {name?: string; fieldIdx?: number} | unknown[] | null} | null | undefined
 ): boolean {
   const field = textLabel?.field;
-  return Boolean(field && field.name === POINT_COUNT_FIELD_NAME && field.fieldIdx === -1);
+  return Boolean(
+    field && !Array.isArray(field) && field.name === POINT_COUNT_FIELD_NAME && field.fieldIdx === -1
+  );
 }
 
 /**

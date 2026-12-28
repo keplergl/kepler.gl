@@ -9,8 +9,8 @@ import {
   isArrowTable,
   getFormatter
 } from '@kepler.gl/utils';
-import {notNullorUndefined, toArray} from '@kepler.gl/common-utils';
-import type {LayerTextLabel} from '@kepler.gl/types';
+import {notNullorUndefined} from '@kepler.gl/common-utils';
+import type {Field, LayerTextLabel, LayerTextLabelEntry} from '@kepler.gl/types';
 import {
   ALL_FIELD_TYPES,
   PROJECTED_PIXEL_SIZE_MULTIPLIER,
@@ -118,6 +118,57 @@ export function getMultilinePointOffset(
   };
 }
 
+type TextLabelField = LayerTextLabel['field'] | undefined;
+
+/** Fields shown by a label: none, one, or several drawn together. */
+export function getTextLabelFields(field: TextLabelField): Field[] {
+  if (!field) return [];
+  return Array.isArray(field) ? field.map(entry => entry.field) : [field];
+}
+
+/**
+ * Replace the fields of a label. In a grouped label, fields without a replacement are dropped.
+ * Returns the same value when nothing changes.
+ */
+export function mapTextLabelField(
+  labelField: TextLabelField,
+  replace: (field: Field) => Field | null | undefined
+): TextLabelField {
+  if (!labelField) return labelField;
+  if (!Array.isArray(labelField)) return replace(labelField);
+
+  let changed = false;
+  const entries = labelField.flatMap(entry => {
+    const field = replace(entry.field);
+    if (field === entry.field) return [entry];
+    changed = true;
+    return field ? [{...entry, field}] : [];
+  });
+  if (!changed) return labelField;
+  return entries.length ? entries : null;
+}
+
+/** What the text of a label depends on besides the data, for update triggers. */
+export function getTextLabelFieldTrigger(field: TextLabelField): {
+  name?: string;
+  displayFormat?: string;
+} {
+  if (Array.isArray(field)) {
+    // Triggers are compared shallowly. Grouped labels also show the column titles.
+    return {
+      name: JSON.stringify(
+        field.map(entry => [
+          entry.field.name,
+          entry.field.displayName,
+          entry.field.displayFormat,
+          entry.format
+        ])
+      )
+    };
+  }
+  return {name: field?.name, displayFormat: field?.displayFormat};
+}
+
 /** Whether labels of a field show a formatted value instead of the raw one. */
 const isFormattedLabel = (field: any): boolean =>
   Boolean(field.displayFormat) || field.type === ALL_FIELD_TYPES.timestamp;
@@ -125,8 +176,8 @@ const isFormattedLabel = (field: any): boolean =>
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const textLabelAccessor = textLabel => dc => d => {
   const {field} = textLabel;
-  if (isFormattedLabel(field)) {
-    return getSingleTextLabelValue(textLabel, d);
+  if (Array.isArray(field) || isFormattedLabel(field)) {
+    return getTextLabelValue(field, d);
   }
   const val = field.valueAccessor(d);
   return notNullorUndefined(val) ? String(val) : '';
@@ -136,7 +187,7 @@ export const textLabelAccessor = textLabel => dc => d => {
  * Timestamp value accessors return unix milliseconds, so a timestamp label without a
  * display format falls back to the date time format tooltips use for timestamps by default.
  */
-const getTextLabelFormat = (field: any, format?: string): string | undefined => {
+const getTextLabelFormat = (field: any, format?: string | null): string | null | undefined => {
   const labelFormat = field.displayFormat ?? format;
   if (!labelFormat && field.type === ALL_FIELD_TYPES.timestamp) {
     return TOOLTIP_FORMATS.DATE_TIME_L_LTS[TOOLTIP_KEY];
@@ -145,7 +196,7 @@ const getTextLabelFormat = (field: any, format?: string): string | undefined => 
 };
 
 export const getSingleTextLabelValue = (
-  {field, format}: {field: any; format?: string},
+  {field, format}: {field: any; format?: string | null},
   datum: {index: number} | any[] | null
 ): string => {
   const fmt = getFormatter(getTextLabelFormat(field, format), field);
@@ -154,19 +205,29 @@ export const getSingleTextLabelValue = (
 };
 
 export const getMultiTextLabelValue = (
-  textLabelField: {field: any; format?: string}[],
+  entries: LayerTextLabelEntry[],
   datum: {index: number} | any[] | null
 ): string => {
-  const labelValuePairs = toArray(textLabelField).map(fieldNFormat => {
-    const fnf = Array.isArray(fieldNFormat.field) ? fieldNFormat.field[0] : fieldNFormat;
-    const strVal = getSingleTextLabelValue(fnf, datum);
-    return [fnf?.field.displayName, strVal] as [string, string];
-  });
+  const labelValuePairs = entries.map(entry => [
+    entry.field.displayName || entry.field.name,
+    getSingleTextLabelValue(entry, datum)
+  ]);
   const maxLabelLen = max(labelValuePairs, ([v]) => v.length) ?? 0;
   const maxValLen = max(labelValuePairs, ([, v]) => v.length) ?? 0;
   return labelValuePairs
     .map(([label, val]) => `${label.padEnd(maxLabelLen)} ${val.padStart(maxValLen)}`)
     .join('\n');
+};
+
+/** Formatted text of a label. Several fields are drawn one per line, each after its title. */
+export const getTextLabelValue = (
+  field: Field | LayerTextLabelEntry[],
+  datum: {index: number} | any[] | null
+): string => {
+  if (!Array.isArray(field)) return getSingleTextLabelValue({field}, datum);
+  return field.length === 1
+    ? getSingleTextLabelValue(field[0], datum)
+    : getMultiTextLabelValue(field, datum);
 };
 
 export const formatTextLabelData = ({
@@ -189,7 +250,8 @@ export const formatTextLabelData = ({
   textLabelAccessor?: (tl: any) => (dc: DataContainerInterface) => (d: any) => string;
 }) => {
   return textLabel.map((tl, i) => {
-    if (!tl.field) {
+    const fields = getTextLabelFields(tl.field);
+    if (!fields.length) {
       // if no field selected,
       return {
         getText: null,
@@ -255,9 +317,9 @@ export const formatTextLabelData = ({
       isArrowTable(data) &&
       dataContainer instanceof ArrowDataContainer
     ) {
-      const column = dataContainer.getColumn(tl.field.fieldIdx);
-      // A text column holds the raw values, so formatted labels cannot reuse it.
-      const reuseTextVector = !isFormattedLabel(tl.field);
+      const column = dataContainer.getColumn(fields[0].fieldIdx);
+      // A text column holds the raw values, so grouped and formatted labels cannot reuse it.
+      const reuseTextVector = !Array.isArray(tl.field) && !isFormattedLabel(tl.field);
       try {
         getText = getArrowTextVector(column, getTextAccessor, reuseTextVector);
       } catch (error) {
@@ -320,13 +382,15 @@ export const getArrowTextVector = (
  */
 export function textLabelDeckLayerId(
   layerId: string,
-  textLabel: {field?: {name?: string} | null}[],
+  textLabel: {field?: {name?: string} | {field: {name?: string}}[] | null}[],
   index: number,
   collisionEnabled: boolean
 ): string {
-  const fieldName = textLabel[index]?.field?.name;
+  const getFieldName = ({field}: (typeof textLabel)[number]) =>
+    Array.isArray(field) ? field.map(entry => entry.field.name).join('+') : field?.name;
+  const fieldName = getFieldName(textLabel[index]);
   const duplicateFieldName =
-    Boolean(fieldName) && textLabel.filter(label => label.field?.name === fieldName).length > 1;
+    Boolean(fieldName) && textLabel.filter(label => getFieldName(label) === fieldName).length > 1;
   return `${layerId}-label-${fieldName}${duplicateFieldName ? `-${index}` : ''}${
     collisionEnabled ? '-collision' : ''
   }`;

@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL, LAYER_TEXT_CONFIGS} from '@kepler.gl/constants';
+import {getTextLabelFields} from '@kepler.gl/layers';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {Field, LayerTextLabel, RGBAColor} from '@kepler.gl/types';
 import isEqual from 'es-toolkit/compat/isEqual';
@@ -223,8 +224,11 @@ function searchFields(search: string, fields: readonly Field[]) {
 function labelOptions(textLabel: LayerTextLabel[], fields: Field[]) {
   const counts = new Map<string, number>();
   const labels = textLabel.flatMap(({field}, index) => {
-    if (!field) return [];
-    const name = fieldTitle(fields.find(f => f.name === field.name) ?? field);
+    const labelFields = getTextLabelFields(field);
+    if (!labelFields.length) return [];
+    const name = labelFields
+      .map(labelField => fieldTitle(fields.find(f => f.name === labelField.name) ?? labelField))
+      .join(', ');
     const occurrence = (counts.get(name) ?? 0) + 1;
     counts.set(name, occurrence);
     return [{index, name, occurrence}];
@@ -613,9 +617,11 @@ function TextLabelPanelFactory(
               <LabelPicker
                 options={options}
                 active={active}
-                replacementFields={fields.filter(
-                  field => field.name !== textLabel[active.index].field?.name
-                )}
+                replacementFields={fields.filter(({name}) => {
+                  const current = textLabel[active.index].field;
+                  // Any field can replace a grouped label.
+                  return Array.isArray(current) || name !== current?.name;
+                })}
                 onReplace={field => updateLayerTextLabel(active.index, 'field', field)}
                 onSelect={setSelected}
                 onRemove={removeLabel}
