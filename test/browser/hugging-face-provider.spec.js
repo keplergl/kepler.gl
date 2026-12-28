@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {waitFor} from '@testing-library/react';
 import {FILE_CONFLICT_MSG} from '@kepler.gl/cloud-providers';
 import HuggingFaceProvider, {
   getRepoName
@@ -9,7 +10,8 @@ import {relayHuggingFaceLogin} from '../../examples/demo-app/src/cloud-providers
 
 const mockHub = {
   createRepo: jest.fn(),
-  uploadFiles: jest.fn(),
+  commit: jest.fn(),
+  fileExists: jest.fn(),
   oauthLoginUrl: jest.fn(),
   oauthHandleRedirect: jest.fn()
 };
@@ -48,6 +50,11 @@ const readBlob = blob =>
     reader.onload = () => resolve(reader.result);
     reader.readAsText(blob);
   });
+
+const getCommittedFiles = () =>
+  Object.fromEntries(
+    mockHub.commit.mock.calls[0][0].operations.map(({path, content}) => [path, content])
+  );
 
 function saveSession(expiresAt = Date.now() + 60000) {
   window.localStorage.setItem(
@@ -216,11 +223,80 @@ describe('HuggingFaceProvider', () => {
       sdk: 'static',
       visibility: 'public'
     });
-    const {files, ...upload} = mockHub.uploadFiles.mock.calls[0][0];
-    expect(upload).toMatchObject({repo, accessToken: 'token'});
-    expect(files.map(({path}) => path)).toEqual(['README.md', 'index.html']);
-    expect(await readBlob(files[0].content)).toContain('title: "City \\"map\\""');
-    expect(await readBlob(files[1].content)).toBe('<html>map</html>');
+    expect(mockHub.commit).toHaveBeenCalledWith(
+      expect.objectContaining({repo, accessToken: 'token'})
+    );
+    const files = getCommittedFiles();
+    expect(Object.keys(files)).toEqual(['README.md', 'index.html']);
+    expect(await readBlob(files['README.md'])).toContain('title: "City \\"map\\""');
+    expect(await readBlob(files['index.html'])).toBe('<html>map</html>');
+  });
+
+  describe('maps that are too large for Hugging Face to show as a page', () => {
+    // Fewer than 9 million characters, but more bytes
+    const largeHtml = `<!DOCTYPE html><title>Map</title><script>
+      const mapState = 'map is running';
+      window.result = mapState;
+    </script><!--${'é'.repeat(5000000)}-->`;
+
+    async function openPublishedPage(fetchMap) {
+      saveSession();
+      await provider.publishHtml({html: largeHtml, name: 'Big </title> map'});
+      const files = getCommittedFiles();
+      expect(Object.keys(files)).toEqual(['README.md', 'index.html', 'map.html']);
+      expect(files['index.html'].size).toBeLessThan(10000);
+
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const page = frame.contentWindow;
+      page.fetch = jest.fn(path => fetchMap(files[path]));
+      page.console.error = jest.fn();
+      page.document.write(await readBlob(files['index.html']));
+      page.document.close();
+      return page;
+    }
+
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    test('are loaded by a small page, which the map then replaces', async () => {
+      const page = await openPublishedPage(async file => ({
+        ok: true,
+        text: () => readBlob(file)
+      }));
+      expect(page.document.title).toBe('Big </title> map');
+      expect(page.document.body.textContent).toContain('Loading map');
+
+      await waitFor(() => expect(page.result).toBe('map is running'));
+      expect(page.document.title).toBe('Map');
+      expect(page.document.body.textContent).not.toContain('Loading map');
+    });
+
+    test('report a failed download', async () => {
+      const page = await openPublishedPage(async () => ({ok: false, status: 503}));
+      await waitFor(() =>
+        expect(page.document.body.textContent).toContain('Failed to load the map')
+      );
+    });
+
+    test('do not leave their data behind when a small map replaces them', async () => {
+      saveSession();
+      mockHub.createRepo.mockRejectedValue(httpError(409));
+      mockHub.fileExists.mockResolvedValue(true);
+      await provider.publishHtml({html: 'small', name: 'City map', overwrite: true});
+      expect(mockHub.commit.mock.calls[0][0].operations).toContainEqual({
+        operation: 'delete',
+        path: 'map.html'
+      });
+
+      // Deleting a file that does not exist would fail the upload
+      mockHub.fileExists.mockResolvedValue(false);
+      await provider.publishHtml({html: 'small', name: 'City map', overwrite: true});
+      expect(mockHub.commit.mock.calls[1][0].operations.map(({path}) => path)).toEqual([
+        'README.md',
+        'index.html'
+      ]);
+    });
   });
 
   test('does not touch an existing page unless asked to replace it', async () => {
@@ -229,10 +305,10 @@ describe('HuggingFaceProvider', () => {
     await expect(provider.publishHtml({html: 'new', name: 'City map'})).rejects.toThrow(
       FILE_CONFLICT_MSG
     );
-    expect(mockHub.uploadFiles).not.toHaveBeenCalled();
+    expect(mockHub.commit).not.toHaveBeenCalled();
 
     await provider.publishHtml({html: 'new', name: 'City map', overwrite: true});
-    expect(mockHub.uploadFiles).toHaveBeenCalledTimes(1);
+    expect(mockHub.commit).toHaveBeenCalledTimes(1);
   });
 
   test('passes on other failures', async () => {
@@ -241,7 +317,7 @@ describe('HuggingFaceProvider', () => {
     await expect(
       provider.publishHtml({html: 'new', name: 'City map', overwrite: true})
     ).rejects.toThrow('status 403');
-    expect(mockHub.uploadFiles).not.toHaveBeenCalled();
+    expect(mockHub.commit).not.toHaveBeenCalled();
   });
 
   test('links to the Space when the page address is unavailable', async () => {
