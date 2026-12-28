@@ -3,7 +3,7 @@
 
 import React from 'react';
 import type {Geometry} from 'geojson';
-import {fireEvent, render, screen, within} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {ThemeProvider} from 'styled-components';
 import {appInjector} from '@kepler.gl/components';
@@ -2000,4 +2000,401 @@ test('H3 offset by field can switch to a scaled range with extrusion off', async
   expect(fixed).toBeChecked();
   fireEvent.click(fixed);
   expect(updateLayerVisConfig).toHaveBeenCalledWith({fixedElevation: false});
+});
+
+/** Render the configurator, apply visual changes to the layer and rerender like the app does. */
+function renderLiveConfigurator(
+  layer: Layer,
+  dataset: KeplerTable,
+  props: Partial<React.ComponentProps<typeof LayerConfigurator>> = {}
+) {
+  const updateLayerVisConfig = jest.fn(config => layer.updateLayerVisConfig(config));
+  const updateLayerConfig = jest.fn(config => layer.updateLayerConfig(config));
+  const updateLayerVisualChannelConfig = jest.fn();
+  const Panel = () => {
+    const [, refresh] = React.useReducer((revision: number) => revision + 1, 0);
+    return (
+      <IntlWrapper>
+        <LayerConfigurator
+          layer={layer}
+          datasets={{[dataset.id]: dataset}}
+          layerTypeOptions={[]}
+          openModal={jest.fn()}
+          updateLayerConfig={config => {
+            updateLayerConfig(config);
+            refresh();
+          }}
+          updateLayerType={jest.fn()}
+          updateLayerVisConfig={config => {
+            updateLayerVisConfig(config);
+            refresh();
+          }}
+          updateLayerVisualChannelConfig={updateLayerVisualChannelConfig}
+          updateLayerColorUI={jest.fn()}
+          updateLayerTextLabel={jest.fn()}
+          {...props}
+        />
+      </IntlWrapper>
+    );
+  };
+  const container: HTMLElement = renderWithTheme(<Panel />).container;
+  return {
+    container,
+    updateLayerConfig,
+    updateLayerVisConfig,
+    updateLayerVisualChannelConfig
+  };
+}
+
+/** Open the selector showing `current` and return its options. */
+function openSelector(current: string): HTMLElement[] {
+  const selector = screen.getByText(current).closest('.item-selector') as HTMLElement;
+  fireEvent.keyDown(selector, {key: 'Enter'});
+  return Array.from(document.querySelectorAll<HTMLElement>('.list__item'));
+}
+
+function selectOption(current: string, next: string) {
+  const option = openSelector(current).find(item => item.textContent === next);
+  fireEvent.click(option as HTMLElement);
+}
+
+function makeMetadataTable(metadata: Record<string, any>) {
+  const table = new KeplerTable({info: {id: 'source', label: 'Source'}, color: [0, 0, 0]});
+  table.metadata = metadata as any;
+  return table;
+}
+
+describe('bitmap image source', () => {
+  const DROP_HINT = 'Drop image here or click to select';
+  const LOADED_HINT = 'Local image loaded. Drop another to replace.';
+  const png = (name = 'scan.png') => new File(['pixels'], name, {type: 'image/png'});
+
+  function renderSource(metadata: Record<string, any> = {}) {
+    const dataset = makeMetadataTable(metadata);
+    const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+    const result = renderLiveConfigurator(layer, dataset);
+    return {
+      ...result,
+      metadata: dataset.metadata as {imageUrl?: string; isDataUri?: boolean},
+      urlInput: screen.getByPlaceholderText('Image URL (PNG, JPEG, etc.)'),
+      fileInput: result.container.querySelector('input[type="file"]') as HTMLInputElement
+    };
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('applies a typed URL once editing ends', () => {
+    const {metadata, updateLayerVisConfig, urlInput} = renderSource({
+      imageUrl: 'https://example.com/old.png'
+    });
+    expect(urlInput).toHaveValue('https://example.com/old.png');
+    fireEvent.change(urlInput, {target: {value: 'https://example.com/new.png'}});
+    expect(metadata.imageUrl).toBe('https://example.com/old.png');
+    expect(updateLayerVisConfig).not.toHaveBeenCalled();
+
+    fireEvent.blur(urlInput);
+    expect(metadata).toMatchObject({imageUrl: 'https://example.com/new.png', isDataUri: false});
+    // The layer has to be told, since only the dataset metadata changed.
+    expect(updateLayerVisConfig).toHaveBeenCalledTimes(1);
+  });
+
+  test('loads a selected file, locks the URL and returns to it after clearing', async () => {
+    const {metadata, updateLayerVisConfig, urlInput, fileInput} = renderSource({
+      imageUrl: 'https://example.com/old.png'
+    });
+    expect(screen.queryByRole('button', {name: 'Clear image'})).not.toBeInTheDocument();
+    fireEvent.change(fileInput, {target: {files: [png()]}});
+    expect(await screen.findByText(LOADED_HINT)).toBeInTheDocument();
+    expect(metadata).toEqual({
+      imageUrl: expect.stringMatching(/^data:image\/png;base64,/),
+      isDataUri: true
+    });
+    // The data URI itself is never shown.
+    expect(urlInput).toHaveValue('');
+    expect(urlInput).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Clear image'}));
+    expect(metadata).toEqual({imageUrl: '', isDataUri: false});
+    expect(updateLayerVisConfig).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(DROP_HINT)).toBeInTheDocument();
+    expect(urlInput).toBeEnabled();
+  });
+
+  test('loads the first dropped file and ignores a drop without files', async () => {
+    const {metadata} = renderSource();
+    const zone = screen.getByText(DROP_HINT);
+    expect(fireEvent.dragOver(zone)).toBe(false);
+    fireEvent.dragLeave(zone);
+    // Preventing the default keeps the browser from opening the dropped file.
+    expect(fireEvent.drop(zone, {dataTransfer: {files: []}})).toBe(false);
+    expect(metadata.imageUrl).toBeUndefined();
+
+    const text = new File(['text'], 'notes.txt', {type: 'text/plain'});
+    fireEvent.drop(zone, {dataTransfer: {files: [png(), text]}});
+    await waitFor(() => expect(metadata.isDataUri).toBe(true));
+    expect(screen.queryByText(/Unsupported format/)).not.toBeInTheDocument();
+  });
+
+  test('clicking the drop zone opens the file picker', () => {
+    const {fileInput} = renderSource();
+    const click = jest.spyOn(fileInput, 'click');
+    fireEvent.click(screen.getByText(DROP_HINT));
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects unsupported and oversized files, then recovers', async () => {
+    const {metadata, updateLayerVisConfig, urlInput, fileInput} = renderSource();
+    const pdf = new File(['text'], 'scan.pdf', {type: 'application/pdf'});
+    fireEvent.change(fileInput, {target: {files: [pdf]}});
+    expect(screen.getByText(/Unsupported format/)).toBeInTheDocument();
+
+    const large = png('large.png');
+    Object.defineProperty(large, 'size', {value: 10 * 1024 * 1024 + 1});
+    fireEvent.change(fileInput, {target: {files: [large]}});
+    expect(screen.queryByText(/Unsupported format/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Image too large/)).toBeInTheDocument();
+    expect(metadata.imageUrl).toBeUndefined();
+    expect(updateLayerVisConfig).not.toHaveBeenCalled();
+
+    fireEvent.change(urlInput, {target: {value: 'https://example.com'}});
+    expect(screen.queryByText(/Image too large/)).not.toBeInTheDocument();
+
+    const limit = png('limit.png');
+    Object.defineProperty(limit, 'size', {value: 10 * 1024 * 1024});
+    fireEvent.change(fileInput, {target: {files: [limit]}});
+    await waitFor(() => expect(metadata.isDataUri).toBe(true));
+  });
+
+  test('reports a file that cannot be read and keeps the current image', () => {
+    const {metadata, fileInput} = renderSource({imageUrl: 'https://example.com/old.png'});
+    jest
+      .spyOn(FileReader.prototype, 'readAsDataURL')
+      .mockImplementation(function (this: FileReader) {
+        this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>);
+      });
+    fireEvent.change(fileInput, {target: {files: [png()]}});
+    expect(screen.getByText('Failed to read file.')).toBeInTheDocument();
+    expect(metadata.imageUrl).toBe('https://example.com/old.png');
+  });
+});
+
+test('bitmap alignment reports its progress and can start over', () => {
+  const dataset = makeMetadataTable({imageUrl: 'https://example.com/scan.png'});
+  const layer = new KeplerGlLayers.BitmapOverlayLayer({dataId: dataset.id});
+  layer.updateLayerVisConfig({alignMode: true});
+  const pair = {uv: [0, 0], geo: [0, 0]} as any;
+  const reset = () => screen.queryByRole('button', {name: 'Reset Points'});
+
+  const empty = renderLiveConfigurator(layer, dataset);
+  expect(screen.getByText('recognizable point on the image')).toBeInTheDocument();
+  expect(empty.container).toHaveTextContent('0 point pairs set');
+  expect(reset()).not.toBeInTheDocument();
+  cleanup();
+
+  layer.alignControlPoints = [pair];
+  layer.alignWaitingForMap = true;
+  const waiting = renderLiveConfigurator(layer, dataset);
+  expect(screen.getByText('same point on the map')).toBeInTheDocument();
+  expect(waiting.container).toHaveTextContent('1 point pair set');
+  expect(waiting.container).not.toHaveTextContent('bounds auto-updated');
+  cleanup();
+
+  layer.alignControlPoints = [pair, pair];
+  const aligned = renderLiveConfigurator(layer, dataset);
+  expect(aligned.container).toHaveTextContent('2 point pairs set — bounds auto-updated');
+  fireEvent.click(reset() as HTMLElement);
+  expect(aligned.container).toHaveTextContent('0 point pairs set');
+  expect(screen.getByText('recognizable point on the image')).toBeInTheDocument();
+  expect(reset()).not.toBeInTheDocument();
+});
+
+test('WMS layers switch to another service layer and keep their other settings', () => {
+  const roads = {name: 'roads', title: 'Roads'};
+  const rivers = {name: 'rivers', title: 'Rivers'};
+  const dataset = makeMetadataTable({layers: [roads, rivers]});
+  const layer = new KeplerGlLayers.WMSLayer({dataId: dataset.id});
+  layer.updateLayerVisConfig({wmsLayer: roads, opacity: 0.3});
+  const {updateLayerConfig} = renderLiveConfigurator(layer, dataset);
+  selectOption('Roads', 'Rivers');
+  expect(updateLayerConfig).toHaveBeenCalledTimes(1);
+  expect(updateLayerConfig.mock.calls[0][0].visConfig).toMatchObject({
+    wmsLayer: rivers,
+    opacity: 0.3
+  });
+});
+
+describe('Zarr variables and dimensions', () => {
+  const time = {name: 'time', size: 2, kind: 'time', values: [0, 86400000]};
+  const level = {name: 'level', size: 3, kind: 'vertical', values: [1000, 850, 500]};
+  const member = {name: 'member', size: 2, kind: 'other'};
+  const variable = (path: string, displayName: string) => ({
+    path,
+    displayName,
+    nonSpatialDims: [time, level, member],
+    timeDimension: time
+  });
+  const makeZarr = () => {
+    const dataset = makeMetadataTable({
+      variable: 'temp',
+      variables: [variable('temp', 'Temperature'), variable('wind', 'Wind speed')]
+    });
+    return {dataset, layer: new KeplerGlLayers.ZarrLayer({dataId: dataset.id})};
+  };
+
+  test('changing the variable restarts playback at the first frame', () => {
+    const {dataset, layer} = makeZarr();
+    const {updateLayerVisConfig} = renderLiveConfigurator(layer, dataset);
+    selectOption('Temperature', 'Wind speed');
+    expect(updateLayerVisConfig).toHaveBeenLastCalledWith({zarrVariable: 'wind', zarrFrame: 0});
+  });
+
+  test('pins one dimension without moving the others', () => {
+    const {dataset, layer} = makeZarr();
+    layer.updateLayerVisConfig({dimensionIndexes: {member: 1}});
+    const {container, updateLayerVisConfig} = renderLiveConfigurator(layer, dataset);
+    // The animated time dimension is not offered for pinning.
+    const pins = container.querySelectorAll<HTMLElement>('.zarr-dimension-selector');
+    expect(Array.from(pins).map(pin => pin.textContent)).toEqual(['1000', '1']);
+    fireEvent.keyDown(pins[0], {key: 'Enter'});
+    const options = Array.from(document.querySelectorAll<HTMLElement>('.list__item'));
+    expect(options.map(option => option.textContent)).toEqual(['1000', '850', '500']);
+    fireEvent.click(options[2]);
+    expect(updateLayerVisConfig).toHaveBeenLastCalledWith({
+      dimensionIndexes: {member: 1, level: 2},
+      zarrFrame: 0
+    });
+  });
+});
+
+test('a new 3D Tiles key is saved on the dataset', () => {
+  const dataset = makeMetadataTable({tile3dAccessToken: 'example-old'});
+  const layer = new KeplerGlLayers.Tile3DLayer({dataId: dataset.id});
+  const onUpdateDatasetProps = jest.fn();
+  renderLiveConfigurator(layer, dataset, {updateDatasetProps: onUpdateDatasetProps as any});
+  const input = screen.getByRole('textbox', {name: 'Access Token'});
+  expect(input).not.toHaveValue('example-old');
+  fireEvent.focus(input);
+  fireEvent.change(input, {target: {value: 'example-new'}});
+  fireEvent.blur(input);
+  expect(onUpdateDatasetProps).toHaveBeenCalledTimes(1);
+  expect(onUpdateDatasetProps).toHaveBeenCalledWith(dataset.id, {
+    metadata: {tile3dAccessToken: 'example-new'}
+  });
+});
+
+test('3D model color is editable only after the custom color is enabled', async () => {
+  const dataset = await makeTripDataset();
+  const layer = new KeplerGlLayers.ScenegraphLayer({dataId: dataset.id});
+  layer.updateLayerVisConfig({scenegraphColorEnabled: false});
+  const {updateLayerVisConfig} = renderLiveConfigurator(layer, dataset);
+  const group = screen.getByText('3D Model').closest('.layer-config-group') as HTMLElement;
+  expect(group.querySelector('.color-selector')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Apply color'));
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({scenegraphColorEnabled: true});
+  expect(group.querySelector('.color-selector')).not.toBeNull();
+});
+
+test('arc arrows can change shape', async () => {
+  const dataset = await makeTripDataset();
+  const layer = new KeplerGlLayers.ArcLayer({dataId: dataset.id});
+  layer.updateLayerVisConfig({targetArrowEnabled: true, targetArrowShape: 'chevron'});
+  const {updateLayerVisConfig} = renderLiveConfigurator(layer, dataset);
+  selectOption('Chevron', 'Stealth');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({targetArrowShape: 'stealth'});
+  expect(screen.getByText('Stealth')).toBeInTheDocument();
+});
+
+test('flow curviness is offered only while flows are curved', async () => {
+  const dataset = await makeTripDataset();
+  const layer = new KeplerGlLayers.FlowLayer({dataId: dataset.id});
+  layer.updateLayerVisConfig({flowLinesRenderingMode: 'straight'});
+  const {updateLayerVisConfig} = renderLiveConfigurator(layer, dataset);
+  expect(screen.queryByText(/curviness/i)).not.toBeInTheDocument();
+  selectOption('Straight', 'Curved');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({flowLinesRenderingMode: 'curved'});
+  expect(screen.getByText(/curviness/i)).toBeInTheDocument();
+  selectOption('Curved', 'Animated');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({
+    flowLinesRenderingMode: 'animated-straight'
+  });
+  expect(screen.queryByText(/curviness/i)).not.toBeInTheDocument();
+});
+
+test('heatmap weight aggregation can be changed', async () => {
+  const dataset = await makeTripDataset();
+  const layer = new KeplerGlLayers.HeatmapLayer({dataId: dataset.id});
+  layer.updateLayerVisConfig({aggregation: 'SUM'});
+  const {updateLayerVisConfig} = renderLiveConfigurator(layer, dataset);
+  selectOption('Sum', 'Mean');
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({aggregation: 'MEAN'});
+});
+
+test('grid color aggregation follows the field type and updates the color channel', async () => {
+  const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+  await dataset.importData({
+    data: {
+      fields: [
+        {name: 'amount', type: 'real'},
+        {name: 'city', type: 'string'}
+      ].map((field, fieldIdx) => ({...field, displayName: field.name, format: '', fieldIdx})),
+      rows: [[1.5, 'Oakland']]
+    }
+  });
+  const layer = new KeplerGlLayers.GridLayer({dataId: dataset.id});
+  layer.updateLayerConfig({colorField: dataset.fields[0]});
+  layer.updateLayerVisConfig({colorAggregation: 'average'});
+  const numeric = renderLiveConfigurator(layer, dataset);
+  expect(screen.getByText('Aggregate amount by')).toBeInTheDocument();
+  selectOption('Average', 'Maximum');
+  expect(numeric.updateLayerVisualChannelConfig).toHaveBeenCalledWith(
+    {visConfig: {...layer.config.visConfig, colorAggregation: 'maximum'}},
+    'color'
+  );
+  cleanup();
+
+  layer.updateLayerConfig({colorField: dataset.fields[1]});
+  layer.updateLayerVisConfig({colorAggregation: 'mode'});
+  renderLiveConfigurator(layer, dataset);
+  const offered = openSelector('Mode').map(option => option.textContent);
+  expect(offered).toContain('Count Unique');
+  expect(offered).not.toContain('Average');
+});
+
+test('assigning a trip model angle field resets the manual angle and its inversion', async () => {
+  const dataset = await makeTripDataset();
+  const layer = new KeplerGlLayers.TripLayer({dataId: dataset.id, columnMode: 'table'});
+  layer.updateLayerVisConfig({scenegraphEnabled: true, adjustRoll: 45, invertRoll: true});
+  const {updateLayerVisConfig, updateLayerVisualChannelConfig} = renderLiveConfigurator(
+    layer,
+    dataset
+  );
+  const model = within(screen.getByText('3D Model').closest('.layer-config-group') as HTMLElement);
+  const [roll] = model.getAllByText('Select a field');
+  fireEvent.click(roll);
+  fireEvent.click(screen.getByText('passengers'));
+  expect(updateLayerVisualChannelConfig.mock.calls[0][0]).toEqual({
+    rollField: expect.objectContaining({name: 'passengers'})
+  });
+  expect(updateLayerVisConfig).toHaveBeenLastCalledWith({adjustRoll: 0, invertRoll: false});
+});
+
+test('a layer without column modes opens its own help', async () => {
+  const layerInfoModal = {id: 'exampleInfo', template: () => null, modalProps: {title: 'Help'}};
+  class HelpLayer extends KeplerGlLayers.PointLayer {
+    get supportedColumnModes() {
+      return null as any;
+    }
+    get layerInfoModal() {
+      return layerInfoModal as any;
+    }
+  }
+  const dataset = await makeTripDataset();
+  const openModal = jest.fn();
+  renderLiveConfigurator(new HelpLayer({dataId: dataset.id}), dataset, {
+    openModal: openModal as any
+  });
+  fireEvent.click(screen.getByRole('button', {name: 'How to'}));
+  expect(openModal).toHaveBeenCalledWith(layerInfoModal);
 });
