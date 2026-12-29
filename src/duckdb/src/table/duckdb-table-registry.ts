@@ -10,9 +10,9 @@ type SqlTableEntry = {
   /** Dataset label the name was made from. Undefined for a table Kepler did not create. */
   label?: string;
   datasetId?: string;
-  /** True when a dataset refers to the table by its exact name, so it can't be renamed. */
-  pinned?: boolean;
   users: Set<SqlTable>;
+  /** Users that refer to the table by its exact name. It can't be renamed while there are any. */
+  pins: Set<SqlTable>;
 };
 
 /** A dataset's link to its SQL table. Copies of a Kepler table share this object. */
@@ -95,16 +95,24 @@ export async function claimSqlTable(
     const isUnchanged = duckdbTableName
       ? toKey(duckdbTableName) === toKey(entry.name)
       : entry.label === label && entry.datasetId === datasetId;
-    if (isUnchanged) return current;
+    if (isUnchanged) {
+      if (duckdbTableName) entry.pins.add(current);
+      return current;
+    }
   }
 
   const name = duckdbTableName ?? (await getUnusedName(c, entries, source));
   let entry = entries.get(toKey(name));
   if (!entry) {
-    entry = {name, datasetId, users: new Set(), ...(duckdbTableName ? {} : {label})};
+    entry = {
+      name,
+      datasetId,
+      users: new Set(),
+      pins: new Set(),
+      ...(duckdbTableName ? {} : {label})
+    };
     entries.set(toKey(name), entry);
   }
-  if (duckdbTableName) entry.pinned = true;
 
   if (current && current.entry === entry) {
     // Only the letter case of the label changed, so it is still the same table.
@@ -118,6 +126,7 @@ export async function claimSqlTable(
   }
   const sqlTable = current ?? {db, entry};
   entry.users.add(sqlTable);
+  if (duckdbTableName) entry.pins.add(sqlTable);
   return sqlTable;
 }
 
@@ -127,19 +136,30 @@ export async function claimSqlTable(
  */
 export async function unlinkSqlTable(c: DatabaseConnection, sqlTable: SqlTable): Promise<void> {
   const {db, entry} = sqlTable;
-  if (!entry.users.delete(sqlTable) || entry.users.size) return;
+  if (!entry.users.delete(sqlTable)) return;
+  entry.pins.delete(sqlTable);
 
   const entries = getEntries(db);
-  entries.delete(toKey(entry.name));
-  if (entry.label === undefined) return;
-  await dropTableIfExists(c, entry.name);
+  if (!entry.users.size) {
+    entries.delete(toKey(entry.name));
+    if (entry.label !== undefined) await dropTableIfExists(c, entry.name);
+  }
+  if (entry.label !== undefined) await passLabelOn(c, entries, entry.label);
+}
 
-  // The label is free again, so give it to the next dataset that has it. This keeps the
-  // label working after a file is replaced by a newer one with the same name.
-  const labelKey = toKey(entry.label);
-  if (toKey(entry.name) !== labelKey) return;
+/**
+ * Give a label that no table uses anymore to the next dataset that has it. This keeps
+ * the label working after a file is replaced by a newer one with the same name.
+ */
+async function passLabelOn(
+  c: DatabaseConnection,
+  entries: Map<string, SqlTableEntry>,
+  freeLabel: string
+): Promise<void> {
+  const labelKey = toKey(freeLabel);
+  if (entries.has(labelKey)) return;
   const next = [...entries.values()].find(
-    ({label, pinned}) => label !== undefined && !pinned && toKey(label) === labelKey
+    ({label, pins}) => label !== undefined && !pins.size && toKey(label) === labelKey
   );
   if (!next?.label) return;
   try {

@@ -901,6 +901,57 @@ test('KeplerGlDuckDbTable -> the next dataset takes over a free label', async t 
   t.end();
 });
 
+test('KeplerGlDuckDbTable -> a reader by name holds the table name only while it is loaded', async t => {
+  drainTasksForTesting();
+  for (const order of [
+    ['q', 'a'],
+    ['a', 'q']
+  ]) {
+    const db = tableStore();
+    await withDatabase(db, async () => {
+      const a = await addTable('a', 'Cities', valueData(1));
+      const b = await addTable('b', 'Cities', valueData(2));
+      const q = await addTable('q', 'My query', {...valueData(), duckdbTableName: 'Cities_1'});
+      let state = {...INITIAL_VIS_STATE, datasets: {a, b, q}};
+      for (const id of order) {
+        state = await reduceAndRunTasks(state, VisStateActions.removeDataset(id));
+      }
+      t.deepEqual(db.contents(), {Cities: [2]}, `passes the label after removing ${order}`);
+    });
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> replacing with a loaded dataset leaves no unused tables', async t => {
+  drainTasksForTesting();
+  const originalTable = getApplicationConfig().table;
+  initApplicationConfig({table: KeplerGlDuckDbTable});
+  try {
+    for (const label of ['Roads', 'New roads']) {
+      const db = tableStore();
+      await withDatabase(db, async () => {
+        const a = await addTable('a', 'Cities', valueData(1));
+        const b = await addTable('b', 'Roads', valueData(2));
+        const initial = keplerGlReducerCore(undefined, {type: 'init'});
+        const state = await reduceAndRunTasks(
+          {...initial, visState: {...initial.visState, datasets: {a, b}}},
+          replaceDataInMap({
+            datasetToReplaceId: 'a',
+            datasetToUse: {info: {id: 'b', label, format: 'row'}, data: valueData(3)}
+          }),
+          keplerGlReducerCore
+        );
+        t.deepEqual(db.contents(), {[label]: [3]}, `keeps only the new table of ${label}`);
+        await state.visState.datasets.b.dispose();
+        t.deepEqual(db.contents(), {}, 'removing the replacement drops its table');
+      });
+    }
+  } finally {
+    initApplicationConfig({table: originalTable});
+  }
+  t.end();
+});
+
 test('KeplerGlDuckDbTable -> replacing a dataset passes its label to the new file', async t => {
   drainTasksForTesting();
   const originalTable = getApplicationConfig().table;

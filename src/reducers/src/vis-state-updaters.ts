@@ -5009,6 +5009,8 @@ export const createNewDatasetSuccessUpdater = (
               : dataset.fields,
             dataRevision: target.dataRevision + 1
           });
+          // The new table takes the target's place without a removal.
+          state = disposeDatasets(state, [target]);
           const [column, mode] = Object.entries(target.sortColumn || {})[0] || [];
           if (column && mode && dataset.fields.some(field => field.name === column)) {
             sortDatasetByColumn(dataset, column, mode);
