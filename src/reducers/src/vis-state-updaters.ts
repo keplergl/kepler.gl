@@ -1092,10 +1092,10 @@ function validateExistingLayerWithData(dataset, layerClasses, layer, schema) {
 
 /**
  * A layer that is not valid to save (e.g. missing columns) cannot be validated with data, but its
- * visual channel fields still need to be remapped to the new dataset to avoid stale field
- * references that point to rows beyond the new dataset's length
+ * visual channel and text label fields still need to be remapped to the new dataset to avoid stale
+ * field references that point to rows beyond the new dataset's length
  */
-function remapVisualChannelFields(layer: Layer, fields: Field[]): Layer {
+function remapLayerFields(layer: Layer, fields: Field[]): Layer {
   let newLayer = layer;
   const remappedFields: Record<string, any> = {};
   Object.values(newLayer.visualChannels).forEach(({field: fieldKey}) => {
@@ -1105,6 +1105,18 @@ function remapVisualChannelFields(layer: Layer, fields: Field[]): Layer {
       remappedFields[fieldKey] = matched || null;
     }
   });
+  if (newLayer.config.textLabel?.length) {
+    remappedFields.textLabel = newLayer.config.textLabel.map(label =>
+      // The point count is not a column of the dataset.
+      isPointCountLabel(label)
+        ? label
+        : {
+            ...label,
+            field:
+              mapTextLabelField(label.field, ({name}) => fields.find(f => f.name === name)) ?? null
+          }
+    );
+  }
   if (Object.keys(remappedFields).length) {
     newLayer = newLayer.updateLayerConfig(remappedFields);
   }
@@ -1159,7 +1171,7 @@ export function layerDataIdChangeUpdater(
       newLayer = validated;
     }
   } else {
-    newLayer = remapVisualChannelFields(newLayer, state.datasets[dataId].fields);
+    newLayer = remapLayerFields(newLayer, state.datasets[dataId].fields);
   }
 
   newLayer = newLayer.updateLayerConfig({
@@ -5036,7 +5048,7 @@ export const createNewDatasetSuccessUpdater = (
                       state.layerClasses,
                       layer,
                       state.schema
-                    ) ?? remapVisualChannelFields(layer, dataset.fields)
+                    ) ?? remapLayerFields(layer, dataset.fields)
                   ).updateLayerConfig({isConfigActive: layer.config.isConfigActive})
                 : layer
             )

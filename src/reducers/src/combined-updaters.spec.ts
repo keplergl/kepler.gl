@@ -18,6 +18,7 @@ import {
 } from '@kepler.gl/actions';
 import {MapSplitMode, MapViewMode, NO_MAP_ID, OVERLAY_BLENDINGS} from '@kepler.gl/constants';
 import {DEFAULT_BASEMAP_COLOR} from '@kepler.gl/deckgl-layers';
+import {createPointCountLabelField} from '@kepler.gl/layers';
 import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
 import {drainTasksForTesting, taskMiddleware} from '@kepler.gl/tasks';
@@ -410,19 +411,40 @@ describe('combined updaters', () => {
       });
 
       test('uses the new rows in a layer that is missing a column', async () => {
-        const {store, targetLayer, replace} = await createMap();
+        const {store, visState, targetLayer, replace} = await createMap();
         const {columns} = targetLayer().config;
         const targetId = targetLayer().id;
+        const setColumns = (newColumns: typeof columns) =>
+          store.dispatch(layerConfigChange(targetLayer(), {columns: newColumns} as any));
+        const [city, , , value] = visState().datasets.m2.fields;
+        store.dispatch(layerTextLabelChange(targetLayer(), 0, 'field', city));
         store.dispatch(
-          layerConfigChange(targetLayer(), {
-            columns: {...columns, lat: {...columns.lat, value: null, fieldIdx: -1}}
-          } as any)
+          layerTextLabelChange(targetLayer(), 1, 'field', [{field: city}, {field: value}])
         );
+        // The count label of aggregation layers is not a column of the dataset.
+        const countField = createPointCountLabelField();
+        store.dispatch(layerTextLabelChange(targetLayer(), 2, 'field', countField));
+        setColumns({...columns, lat: {...columns.lat, value: null as any, fieldIdx: -1}});
 
         await replace([10, 20, 30]);
 
-        const layer = store.getState().visState.layers.find(({id}) => id === targetId)!;
-        expect(layer.config.colorDomain).toEqual([10, 20, 30]);
+        const index = visState().layers.findIndex(({id}) => id === targetId);
+        const {colorDomain, textLabel} = visState().layers[index].config;
+        expect(colorDomain).toEqual([10, 20, 30]);
+        const {fields} = visState().datasets.m2;
+        expect(textLabel.map(({field}) => field)).toEqual([
+          fields[0],
+          [{field: fields[0]}, {field: fields[3]}],
+          countField
+        ]);
+
+        setColumns(columns);
+        const {getText} = (visState().layerData[index] as any).textLabels[0];
+        expect([0, 1, 2].map(row => getText({index: row}))).toEqual([
+          'city 10',
+          'city 20',
+          'city 30'
+        ]);
       });
     });
   });
