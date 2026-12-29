@@ -22,6 +22,14 @@ const SRC_DIR = join(LIB_DIR, 'src');
 
 const port = 3003;
 
+// Public OAuth client ID of the kepler.gl app on Hugging Face, safe to ship in the bundle.
+// The app only accepts logins from https://kepler.gl, so other builds, including Netlify
+// previews, leave it out and hide the publish section. Netlify sets CONTEXT.
+const KEPLER_GL_HUGGING_FACE_CLIENT_ID = 'd29dd40c-9715-4a95-a3ee-804a414993af';
+const huggingFaceClientId =
+  process.env.HuggingFaceClientId ||
+  (process.env.CONTEXT === 'production' ? KEPLER_GL_HUGGING_FACE_CLIENT_ID : '');
+
 // The SQLRooms AI chat UI (rendered from the demo-app sources the website
 // bundles) is styled entirely with Tailwind utility classes. Those classes are
 // not part of esbuild's JS/CSS graph, so we compile them separately with the
@@ -120,7 +128,7 @@ const config = {
     'process.env.FoursquareAPIURL': JSON.stringify(process.env.FoursquareAPIURL || ''),
     'process.env.FoursquareUserMapsURL': JSON.stringify(process.env.FoursquareUserMapsURL || ''),
     'process.env.GoogleDriveClientId': JSON.stringify(process.env.GoogleDriveClientId || ''),
-    'process.env.HuggingFaceClientId': JSON.stringify(process.env.HuggingFaceClientId || '')
+    'process.env.HuggingFaceClientId': JSON.stringify(huggingFaceClientId)
   },
   plugins: [
     replace({

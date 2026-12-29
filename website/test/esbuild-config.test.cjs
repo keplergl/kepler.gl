@@ -174,6 +174,22 @@ test('production builds retain validation, aliases, Tailwind and one-shot bundli
   assert.ok(calls.spawn[0][1].includes('--minify'));
 });
 
+test('only the production deployment uses the kepler.gl Hugging Face app by default', async () => {
+  const getClientId = async (args, env) => {
+    const calls = await runConfig(args, {...productionEnv, ...env});
+    return JSON.parse(calls.build[0].define['process.env.HuggingFaceClientId']);
+  };
+
+  assert.match(await getClientId(['--build'], {CONTEXT: 'production'}), /^[0-9a-f-]{36}$/);
+  assert.equal(await getClientId(['--build'], {CONTEXT: 'deploy-preview'}), '');
+  assert.equal(await getClientId(['--build']), '');
+  assert.equal(await getClientId(['--start']), '');
+  assert.equal(
+    await getClientId(['--build'], {CONTEXT: 'production', HuggingFaceClientId: 'custom'}),
+    'custom'
+  );
+});
+
 test('the homepage is readable without JavaScript', () => {
   const {document} = new JSDOM(readStatic('index.html')).window;
   const content = document.getElementById('static-home');
