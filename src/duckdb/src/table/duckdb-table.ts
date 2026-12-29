@@ -60,6 +60,13 @@ import {
   setGeoArrowWKBExtension,
   restoreUnsupportedExtensions
 } from '../table/duckdb-table-utils';
+import {
+  claimSqlTable,
+  lockSqlTables,
+  releaseSqlTable,
+  SqlTable,
+  unlinkSqlTable
+} from './duckdb-table-registry';
 
 // TODO use files from disk or url directly, without parsing by loaders and then ingection into DeckDb
 
@@ -149,6 +156,9 @@ export class KeplerGlDuckDbTable extends KeplerTable {
   declare label: string;
   declare type: string;
   declare metadata: Record<string, any>;
+
+  /** The table that holds this dataset in DuckDB. Its name can differ from the label. */
+  protected sqlTable?: SqlTable;
 
   constructor(props) {
     super(props);
@@ -261,7 +271,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         : '*';
       const spatialSetup = hasSavedGeometry ? 'INSTALL spatial; LOAD spatial;' : '';
       const createTableSql = `${spatialSetup}
-        CREATE TABLE ${quoteTableName(this.label)} AS
+        CREATE TABLE ${quoteTableName(this.sqlTable?.entry.name ?? this.label)} AS
         SELECT ${projection}
         FROM read_json('${this.id.replace(/'/g, "''")}',
                        columns = {${columns}});
@@ -279,7 +289,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       await db.registerFileText(this.id, JSON.stringify(rows));
 
       // Identifiers need double quotes; file paths stay single-quoted string literals.
-      const tableName = quoteTableName(this.label);
+      const tableName = quoteTableName(this.sqlTable?.entry.name ?? this.label);
       const createTableSql = `
         install spatial;
         load spatial;
@@ -320,7 +330,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         load spatial;
       `;
       await c.query(setupSql);
-      await c.insertArrowTable(arrowTable, {name: this.label});
+      await c.insertArrowTable(arrowTable, {name: this.sqlTable?.entry.name ?? this.label});
 
       // restore unsupported extensions that throw exceptions in DuckDb
       restoreUnsupportedExtensions(arrowTable, adjustedMetadata);
@@ -349,10 +359,19 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       console.error('The database is not configured properly.');
       return {fields: [], cols: []};
     }
-    const c = await db.connect();
+    const unlock = await lockSqlTables(db);
+    const isNewTable = !this.sqlTable;
+    let c: DatabaseConnection | undefined;
 
     try {
-      const tableName = data.duckdbTableName ?? this.label;
+      c = await db.connect();
+      this.sqlTable = await claimSqlTable(
+        db,
+        c,
+        {datasetId: this.id, label: this.label, duckdbTableName: data.duckdbTableName},
+        this.sqlTable
+      );
+      const tableName = this.sqlTable.entry.name;
       // An explicit duckdbTableName reuses an existing table (for example, a SQL query result).
       // Preserve it; only replace tables that Kepler will populate from imported data below.
       if (!data.duckdbTableName) await dropTableIfExists(c, tableName);
@@ -430,8 +449,16 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       }
 
       return {fields, cols};
+    } catch (error) {
+      // The dataset is not added to the map, so nothing else would free its table.
+      if (c && isNewTable && this.sqlTable) await unlinkSqlTable(c, this.sqlTable);
+      throw error;
     } finally {
-      await c.close();
+      try {
+        await c?.close();
+      } finally {
+        unlock();
+      }
     }
   }
 
@@ -455,6 +482,11 @@ export class KeplerGlDuckDbTable extends KeplerTable {
     const {cols} = await this.createTableAndGetArrow(data);
 
     return super.update({cols, rows: [], fields: []});
+  }
+
+  /** Drop the dataset's SQL table, unless another dataset uses it. */
+  async dispose(): Promise<void> {
+    if (this.sqlTable) await releaseSqlTable(this.sqlTable);
   }
 
   /**

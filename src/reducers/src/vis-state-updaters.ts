@@ -3733,6 +3733,23 @@ export function removeDatasetUpdater<T extends VisState>(
   return removeSingleDatasetUpdater(nextState, datasetKey);
 }
 
+const DISPOSE_DATASETS_TASK = Task.fromPromise(
+  (datasets: KeplerTable[]) => Promise.allSettled(datasets.map(async d => d.dispose?.())),
+  'DISPOSE_DATASETS_TASK'
+);
+
+/** Let tables that left the map free what they keep outside of the state. */
+function disposeDatasets<T extends VisState>(state: T, datasets: KeplerTable[]): T {
+  const disposable = datasets.filter(d => typeof d?.dispose === 'function');
+  return disposable.length
+    ? withTask(
+        state,
+        // The task middleware needs an action to dispatch. No reducer handles this one.
+        DISPOSE_DATASETS_TASK(disposable).map(() => ({type: '@@kepler.gl/DATASETS_DISPOSED'}))
+      )
+    : state;
+}
+
 function removeSingleDatasetUpdater<T extends VisState>(state: T, datasetKey: string): T {
   const {datasets} = state;
   if (!datasets[datasetKey]) {
@@ -3741,7 +3758,7 @@ function removeSingleDatasetUpdater<T extends VisState>(state: T, datasetKey: st
 
   const {
     layers,
-    datasets: {[datasetKey]: _dataset, ...newDatasets}
+    datasets: {[datasetKey]: removedDataset, ...newDatasets}
   } = state;
 
   const layersToRemove = layers.filter(l => l.config.dataId === datasetKey).map(l => l.id);
@@ -3749,7 +3766,7 @@ function removeSingleDatasetUpdater<T extends VisState>(state: T, datasetKey: st
   const pendingDatasetReplacements = {...state.pendingDatasetReplacements};
   delete pendingDatasetReplacements[datasetKey];
   let newState = layersToRemove.reduce((accu, id) => removeLayerUpdater(accu, {id}), {
-    ...state,
+    ...disposeDatasets(state, [removedDataset]),
     datasets: newDatasets,
     ...(state.pendingDatasetReplacements ? {pendingDatasetReplacements} : {})
   });
@@ -3879,11 +3896,15 @@ export const updateTableColorUpdater = (
  * @memberof visStateUpdaters
  * @public
  */
-export const resetMapConfigUpdater = (state: VisState): VisState => ({
-  ...INITIAL_VIS_STATE,
-  ...state.initialState,
-  initialState: state.initialState
-});
+export const resetMapConfigUpdater = (state: VisState): VisState =>
+  disposeDatasets(
+    {
+      ...INITIAL_VIS_STATE,
+      ...state.initialState,
+      initialState: state.initialState
+    },
+    Object.values(state.datasets || {})
+  );
 
 export const setAdditionalAttributionsUpdater = (
   state: VisState,
@@ -4774,6 +4795,8 @@ type PendingDatasetReplacement = DatasetReplacementOptions & {
 type ProgressiveCreateNewDatasetSuccessPayload = CreateNewDatasetSuccessPayload & {
   onFinish?: ProgressiveLoadContinuation;
   replacement?: PendingDatasetReplacement;
+  /** Datasets on the map when the add started. It updates these, and creates the others. */
+  loadedIds?: string[];
 };
 
 // eslint-disable-next-line complexity
@@ -4816,6 +4839,7 @@ export const updateVisDataUpdater = (
       }
     : undefined;
 
+  const loadedIds = Object.keys(state.datasets);
   const readyTasks: TaskDescriptor[] = [];
   const remoteTasks: TaskDescriptor[] = [];
   const notificationTasks: TaskDescriptor[] = [];
@@ -4905,7 +4929,7 @@ export const updateVisDataUpdater = (
           ),
           addToMapOptions: options,
           progressIds: batch.progressIds,
-          ...(replacement ? {replacement} : {}),
+          ...(replacement ? {replacement} : {loadedIds}),
           ...(onFinish && batchIndex === batches.length - 1 ? {onFinish} : {})
         };
         return createNewDatasetSuccess(payload);
@@ -4919,7 +4943,7 @@ export const createNewDatasetSuccessUpdater = (
   state: VisState,
   action: PayloadAction<CreateNewDatasetSuccessPayload>
 ): VisState => {
-  const {results, addToMapOptions, progressIds, onFinish, replacement} =
+  const {results, addToMapOptions, progressIds, onFinish, replacement, loadedIds} =
     action.payload as ProgressiveCreateNewDatasetSuccessPayload;
   const notificationTasks: TaskDescriptor[] = [];
 
@@ -4941,9 +4965,12 @@ export const createNewDatasetSuccessUpdater = (
     }
     if (!isCurrent) {
       // No rollback: a newer request, edit or removal owns the current state.
-      return clearLoadingProgress(
-        setLoadingIndicatorUpdater(state, payload_({change: -1})),
-        progressIds
+      return disposeDatasets(
+        clearLoadingProgress(
+          setLoadingIndicatorUpdater(state, payload_({change: -1})),
+          progressIds
+        ),
+        results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []))
       );
     }
   }
@@ -4957,6 +4984,7 @@ export const createNewDatasetSuccessUpdater = (
         (dataset.id === replacement.datasetToReplaceId || !unchanged(dataset.id))
       ) {
         // A sibling must not overwrite the original or a newer edit to its own table.
+        state = disposeDatasets(state, [dataset]);
         return accu;
       }
       if (replacement) {
@@ -4984,6 +5012,8 @@ export const createNewDatasetSuccessUpdater = (
               : dataset.fields,
             dataRevision: target.dataRevision + 1
           });
+          // The new table takes the target's place without a removal.
+          state = disposeDatasets(state, [target]);
           const [column, mode] = Object.entries(target.sortColumn || {})[0] || [];
           if (column && mode && dataset.fields.some(field => field.name === column)) {
             sortDatasetByColumn(dataset, column, mode);
@@ -4994,6 +5024,11 @@ export const createNewDatasetSuccessUpdater = (
             deleteOriginalDataset: replacement.deleteOriginalDataset
           });
         }
+      }
+      if (loadedIds && !loadedIds.includes(dataset.id)) {
+        // The same dataset was added more than once before the first import finished.
+        const superseded = accu[dataset.id] ?? state.datasets[dataset.id];
+        if (superseded) state = disposeDatasets(state, [superseded]);
       }
       return {...accu, [dataset.id]: dataset};
     } else {

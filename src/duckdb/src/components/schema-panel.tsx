@@ -12,6 +12,7 @@ import {getApplicationConfig, DatabaseConnection} from '@kepler.gl/utils';
 
 import {Tree, DatasetNode, ColumnNode, TreeNodeData} from './tree';
 import {getDuckDBColumnTypes, getDuckDBColumnTypesMap} from '../table/duckdb-table-utils';
+import {lockSqlTables, onSqlTableReleased} from '../table/duckdb-table-registry';
 
 // TODO note that demo state is available in demo-app, but not when add modules to dependencies in a custom map
 type State = {
@@ -126,6 +127,7 @@ export const SchemaPanel = ({
   schemaUpdateTrigger
 }: SchemaPanelProps) => {
   const [columnSchemas, setColumnSchemas] = useState<TreeNodeData<{type: string}>[]>([]);
+  const [releaseCount, setReleaseCount] = useState(0);
   const datasets = useSelector((state: State) => state?.demo?.keplerGl?.map?.visState.datasets);
 
   const getTableSchema = useCallback(async () => {
@@ -134,26 +136,35 @@ export const SchemaPanel = ({
       console.error('The database is not configured properly.');
       return;
     }
-    const c = await db.connect();
+    // Tables must not be dropped or renamed between listing them and reading their columns.
+    const unlock = await lockSqlTables(db);
+    try {
+      const c = await db.connect();
 
-    const tableResult = await c.query('SHOW TABLES;');
+      const tableResult = await c.query('SHOW TABLES;');
 
-    const tableNames: string[] | undefined = tableResult.getChildAt(0)?.toJSON();
+      const tableNames: string[] | undefined = tableResult.getChildAt(0)?.toJSON();
 
-    const result = await Promise.all((tableNames || [])?.map(name => getColumnSchema(c, name)));
-    const tableSchema = getSchemaSuggestion(result);
+      const result = await Promise.all((tableNames || [])?.map(name => getColumnSchema(c, name)));
+      const tableSchema = getSchemaSuggestion(result);
 
-    setColumnSchemas(result);
-    setTableSchema(tableSchema);
-    await c.close();
+      setColumnSchemas(result);
+      setTableSchema(tableSchema);
+      await c.close();
+    } finally {
+      unlock();
+    }
 
     // schemaUpdateTrigger indicates possible change in DuckDB
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setColumnSchemas, setTableSchema, schemaUpdateTrigger]);
 
+  // A removed dataset leaves the map before its table is dropped, so refresh again after that.
+  useEffect(() => onSqlTableReleased(() => setReleaseCount(count => count + 1)), []);
+
   useEffect(() => {
     getTableSchema();
-  }, [datasets, droppedFile, getTableSchema]);
+  }, [datasets, droppedFile, releaseCount, getTableSchema]);
 
   return (
     <StyledSchemaPanel>

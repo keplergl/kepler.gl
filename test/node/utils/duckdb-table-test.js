@@ -3,7 +3,10 @@
 
 import test from 'tape';
 import * as arrow from 'apache-arrow';
+import {ActionTypes, replaceDataInMap, VisStateActions} from '@kepler.gl/actions';
 import {processCsvData, processKeplerglJSON} from '@kepler.gl/processors';
+import {INITIAL_VIS_STATE, keplerGlReducerCore, visStateReducer} from '@kepler.gl/reducers';
+import {drainTasksForTesting} from '@kepler.gl/tasks';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
 import {
@@ -747,6 +750,358 @@ test('KeplerGlDuckDbTable -> update replaces the values and keeps the fields', a
     ['value'],
     'keeps the fields'
   );
+  t.end();
+});
+
+/** An in-memory database that tracks which rows each SQL table holds. */
+function tableStore() {
+  const tables = new Map();
+  let file;
+  // DuckDB identifiers are case-insensitive.
+  const find = name => [...tables.keys()].find(key => key.toLowerCase() === name.toLowerCase());
+  const nameIn = sql => sql.match(/"((?:[^"]|"")+)"/)[1].replace(/""/g, '"');
+  const connection = {
+    query: async sql => {
+      const statement = sql.trim();
+      if (statement.startsWith('DROP TABLE')) {
+        tables.delete(find(nameIn(statement)));
+      } else if (statement.startsWith('CREATE TABLE')) {
+        const name = nameIn(statement);
+        if (find(name)) throw new Error(`Table ${name} already exists`);
+        tables.set(name, file);
+      } else if (statement.startsWith('ALTER TABLE')) {
+        const [, from, to] = statement.match(/^ALTER TABLE "(.+)" RENAME TO "(.+)";$/);
+        tables.set(to, tables.get(find(from)));
+        tables.delete(find(from));
+      } else if (statement.startsWith('SHOW TABLES')) {
+        return arrow.tableFromArrays({name: [...tables.keys()]});
+      } else if (statement.startsWith('PRAGMA')) {
+        return arrow.tableFromArrays({name: ['value'], type: ['INTEGER']});
+      } else if (statement.startsWith('SELECT')) {
+        const name = find(statement.match(/FROM "(.+)"$/)[1]);
+        const values = tables.get(name).map(row => row.value);
+        return new arrow.Table({value: arrow.vectorFromArray(values, new arrow.Int32())});
+      }
+      return new arrow.Table();
+    },
+    close: async () => undefined
+  };
+  return {
+    connect: async () => connection,
+    registerFileText: async (_id, contents) => {
+      file = JSON.parse(contents);
+    },
+    /** SQL table names with the values they hold. */
+    contents: () =>
+      Object.fromEntries([...tables].map(([name, rows]) => [name, rows.map(row => row.value)]))
+  };
+}
+
+const valueData = (...values) => ({
+  fields: [{name: 'value', type: 'integer', format: ''}],
+  rows: values.map(value => ({value}))
+});
+
+async function addTable(id, label, data) {
+  const table = new KeplerGlDuckDbTable({info: {id, label}, metadata: {format: 'row'}});
+  await table.importData({data});
+  return table;
+}
+
+test('KeplerGlDuckDbTable -> datasets with the same label keep separate SQL tables', async t => {
+  const db = tableStore();
+  await withDatabase(db, async () => {
+    const first = await addTable('a', 'Cities', valueData(1));
+    const second = await addTable('b', 'Cities', valueData(2));
+    await addTable('c', 'cities', valueData(3));
+    t.deepEqual(
+      db.contents(),
+      {Cities: [1], Cities_1: [2], cities_2: [3]},
+      'the first dataset keeps the label and the others get a suffix'
+    );
+
+    await second.update(valueData(20));
+    await first.update(valueData(10));
+    t.deepEqual(
+      db.contents(),
+      {Cities: [10], Cities_1: [20], cities_2: [3]},
+      'an update replaces only the rows of its own table'
+    );
+    t.equal(second.dataContainer.valueAt(0, 0), 20, 'the updated dataset reads its own table');
+  });
+  t.end();
+});
+
+/** Reduce an action, finish the tasks it starts and reduce their results. */
+async function reduceAndRunTasks(state, action, reducer = visStateReducer) {
+  const nextState = reducer(state, action);
+  const results = await Promise.all(
+    drainTasksForTesting().map(
+      task =>
+        new Promise(resolve => {
+          task.run((effect, succeed, fail, ctx) => effect(succeed, fail, ctx), resolve, resolve, {
+            onProgress: () => undefined
+          });
+        })
+    )
+  );
+  let result = nextState;
+  for (const followUp of results) {
+    result = await reduceAndRunTasks(result, followUp, reducer);
+  }
+  return result;
+}
+
+test('KeplerGlDuckDbTable -> removing a dataset drops only its own SQL table', async t => {
+  drainTasksForTesting();
+  const db = tableStore();
+  await withDatabase(db, async () => {
+    const a = await addTable('a', 'Cities', valueData(1));
+    const b = await addTable('b', 'Cities', valueData(2));
+    const query = await addTable('q', 'My query', {...valueData(), duckdbTableName: 'Cities_1'});
+    let state = {...INITIAL_VIS_STATE, datasets: {a, b, q: query}};
+
+    state = await reduceAndRunTasks(state, VisStateActions.removeDataset('a'));
+    t.deepEqual(db.contents(), {Cities_1: [2]}, 'drops the table of the removed dataset');
+
+    // "My query" reads Cities_1 by name, so it cannot be renamed to the free label.
+    await addTable('c', 'Cities', valueData(3));
+    t.deepEqual(db.contents(), {Cities_1: [2], Cities: [3]}, 'the label can be used again');
+
+    state = await reduceAndRunTasks(state, VisStateActions.removeDataset('b'));
+    t.deepEqual(db.contents().Cities_1, [2], 'keeps a table that another dataset reads');
+
+    await reduceAndRunTasks(state, VisStateActions.removeDataset('q'));
+    t.deepEqual(db.contents(), {Cities: [3]}, 'drops a shared table with its last dataset');
+  });
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> the next dataset takes over a free label', async t => {
+  drainTasksForTesting();
+  const db = tableStore();
+  await withDatabase(db, async () => {
+    const a = await addTable('a', 'Cities', valueData(1));
+    const b = await addTable('b', 'Cities', valueData(2));
+    const state = {...INITIAL_VIS_STATE, datasets: {a, b}};
+    await reduceAndRunTasks(state, VisStateActions.removeDataset('a'));
+    t.deepEqual(db.contents(), {Cities: [2]}, 'the only dataset left is available by its label');
+
+    await b.update(valueData(20));
+    t.deepEqual(db.contents(), {Cities: [20]}, 'updates the renamed table');
+
+    b.label = 'CITIES';
+    await b.update(valueData(22));
+    t.deepEqual(Object.values(db.contents()), [[22]], 'keeps the table if only the case changes');
+
+    b.label = 'Towns';
+    await b.update(valueData(21));
+    t.deepEqual(db.contents(), {Towns: [21]}, 'an update after a rename moves the table');
+  });
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> a rejected drop does not break the removal', async t => {
+  drainTasksForTesting();
+  const originalError = console.error;
+  console.error = () => undefined;
+  try {
+    for (const failing of ['drop', 'connection']) {
+      const db = tableStore();
+      let fail = false;
+      const connect = async () => {
+        if (fail && failing === 'connection') throw new Error('connection failed');
+        const connection = await db.connect();
+        return {
+          ...connection,
+          query: async sql => {
+            if (fail && sql.startsWith('DROP TABLE')) throw new Error('drop failed');
+            return connection.query(sql);
+          }
+        };
+      };
+      await withDatabase({...db, connect}, async () => {
+        const a = await addTable('a', 'Cities', valueData(1));
+        const b = await addTable('b', 'Roads', valueData(2));
+        const initial = {...INITIAL_VIS_STATE, datasets: {a, b}};
+        fail = true;
+        const state = await reduceAndRunTasks(initial, VisStateActions.removeDataset('a'));
+        t.deepEqual(Object.keys(state.datasets), ['b'], `${failing}: the dataset leaves the map`);
+
+        fail = false;
+        await b.update(valueData(20));
+        t.deepEqual(db.contents().Roads, [20], `${failing}: later imports are not blocked`);
+      });
+    }
+  } finally {
+    console.error = originalError;
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> a reader by name holds the table name only while it is loaded', async t => {
+  drainTasksForTesting();
+  for (const order of [
+    ['q', 'a'],
+    ['a', 'q']
+  ]) {
+    const db = tableStore();
+    await withDatabase(db, async () => {
+      const a = await addTable('a', 'Cities', valueData(1));
+      const b = await addTable('b', 'Cities', valueData(2));
+      const q = await addTable('q', 'My query', {...valueData(), duckdbTableName: 'Cities_1'});
+      let state = {...INITIAL_VIS_STATE, datasets: {a, b, q}};
+      for (const id of order) {
+        state = await reduceAndRunTasks(state, VisStateActions.removeDataset(id));
+      }
+      t.deepEqual(db.contents(), {Cities: [2]}, `passes the label after removing ${order}`);
+    });
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> replacing with a loaded dataset leaves no unused tables', async t => {
+  drainTasksForTesting();
+  const originalTable = getApplicationConfig().table;
+  initApplicationConfig({table: KeplerGlDuckDbTable});
+  try {
+    for (const label of ['Roads', 'New roads']) {
+      const db = tableStore();
+      await withDatabase(db, async () => {
+        const a = await addTable('a', 'Cities', valueData(1));
+        const b = await addTable('b', 'Roads', valueData(2));
+        const initial = keplerGlReducerCore(undefined, {type: 'init'});
+        const state = await reduceAndRunTasks(
+          {...initial, visState: {...initial.visState, datasets: {a, b}}},
+          replaceDataInMap({
+            datasetToReplaceId: 'a',
+            datasetToUse: {info: {id: 'b', label, format: 'row'}, data: valueData(3)}
+          }),
+          keplerGlReducerCore
+        );
+        t.deepEqual(db.contents(), {[label]: [3]}, `keeps only the new table of ${label}`);
+        await state.visState.datasets.b.dispose();
+        t.deepEqual(db.contents(), {}, 'removing the replacement drops its table');
+      });
+    }
+  } finally {
+    initApplicationConfig({table: originalTable});
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> replacing a dataset passes its label to the new file', async t => {
+  drainTasksForTesting();
+  const originalTable = getApplicationConfig().table;
+  const db = tableStore();
+  initApplicationConfig({table: KeplerGlDuckDbTable});
+  try {
+    await withDatabase(db, async () => {
+      for (const id of ['new', 'old']) {
+        const old = await addTable('old', 'Cities', valueData(1));
+        const initial = keplerGlReducerCore(undefined, {type: 'init'});
+        const state = await reduceAndRunTasks(
+          {...initial, visState: {...initial.visState, datasets: {old}}},
+          replaceDataInMap({
+            datasetToReplaceId: 'old',
+            datasetToUse: {info: {id, label: 'Cities', format: 'row'}, data: valueData(2)}
+          }),
+          keplerGlReducerCore
+        );
+        t.deepEqual(Object.keys(state.visState.datasets), [id], `replaces the dataset with ${id}`);
+        t.deepEqual(db.contents(), {Cities: [2]}, 'the label returns the rows of the new file');
+        await state.visState.datasets[id].dispose();
+        t.deepEqual(db.contents(), {}, 'no other table is left');
+      }
+    });
+  } finally {
+    initApplicationConfig({table: originalTable});
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> reloading a map after a reset keeps the new tables', async t => {
+  drainTasksForTesting();
+  const db = tableStore();
+  await withDatabase(db, async () => {
+    const a = await addTable('a', 'Cities', valueData(1));
+    const b = await addTable('b', 'Roads', valueData(2));
+    const state = {...INITIAL_VIS_STATE, datasets: {a, b}};
+    // The import starts before the old tables are dropped.
+    const reset = reduceAndRunTasks(state, {type: ActionTypes.RESET_MAP_CONFIG});
+    const [reloaded] = await Promise.all([addTable('a', 'Cities', valueData(3)), reset]);
+    t.deepEqual(db.contents(), {Cities: [3]}, 'drops the old tables and keeps the reloaded one');
+
+    await a.dispose();
+    t.deepEqual(db.contents(), {Cities: [3]}, 'disposing an old table again changes nothing');
+    await reloaded.dispose();
+    t.deepEqual(db.contents(), {}, 'the reloaded table can be dropped');
+  });
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> maps that share a dataset id share its SQL table', async t => {
+  const db = tableStore();
+  await withDatabase(db, async () => {
+    const inFirstMap = await addTable('a', 'Cities', valueData(1));
+    const inSecondMap = await addTable('a', 'Cities', valueData(1));
+    // A map that is reset and loaded again updates the table it just disposed.
+    await inFirstMap.dispose();
+    await inFirstMap.update(valueData(2));
+    await inSecondMap.dispose();
+    t.deepEqual(db.contents(), {Cities: [2]}, 'keeps the table while one map still uses it');
+    await inFirstMap.dispose();
+    t.deepEqual(db.contents(), {}, 'drops the table with the last map');
+  });
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> adding a dataset again before it loads leaves no unused tables', async t => {
+  drainTasksForTesting();
+  const originalTable = getApplicationConfig().table;
+  const db = tableStore();
+  initApplicationConfig({table: KeplerGlDuckDbTable});
+  const dataset = value => ({
+    info: {id: 'a', label: 'Cities', format: 'row'},
+    data: valueData(value)
+  });
+  try {
+    await withDatabase(db, async () => {
+      for (const adds of [[[1], [2], [3]], [[1, 2, 3]]]) {
+        const started = adds.reduce(
+          (state, values) =>
+            visStateReducer(state, VisStateActions.updateVisData(values.map(dataset))),
+          INITIAL_VIS_STATE
+        );
+        let state = await reduceAndRunTasks(started, {type: 'run the queued tasks'});
+        t.deepEqual(db.contents(), {Cities: [3]}, 'the label returns the last rows');
+
+        // A later update reuses the table that is already on the map.
+        state = await reduceAndRunTasks(state, VisStateActions.updateVisData(dataset(4)));
+        t.deepEqual(db.contents(), {Cities: [4]}, 'an update keeps the table');
+
+        await reduceAndRunTasks(state, VisStateActions.removeDataset('a'));
+        t.deepEqual(db.contents(), {}, 'removing the dataset drops its table');
+      }
+    });
+  } finally {
+    initApplicationConfig({table: originalTable});
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> a failed import gives its label back', async t => {
+  const db = tableStore();
+  await withDatabase(db, async () => {
+    try {
+      await addTable('a', 'Cities', {fields: [{name: 'value', type: 'unsupported'}], rows: [{}]});
+      t.fail('the import should reject');
+    } catch (error) {
+      t.ok(/Unsupported field type/.test(error.message), 'reports the import error');
+    }
+    await addTable('b', 'Cities', valueData(2));
+    t.deepEqual(db.contents(), {Cities: [2]}, 'the next dataset gets the label');
+  });
   t.end();
 });
 
