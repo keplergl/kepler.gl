@@ -1158,7 +1158,7 @@ export default {
         helpLabel: 'Acerca de la publicación',
         howTitle: 'Cómo funciona',
         howHelp:
-          'Inicia sesión en un servicio de alojamiento. Tu navegador envía la página directamente a tu cuenta; kepler.gl no guarda ninguna copia.',
+          'Inicia sesión en un servicio de alojamiento, como Hugging Face. Tu navegador envía la página directamente a tu cuenta, donde cualquiera puede abrirla; kepler.gl no guarda ninguna copia.',
         whatTitle: 'Qué se publica',
         whatHelp:
           'La misma página interactiva que la exportación HTML: todos los datos cargados, incluidas las filas ocultas por filtros, con las capas, los ajustes, el nombre y la descripción del mapa. Los archivos remotos vinculados al mapa se publican como enlaces.',
@@ -1167,7 +1167,7 @@ export default {
           'La página también contiene tu token de Mapbox si lo has introducido, los tokens de los estilos de mapa personalizados y las claves incluidas en las direcciones de teselas, archivos o estilos de mapa. «Incluir claves de API de las capas» solo controla los tokens introducidos por separado para las teselas 3D.',
         afterTitle: 'Después de publicar',
         afterHelp:
-          'Los cambios en el mapa no aparecen en la página hasta que vuelvas a publicarlo. Las versiones reemplazadas pueden permanecer en el historial de la página. Para eliminar los datos por completo, elimina la página desde tu cuenta del servicio de alojamiento.',
+          'Podrás encontrar la página más adelante en tu cuenta del servicio de alojamiento (en Hugging Face, en tus Spaces). Los cambios en el mapa no aparecen en la página hasta que vuelvas a publicarlo. Las versiones reemplazadas pueden permanecer en el historial de la página. Para eliminar los datos por completo, elimina la página desde tu cuenta del servicio de alojamiento.',
         warning:
           'Cualquiera puede abrir la página publicada y leer todos los datos del mapa, incluidos el token de Mapbox o las claves de API de las capas que contenga la exportación.',
         tokenRequired:
