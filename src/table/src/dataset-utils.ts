@@ -9,6 +9,7 @@ import Task from '@kepler.gl/tasks-core';
 import type {TaskDescriptor} from '@kepler.gl/tasks-core';
 
 import {
+  ArcGISImageDatasetMetadata,
   DatasetType,
   RasterTileDatasetMetadata,
   PMTilesType,
@@ -22,7 +23,8 @@ import {
   hexToRgb,
   validateInputData,
   datasetColorMaker,
-  getApplicationConfig
+  getApplicationConfig,
+  getArcGISImageMetadata
 } from '@kepler.gl/utils';
 
 import {load} from '@loaders.gl/core';
@@ -177,6 +179,8 @@ async function refreshRemoteData(datasetInfo: CreateTableProps): Promise<object 
       return await refreshRasterTileMetadata(datasetInfo);
     case DatasetType.WMS_TILE:
       return await refreshWMSMetadata(datasetInfo);
+    case DatasetType.ARCGIS_IMAGE:
+      return await refreshArcGISImageMetadata(datasetInfo);
     case DatasetType.ZARR:
       return await refreshZarrMetadata(datasetInfo);
     case DatasetType.TILE_3D:
@@ -278,6 +282,23 @@ async function refreshWMSMetadata(datasetInfo: CreateTableProps): Promise<any | 
   try {
     const data = await getWMSCapabilities(tilesetDataUrl);
     return wmsCapabilitiesToDatasetMetadata(data, tilesetDataUrl);
+  } catch (err) {
+    // ignore for now, and use old metadata
+  }
+  return null;
+}
+
+async function refreshArcGISImageMetadata(
+  datasetInfo: CreateTableProps
+): Promise<ArcGISImageDatasetMetadata | null> {
+  const {serviceUrl} = (datasetInfo.opts.metadata as ArcGISImageDatasetMetadata) || {};
+
+  if (typeof serviceUrl !== 'string') {
+    return null;
+  }
+
+  try {
+    return await getArcGISImageMetadata(serviceUrl);
   } catch (err) {
     // ignore for now, and use old metadata
   }

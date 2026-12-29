@@ -7,6 +7,7 @@ import {console as Console} from 'global/window';
 import {DATA_TYPES} from 'type-analyzer';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {convertGeometryToWKB} from '@loaders.gl/gis';
+import * as arrow from 'apache-arrow';
 
 import testData, {
   dataWithNulls,
@@ -28,8 +29,12 @@ import {
 import testCsvObjectData, {objCsvFields, objCsvRows} from 'test/fixtures/test-csv-object';
 import testCsvH3Data, {expectedFields as expectedHexFields} from 'test/fixtures/test-hex-id-data';
 import {
+  arrowSchemaToFields,
   datasetToFeatureCollection,
   parseCsvRowsByFieldType,
+  parseRowsByFields,
+  processArrowBatches,
+  processArrowTable,
   processCsvData,
   processGeojson,
   processKeplerglJSON,
@@ -49,7 +54,7 @@ import {
 
 import {formatCsv} from '@kepler.gl/reducers';
 
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import {cmpFields} from '../../helpers/comparison-utils';
 
 test('Processor -> getFieldsFromData', t => {
@@ -1836,5 +1841,204 @@ test('Processor -> saved slash-date formats are not reinterpreted', t => {
     t.deepEqual(loaded.data.fields, saved.data.fields, `preserves saved ${format}`);
     t.deepEqual(loaded.data.rows, saved.data.allData, 'preserves saved values');
   }
+  t.end();
+});
+
+test('Processor -> processCsvData accepts parsed rows', t => {
+  const expected = [
+    [1, 'a'],
+    [2, 'b']
+  ];
+  const withHeader = processCsvData(
+    [
+      ['1', 'a'],
+      ['2', 'b']
+    ],
+    ['id', 'name']
+  );
+  t.deepEqual(
+    withHeader.fields.map(f => [f.name, f.type]),
+    [
+      ['id', 'integer'],
+      ['name', 'string']
+    ],
+    'names come from the header'
+  );
+  t.deepEqual(withHeader.rows, expected, 'every row is data');
+
+  const headerInRows = processCsvData([
+    ['id', 'name'],
+    ['1', 'a'],
+    ['2', 'b']
+  ]);
+  t.deepEqual(
+    headerInRows.fields.map(f => f.name),
+    ['id', 'name'],
+    'names come from the first row'
+  );
+  t.deepEqual(headerInRows.rows, expected, 'the first row is not data');
+
+  t.throws(() => processCsvData([]), /invalid input/, 'no rows');
+  t.throws(() => processCsvData(null), /invalid input/, 'no input');
+  t.throws(() => processCsvData('id,name'), /no data rows/, 'only a header');
+  t.end();
+});
+
+test('Processor -> parseRowsByFields', t => {
+  const rows = [
+    [null, 'True', '1.5', '{"a":1}', '[1,2]', 'not json', 'text'],
+    ['3', 'no', null, 'broken', null, null, 'more']
+  ];
+  const types = ['integer', 'boolean', 'real', 'object', 'array', 'object', 'string'];
+  const parsed = parseRowsByFields(
+    rows,
+    types.map((type, i) => ({name: `f${i}`, type, format: ''}))
+  );
+  t.deepEqual(
+    parsed,
+    [
+      [null, true, 1.5, {a: 1}, [1, 2], null, 'text'],
+      [3, false, null, null, null, null, 'more']
+    ],
+    'values are parsed by field type; missing values and broken JSON are null'
+  );
+  t.end();
+});
+
+test('Processor -> processKeplerglDataset without a usable dataset', t => {
+  t.equal(processKeplerglDataset(null), null, 'no input');
+  t.equal(
+    processKeplerglDataset({version: 'v1', data: {}}, {parseSavedData: () => null}),
+    null,
+    'the schema cannot read it'
+  );
+  t.deepEqual(processKeplerglDataset([]), [], 'an empty list');
+  t.end();
+});
+
+function arrowTableFrom(columns, schemaMetadata) {
+  const fields = columns.map(
+    ({name, vector, metadata}) => new arrow.Field(name, vector.type, true, metadata)
+  );
+  const table = new arrow.Table(
+    new arrow.Schema(fields, schemaMetadata),
+    Object.fromEntries(columns.map(({name, vector}) => [name, vector]))
+  );
+  return table;
+}
+
+const summarizeFields = fields =>
+  fields.map(f => [f.name, f.type, f.analyzerType, f.metadata.get(GEOARROW_METADATA_KEY)]);
+
+test('Processor -> arrowSchemaToFields uses the database column types', t => {
+  const wkb = new Uint8Array(convertGeometryToWKB({type: 'Point', coordinates: [1, 2]}));
+  const text = values => arrow.vectorFromArray(values, new arrow.Utf8());
+  const binary = value => arrow.vectorFromArray([value], new arrow.Binary());
+  const columns = {
+    json: [text(['{"type":"Point","coordinates":[1,2]}']), 'JSON'],
+    geometry: [binary(wkb), 'GEOMETRY'],
+    wkb: [binary(wkb), 'BLOB'],
+    bytes: [binary(new Uint8Array([9, 9, 9])), 'BLOB'],
+    emptyBlob: [arrow.vectorFromArray([null], new arrow.Binary()), 'BLOB'],
+    wkt: [text(['POINT (1 2)']), 'VARCHAR'],
+    h3: [text(['89283082837ffff']), 'VARCHAR'],
+    name: [text(['a']), 'VARCHAR'],
+    time: [text(['2020-01-01 10:00:00']), 'VARCHAR']
+  };
+  const table = arrowTableFrom(Object.entries(columns).map(([name, [vector]]) => ({name, vector})));
+  const suggestions = Object.fromEntries(
+    Object.entries(columns).map(([name, [, type]]) => [name, type])
+  );
+
+  const fields = arrowSchemaToFields(table, suggestions);
+  t.deepEqual(
+    summarizeFields(fields),
+    [
+      ['json', 'geojson', 'GEOMETRY_FROM_STRING', undefined],
+      ['geometry', 'geoarrow', 'GEOMETRY', undefined],
+      ['wkb', 'geoarrow', 'GEOMETRY', GEOARROW_EXTENSIONS.WKB],
+      ['bytes', 'object', 'OBJECT', undefined],
+      ['emptyBlob', 'object', 'OBJECT', undefined],
+      ['wkt', 'geojson', 'GEOMETRY_FROM_STRING', undefined],
+      ['h3', 'h3', 'H3', undefined],
+      ['name', 'string', 'STRING', undefined],
+      ['time', 'timestamp', 'DATETIME', undefined]
+    ],
+    'geometry stored as JSON, bytes or text is recognized'
+  );
+  t.equal(fields[8].format, 'YYYY-M-D H:m:s', 'text timestamps keep their detected format');
+  t.equal(
+    fields[7].valueAccessor({valueAt: (row, column) => [row, column]})({index: 4})[1],
+    7,
+    'fields read their own column'
+  );
+  t.end();
+});
+
+test('Processor -> arrowSchemaToFields reads GeoParquet metadata', t => {
+  const wkb = new Uint8Array(convertGeometryToWKB({type: 'Point', coordinates: [1, 2]}));
+  const vector = arrow.vectorFromArray([wkb], new arrow.Binary());
+  const typesWith = geo =>
+    summarizeFields(
+      arrowSchemaToFields(
+        arrowTableFrom(
+          [
+            {name: 'shape', vector},
+            {name: 'other', vector}
+          ],
+          new Map([['geo', geo]])
+        )
+      )
+    );
+  const plain = [
+    ['shape', 'object', 'OBJECT', undefined],
+    ['other', 'object', 'OBJECT', undefined]
+  ];
+
+  t.deepEqual(
+    typesWith(JSON.stringify({columns: {shape: {encoding: 'WKB'}, other: {encoding: 'x'}}})),
+    [['shape', 'geoarrow', 'GEOMETRY', GEOARROW_EXTENSIONS.WKB], plain[1]],
+    'only the WKB column is geometry'
+  );
+  t.deepEqual(typesWith('{}'), plain, 'metadata without columns');
+
+  const error = sinon.stub(console, 'error');
+  try {
+    t.deepEqual(typesWith('{broken'), plain, 'unreadable metadata does not stop the import');
+    t.ok(error.calledOnce, 'unreadable metadata is reported');
+  } finally {
+    error.restore();
+  }
+  t.end();
+});
+
+test('Processor -> processArrowTable', t => {
+  const table = arrowTableFrom(
+    [
+      {name: 'id', vector: arrow.vectorFromArray([1, 2], new arrow.Int32())},
+      {name: 'name', vector: arrow.vectorFromArray(['a', 'b'], new arrow.Utf8())}
+    ],
+    new Map([['source', 'test']])
+  );
+  const result = processArrowTable({shape: 'arrow-table', data: table});
+  t.deepEqual(
+    result.fields.map(f => [f.name, f.type]),
+    [
+      ['id', 'integer'],
+      ['name', 'string']
+    ],
+    'fields come from the Arrow schema'
+  );
+  t.deepEqual(result.rows, [], 'values stay in Arrow columns');
+  t.deepEqual(
+    result.cols.map(col => Array.from(col)),
+    [
+      [1, 2],
+      ['a', 'b']
+    ],
+    'column values are kept'
+  );
+  t.equal(result.metadata.get('source'), 'test', 'schema metadata is kept');
+  t.equal(processArrowBatches([]), null, 'no batches');
   t.end();
 });

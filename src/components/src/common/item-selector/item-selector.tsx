@@ -82,17 +82,18 @@ const PrepareSpinner = styled.span.attrs({
 export type ItemSelectorProps<Option> = {
   selectedItems?: ReadonlyArray<Option> | string | number | boolean | object | null;
   options: ReadonlyArray<Option>;
-  onChange: (items: ReadonlyArray<Option> | string | number | boolean | object | null) => void;
+  /** Receives the `getOptionValue` result, or an array of them with `multiSelect`. */
+  onChange: (items: any) => void;
   fixedOptions?: ReadonlyArray<Option> | null;
   erasable?: boolean;
   showArrow?: boolean;
-  searchOptions?: (value: any, opt: Option) => any;
+  searchOptions?: (query: string, options: ReadonlyArray<Option>) => ReadonlyArray<Option>;
   searchable?: boolean;
   /** Minimum input length for adding a value outside the suggestions. */
   allowCustomValues?: number;
   displayOption?: string | ((opt: Option) => string);
   getOptionValue?: string | ((opt: Option) => any);
-  filterOption?: string | ((opt: Option) => boolean);
+  filterOption?: string | ((query: string, option: Option) => boolean);
   placement?: string;
   disabled?: boolean;
   isError?: boolean;
@@ -118,6 +119,7 @@ export type ItemSelectorProps<Option> = {
   CustomChickletComponent?: ComponentType<any>;
   intl: IntlShape;
   className?: string;
+  'aria-labelledby'?: string;
   reorderItems?: (newOrder: any) => void;
   showDropdownOnMount?: boolean;
 };
@@ -221,6 +223,15 @@ class ItemSelectorUnmemoized extends Component<
 
   _selectItem = item => {
     if (this._preparingSelection) {
+      return;
+    }
+    if (item == null && !this.props.multiSelect) {
+      // Enter without a highlighted option closes the list and keeps the current value.
+      // Clearing a value goes through _onErase.
+      if (this.props.closeOnSelect) {
+        this._hideTypeahead();
+        this.root.current?.focus();
+      }
       return;
     }
     const getValue = Accessor.generateOptionToStringFor(
@@ -389,8 +400,10 @@ class ItemSelectorUnmemoized extends Component<
         ref={this.root}
         role={this.props.multiSelect ? undefined : 'button'}
         tabIndex={!this.props.multiSelect && !disabled ? 0 : undefined}
+        aria-labelledby={this.props['aria-labelledby']}
         aria-expanded={this.props.multiSelect ? undefined : this.state.showTypeahead}
         aria-disabled={this.props.multiSelect ? undefined : Boolean(disabled)}
+        aria-invalid={this.props.isError || undefined}
         onKeyDown={this._handleKeyDown}
       >
         <div style={{position: 'relative'}}>

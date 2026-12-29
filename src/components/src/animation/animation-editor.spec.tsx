@@ -834,6 +834,23 @@ test('adds and edits a contour elevation transition using its native range', () 
   fireEvent.click(screen.getByRole('menuitem', {name: 'Contours'}));
   expect(screen.queryByRole('menuitem', {name: 'Elevation multiplier'})).toBeNull();
   expect(source.config.propertyTransitions?.elevationScale).toHaveLength(1);
+  source.updateLayerConfig({
+    propertyTransitions: {
+      ...source.config.propertyTransitions,
+      enable3d: [
+        {
+          id: 'raise',
+          startTimeMs: 2000,
+          endTimeMs: 2000,
+          startValue: 0,
+          endValue: 1,
+          easing: 'linear'
+        }
+      ]
+    }
+  });
+  rerender(<Editor {...props} />);
+  expect(screen.getByRole('menuitem', {name: 'Elevation multiplier'})).toBeInTheDocument();
 });
 
 test('choosing a native layer property creates its block and opens range-aware settings', () => {
@@ -964,9 +981,11 @@ test('layer color blocks use authored colors and edit both endpoints through the
     endValue: endColor,
     easing: 'linear'
   });
-  expect(screen.getByRole('button', {name: 'Color 1 · Points'})).toHaveTextContent(
-    `${rgbToHex(startColor)} → ${rgbToHex(endColor)}`
-  );
+  const block = screen.getByRole('button', {name: 'Color 1 · Points'});
+  expect(block).toHaveAccessibleDescription(`${rgbToHex(startColor)} → ${rgbToHex(endColor)}`);
+  const [startSwatch, endSwatch] = within(block).getAllByRole('img');
+  expect(startSwatch).toHaveStyle({backgroundColor: rgbToHex(startColor)});
+  expect(endSwatch).toHaveStyle({backgroundColor: rgbToHex(endColor)});
   expect(source.config.propertyTransitions!.radius).toEqual(radius);
   expect(source.config.color).toEqual([10, 20, 30]);
   expect(props.onAnnotationChange).not.toHaveBeenCalled();
@@ -2317,4 +2336,37 @@ test('authors the shared trip clock at the playhead and edits its sub-minute end
   });
   fireEvent.click(screen.getByRole('button', {name: 'Save'}));
   expect(write.mock.lastCall[1].dataTime[0].endValue).toBe(75125);
+});
+
+test('adds a numeric filter track from its current bound without replacing the other track', () => {
+  const rangeMax = [
+    {
+      id: 'upper',
+      startTimeMs: 0,
+      endTimeMs: 2000,
+      startValue: 2,
+      endValue: 4,
+      easing: 'linear' as const
+    }
+  ];
+  const filter = {
+    id: 'r',
+    name: ['Elevation'],
+    type: 'range',
+    domain: [-5, 5],
+    value: [-2.5, 2],
+    step: 0.1,
+    propertyTransitions: {rangeMax}
+  };
+  const write = jest.fn();
+  setup({dataTimeTargets: getDataTimeTargets({filters: [filter as any]}), onDataTimeChange: write});
+  fireEvent.click(screen.getByRole('button', {name: 'Add action'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Elevation'}));
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Lower bound'}));
+  expect(write.mock.lastCall[1].rangeMin[0]).toMatchObject({
+    startTimeMs: 5000,
+    startValue: -2.5,
+    endValue: -2.5
+  });
+  expect(write.mock.lastCall[1].rangeMax).toEqual(rangeMax);
 });

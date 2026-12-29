@@ -32,6 +32,7 @@ import {
   LayerOrderGroup,
   ProtoDataset,
   ChartConfig,
+  DatasetAttribution,
   CameraBookmark,
   CameraTour
 } from '@kepler.gl/types';
@@ -39,6 +40,9 @@ import {createAction} from '@reduxjs/toolkit';
 
 // TODO - import LoaderObject type from @loaders.gl/core when supported
 // TODO - import LoadOptions type from @loaders.gl/core when supported
+
+export const undoLayerEdit = createAction(ActionTypes.UNDO_LAYER_EDIT);
+export const redoLayerEdit = createAction(ActionTypes.REDO_LAYER_EDIT);
 
 export type ApplyLayerConfigUpdaterAction = {
   oldLayerId: string;
@@ -218,7 +222,7 @@ export type LayerVisualChannelConfigChangeUpdaterAction = {
  */
 export function layerVisualChannelConfigChange(
   oldLayer: Layer,
-  newConfig: Partial<LayerBaseConfig>,
+  newConfig: Partial<Layer['config']>,
   channel: string,
   newVisConfig?: Partial<LayerVisConfig>
 ): Merge<
@@ -852,6 +856,11 @@ export function removeChart(
     id
   };
 }
+
+/** Replace the credits authored for this map. */
+export const setAdditionalAttributions = createAction<DatasetAttribution[]>(
+  ActionTypes.SET_ADDITIONAL_ATTRIBUTIONS
+);
 
 /** Replace the ordered collection of saved camera bookmarks. */
 export const setCameraBookmarks = createAction<CameraBookmark[]>(ActionTypes.SET_CAMERA_BOOKMARKS);
@@ -1692,8 +1701,15 @@ export function updateFilterAnimationSpeed(
   };
 }
 
+/** Layer animation accepts partial updates; filter animation also needs its identifying fields. */
+export type FilterAnimationConfigUpdate = Partial<FilterAnimationConfig> &
+  Pick<FilterAnimationConfig, 'dataId' | 'animationWindow'>;
+export type AnimationConfigUpdate =
+  | (Partial<AnimationConfig> & {dataId?: never; animationWindow?: never})
+  | FilterAnimationConfigUpdate;
+
 export type SetAnimationConfigUpdaterAction = {
-  config: AnimationConfig | FilterAnimationConfig;
+  config: AnimationConfigUpdate;
 };
 /**
  * Set animation config: works with both layer animation and filter animation
@@ -1701,7 +1717,7 @@ export type SetAnimationConfigUpdaterAction = {
  * @returns action
  */
 export function setAnimationConfig(
-  config: AnimationConfig | FilterAnimationConfig
+  config: AnimationConfigUpdate
 ): Merge<SetAnimationConfigUpdaterAction, {type: typeof ActionTypes.SET_ANIMATION_CONFIG}> {
   return {
     type: ActionTypes.SET_ANIMATION_CONFIG,
@@ -1883,7 +1899,7 @@ export type OnMouseMoveUpdaterAction = {
 /**
  * Trigger map mouse moveevent, payload would be
  * React-map-gl MapLayerMouseEvent
- * https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent
+ * https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
  *
  * @memberof visStateActions
  * @param evt - MapLayerMouseEvent

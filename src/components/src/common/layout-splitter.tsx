@@ -171,6 +171,7 @@ export default class LayoutSplitter extends Component<LayoutSplitterProps> {
   }
 
   handlePointerDown = (evt: React.PointerEvent): void => {
+    if (evt.button !== 0) return;
     evt.stopPropagation();
     evt.preventDefault();
     this.dragging = true;

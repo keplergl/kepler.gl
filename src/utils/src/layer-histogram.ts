@@ -156,7 +156,7 @@ export function getLayerHistogram(
       if (!valuesByColor.size) {
         classes.push({name: legendName(values), color: cssColor(color)});
       }
-      // Repeated empty slots are deduplicated by the ordinal domain, which can
+      // A value repeated in several groups keeps its first color, which can
       // give members of one configured group different colors in the layer.
       valuesByColor.forEach((members, actualColor) => {
         const index = classes.length;

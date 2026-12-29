@@ -8,15 +8,11 @@ import {timeToUnixMilli} from '@kepler.gl/utils';
 
 import {aggregateValues, resultFieldType} from './aggregations';
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
-import {datasetMapKey} from './structured-key';
+import {getDatasetMapKey} from './structured-key';
 import {findFieldByName, rowCount, rowValue} from './table-helpers';
 import {DatasetOpsTable, GroupByDatasetConfig} from './types';
 
 const NULL_GROUP_KEY = Symbol('dataset-ops-null-group');
-
-function groupMapKey(key: unknown): string | symbol | object {
-  return key === null || key === undefined ? NULL_GROUP_KEY : datasetMapKey(key);
-}
 
 export function groupByDataset(
   dataset: DatasetOpsTable,
@@ -30,12 +26,13 @@ export function groupByDataset(
   const aggregationEntries = Object.entries(config.aggregations).filter(
     ([fieldName]) => fieldName !== groupField.name
   );
+  const getKey = getDatasetMapKey(groupField);
   const grouped = new Map<string | symbol | object, {key: unknown; indexes: number[]}>();
   const n = rowCount(dataset);
 
   for (let i = 0; i < n; i++) {
     const key = rowValue(dataset, i, groupField);
-    const mapKey = groupMapKey(key);
+    const mapKey = key == null ? NULL_GROUP_KEY : getKey(key);
     const existing = grouped.get(mapKey);
     if (existing) {
       existing.indexes.push(i);

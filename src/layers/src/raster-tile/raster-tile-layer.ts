@@ -30,7 +30,7 @@ import {
 
 import {notNullorUndefined, withPublicTitilerCorsCacheKey} from '@kepler.gl/common-utils';
 import {Datasets, KeplerTable as KeplerDataset, VectorTileMetadata} from '@kepler.gl/table';
-import {getApplicationConfig} from '@kepler.gl/utils';
+import {RasterElevationSource} from '@kepler.gl/utils';
 import type {Feature, Polygon} from 'geojson';
 
 import {
@@ -39,18 +39,19 @@ import {
   DATA_SOURCE_COLOR_DEFAULTS,
   HIGH_BIT_COLOR_DEFAULTS
 } from './config';
+import {getRasterElevationSource, isRasterElevationAvailable} from './dem-terrain';
 import {getModules} from './gpu-utils';
 import {getSTACImageRequests, loadImages, loadTerrain} from './image';
 import RasterIcon from './raster-tile-icon';
 import {
   computeRasterZonalStats,
   formatRasterIdentifyRows,
-  parseTitilerPointResponse,
+  getTitilerPointRows,
   sampleRasterTileAtLngLat,
   zonalStatsToProperties,
   rasterZonalStatsToSidecar,
   type RasterIdentifyContext,
-  type RasterIdentifyRow
+  type RasterPointRow
 } from './raster-tile-identify';
 import {
   downloadBlob,
@@ -137,14 +138,17 @@ export const getNumRasterTilesBeingLoaded = () => {
 export const LOAD_ELEVATION_AFTER_ZOOM = 8.9;
 
 const getShouldLoadTerrain = (stac, mapState, visConfig) => {
+  // Dense meshes built from DEM tiles turn into noise on the globe when zoomed in
+  if (mapState.globe?.enabled && getRasterElevationSource(stac)) {
+    return false;
+  }
   return Boolean(
-    // we need a raster tile server for elevations even when we user PMTiles
-    stac.rasterTileServerUrls?.length > 0 &&
+    // either DEM tiles or a raster tile server with elevation support, also for PMTiles
+    isRasterElevationAvailable(stac) &&
       // check the switch from the layer configurator
       visConfig.enableTerrain &&
       // disabled in Top view by default
-      (mapState.dragRotate || visConfig.enableTerrainTopView) &&
-      (stac.rasterServerSupportsElevation ?? getApplicationConfig().rasterServerSupportsElevation)
+      (mapState.dragRotate || visConfig.enableTerrainTopView)
   );
 };
 
@@ -186,6 +190,7 @@ export type RasterTileLayerVisConfigSettings = RasterTileLayerVisConfigCommonSet
 type RasterTileLayerMeta = {
   zRange: number[] | null;
   isPMTiles?: boolean;
+  elevationAttribution?: RasterElevationSource['attribution'];
 };
 
 export default class RasterTileLayer extends KeplerLayer {
@@ -274,6 +279,20 @@ export default class RasterTileLayer extends KeplerLayer {
   _redrawTimeout: ReturnType<typeof setTimeout> | undefined;
   /** Viewport tiles currently held by deck.gl, used for identify / extract */
   _loadedTiles: any[] = [];
+  /** Bumped whenever `_loadedTiles` changes, so UI can recompute pixel statistics. */
+  _loadedTilesVersion = 0;
+  _loadedTilesListeners = new Set<() => void>();
+
+  /** Subscribe to loaded-tile changes; returns an unsubscribe function. */
+  subscribeLoadedTiles = (listener: () => void): (() => void) => {
+    this._loadedTilesListeners.add(listener);
+    return () => {
+      this._loadedTilesListeners.delete(listener);
+    };
+  };
+
+  /** Snapshot for `useSyncExternalStore`: changes whenever the loaded tiles do. */
+  getLoadedTilesVersion = (): number => this._loadedTilesVersion;
   /** Band/preset context for sampling currently loaded tiles */
   _identifyContext: RasterIdentifyContext = {
     isPMTiles: false,
@@ -396,7 +415,13 @@ export default class RasterTileLayer extends KeplerLayer {
     }
     if (object?.wmsFeatureInfo) {
       if (Array.isArray(object.wmsFeatureInfo)) {
-        return {rasterFeatureData: object.wmsFeatureInfo};
+        const rows: RasterPointRow[] = object.wmsFeatureInfo;
+        return {
+          rasterFeatureData: rows,
+          rasterBands: rows.flatMap(({name, bandValue}) =>
+            bandValue === undefined ? [] : [{name, value: bandValue}]
+          )
+        };
       }
       return {
         rasterFeatureData: [{name: 'Raster', value: String(object.wmsFeatureInfo)}]
@@ -424,7 +449,13 @@ export default class RasterTileLayer extends KeplerLayer {
       };
     }
 
-    return {rasterFeatureData: formatRasterIdentifyRows(sample, this._identifyContext)};
+    return {
+      rasterFeatureData: formatRasterIdentifyRows(sample, this._identifyContext),
+      rasterBands: sample.nodata
+        ? []
+        : sample.bandValues.map((value, i) => ({name: sample.bandLabels[i], value})),
+      isRgba: Boolean(sample.rgba)
+    };
   }
 
   isLayerHovered(objectInfo): boolean {
@@ -456,6 +487,26 @@ export default class RasterTileLayer extends KeplerLayer {
 
   private isPickable(opts): boolean {
     return Boolean(opts.interactionConfig?.tooltip?.enabled && this.config.visConfig.allowHover);
+  }
+
+  /**
+   * Per-band means of the loaded pixels inside the exact drawn polygon.
+   * Bands without a valid pixel are left out; `pixelCount` is the coverage.
+   */
+  getBandMeans(feature: Feature<Polygon> | null): {
+    pixelCount: number;
+    bands: Array<{name: string; value: number}>;
+  } | null {
+    if (feature?.geometry?.type !== 'Polygon') {
+      return null;
+    }
+    const stats = computeRasterZonalStats(this._loadedTiles, feature, this._identifyContext);
+    return {
+      pixelCount: stats.pixelCount,
+      bands: Object.entries(stats.bands)
+        .filter(([, band]) => band.count > 0 && Number.isFinite(band.mean))
+        .map(([name, band]) => ({name, value: band.mean}))
+    };
   }
 
   /**
@@ -568,10 +619,7 @@ export default class RasterTileLayer extends KeplerLayer {
     if (!Array.isArray(coordinate) || coordinate.length < 2) {
       return;
     }
-    const rows: RasterIdentifyRow[] | null = await this._fetchTitilerPoint(
-      coordinate[0],
-      coordinate[1]
-    );
+    const rows = await this._fetchTitilerPoint(coordinate[0], coordinate[1]);
     if (rows && rows.length > 0 && layerCallbacks?.onWMSFeatureInfo) {
       layerCallbacks.onWMSFeatureInfo({
         featureInfo: rows,
@@ -581,7 +629,7 @@ export default class RasterTileLayer extends KeplerLayer {
     }
   }
 
-  private async _fetchTitilerPoint(lon: number, lat: number): Promise<RasterIdentifyRow[] | null> {
+  private async _fetchTitilerPoint(lon: number, lat: number): Promise<RasterPointRow[] | null> {
     const stac = this._stac;
     const assetId = this._identifyContext.loadAssetIds?.[0];
     if (
@@ -616,7 +664,7 @@ export default class RasterTileLayer extends KeplerLayer {
       if (!response.ok) {
         return null;
       }
-      return parseTitilerPointResponse(await response.json());
+      return getTitilerPointRows(await response.json());
     } catch {
       return null;
     }
@@ -664,7 +712,10 @@ export default class RasterTileLayer extends KeplerLayer {
     }
 
     const stac = dataset.metadata;
-    this.updateMeta({isPMTiles: stac.pmtilesType === PMTilesType.RASTER});
+    this.updateMeta({
+      isPMTiles: stac.pmtilesType === PMTilesType.RASTER,
+      elevationAttribution: getRasterElevationSource(stac as ExtendedKeplerSTAC)?.attribution
+    });
     if (stac.pmtilesType === PMTilesType.RASTER) {
       const meta: Record<string, any> = {bounds: stac.bounds};
       const firstAttribution =
@@ -764,6 +815,8 @@ export default class RasterTileLayer extends KeplerLayer {
    */
   onViewportLoad(tiles: (Tile2DHeader | null)[]): void {
     this._loadedTiles = tiles.filter(Boolean);
+    this._loadedTilesVersion++;
+    this._loadedTilesListeners.forEach(listener => listener());
     this.updateMinMaxPixelValue(tiles);
     const newZRange = computeZRange(tiles);
     if (!newZRange) {
@@ -1137,6 +1190,7 @@ export default class RasterTileLayer extends KeplerLayer {
           boundsForGeometry: [west, north, east, south],
           index: props.index,
           signal: props.signal,
+          rasterElevationSource: getRasterElevationSource(props.stac),
           rasterTileServerUrls: props.stac.rasterTileServerUrls || [],
           rasterServerMaxRetries: props.stac.rasterServerMaxRetries,
           rasterServerRetryDelay: props.stac.rasterServerRetryDelay,
@@ -1163,6 +1217,7 @@ export default class RasterTileLayer extends KeplerLayer {
               boundsForGeometry: [west, north, east, south],
               index: props.index,
               signal: props.signal,
+              rasterElevationSource: getRasterElevationSource(props.stac),
               rasterTileServerUrls: props.stac.rasterTileServerUrls || [],
               rasterServerMaxRetries: props.stac.rasterServerMaxRetries,
               rasterServerRetryDelay: props.stac.rasterServerRetryDelay,
@@ -1210,6 +1265,7 @@ export default class RasterTileLayer extends KeplerLayer {
     props: GetTileDataDefaultProps & {
       shouldLoadTerrain: boolean;
       metadata: {
+        rasterElevationSource?: RasterElevationSource | null;
         rasterTileServerUrls: string[];
         rasterServerMaxRetries?: number;
         rasterServerRetryDelay?: number;
@@ -1244,6 +1300,7 @@ export default class RasterTileLayer extends KeplerLayer {
               boundsForGeometry: [west, north, east, south],
               index: props.index,
               signal: props.signal,
+              rasterElevationSource: getRasterElevationSource(metadata),
               rasterTileServerUrls: metadata.rasterTileServerUrls,
               rasterServerMaxRetries: metadata.rasterServerMaxRetries,
               rasterServerRetryDelay: metadata.rasterServerRetryDelay,

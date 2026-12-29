@@ -30,6 +30,8 @@ function isMoveHandlePick(picks?: PickLike[]): boolean {
  * itself (or a corner) must not move it, so the map can still pan.
  */
 class BitmapTranslateMode extends TranslateMode {
+  private _pointerLng = 0;
+
   handlePointerMove(event, props) {
     this._isTranslatable = isMoveHandlePick(event?.pointerDownPicks || event?.picks);
     this.updateCursor(props);
@@ -37,12 +39,57 @@ class BitmapTranslateMode extends TranslateMode {
 
   handleStartDragging(event, props) {
     this._isTranslatable = isMoveHandlePick(event?.picks);
+    this._pointerLng = event?.pointerDownMapCoords?.[0] ?? event?.mapCoords?.[0] ?? 0;
     super.handleStartDragging(event, props);
   }
 
   handleDragging(event, props) {
     this._isTranslatable = isMoveHandlePick(event?.pointerDownPicks);
     super.handleDragging(event, props);
+  }
+
+  /**
+   * Shift every corner by the same longitude/latitude offset. The library's
+   * geodesic translation bends a large rectangle into a trapezoid, while the
+   * bitmap is drawn from the rectangle's bounds.
+   */
+  getTranslateAction(startDragPoint, currentPoint, editType, props) {
+    const geometry: any = this._geometryBeforeTranslate;
+    if (!geometry || !startDragPoint || !currentPoint) return null;
+
+    // Globe picking wraps at +/-180. Follow the pointer across the dateline.
+    const lng = currentPoint[0] + 360 * Math.round((this._pointerLng - currentPoint[0]) / 360);
+    this._pointerLng = lng;
+    const dLng = lng - startDragPoint[0];
+
+    const lats = geometry.features.flatMap(feature =>
+      feature.geometry.coordinates.flat().map(point => point[1])
+    );
+    // Keep the whole image between the poles.
+    const dLat = Math.max(
+      -90 - Math.min(...lats),
+      Math.min(90 - Math.max(...lats), currentPoint[1] - startDragPoint[1])
+    );
+
+    const features = [...props.data.features];
+    props.selectedIndexes.forEach((selectedIndex, i) => {
+      const feature = geometry.features[i];
+      features[selectedIndex] = {
+        ...features[selectedIndex],
+        geometry: {
+          ...feature.geometry,
+          coordinates: feature.geometry.coordinates.map(ring =>
+            ring.map(([x, y, ...rest]) => [x + dLng, y + dLat, ...rest])
+          )
+        }
+      };
+    });
+
+    return {
+      updatedData: {...props.data, features},
+      editType,
+      editContext: {featureIndexes: props.selectedIndexes}
+    };
   }
 }
 

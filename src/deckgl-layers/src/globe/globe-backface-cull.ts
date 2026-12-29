@@ -23,6 +23,7 @@
 // This is zoom-independent: the visible cap automatically shrinks as you zoom in and
 // grows as you pull back, so labels don't pop in/out at the limb while zooming.
 const BACKFACE_CULL_INJECT = /* glsl */ `
+  #ifndef KEPLER_PROJECTION_MIX
   // Only cull on the globe; leave web-mercator / flat views untouched.
   if (project.projectionMode == PROJECTION_MODE_GLOBE) {
     vec3 anchorCommon = geometry.position.xyz;
@@ -42,6 +43,7 @@ const BACKFACE_CULL_INJECT = /* glsl */ `
       }
     }
   }
+  #endif
 `;
 
 /**

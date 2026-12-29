@@ -922,10 +922,8 @@ export const mergedFilters = [
       '9h10t7fyb': {
         '5-second': histogramFromThreshold(
           getBinThresholds('5-second', [1453770124000, 1453770810000]),
-          [
-            1453770810000, 1453770279000, 1453770358000, 1453770124000, 1453770131000,
-            1453770395000, 1453770173000, 1453770394000, 1453770540000
-          ]
+          // only the rows kept by the song_name, type_boolean and int_range filters
+          [1453770124000, 1453770131000, 1453770395000, 1453770173000, 1453770540000]
         )
       }
     }
@@ -1073,6 +1071,9 @@ mergedLayer0.config = {
     allowHover: true,
     showNeighborOnHover: false,
     showHighlightColor: true,
+    drawOrderEnabled: false,
+    sizeUnits: 'auto',
+    drawOrderField: '',
     glowEnabled: false,
     glowExtent: 2,
     glowStrength: 0.5,
@@ -1237,6 +1238,9 @@ mergedLayer2.config = {
     allowHover: true,
     showNeighborOnHover: false,
     showHighlightColor: true,
+    drawOrderEnabled: false,
+    sizeUnits: 'auto',
+    drawOrderField: '',
     glowEnabled: false,
     glowExtent: 2,
     glowStrength: 0.5,
@@ -1382,6 +1386,9 @@ mergedLayer4.config = {
   elevationOffsetField: null,
   elevationOffsetDomain: [0, 1],
   elevationOffsetScale: 'linear',
+  fillPatternField: null,
+  fillPatternScale: 'ordinal',
+  fillPatternDomain: [0, 1],
 
   // add radius visual channel
   radiusField: null,
@@ -1447,6 +1454,7 @@ mergedLayer4.config = {
     elevationOffset: 0,
     elevationOffsetRange: [0, 500],
     fixedElevation: true,
+    sizeUnits: 'auto',
     stroked: false,
     filled: true,
     enable3d: false,
@@ -1455,6 +1463,23 @@ mergedLayer4.config = {
     dashedLines: false,
     dashLength: 3,
     gapLength: 2,
+    fillPattern: 'solid',
+    fillPatternSpacing: 6,
+    fillPatternThickness: 2,
+    fillPatternAngle: 0,
+    fillPatternBackground: false,
+    fillPatternRange: {
+      patterns: [
+        'diagonal',
+        'backDiagonal',
+        'crossHatch',
+        'horizontal',
+        'vertical',
+        'grid',
+        'dots'
+      ],
+      patternMap: null
+    },
     allowHover: true
   },
   animation: {enabled: false}

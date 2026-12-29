@@ -118,7 +118,12 @@ test(
 
       for (const route of ['/demo', '/']) {
         await page.goto(`${origin}${route}`, {waitUntil: 'domcontentloaded'});
-        await page.waitForFunction(() => document.getElementById('root')?.textContent.length > 0);
+        // index.html ships static content in #root, so wait until the app replaces it.
+        await page.waitForFunction(
+          () =>
+            !document.getElementById('static-home') &&
+            document.getElementById('root')?.textContent.length > 0
+        );
         assert.equal(await page.title(), 'kepler.gl');
         assert.ok(
           await page.evaluate(() =>

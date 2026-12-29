@@ -1,4 +1,4 @@
-name: Build and Publish KeplerGL Python Package
+name: Python Binding (build, publish)
 
 on:
   push:

@@ -5,6 +5,7 @@
   - [View Maps in 3D](#view-maps-in-3d)
   - [Globe View](#globe-view)
   - [Display Legend](#display-legend)
+  - [Full Screen](#full-screen)
 <!-- /TOC -->
 
 
@@ -67,23 +68,30 @@ import {initApplicationConfig} from '@kepler.gl/utils';
 initApplicationConfig({enableGlobeView: false});
 ```
 
+Switching between Globe and either Top or 3D animates the projection with any
+data layer type, including GeoJSON, arcs, and bitmap imagery. Custom deck.gl
+layers can participate as well. Visible annotations, active drawing tools,
+custom deck views, and exports use the immediate switch. The same applies when
+the app supplies a basemap `viewState` or `style.opacity` through
+`topMapContainerProps` or `bottomMapContainerProps`, or the browser requests reduced motion.
+
+Switching between Top and 3D tilts and rotates the camera smoothly instead of
+jumping. Loading a map config that also moves the camera, custom deck views,
+exports, and reduced motion use the immediate switch.
+
+To disable both animations, set `initApplicationConfig({enableViewTransitions: false})`.
+
 ### Camera and zoom constraints
 
 To keep the basemap and interactions coherent, globe view applies a few
 constraints that do not exist in the flat map:
 
-- __Zoom range is limited__ (roughly zoom `2`–`12`). You can pull the globe
-  further back than the flat map so the whole planet fits on screen, but
-  __zooming in past zoom level `12` is currently disabled.__ This cap is in place
-  because, past that level in the current deck.gl 9.x globe projection, the
-  vector basemap tileset (Mapbox Streets vector tiles) stops loading and renders
-  as empty rectangles, and the camera becomes unstable — it drifts while panning
-  and zooming, and zoom-to-cursor becomes inaccurate. Capping the zoom keeps the
-  basemap and interactions coherent until the underlying tile/controller issue is
-  resolved upstream. Satellite/raster basemaps hold up better at closer zoom, so
-  the cap may be relaxed as globe support matures.
+- __Zoom range is limited__ to zoom `2`–`16`. You can pull the globe further
+  back than the flat map so the whole planet fits on screen. Zooming in stops at
+  `16` because the globe projection loses precision beyond that, and layers
+  start to jitter and drift.
 - __The camera can't be centered on the poles.__ The center latitude is
-  constrained to a band around the equator (about ±75°) so you can't stare
+  constrained to about ±85°, the edge of the basemap tiles, so you can't stare
   straight down at a pole.
 - __Reset bearing/pitch__ recenters the view toward the equator.
 
@@ -105,6 +113,9 @@ The following layers render correctly in globe view:
 - Vector Tile
 - Raster Tile
 - Heatmap (see caveat below)
+- Donut
+- Contour
+- Flow
 
 > **Heatmap in globe view.** The heatmap layer is supported in globe view, but
 > works differently than on the flat map. Because a heatmap cannot be draped
@@ -118,10 +129,11 @@ The following layers render correctly in globe view:
 These layers are hidden or disabled in globe view because their geometry does
 not project onto the sphere correctly:
 
-- __Flow__ — flow arrows are flat quads in the equatorial plane and collapse to
-  nothing when viewed edge-on on the globe.
 - __S2__
 - __3D Tiles__ (Tile3D)
+- __Voronoi Mosaic__
+- __Flow Field__
+- __Zarr__
 
 If a layer is unsupported, kepler.gl will indicate that it is not available in
 globe view and keep it hidden until you return to the flat map.
@@ -157,12 +169,8 @@ slider:
 
 ### Known issues and limitations
 
-- __Basemap breakdown at high zoom.__ At high globe zoom the mapbox vector
-  basemap tileset can stop loading and render as empty rectangles. Zoom is capped
-  to avoid this. Satellite/raster basemaps generally hold up better at closer
-  zoom.
 - __Panning/zoom drift at high zoom.__ Near the zoom cap the camera may drift
-  while interacting. This is the primary reason for the zoom cap.
+  while interacting.
 - __Zoom-to-cursor behaves differently for zoom-in vs zoom-out.__ Zooming in
   keeps the point under the cursor fixed. Zooming out does not anchor to the
   cursor (exact anchoring is unstable near the globe's edge and tends to drift
@@ -193,5 +201,21 @@ Display a legend for visible layers on the map.
 ![Display Legend](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/m-map-settings-legend.png "Display Legend")
 
 ![Sample Legend](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/image14.png "Sample Legend")
+
+## Full Screen
+Click the full screen button at the top of the side panel to fill the screen with kepler.gl. Click it again or press __Esc__ to exit.
+
+The button is shown by default. Application developers can hide it by setting
+`enableFullscreenControl: false` in the application configuration before mounting kepler.gl:
+
+```js
+import {initApplicationConfig} from '@kepler.gl/utils';
+
+initApplicationConfig({enableFullscreenControl: false});
+```
+
+- Only the kepler.gl UI is shown in full screen. Panels that your application renders outside of kepler.gl are hidden until the user exits.
+- The button is part of the side panel, so it is not available in read-only maps.
+- The button does not appear when the browser does not allow full screen. If kepler.gl is in an iframe, add `allow="fullscreen"` to the iframe.
 
 [Back to table of contents](README.md)

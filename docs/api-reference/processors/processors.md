@@ -251,6 +251,6 @@ Returns **[Object][17]** dataset containing `fields` and `rows`
 
 [19]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
 
-[20]: http://wiki.geojson.org/GeoJSON_draft_version_6#FeatureCollection
+[20]: https://datatracker.ietf.org/doc/html/rfc7946#section-3.3
 
 [21]: https://loaders.gl/docs/specifications/category-table

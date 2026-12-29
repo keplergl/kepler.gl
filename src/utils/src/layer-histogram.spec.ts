@@ -191,15 +191,10 @@ test.each([false, true])(
     const colorOf = value => rgbToHex(scale(value)).toLowerCase();
     const result = histogram();
 
-    expect(colorOf('b') === colorOf('c')).toBe(!emptySlotsFirst);
+    expect([colorOf('b'), colorOf('c')]).toEqual(['#ffffff', '#ffffff']);
     expect(result.bins.data[0].segments).toEqual([
       {name: 'a', color: colorOf('a'), count: 1},
-      ...(emptySlotsFirst
-        ? [
-            {name: 'b', color: colorOf('b'), count: 2},
-            {name: 'c', color: colorOf('c'), count: 1}
-          ]
-        : [{name: 'b, c', color: colorOf('b'), count: 3}]),
+      {name: 'b, c', color: '#ffffff', count: 3},
       {name: 'Unknown', color: 'rgba(0, 0, 0, 0)', count: 1},
       {name: 'No value', color: 'rgba(0, 0, 0, 0)', count: 1}
     ]);

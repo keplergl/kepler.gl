@@ -56,7 +56,16 @@ export type CollisionFilterEffectLike = {
   preRender?: (opts?: unknown) => unknown;
   lastViewport?: unknown;
   context?: {device?: CanvasDevice};
-  collisionFilterPass?: {device?: CanvasDevice};
+  setup?: (context: any) => void;
+  dummyCollisionMap?: unknown;
+  collisionFilterPass?: {
+    device?: CanvasDevice;
+    getShaderModuleProps?: (
+      layer: any,
+      effects: any,
+      moduleProps: Record<string, unknown>
+    ) => Record<string, unknown>;
+  };
 };
 
 type CanvasDevice = {
@@ -82,6 +91,34 @@ function getCanvasDevice(effect: CollisionFilterEffectLike): CanvasDevice | unde
 }
 
 /**
+ * LightingEffect installs the shadow module on every layer, but the collision
+ * pass provides no shadow maps, so luma.gl reports missing shadow bindings.
+ * Bind the placeholder texture and turn shading off: this pass writes picking
+ * colors, which shadows must not change.
+ */
+function bindDisabledShadowMap(effect: CollisionFilterEffectLike): void {
+  const setup = effect.setup?.bind(effect);
+  if (!setup) {
+    return;
+  }
+
+  effect.setup = context => {
+    setup(context);
+    const pass = effect.collisionFilterPass;
+    const getShaderModuleProps = pass?.getShaderModuleProps?.bind(pass);
+    if (!pass || !getShaderModuleProps) {
+      return;
+    }
+    pass.getShaderModuleProps = (layer, effects, moduleProps) => {
+      const props = getShaderModuleProps(layer, effects, moduleProps);
+      return moduleProps.shadow
+        ? {...props, shadow: {shadowEnabled: false, dummyShadowMap: effect.dummyCollisionMap}}
+        : props;
+    };
+  };
+}
+
+/**
  * Wrap CollisionFilterEffect.preRender so the collision FBO matches the color
  * pass during high-DPI / video-export canvas scaling.
  */
@@ -90,6 +127,8 @@ export function alignCollisionFilterEffect(effect: CollisionFilterEffectLike): v
   if (!preRender) {
     return;
   }
+
+  bindDisabledShadowMap(effect);
 
   let lastBufferKey = '';
 

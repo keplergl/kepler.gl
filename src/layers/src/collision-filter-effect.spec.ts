@@ -5,6 +5,7 @@ import {
   alignCollisionFilterEffect,
   installCollisionFilterEffectAlignment,
   snapCollisionModuleFade,
+  type CollisionFilterEffectLike,
   type DeckLike
 } from './collision-filter-effect';
 
@@ -80,6 +81,28 @@ describe('alignCollisionFilterEffect', () => {
     effect.lastViewport = {id: 'current'};
     expect(effect.preRender({viewports: [{width: 540}]})).toMatchObject({
       lastViewport: {id: 'current'}
+    });
+  });
+
+  test('binds a disabled shadow map only while the shadow module is installed', () => {
+    const dummyCollisionMap = {id: 'dummy'};
+    const effect: CollisionFilterEffectLike = {
+      preRender: jest.fn(),
+      // deck.gl creates the pass and the placeholder texture during setup.
+      setup() {
+        this.dummyCollisionMap = dummyCollisionMap;
+        this.collisionFilterPass = {getShaderModuleProps: () => ({collision: {}})};
+      }
+    };
+    alignCollisionFilterEffect(effect);
+    effect.setup?.({});
+
+    const getProps = (moduleProps: Record<string, unknown>) =>
+      effect.collisionFilterPass?.getShaderModuleProps?.({}, [], moduleProps);
+    expect(getProps({})).toEqual({collision: {}});
+    expect(getProps({shadow: {shadowEnabled: true}})).toEqual({
+      collision: {},
+      shadow: {shadowEnabled: false, dummyShadowMap: dummyCollisionMap}
     });
   });
 });

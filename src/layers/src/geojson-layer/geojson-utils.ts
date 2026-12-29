@@ -2,18 +2,18 @@
 // Copyright contributors to the kepler.gl project
 
 import {Buffer} from 'buffer';
-import {Feature, Geometry, Position, BBox} from 'geojson';
+import {Feature, Geometry, GeometryCollection, Position, BBox} from 'geojson';
 import normalize from '@mapbox/geojson-normalize';
 import {ascending} from 'd3-array';
 import {parseSync} from '@loaders.gl/core';
 import {WKTLoader} from '@loaders.gl/wkt';
-import {convertWKBToGeometry, convertGeoArrowGeometryToGeoJSON} from '@loaders.gl/gis';
+import {convertGeoArrowGeometryToGeoJSON} from '@loaders.gl/gis';
 import {BinaryFeatureCollection} from '@loaders.gl/schema';
 import {DataContainerInterface, getSampleData, timeToUnixMilli} from '@kepler.gl/utils';
 import {getTripTimestampFormat, normalizeTripTimestamp} from '../trip-layer/trip-timestamp';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {LayerColumns, ProtoDatasetField} from '@kepler.gl/types';
-import {KeplerTable} from '@kepler.gl/table';
+import {KeplerTable, parseGeometry} from '@kepler.gl/table';
 
 import {GeojsonLayerMetaProps, assignPointPairToLayerColumn} from '../layer-utils';
 import {LayerBaseConfig} from '../base-layer';
@@ -127,96 +127,12 @@ export function applyDefaultGeojsonColorField(layer: GeoJsonLayer, dataset: Kepl
   }
 }
 
-function toArrayBuffer(
-  rawFeature: ArrayBuffer | {buffer: ArrayBufferLike; byteOffset: number; byteLength: number}
-): ArrayBuffer {
-  if (rawFeature instanceof ArrayBuffer) {
-    return rawFeature;
-  }
-  return rawFeature.buffer.slice(
-    rawFeature.byteOffset,
-    rawFeature.byteOffset + rawFeature.byteLength
-  ) as ArrayBuffer;
-}
-
 function isBinaryGeometry(value: unknown): value is Uint8Array | ArrayBuffer {
   if (value instanceof ArrayBuffer) {
     return true;
   }
   // Uint8Array, Buffer, and other byte views (Arrow Binary .get())
   return ArrayBuffer.isView(value) && (value as Uint8Array).BYTES_PER_ELEMENT === 1;
-}
-
-/** Keep the existing decoder for ordinary WKB; decode collection envelopes here. */
-function parseWkbGeometry(buffer: ArrayBuffer): Geometry | null {
-  try {
-    return convertWKBToGeometry(buffer);
-  } catch {
-    // loaders.gl does not yet decode WKB GeometryCollection (type 7).
-  }
-  const view = new DataView(buffer);
-  const header = (offset: number) => {
-    const order = view.getUint8(offset);
-    if (order !== 0 && order !== 1) throw new Error('Invalid WKB byte order');
-    const littleEndian = order === 1;
-    const rawType = view.getUint32(offset + 1, littleEndian);
-    const type = rawType & 0x1fffffff;
-    const kind = type % 1000;
-    if (kind < 1 || kind > 7 || type >= 4000) throw new Error('Unsupported WKB type');
-    const dimensions =
-      2 +
-      Number(Boolean(rawType & 0x80000000) || [1, 3].includes(Math.floor(type / 1000))) +
-      Number(Boolean(rawType & 0x40000000) || [2, 3].includes(Math.floor(type / 1000)));
-    return {kind, littleEndian, dimensions, start: offset + 5 + (rawType & 0x20000000 ? 4 : 0)};
-  };
-  const endOfGeometry = (offset: number, depth: number): number => {
-    if (depth > 32) throw new Error('WKB nesting limit exceeded');
-    const {kind, start, dimensions, littleEndian} = header(offset);
-    let cursor = start;
-    if (kind === 1) cursor += dimensions * 8;
-    else {
-      const count = view.getUint32(cursor, littleEndian);
-      cursor += 4;
-      if (kind === 2) cursor += count * dimensions * 8;
-      else {
-        if (count > (buffer.byteLength - cursor) / (kind === 3 ? 4 : 5))
-          throw new Error('Truncated WKB');
-        for (let i = 0; i < count; i++) {
-          if (kind === 3) {
-            const points = view.getUint32(cursor, littleEndian);
-            cursor += 4 + points * dimensions * 8;
-          } else cursor = endOfGeometry(cursor, depth + 1);
-        }
-      }
-    }
-    if (cursor > buffer.byteLength) throw new Error('Truncated WKB');
-    return cursor;
-  };
-  const readGeometry = (offset: number, depth: number): {geometry: Geometry; end: number} => {
-    if (depth > 32) throw new Error('WKB nesting limit exceeded');
-    const {kind, start, littleEndian} = header(offset);
-    if (kind !== 7) {
-      const end = endOfGeometry(offset, depth);
-      return {geometry: convertWKBToGeometry(buffer.slice(offset, end)), end};
-    }
-    const count = view.getUint32(start, littleEndian);
-    let cursor = start + 4;
-    if (count > (buffer.byteLength - cursor) / 5) throw new Error('Truncated WKB');
-    const geometries: Geometry[] = [];
-    for (let i = 0; i < count; i++) {
-      const child = readGeometry(cursor, depth + 1);
-      geometries.push(child.geometry);
-      cursor = child.end;
-    }
-    return {geometry: {type: 'GeometryCollection', geometries}, end: cursor};
-  };
-  try {
-    if (header(0).kind !== 7) return null;
-    const {geometry, end} = readGeometry(0, 0);
-    return end === buffer.byteLength ? geometry : null;
-  } catch {
-    return null;
-  }
 }
 
 function isFiniteOrdinate(value: unknown): boolean {
@@ -249,7 +165,7 @@ const positionDepth = {
 export function getAllPositions(geometry: any): number[][] {
   if (!geometry) return [];
   if (geometry.type === 'GeometryCollection') {
-    return (geometry.geometries || []).flatMap(getAllPositions);
+    return Array.isArray(geometry.geometries) ? geometry.geometries.flatMap(getAllPositions) : [];
   }
   const positions: number[][] = [];
   visitPositions(geometry.coordinates, positionDepth[geometry.type], (lng, lat) =>
@@ -386,7 +302,7 @@ export function parseGeoJsonRawFeature(
   // Support WKB geometry provided as binary (e.g., from Parquet/GeoParquet/DuckDB)
   if (isBinaryGeometry(rawFeature)) {
     try {
-      const parsedGeo = parseWkbGeometry(toArrayBuffer(rawFeature));
+      const parsedGeo = parseGeometry(rawFeature, true)?.geometry;
       return parsedGeo ? featureFromGeometry(parsedGeo, properties) : null;
     } catch (e) {
       return null;
@@ -522,36 +438,44 @@ export function getGeojsonDataMaps(
 }
 
 /**
- * Parse raw data to GeoJson point feature coordinates
+ * Coordinates to draw a geometry as points: every position of points and multipoints,
+ * the point members of a collection, or one centroid for any other geometry.
+ */
+function getPointCoordinates(geometry: Geometry): number[] | number[][] | null {
+  if (geometry.type === 'Point' || geometry.type === 'MultiPoint') {
+    return geometry.coordinates;
+  }
+  if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+    const members = (flattenGeometryCollection(geometry) as GeometryCollection).geometries;
+    const points = members.flatMap(member =>
+      member?.type === 'Point'
+        ? [member.coordinates]
+        : member?.type === 'MultiPoint'
+        ? member.coordinates
+        : []
+    );
+    if (points.length) return points;
+  }
+  return getCentroidFromGeometry(geometry);
+}
+
+/**
+ * Parse raw data to point coordinates. Lines and polygons are reduced to their centroid.
+ * @param geoArrowEncoding Optional ARROW:extension:name of the geometry column
  */
 export function getGeojsonPointDataMaps(
   dataContainer: DataContainerInterface,
-  getFeature: GetFeature
+  getFeature: GetFeature,
+  geoArrowEncoding?: string | null
 ): GeojsonPointDataMaps {
-  const acceptableTypes = ['Point', 'MultiPoint', 'GeometryCollection'];
-
   const dataToFeature: GeojsonPointDataMaps = [];
 
   for (let index = 0; index < dataContainer.numRows(); index++) {
-    const feature = parseGeoJsonRawFeature(getFeature(dataContainer.rowAsArray(index)));
-
-    if (feature && feature.geometry && acceptableTypes.includes(feature.geometry.type)) {
-      dataToFeature[index] =
-        feature.geometry.type === 'Point' || feature.geometry.type === 'MultiPoint'
-          ? feature.geometry.coordinates
-          : // @ts-expect-error Property 'geometries' does not exist on type 'LineString'
-            (feature.geometry.geometries || []).reduce((accu, f) => {
-              if (f.type === 'Point') {
-                accu.push(f.coordinates);
-              } else if (f.type === 'MultiPoint') {
-                accu.push(...f.coordinates);
-              }
-
-              return accu;
-            }, []);
-    } else {
-      dataToFeature[index] = null;
-    }
+    const feature = parseGeoJsonRawFeature(
+      getFeature(dataContainer.rowAsArray(index)),
+      geoArrowEncoding
+    );
+    dataToFeature[index] = feature?.geometry ? getPointCoordinates(feature.geometry) : null;
   }
 
   return dataToFeature;
@@ -588,7 +512,7 @@ function parseGeometryFromString(geoString: string): Feature | null {
       // try parse as WKB hex string
       try {
         const buffer = Buffer.from(geoString, 'hex');
-        parsedGeo = parseWkbGeometry(toArrayBuffer(buffer));
+        parsedGeo = parseGeometry(buffer, true)?.geometry;
       } catch (e) {
         return null;
       }

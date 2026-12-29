@@ -14,17 +14,24 @@ import {
 } from '@deck.gl-community/editable-layers';
 import {PathStyleExtension} from '@deck.gl/extensions';
 
-import {EDITOR_LAYER_ID, EDITOR_MODES, EDITOR_LAYER_PICKING_RADIUS} from '@kepler.gl/constants';
+import {
+  EDITOR_LAYER_ID,
+  EDITOR_MODES,
+  EDITOR_LAYER_PICKING_RADIUS,
+  LASSO_SHAPE
+} from '@kepler.gl/constants';
 import {Viewport, Editor, Feature, FeatureSelectionContext} from '@kepler.gl/types';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {getApplicationConfig} from '@kepler.gl/utils';
 
+import {usesMercatorSymbolSizing} from '../symbol-radius';
 import {EDIT_TYPES} from './constants';
 import {LINE_STYLE, FEATURE_STYLE, EDIT_HANDLE_STYLE, getFeatureDashArray} from './feature-styles';
 import {ModifyModeExtended} from './modify-mode-extended';
 import {DrawRectangleModeExtended} from './draw-rectangle-mode-extended';
 import {DrawCircleModeExtended} from './draw-circle-mode-extended';
 import {DrawLineStringModeExtended} from './draw-line-string-mode-extended';
+import {DrawLassoMode} from './draw-lasso-mode';
 import {isDrawingActive} from './editor-layer-utils';
 
 const DEFAULT_COMPOSITE_MODE = new CompositeMode([
@@ -101,7 +108,12 @@ export type GetEditorLayerProps = {
     features: Feature[];
   };
   selectedFeatureIndexes: number[];
-  mapState?: {globe?: {enabled: boolean}; layerParameters?: Record<string, string | boolean>};
+  mapState?: {
+    globe?: {enabled: boolean};
+    layerParameters?: Record<string, string | boolean>;
+    useMercatorSymbolSizing?: boolean;
+  };
+  renderingParameters?: DeckLayerProps['parameters'];
 };
 
 /**
@@ -114,6 +126,7 @@ export type GetEditorLayerProps = {
  * @param params.viewport Current viewport.
  * @param params.featureCollection Feature collection with an array of features
  * @param params.selectedFeatureIndexes An array with index of currently selected feature.
+ * @param params.renderingParameters Rendering parameters merged over the defaults for the current view.
  */
 export function getEditorLayer({
   editorMenuActive,
@@ -125,7 +138,8 @@ export function getEditorLayer({
   featureCollection,
   selectedFeatureIndexes,
   viewport,
-  mapState
+  mapState,
+  renderingParameters
 }: GetEditorLayerProps): DeckLayer<DeckLayerProps> {
   const {mode: editorMode} = editor;
   const sketchesEnabled = getApplicationConfig().enableDrawOnMapSketches;
@@ -138,6 +152,8 @@ export function getEditorLayer({
     else if (editorMode === EDITOR_MODES.DRAW_RECTANGLE) mode = DrawRectangleModeExtended;
     // @ts-ignore
     else if (editorMode === EDITOR_MODES.DRAW_CIRCLE) mode = DrawCircleModeExtended;
+    // @ts-ignore
+    else if (editorMode === EDITOR_MODES.DRAW_LASSO) mode = DrawLassoMode;
     // @ts-ignore
     else if (sketchesEnabled && editorMode === EDITOR_MODES.DRAW_LINESTRING)
       // @ts-ignore
@@ -194,8 +210,9 @@ export function getEditorLayer({
             lastFeature.id = generateHashId(6);
             onSetFeatures(updatedData.features as unknown as Feature[]);
 
-            const isRectangle = lastFeature.properties?.shape === 'Rectangle';
-            if (isRectangle && onApplyPolygonFilterAll) {
+            const shape = lastFeature.properties?.shape;
+            const appliesFilter = shape === 'Rectangle' || shape === LASSO_SHAPE;
+            if (appliesFilter && onApplyPolygonFilterAll) {
               onApplyPolygonFilterAll(lastFeature as unknown as Feature);
             } else if (geometryType === 'Point' || geometryType === 'LineString') {
               // Stay in draw mode so multiple sketches can be added in a row.
@@ -271,12 +288,18 @@ export function getEditorLayer({
     // Globe mode needs explicit depth testing so the editor overlay is occluded
     // by the sphere; in flat 2D/3D keep deck.gl's default (empty parameters) so
     // this matches the pre-globe behavior exactly.
-    parameters: mapState?.globe?.enabled
-      ? {depthTest: true, ...(mapState?.layerParameters ?? {})}
-      : {},
+    parameters: {
+      ...(mapState?.globe?.enabled
+        ? {depthCompare: 'less-equal', ...mapState.layerParameters}
+        : {}),
+      ...renderingParameters
+    },
     shadowEnabled: false,
     _subLayerProps: {
-      geojson: {shadowEnabled: false},
+      geojson: {
+        shadowEnabled: false,
+        pointRadiusUnits: usesMercatorSymbolSizing(mapState) ? 'pixels' : 'meters'
+      },
       guides: {shadowEnabled: false},
       tooltips: {
         shadowEnabled: false,

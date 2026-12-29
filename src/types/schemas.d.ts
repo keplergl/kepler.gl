@@ -7,6 +7,7 @@ import {
   Filter,
   InteractionConfig,
   AnimationConfig,
+  CustomStyleType,
   SplitMap,
   Feature,
   MapLegendControlSettings
@@ -14,7 +15,15 @@ import {
 
 import {LayerTextLabel, LayerPropertyTransition} from './layers';
 import {ChartConfig} from './charts';
+import {DatasetAttribution} from './datasets';
 import {CameraBookmark, CameraTour} from './camera';
+
+type SavedFieldReference = {name: string; type: string};
+
+export type SavedTextLabelField =
+  | SavedFieldReference
+  | {field: SavedFieldReference; format?: string | null}[]
+  | null;
 
 export type SavedFilter = {
   propertyTransitions?: Filter['propertyTransitions'];
@@ -51,6 +60,7 @@ export type SavedInteractionConfig = {
     limitSearch?: boolean;
     color?: RGBColor;
     focusMode?: InteractionConfig['geocoder']['config']['focusMode'];
+    showLocationInfo?: boolean;
   };
   brush: InteractionConfig['brush']['config'] & {
     enabled: boolean;
@@ -64,6 +74,8 @@ export type SavedInteractionConfig = {
   legend?: {
     enabled: boolean;
     hideInvisibleLayers?: boolean;
+    highlightRanges?: boolean;
+    fadeOtherLayers?: boolean;
   };
   zoomOpacity?: InteractionConfig['zoomOpacity']['config'] & {
     enabled: boolean;
@@ -94,7 +106,7 @@ export type SavedLayer = {
     isIncludedInLegend?: boolean;
     propertyTransitions?: Record<string, LayerPropertyTransition[]>;
     tooltipFields?: string[];
-    textLabel: Merge<LayerTextLabel, {field: {name: string; type: string} | null}>;
+    textLabel: Merge<LayerTextLabel, {field: SavedTextLabelField}>[];
   };
   visualChannels: SavedVisualChannels;
 };
@@ -131,6 +143,7 @@ export type SavedEditor = {
 
 export type SavedVisState = {
   cameraTour?: CameraTour;
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   filters: SavedFilter[];
   layers: SavedLayer[];
@@ -150,6 +163,7 @@ export type SavedVisState = {
 // Min saved config can be passed to addDataToMap
 export type MinSavedVisStateV1 = {
   cameraTour?: CameraTour;
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   filters?: MinSavedFilter[];
   layers?: MinSavedLayer[];
@@ -165,6 +179,7 @@ export type MinSavedVisStateV1 = {
 
 export type ParsedVisState = {
   cameraTour?: CameraTour | null;
+  additionalAttributions?: DatasetAttribution[];
   cameraBookmarks?: CameraBookmark[];
   layers?: ParsedLayer[];
   effects?: ParsedEffect[];
@@ -231,7 +246,7 @@ export type SavedLayerGroups = {
 export type SavedCustomMapStyle = {
   [key: string]: {
     accessToken?: string;
-    custom: boolean;
+    custom?: CustomStyleType;
     icon: string;
     id: string;
     label: string;

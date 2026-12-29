@@ -10,6 +10,7 @@ __Layer Attributes__
     - Latitude
     - Longitude
     - Altitude (optional)
+    - or a GeoJSON column (see [GeoJSON features](#geojson-features))
 - Fill Color
   - Enable fill - enabled by default
   - Single color / color based on
@@ -31,6 +32,10 @@ __Layer Attributes__
  - Font Color
  - Text Anchor
 
+## GeoJSON features
+
+Choose **GeoJSON Feature** in the layer's columns to draw points from a geometry column. Points are drawn where they are, and a multipoint draws every one of its points. Lines and polygons draw one point at their centroid, the average of all vertices, as in the Heatmap and Grid layers. A geometry collection draws its points, or one centroid if it has none.
+
 ## Opacity based on a field
 
 In **Fill Color**, the **Opacity** row has a three-dot control. The opacity slider is always visible; click the dots to reveal **Opacity based on**, its scale, and its opacity range. These extra controls start collapsed, and collapsing them keeps your settings active. New selections use a **Linear** scale: the column's minimum and maximum map to the **Opacity range**, which defaults to 0–100%. For example, values of 10, 30, and 50 produce 0%, 50%, and 100% fill opacity. Adjust the range to 20–80% to keep every point partly visible. Domain filtering follows the same rules as Color by. If all valid values are equal, they use the midpoint of the opacity range.
@@ -38,6 +43,10 @@ In **Fill Color**, the **Opacity** row has a three-dot control. The opacity slid
 Choose **Raw (0–1)** for prepared opacity values: 0 makes the fill transparent, 1 keeps its existing opacity, and 0.5 uses half. Values outside 0–1 are clamped. Saved maps that used raw values retain this mode until you change the scale.
 
 Both modes multiply the fill's existing alpha and layer opacity. Missing or nonfinite values leave the fill opacity unchanged. Outlines and labels are unaffected. Clear the field to use the same fill opacity for all points.
+
+## Draw order
+
+Turn on **Draw order** and choose a numeric field under **Higher values on top**. For example, choose **Magnitude** to draw the strongest earthquake last and pick it where points overlap at the same depth. Equal values keep their original order. Missing or nonfinite values draw first. Draw order is off by default and applies only to this layer.
 
 ## Visual
 

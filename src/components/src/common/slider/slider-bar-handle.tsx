@@ -36,6 +36,7 @@ type SliderBarHandleProps = {
   vertical: boolean;
   track: RefObject<StyleRangeSliderType | null>;
   setAnchor: (distance: number) => void;
+  onClick?: (distance: number) => void;
 };
 
 export default class SliderBarHandle extends Component {
@@ -46,6 +47,8 @@ export default class SliderBarHandle extends Component {
   };
 
   public mouseEvent: MouseEventHandler;
+  // Handles presses that only click the bar when it cannot be dragged.
+  private clickEvent: MouseEventHandler;
 
   constructor(public props: SliderBarHandleProps) {
     super(props);
@@ -54,7 +57,15 @@ export default class SliderBarHandle extends Component {
       valueListener: props.sliderBarListener,
       toggleMouseOver: this.toggleMouseOver,
       track: props.track,
-      setAnchor: props.setAnchor
+      setAnchor: props.setAnchor,
+      onClick: props.onClick
+    });
+    this.clickEvent = new MouseEventHandler({
+      vertical: props.vertical,
+      valueListener: nope,
+      toggleMouseOver: nope,
+      track: props.track,
+      onClick: props.onClick
     });
   }
 
@@ -65,7 +76,8 @@ export default class SliderBarHandle extends Component {
   };
 
   render() {
-    const {width, v0Left} = this.props;
+    const {width, v0Left, enableBarDrag} = this.props;
+    const pointerEvent = enableBarDrag ? this.mouseEvent : this.clickEvent;
 
     const style = this.props.vertical
       ? {
@@ -84,8 +96,8 @@ export default class SliderBarHandle extends Component {
           'kg-range-slider__bar--active': this.state.mouseOver
         })}
         style={style}
-        onMouseDown={this.props.enableBarDrag ? this.mouseEvent.handleMouseDown : nope}
-        onTouchStart={this.props.enableBarDrag ? this.mouseEvent.handleTouchStart : nope}
+        onMouseDown={pointerEvent.handleMouseDown}
+        onTouchStart={pointerEvent.handleTouchStart}
       />
     );
   }

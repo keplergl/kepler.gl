@@ -10,6 +10,25 @@ export interface KeplerGlWidgetModel {
   mapbox_token: string;
   theme: string;
   app_name: string;
+  /** Number of configs assigned in Python. */
+  _config_revision: number;
+  /** The last config that Python received from a browser. Empty until there is one. */
+  _browser_config: Partial<BrowserConfig>;
+}
+
+/** A config that a page sent to Python. */
+export interface BrowserConfig {
+  /** The message that brought it. */
+  id: string;
+  config: KeplerGlConfig;
+  /** The number of configs that Python had assigned when it was stored. */
+  revision: number;
+}
+
+/** Python's confirmation of a config that a page sent. */
+export interface ConfigReceivedMessage {
+  type: 'config_received';
+  id: string;
 }
 
 export interface DatasetPayload {

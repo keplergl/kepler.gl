@@ -14,7 +14,12 @@ import {
 } from '@kepler.gl/types';
 import {MapStateActions, UIStateActions, VisStateActions} from '@kepler.gl/actions';
 import {generateHashId} from '@kepler.gl/common-utils';
-import {getCameraSnapshot, normalizeCameraTour} from '@kepler.gl/utils';
+import {
+  getCameraSnapshot,
+  getCameraTourDuration,
+  isClosedCameraTour,
+  normalizeCameraTour
+} from '@kepler.gl/utils';
 import {Button, Input, InlineInput, PanelContent, PanelLabel} from '../../common/styled-components';
 import {currentCamera, createCameraStop} from '../../animation/camera-stop';
 import {MapViewStateContext} from '../../map-view-state-context';
@@ -524,6 +529,9 @@ export default function CameraTourConfig({
   );
   const playback = sharedPlayback ?? localPlayback;
   const stops = tour?.stops || [];
+  const loop = Boolean(tour?.loop);
+  // A closed tour also travels from its last stop back to the first.
+  const closed = isClosedCameraTour(tour);
   const selected = stops.find(stop => stop.id === selectedId) || stops[0];
   const selectedIndex = selected ? stops.indexOf(selected) : -1;
   const consumedSelection = useRef<typeof selection>(undefined);
@@ -590,9 +598,13 @@ export default function CameraTourConfig({
     time += stop.holdDurationMs + stop.travelDurationMs;
     return start;
   });
+  // A disabled tour is left out of the shared preview clock, whose duration can then be
+  // 0 or belong to other animations. Lay stops out on the tour's own time in that case.
+  const tourDuration = getCameraTourDuration(tour);
+  const timelineDuration = enabled ? Math.max(tourDuration, playback.duration) : tourDuration;
   const percent = (duration: number) =>
-    playback.duration > 0 && Number.isFinite(duration)
-      ? Math.max(0, Math.min(100, (duration / playback.duration) * 100))
+    timelineDuration > 0 && Number.isFinite(duration)
+      ? Math.max(0, Math.min(100, (duration / timelineDuration) * 100))
       : 0;
   const focusTiming = (stop: CameraTourStop, field: 'holdDurationMs' | 'travelDurationMs') => {
     playback.pause();
@@ -608,9 +620,10 @@ export default function CameraTourConfig({
   );
   const commit = (next: CameraTourStop[]) => {
     // Reject unsafe combined durations without clearing the existing tour.
-    if (next.length && !normalizeCameraTour({stops: next})) return false;
+    const nextTour = loop ? {stops: next, loop} : {stops: next};
+    if (next.length && !normalizeCameraTour(nextTour)) return false;
     playback.pause();
-    visStateActions.setCameraTour(next.length ? {stops: next} : null);
+    visStateActions.setCameraTour(next.length ? nextTour : null);
     return true;
   };
   const add = (camera: CameraSnapshot | null, name?: string) => {
@@ -810,7 +823,8 @@ export default function CameraTourConfig({
                     ))}
                     {stops.flatMap((stop, index) =>
                       (['holdDurationMs', 'travelDurationMs'] as const).map(field => {
-                        if (field === 'travelDurationMs' && index === stops.length - 1) return null;
+                        if (field === 'travelDurationMs' && index === stops.length - 1 && !closed)
+                          return null;
                         const travel = field === 'travelDurationMs';
                         const label = `${message('stop', 'Stop')} ${index + 1}: ${stop.name} — ${
                           travel
@@ -886,7 +900,9 @@ export default function CameraTourConfig({
                     </StopHeading>
                     <Timing>
                       {(['holdDurationMs', 'travelDurationMs'] as const).map(key =>
-                        key === 'travelDurationMs' && selectedIndex === stops.length - 1 ? (
+                        key === 'travelDurationMs' &&
+                        selectedIndex === stops.length - 1 &&
+                        !closed ? (
                           <EndOfTour key={key}>
                             {message('travel', 'Travel to next (s)')}
                             <span>{message('endOfTour', 'End of tour')}</span>
@@ -895,6 +911,8 @@ export default function CameraTourConfig({
                           <PanelLabel key={key}>
                             {key === 'holdDurationMs'
                               ? message('hold', 'Hold (s)')
+                              : selectedIndex === stops.length - 1
+                              ? message('travelToFirst', 'Travel to first (s)')
                               : message('travel', 'Travel to next (s)')}
                             <TimingInput
                               key={selected.id}
@@ -937,6 +955,22 @@ export default function CameraTourConfig({
                   onChange={() =>
                     uiStateActions?.setMapControlVisibility('cameraTourPath', !pathVisible)
                   }
+                />
+              </PathToggle>
+              <PathToggle>
+                <Switch
+                  id={`${panelId}-loop`}
+                  label={message('loop', 'Loop back to first stop')}
+                  checked={loop}
+                  disabled={!tour}
+                  onChange={() => {
+                    // The closing travel adds to the duration: reject an unsafe total
+                    // rather than letting normalization clear the tour.
+                    const next = normalizeCameraTour(loop ? {stops} : {stops, loop: true});
+                    if (!next) return;
+                    playback.pause();
+                    visStateActions.setCameraTour(next);
+                  }}
                 />
               </PathToggle>
             </>

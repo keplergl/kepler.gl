@@ -637,6 +637,22 @@ describe('minimized timeline range dragging', () => {
     expect(onChange).toHaveBeenLastCalledWith([50, 90]);
   });
 
+  test('clicking the track or the draggable bar moves one end of the range', () => {
+    const {bar, container, onChange} = renderMinimized();
+    const track = container.querySelector('.kg-range-slider') as HTMLElement;
+
+    fireEvent.mouseDown(track, {clientX: 5});
+    fireEvent.mouseUp(document, {clientX: 5});
+    act(() => jest.advanceTimersByTime(40));
+    expect(onChange).toHaveBeenLastCalledWith([5, 60]);
+
+    fireEvent.mouseDown(bar, {clientX: 50});
+    fireEvent.mouseUp(document, {clientX: 50});
+    act(() => jest.advanceTimersByTime(40));
+    expect(onChange).toHaveBeenLastCalledWith([5, 50]);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
   test('moves a narrow selection while both endpoints remain independently resizable', () => {
     const {bar, container, onChange} = renderMinimized({...timeline, value: [20, 43]});
 

@@ -7,8 +7,11 @@ import {LAYER_VIS_CONFIGS, FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {migrateLegacyScenegraphVisConfig} from '@kepler.gl/layers';
 import {
   colorRangeBackwardCompatibility,
+  normalizeAdditionalAttributions,
   normalizeCameraBookmarks,
   normalizeCameraTour,
+  getCameraTourDuration,
+  legacyReliefCaptions,
   normalizeLayerPropertyTransitions,
   isFilterValidToSave,
   findById
@@ -18,6 +21,7 @@ import Schema from './schema';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {
   AddDataToMapOptions,
+  DatasetAttribution,
   CameraBookmark,
   CameraTour,
   AnimationConfig,
@@ -64,6 +68,7 @@ export type modifiedType = {
 
 export interface VisState {
   cameraTour: CameraTour | null;
+  additionalAttributions: DatasetAttribution[];
   cameraBookmarks: CameraBookmark[];
   mapInfo: MapInfo;
   layers: Layer[];
@@ -426,7 +431,11 @@ class TextLabelSchemaV1 extends Schema {
       [this.key]: textLabel.map(({angleField, ...tl}) => ({
         ...tl,
         ...(angleField ? {angleField} : {}),
-        field: tl.field ? pick(tl.field, ['name', 'type']) : null
+        field: Array.isArray(tl.field)
+          ? tl.field.map(({field, format}) => ({field: pick(field, ['name', 'type']), format}))
+          : tl.field
+          ? pick(tl.field, ['name', 'type'])
+          : null
       }))
     };
   }
@@ -974,10 +983,12 @@ const annotationPropsV1 = {
   verticalScale: null,
   elevation: null,
   rulerStyle: null,
+  lineStyle: null,
   labelBackground: null,
   viewport: null,
   readout: null,
   geographicReadout: null,
+  presentationReadout: null,
   id: null,
   kind: null,
   isVisible: null,
@@ -988,6 +999,7 @@ const annotationPropsV1 = {
   label: null,
   editorState: null,
   mapIndex: null,
+  showOnBothMaps: null,
   lineColor: null,
   lineWidth: null,
   textWidth: null,
@@ -999,6 +1011,9 @@ const annotationPropsV1 = {
   angle: null,
   radiusInMeters: null,
   endPoint: null,
+  waypoints: null,
+  smoothing: null,
+  segmentCurvature: null,
   showCustomText: null,
   showDistance: null
 };
@@ -1012,7 +1027,9 @@ export class AnnotationsSchema extends Schema {
         const {viewport, readout} = annotation;
         // Older loaders reject a geographic annotation containing the viewport-only readout key.
         const compatible =
-          !viewport && readout
+          readout && ['aggregate', 'layer', 'progress', 'range'].includes(readout.type)
+            ? {...annotation, readout: undefined, presentationReadout: readout}
+            : !viewport && readout
             ? {...annotation, readout: undefined, geographicReadout: readout}
             : annotation;
         return this.savePropertiesOrApplySchema(compatible).annotations;
@@ -1023,8 +1040,9 @@ export class AnnotationsSchema extends Schema {
   load(annotations) {
     return {
       [this.key]: annotations.map(annotation => {
-        const {geographicReadout, ...loaded} =
+        const {geographicReadout, presentationReadout, ...loaded} =
           this.loadPropertiesOrApplySchema(annotation).annotations;
+        if (presentationReadout != null) return {...loaded, readout: presentationReadout};
         return !loaded.viewport && geographicReadout != null
           ? {...loaded, readout: geographicReadout}
           : loaded;
@@ -1087,6 +1105,19 @@ export const propertiesV0 = {
   overlayBlending: null
 };
 
+class AdditionalAttributionsSchema extends Schema {
+  key = 'additionalAttributions';
+
+  save(value: unknown) {
+    const credits = normalizeAdditionalAttributions(value);
+    return credits.length ? {[this.key]: credits} : {};
+  }
+
+  load(value: unknown) {
+    return {[this.key]: normalizeAdditionalAttributions(value)};
+  }
+}
+
 class CameraBookmarksSchema extends Schema {
   key = 'cameraBookmarks';
 
@@ -1115,6 +1146,7 @@ class CameraTourSchema extends Schema {
 
 export const propertiesV1 = {
   cameraTour: new CameraTourSchema(),
+  additionalAttributions: new AdditionalAttributionsSchema(),
   cameraBookmarks: new CameraBookmarksSchema(),
   filters: new FilterSchemaV0({
     version: VERSIONS.v1,
@@ -1181,6 +1213,21 @@ export class VisStateSchemaV1 extends Schema {
   load(node?: SavedVisState): {
     visState: ParsedVisState | undefined;
   } {
+    if (Array.isArray(node?.layers)) {
+      const extra = node.layers.flatMap(layer =>
+        layer?.config?.visConfig?.reliefTitle
+          ? legacyReliefCaptions(layer, getCameraTourDuration(node?.cameraTour) || 20000)
+          : []
+      );
+      if (extra.length) {
+        const saved = (node as SavedVisState & {annotations?: {id: string}[]}).annotations ?? [];
+        const existing = new Set(saved.map(a => a.id));
+        node = {
+          ...node,
+          annotations: [...saved, ...extra.filter(a => !existing.has(a.id))]
+        } as SavedVisState;
+      }
+    }
     // @ts-expect-error
     return this.loadPropertiesOrApplySchema(node);
   }

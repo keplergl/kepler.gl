@@ -33,9 +33,11 @@ const Container = styled.div<{$indeterminate: boolean}>`
   }
 `;
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
-  if (bytes < 1_000_000) return `${(bytes / 1000).toFixed(1)} kB`;
+  // pick the unit from the rounded value, so 999,999 bytes is 1.0 MB and not 1000.0 kB
+  const kilobytes = (bytes / 1000).toFixed(1);
+  if (Number(kilobytes) < 1000) return `${kilobytes} kB`;
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 

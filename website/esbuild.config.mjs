@@ -22,6 +22,14 @@ const SRC_DIR = join(LIB_DIR, 'src');
 
 const port = 3003;
 
+// Public OAuth client ID of the kepler.gl app on Hugging Face, safe to ship in the bundle.
+// The app only accepts logins from https://kepler.gl, so other builds, including Netlify
+// previews, leave it out and hide the publish section. Netlify sets CONTEXT.
+const KEPLER_GL_HUGGING_FACE_CLIENT_ID = 'd29dd40c-9715-4a95-a3ee-804a414993af';
+const huggingFaceClientId =
+  process.env.HuggingFaceClientId ||
+  (process.env.CONTEXT === 'production' ? KEPLER_GL_HUGGING_FACE_CLIENT_ID : '');
+
 // The SQLRooms AI chat UI (rendered from the demo-app sources the website
 // bundles) is styled entirely with Tailwind utility classes. Those classes are
 // not part of esbuild's JS/CSS graph, so we compile them separately with the
@@ -119,13 +127,25 @@ const config = {
     'process.env.FoursquareDomain': JSON.stringify(process.env.FoursquareDomain || ''),
     'process.env.FoursquareAPIURL': JSON.stringify(process.env.FoursquareAPIURL || ''),
     'process.env.FoursquareUserMapsURL': JSON.stringify(process.env.FoursquareUserMapsURL || ''),
-    'process.env.GoogleDriveClientId': JSON.stringify(process.env.GoogleDriveClientId || '')
+    'process.env.GoogleDriveClientId': JSON.stringify(process.env.GoogleDriveClientId || ''),
+    'process.env.HuggingFaceClientId': JSON.stringify(huggingFaceClientId)
   },
   plugins: [
     replace({
       __PACKAGE_VERSION__: WebsitePackage.version,
       include: /constants\/src\/default-settings\.ts/
     }),
+    // @huggingface/hub maps its Node build to a browser build with the `browser` field,
+    // which esbuild ignores for packages that also have an `exports` map.
+    {
+      name: 'resolve-hugging-face-hub-browser',
+      setup(build) {
+        build.onResolve({filter: /^@huggingface\/hub$/}, args => {
+          const entry = require.resolve('@huggingface/hub', {paths: [args.resolveDir]});
+          return {path: join(dirname(entry), 'browser', 'index.mjs')};
+        });
+      }
+    },
     // Resolve @sqlrooms/ai-core internal component imports that bypass the
     // package `exports` map (mirrors the demo-app esbuild config). The website
     // bundles demo-app sources that deep-import these modules; esbuild honors

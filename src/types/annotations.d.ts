@@ -27,12 +27,29 @@ export type ViewportAnnotationPlacement = {
   margin: [number, number];
 };
 
+type NumericReadoutStyle = {
+  /** Round and group the displayed number without changing the underlying filter. */
+  format?: 'integer';
+  suffix?: string;
+};
+
 export type AnnotationReadout =
-  | {type: 'time'; /** UTC Moment format; defaults to YYYY-MM-DD. */ format?: string}
+  | ({type: 'range'; filterId: string; property: 'rangeMin' | 'rangeMax'} & NumericReadoutStyle)
+  | {type: 'progress'; durationMs: number}
   | {
+      type: 'aggregate';
+      dataId: string;
+      field: string;
+      operation: 'sum' | 'average' | 'min' | 'max';
+      scope?: 'all' | 'filtered';
+      format?: 'number' | 'percent' | 'usd';
+    }
+  | {type: 'layer'; layerId: string; metric: string}
+  | {type: 'time'; /** UTC Moment format; defaults to YYYY-MM-DD. */ format?: string}
+  | ({
       type: 'count';
       /** Count rows passing the dataset's current filters, including GPU filters. */ dataId: string;
-    };
+    } & NumericReadoutStyle);
 
 export type AnnotationLabelBackground = {
   color: string;
@@ -55,6 +72,32 @@ export type RulerStyle = {
   endLabel: string;
 };
 
+/** `arrows` draws no stroke: a row of arrowheads points along the path, from start to end. */
+export type AnnotationLineDash = 'solid' | 'dashed' | 'dotted' | 'dashDot' | 'longDash' | 'arrows';
+
+/** A solid decoration at a line end; arrows point away from the line. */
+export type AnnotationLineMarker = 'none' | 'arrow' | 'openArrow' | 'tick' | 'dot';
+
+/** Stroke of a ruler line. Omitted means a solid line with round caps. */
+export type AnnotationLineStyle = {
+  dash: AnnotationLineDash;
+  /** Multiplies dash and gap lengths, which otherwise scale with lineWidth. */
+  dashScale: number;
+  cap: 'round' | 'butt';
+  /** Omitted means no marker. */
+  startMarker?: AnnotationLineMarker;
+  /** Omitted means no marker. */
+  endMarker?: AnnotationLineMarker;
+  /** Multiplies marker size, which otherwise scales with lineWidth. Omitted means 1. */
+  markerScale?: number;
+  /** Multiplies the size of `arrows`, which otherwise scales with lineWidth. Omitted means 1. */
+  arrowScale?: number;
+  /** Multiplies the breadth of `arrows` across the path, not their length. Omitted means 1. */
+  arrowWidth?: number;
+  /** Gap between `arrows`, in arrow lengths. Omitted means 1. */
+  arrowSpacing?: number;
+};
+
 export type BaseAnnotation = {
   id: string;
   kind: AnnotationKind;
@@ -72,6 +115,8 @@ export type BaseAnnotation = {
   readout?: AnnotationReadout;
   editorState?: Record<string, any>;
   mapIndex?: number;
+  /** Show one annotation in both panes. Its mapIndex is 0 for older readers. */
+  showOnBothMaps?: boolean;
   lineColor: string;
   lineWidth: number;
   textWidth: number;
@@ -155,13 +200,33 @@ export type CircleAnnotation = AnnotationWithArm & {
 
 export type RulerAnnotation = BaseAnnotation & {
   kind: AnnotationKind.RULER;
-  /** Second [lng, lat] or [lng, lat, altitudeMeters] endpoint. */
+  /** Last [lng, lat] or [lng, lat, altitudeMeters] point of the measured path. */
   endPoint: [number, number] | [number, number, number];
+  /**
+   * Points between anchorPoint and endPoint, in path order. Omitted means a single
+   * straight segment; older readers draw that segment between the first and last points.
+   */
+  waypoints?: Array<[number, number] | [number, number, number]>;
+  /**
+   * How rounded a path through waypoints is drawn, from 0 (straight segments) to 1 (a full
+   * curve through every point). Omitted means straight. The distance is measured along
+   * the drawn curve.
+   */
+  smoothing?: number;
+  /**
+   * How far each segment bows into an arc, one value per segment in path order: the peak
+   * height as a share of the segment's length, from -1 to 1. Positive bends to the left of
+   * the direction from anchorPoint toward endPoint; 0 or a missing value is straight.
+   * Smoothing takes precedence. The distance is still measured between the points.
+   */
+  segmentCurvature?: number[];
   /** Whether the user-authored rich text is rendered at the ruler midpoint. */
   showCustomText: boolean;
   /** Whether the computed geodesic length is rendered at the ruler midpoint. */
   showDistance: boolean;
   rulerStyle?: RulerStyle;
+  /** Independent of rulerStyle, so a dashed line keeps the legacy distance format. */
+  lineStyle?: AnnotationLineStyle;
 };
 
 export type Annotation =

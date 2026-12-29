@@ -40,7 +40,11 @@ export const messages = {
     'loadRemoteMap.cors':
       '* CORS-käytäntö pitää olla määriteltynä urlin domainissa, jotta aineiston voi ladata.',
     'loadRemoteMap.clickHere': 'Lisätietoja',
-    'loadRemoteMap.fetch': 'Nouda'
+    'loadRemoteMap.fetch': 'Nouda',
+    'tooltip.hideSQLPanel': 'Piilota SQL-paneeli',
+    'tooltip.showSQLPanel': 'Näytä SQL-paneeli',
+    'tooltip.showAiAssistantPanel': 'Näytä tekoälyavustaja',
+    'tooltip.hideAiAssistantPanel': 'Piilota tekoälyavustaja'
   },
   ca: {
     'modal.loadData.remote': 'Carrega mapa mitjançant URL',
@@ -56,23 +60,31 @@ export const messages = {
     'loadRemoteMap.cors':
       '* La política CORS s’ha de definir al teu domini per tal que sigui accessible. Per a més informació ',
     'loadRemoteMap.clickHere': 'fes clic aquí',
-    'loadRemoteMap.fetch': 'Cerca'
+    'loadRemoteMap.fetch': 'Carrega',
+    'tooltip.hideSQLPanel': 'Amaga el panell SQL',
+    'tooltip.showSQLPanel': 'Mostra el panell SQL',
+    'tooltip.showAiAssistantPanel': "Mostra l'assistent d'IA",
+    'tooltip.hideAiAssistantPanel': "Amaga l'assistent d'IA"
   },
   es: {
     'modal.loadData.remote': 'Cargar mapa usando URL',
     'modal.loadData.remoteShort': 'Mapa',
     'sampleMapsTab.trySampleDataShort': 'Ejemplos',
-    'sampleMapsTab.noData': 'Ningún dato?',
+    'sampleMapsTab.noData': '¿No tienes datos?',
     'sampleMapsTab.trySampleData': 'Prueba datos de muestra',
-    'sampleDataViewer.rowCount': ' {rowCount} files',
+    'sampleDataViewer.rowCount': ' {rowCount} filas',
     'loadRemoteMap.description': 'Carga tu mapa con tu enlace personalizado',
     'loadRemoteMap.message':
-      'Usa un Kepler.gl config json. Asegurate que el enlace contenga la extensión del archivo.',
+      'Usa un Kepler.gl config json. Asegúrate de que el enlace contenga la extensión del archivo.',
     'loadRemoteMap.examples': 'Ejemplos:',
     'loadRemoteMap.cors':
-      '* La política CORS debe ser definida en tu dominio para que sea accessible. Para más información ',
+      '* La política CORS debe ser definida en tu dominio para que sea accesible. Para más información ',
     'loadRemoteMap.clickHere': 'haz clic aquí',
-    'loadRemoteMap.fetch': 'Busca'
+    'loadRemoteMap.fetch': 'Cargar',
+    'tooltip.hideSQLPanel': 'Ocultar el panel SQL',
+    'tooltip.showSQLPanel': 'Mostrar el panel SQL',
+    'tooltip.showAiAssistantPanel': 'Mostrar el asistente de IA',
+    'tooltip.hideAiAssistantPanel': 'Ocultar el asistente de IA'
   },
   cn: {
     'modal.loadData.remote': '使用 URL 加载地图',
@@ -86,6 +98,90 @@ export const messages = {
     'loadRemoteMap.examples': '示例：',
     'loadRemoteMap.cors': '* 必须在您的自定义 url 域上定义 CORS 策略才能访问。欲了解更多信息',
     'loadRemoteMap.clickHere': '点击此处',
-    'loadRemoteMap.fetch': '获取'
+    'loadRemoteMap.fetch': '获取',
+    'tooltip.hideSQLPanel': '隐藏 SQL 面板',
+    'tooltip.showSQLPanel': '显示 SQL 面板',
+    'tooltip.showAiAssistantPanel': '显示 AI 助手',
+    'tooltip.hideAiAssistantPanel': '隐藏 AI 助手'
+  },
+  pt: {
+    'modal.loadData.remote': 'Carregar mapa usando URL',
+    'modal.loadData.remoteShort': 'Mapa',
+    'sampleMapsTab.trySampleDataShort': 'Exemplos',
+    'sampleMapsTab.noData': 'Sem dados?',
+    'sampleMapsTab.trySampleData': 'Experimente os dados de exemplo',
+    'sampleDataViewer.rowCount': ' {rowCount} linhas',
+    'loadRemoteMap.description': 'Carregue seu mapa usando sua URL personalizada',
+    'loadRemoteMap.message':
+      'Use um json de configuração do Kepler.gl. Certifique-se de que a URL contenha a extensão do arquivo.',
+    'loadRemoteMap.examples': 'Exemplos:',
+    'loadRemoteMap.cors':
+      '* A política de CORS deve estar definida no domínio da sua URL personalizada para que ela seja acessível. Para mais informações, ',
+    'loadRemoteMap.clickHere': 'clique aqui',
+    'loadRemoteMap.fetch': 'Buscar',
+    'tooltip.hideSQLPanel': 'Ocultar painel SQL',
+    'tooltip.showSQLPanel': 'Mostrar painel SQL',
+    'tooltip.showAiAssistantPanel': 'Mostrar assistente de IA',
+    'tooltip.hideAiAssistantPanel': 'Ocultar assistente de IA'
+  },
+  ja: {
+    'modal.loadData.remote': 'URLから地図をロード',
+    'modal.loadData.remoteShort': '地図',
+    'sampleMapsTab.trySampleDataShort': 'サンプル',
+    'sampleMapsTab.noData': 'データがありませんか？',
+    'sampleMapsTab.trySampleData': 'サンプルデータを試す',
+    'sampleDataViewer.rowCount': ' {rowCount} 行',
+    'loadRemoteMap.description': 'カスタムURLから地図をロードします',
+    'loadRemoteMap.message':
+      'Kepler.glの設定jsonを使用してください。URLにファイル拡張子が含まれていることを確認してください。',
+    'loadRemoteMap.examples': '例：',
+    'loadRemoteMap.cors':
+      '* アクセスできるようにするには、カスタムURLのドメインでCORSポリシーを設定する必要があります。詳細は',
+    'loadRemoteMap.clickHere': 'こちら',
+    'loadRemoteMap.fetch': '取得',
+    'tooltip.hideSQLPanel': 'SQLパネルを非表示',
+    'tooltip.showSQLPanel': 'SQLパネルを表示',
+    'tooltip.showAiAssistantPanel': 'AI アシスタントを表示',
+    'tooltip.hideAiAssistantPanel': 'AI アシスタントを非表示'
+  },
+  ru: {
+    'modal.loadData.remote': 'Загрузить карту по URL',
+    'modal.loadData.remoteShort': 'Карта',
+    'sampleMapsTab.trySampleDataShort': 'Примеры',
+    'sampleMapsTab.noData': 'Нет данных?',
+    'sampleMapsTab.trySampleData': 'Попробуйте примеры данных',
+    'sampleDataViewer.rowCount': ' Строк: {rowCount}',
+    'loadRemoteMap.description': 'Загрузите карту по своему URL',
+    'loadRemoteMap.message':
+      'Используйте json конфигурации Kepler.gl. Убедитесь, что URL содержит расширение файла.',
+    'loadRemoteMap.examples': 'Примеры:',
+    'loadRemoteMap.cors':
+      '* Чтобы URL был доступен, на его домене должна быть настроена политика CORS. Подробнее ',
+    'loadRemoteMap.clickHere': 'по ссылке',
+    'loadRemoteMap.fetch': 'Загрузить',
+    'tooltip.hideSQLPanel': 'Скрыть панель SQL',
+    'tooltip.showSQLPanel': 'Показать панель SQL',
+    'tooltip.showAiAssistantPanel': 'Показать ИИ-ассистента',
+    'tooltip.hideAiAssistantPanel': 'Скрыть ИИ-ассистента'
+  },
+  ar: {
+    'modal.loadData.remote': 'تحميل خريطة باستخدام رابط',
+    'modal.loadData.remoteShort': 'الخريطة',
+    'sampleMapsTab.trySampleDataShort': 'أمثلة',
+    'sampleMapsTab.noData': 'ليست لديك بيانات؟',
+    'sampleMapsTab.trySampleData': 'جرّب البيانات النموذجية',
+    'sampleDataViewer.rowCount': ' عدد الصفوف: {rowCount}',
+    'loadRemoteMap.description': 'حمّل خريطتك باستخدام رابط مخصص',
+    'loadRemoteMap.message':
+      'استخدم ملف تهيئة json من Kepler.gl. تأكد من أن الرابط يحتوي على امتداد الملف.',
+    'loadRemoteMap.examples': 'أمثلة:',
+    'loadRemoteMap.cors':
+      '* يجب تحديد سياسة CORS على نطاق الرابط المخصص ليكون الوصول إليه ممكنًا. لمزيد من المعلومات ',
+    'loadRemoteMap.clickHere': 'اضغط هنا',
+    'loadRemoteMap.fetch': 'جلب',
+    'tooltip.hideSQLPanel': 'إخفاء لوحة SQL',
+    'tooltip.showSQLPanel': 'إظهار لوحة SQL',
+    'tooltip.showAiAssistantPanel': 'إظهار المساعد الذكي',
+    'tooltip.hideAiAssistantPanel': 'إخفاء المساعد الذكي'
   }
 };

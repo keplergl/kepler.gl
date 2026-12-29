@@ -52,14 +52,10 @@ Kepler.gl is also a React component that uses [Redux](https://redux.js.org/) to 
 
 ## AI assistants and MCP
 
-Use Codex, Claude Code, or another MCP client to control a live kepler.gl map:
-load data, configure layers, apply filters, manage bookmarks, and play camera
-tours. The client connects through a local MCP bridge to an open map tab.
-
-Follow the [MCP setup guide](plugins/kepler.gl/README.md#mcp-server) for a local
-checkout, including Codex configuration and connecting the browser. You can also
-[install the kepler.gl skills](plugins/kepler.gl/README.md#install) for guidance
-on working with the app or creating maps with the Python package.
+[Install the map plugins](plugins/kepler.gl/README.md#install) in Codex or Claude Code.
+Ask for an interactive HTML map of a CSV or GeoJSON file with **kepler.gl**,
+or open an editable browser session with **[kepler.gl Live](plugins/kepler-gl-live/README.md)**.
+For a local development checkout, follow the [MCP setup guide](plugins/kepler.gl/README.md#mcp-server).
 
 ## Env
 
@@ -87,7 +83,7 @@ If your application only uses Mapbox-hosted styles, install `mapbox-gl` and load
 `mapbox-gl/dist/mapbox-gl.css` instead. Applications that allow both MapLibre and
 Mapbox styles should load both stylesheets.
 
-If you don't use a module bundler, it's also fine. Kepler.gl npm package includes precompiled production UMD builds in the [umd folder](https://unpkg.com/kepler.gl/umd).
+If you don't use a module bundler, it's also fine. Kepler.gl npm package includes precompiled production UMD builds in the [umd folder](https://unpkg.com/kepler.gl/umd/).
 Load the MapLibre stylesheet and add the script tag to your HTML file as follows
 (latest version of Kepler.gl):
 
@@ -202,7 +198,7 @@ const Map = props => (
 
 #### Example Custom Map Style
 
-You can supply additional map styles to be displayed in [map style selection panel](https://github.com/keplergl/kepler.gl/blob/master/docs/user-guides/f-map-styles/1-base-map-styles.md). By default, additional map styles will be added to default map styles. If you pass `mapStylesReplaceDefault: true`, they will replace the default ones. kepler.gl will attempt to group layers of your style based on its `id` naming convention and use it to allow toggle visibility of [base map layers](https://github.com/keplergl/kepler.gl/blob/master/docs/user-guides/f-map-styles/2-map-layers.md). Supply your own `layerGroups` to override default for more accurate layer grouping.
+You can supply additional map styles to be displayed in [map style selection panel](https://github.com/keplergl/kepler.gl/blob/master/docs/user-guides/f-map-styles.md). By default, additional map styles will be added to default map styles. If you pass `mapStylesReplaceDefault: true`, they will replace the default ones. kepler.gl will attempt to group layers of your style based on its `id` naming convention and use it to allow toggle visibility of [base map layers](https://github.com/keplergl/kepler.gl/blob/master/docs/user-guides/f-map-styles.md). Supply your own `layerGroups` to override default for more accurate layer grouping.
 
 Each `mapStyles` should has the following properties:
 
@@ -352,7 +348,7 @@ Kepler.gl implements css styling using [Styled-Components](https://www.styled-co
 - Passing a Theme prop
 - Styled-Components ThemeProvider
 
-The available properties to customize are listed here [theme](https://github.com/keplergl/kepler.gl/blob/master/src/styles/base.js).
+The available properties to customize are listed here [theme](https://github.com/keplergl/kepler.gl/blob/master/src/styles/src/base.ts).
 
 [Custom theme example](https://github.com/keplergl/kepler.gl/tree/master/examples/custom-theme).
 

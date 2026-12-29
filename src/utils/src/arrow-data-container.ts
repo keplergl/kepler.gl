@@ -229,7 +229,18 @@ export function compactArrowTable(table: arrow.Table, maxArrowBatches?: number):
       const seen = seenNames.get(field.name) ?? 0;
       seenNames.set(field.name, seen + 1);
       const key = seen === 0 ? field.name : `${field.name}_${seen}`;
-      columns[key] = compactArrowVector(column, column.type || field.type);
+      const type = column.type || field.type;
+      const storageType = timestampStorageType(type);
+      // Timestamp getters return JS-number milliseconds, which round micro- and
+      // nanosecond values. Rebuild their raw Int64 storage, then restore the type.
+      // Logical children keep null items inside list cells null.
+      columns[key] =
+        storageType === type
+          ? compactArrowVector(column, type)
+          : rowEditStorageVector(
+              compactArrowVector(rowEditStorageVector(column, storageType), storageType, true),
+              type
+            );
       columnNames.push(key);
     }
 
@@ -405,6 +416,34 @@ function compactArrowVector(
 }
 
 /**
+ * Arrow Time getters return raw units since midnight (BigInt for Time64), while
+ * Timestamp getters return epoch milliseconds. Returns a converter from an Arrow
+ * Time column's raw values to milliseconds since midnight, or null for any other
+ * column type. Data containers keep the raw units; timestamp fields convert.
+ * @param type The column's Arrow data type.
+ */
+export function getArrowTimeToMilliseconds(
+  type: unknown
+): ((value: unknown) => number | null) | null {
+  // Match by type id: the column may come from a separate Arrow module instance.
+  const timeType = type as arrow.DataType | undefined;
+  if (!timeType || typeof timeType !== 'object' || !arrow.DataType.isTime(timeType)) {
+    return null;
+  }
+  switch (timeType.unit) {
+    case arrow.TimeUnit.SECOND:
+      // Multiply seconds: 0.001 has no exact binary form, but 1000 does.
+      return value => (value == null ? null : Number(value) * 1000);
+    case arrow.TimeUnit.MILLISECOND:
+      return value => (value == null ? null : Number(value));
+    case arrow.TimeUnit.MICROSECOND:
+      return value => (value == null ? null : Number(value) / 1000);
+    default:
+      return value => (value == null ? null : Number(value) / 1000000);
+  }
+}
+
+/**
  * Primitive (and dictionary-of-primitive) columns can be rebuilt from JS row
  * arrays via vectorFromArray. Nested, binary, and geoarrow columns cannot.
  */
@@ -438,6 +477,31 @@ function rowEditStorageType(type: arrow.DataType): arrow.DataType {
     return Object.assign(Object.create(Object.getPrototypeOf(type)), type, {
       children: type.children.map(field => field.clone({type: rowEditStorageType(field.type)}))
     });
+  }
+  return type;
+}
+
+/**
+ * Reinterpret only timestamp storage as Int64 for import compaction. Unlike
+ * {@link rowEditStorageType}, dictionaries stay dictionaries so the builder can
+ * merge per-batch dictionaries. Returns `type` itself when it has no timestamps.
+ */
+function timestampStorageType(type: arrow.DataType): arrow.DataType {
+  if (arrow.DataType.isTimestamp(type)) return new arrow.Int64();
+  if (arrow.DataType.isDictionary(type)) {
+    const dictionary = timestampStorageType(type.dictionary);
+    return dictionary === type.dictionary
+      ? type
+      : new arrow.Dictionary(dictionary, type.indices, type.id, type.isOrdered);
+  }
+  if (type.children?.length) {
+    const children = type.children.map(field => {
+      const childType = timestampStorageType(field.type);
+      return childType === field.type ? field : field.clone({type: childType});
+    });
+    if (children.every((field, i) => field === type.children[i])) return type;
+    // Same prototype-preserving copy as rowEditStorageType.
+    return Object.assign(Object.create(Object.getPrototypeOf(type)), type, {children});
   }
   return type;
 }
@@ -757,6 +821,17 @@ export class ArrowDataContainer implements DataContainerInterface {
         type
       );
       checkRowEditDictionaryCapacity(keys);
+      if (arrow.DataType.isTime(valueType)) {
+        // Time vectors truncate fractional units: 43200.5 s would match the
+        // 43200 s row. Keep only keys that are exact in the column's unit.
+        const exact = rows.every((row, i) => {
+          const value = row[keyIndex];
+          const key = keys.get(i);
+          if (value === null || value === undefined) return key === null;
+          return typeof key === 'bigint' ? key === BigInt(value) : key === Number(value);
+        });
+        if (!exact) return null;
+      }
       return Array.from(keys);
     } catch {
       return null;

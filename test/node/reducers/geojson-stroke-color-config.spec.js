@@ -330,6 +330,54 @@ describe('geojson strokeColor programmatic config', () => {
   });
 });
 
+describe('geojson fill pattern by field', () => {
+  test('switching the pattern field drops pattern assignments made for the old field', () => {
+    const {fields, rows} = processGeojson(cloneDeep(geojsonData));
+    let state = applyAction(
+      {...INITIAL_VIS_STATE},
+      VisStateActions.updateVisData([{info: {id: 'traffic-data'}, data: {fields, rows}}])
+    );
+    const layerId = state.layers.find(l => l.type === 'geojson').id;
+    const getLayer = () => state.layers.find(l => l.id === layerId);
+    const changeChannel = (newConfig, newVisConfig) => {
+      state = reducer(
+        state,
+        VisStateActions.layerVisualChannelConfigChange(
+          getLayer(),
+          newConfig,
+          'fillPattern',
+          newVisConfig
+        )
+      );
+    };
+    const patternMap = [
+      [['a'], 'dots'],
+      [['b'], 'grid']
+    ];
+
+    changeChannel({fillPatternField: {name: 'RATE', type: 'string'}});
+    changeChannel(
+      {fillPatternScale: 'customOrdinal'},
+      {fillPatternRange: {...getLayer().config.visConfig.fillPatternRange, patternMap}}
+    );
+    expect(getLayer().config.visConfig.fillPatternRange.patternMap).toEqual(patternMap);
+
+    // Picking the same field again keeps the assignments.
+    changeChannel({fillPatternField: {name: 'RATE', type: 'string'}});
+    expect(getLayer().config.fillPatternScale).toBe('customOrdinal');
+    expect(getLayer().config.visConfig.fillPatternRange.patternMap).toEqual(patternMap);
+
+    // Integer fields also allow customOrdinal, but string assignments match none of their values.
+    changeChannel({fillPatternField: {name: 'TRIPS', type: 'integer'}});
+    expect(getLayer().config.fillPatternField?.name).toBe('TRIPS');
+    expect(getLayer().config.fillPatternScale).toBe('quantize');
+    expect(getLayer().config.visConfig.fillPatternRange).toEqual({
+      patterns: expect.arrayContaining(['dots', 'grid']),
+      patternMap: null
+    });
+  });
+});
+
 describe('saved polygon stroke choice', () => {
   test.each([true, false])(
     'preserves stroked=%s at the initial geometry budget',

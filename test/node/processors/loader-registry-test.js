@@ -371,13 +371,122 @@ test('#loader-registry -> CSV row arrays widen numeric samples while ignoring mi
   t.end();
 });
 
-test('#loader-registry -> CSV number inference does not change JSON row imports', async t => {
-  const rows = [{value: '1.2'}, {value: '15.1419'}, {value: '100'}];
-  const file = new File([JSON.stringify(rows)], 'rows.json', {type: 'application/json'});
-  const batch = await readLastBatch(file);
-  const [streamed] = await processFileData({content: batch, fileCache: []});
+test('#loader-registry -> JSON rows and GeoJSON properties keep fractional values', async t => {
+  for (const values of [
+    ['1.2', '15.1419', '100'],
+    [12.5, 3, 4, 10],
+    [3, 12.5, 4, 10],
+    [3, null, 4, 12.5],
+    // A column that starts with a number can still hold numbers written as text.
+    [12.5, '3', null, ' 4 ', '10'],
+    [3, '12.5', 4, '1,200']
+  ]) {
+    const expected = values.map(value =>
+      value === null ? null : Number(String(value).replace(',', ''))
+    );
+    const geojson = {
+      type: 'FeatureCollection',
+      features: values.map(value => ({
+        type: 'Feature',
+        geometry: {type: 'Point', coordinates: [0, 0]},
+        properties: {value}
+      }))
+    };
+    for (const [name, content] of [
+      ['rows.json', values.map(value => ({value}))],
+      ['places.geojson', geojson]
+    ]) {
+      const file = new File([JSON.stringify(content)], name, {type: 'application/json'});
+      const batch = await readLastBatch(file);
+      const [{data}] = await processFileData({content: batch, fileCache: []});
+      checkColumn(t, data, 'value', 'real', expected, `${name} ${JSON.stringify(values)}`);
+      if (name === 'places.geojson') {
+        t.deepEqual(
+          data.rows.map(row => row[0].properties.value),
+          expected,
+          'the feature properties keep the fraction too'
+        );
+      }
+    }
+  }
 
-  t.equal(streamed.data.fields[0].type, 'integer', 'retain existing JSON inference');
+  const {fields} = processRowObject([{count: 1}, {count: 2}, {count: 3.0}]);
+  t.equal(fields[0].type, 'integer', 'whole-number JSON columns stay integer');
+
+  const mixed = processRowObject([{count: 1}, {count: '2'}, {count: null}, {count: '1,200'}]);
+  checkColumn(t, mixed, 'count', 'integer', [1, 2, null, 1200], 'mixed whole numbers');
+
+  const labelled = processRowObject([1.5, 2.5, 3.5, 4.5, 'n/a'].map(value => ({value})));
+  t.equal(labelled.rows[4][0], 'n/a', 'text in a column of numbers is not discarded');
+  t.end();
+});
+
+test('#loader-registry -> fractions after the inference sample are not truncated', t => {
+  const values = [...Array.from({length: 60}, (_, i) => i), 60.5];
+
+  const csv = processCsvData(['value', ...values].join('\n'));
+  checkColumn(t, csv, 'value', 'real', values, 'CSV');
+
+  const json = processRowObject(values.map(value => ({value: String(value)})));
+  checkColumn(t, json, 'value', 'real', values, 'JSON rows');
+
+  // Values converted before the first fraction must match the same values after it.
+  const mixed = [...values.slice(0, 60), '1e3', '1,200', '7.5abc', 60.5, '1e3', '1,200', '7.5abc'];
+  const expected = [...values.slice(0, 60), 1000, 1200, 7, 60.5, 1000, 1200, 7];
+  const late = processRowObject(mixed.map(value => ({value: String(value)})));
+  checkColumn(t, late, 'value', 'real', expected, 'values around the first fraction');
+  t.end();
+});
+
+test('#loader-registry -> comma-grouped numbers keep all of their digits', t => {
+  for (const [values, type, expected] of [
+    [['1,200', '3,400', '-12,345,678'], 'integer', [1200, 3400, -12345678]],
+    [['1,200', '950', '3,400.5'], 'real', [1200, 950, 3400.5]],
+    [['1,200.25', '3,400.5', '950.75'], 'real', [1200.25, 3400.5, 950.75]],
+    [[' 1,200 ', '3,400', ' 950'], 'integer', [1200, 3400, 950]],
+    [['1', '2', ' 1.5 '], 'real', [1, 2, 1.5]]
+  ]) {
+    const csv = processCsvData(['value', ...values.map(value => `"${value}"`)].join('\n'));
+    checkColumn(t, csv, 'value', type, expected, 'CSV');
+    const json = processRowObject(values.map(value => ({value})));
+    checkColumn(t, json, 'value', type, expected, 'JSON rows');
+  }
+  t.end();
+});
+
+test('#loader-registry -> cut-off JSON files fail instead of loading some of the rows', async t => {
+  // Brackets, escapes and multi-byte characters inside strings must not count as structure.
+  const name = 'a "quoted" ]} \\ {[ Київ';
+  const features = [1, 2, 3].map(value => ({
+    type: 'Feature',
+    geometry: {type: 'Point', coordinates: [value, value]},
+    properties: {name, value}
+  }));
+  const load = async (text, fileName) => {
+    const batch = await readLastBatch(new File([text], fileName, {type: 'application/json'}));
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+    return data.rows.length;
+  };
+
+  for (const [fileName, content, rowCount] of [
+    ['rows.json', features.map(feature => feature.properties), 3],
+    ['places.geojson', {type: 'FeatureCollection', features}, 3],
+    ['place.geojson', features[0], 1]
+  ]) {
+    const text = JSON.stringify(content);
+    t.equal(await load(`${text}\n`, fileName), rowCount, `${fileName} loads when complete`);
+
+    const accepted = [];
+    for (let length = 1; length < text.length; length++) {
+      try {
+        await load(text.slice(0, length), fileName);
+        accepted.push(length);
+      } catch (error) {
+        if (!/JSON file is incomplete/.test(error.message)) accepted.push(error.message);
+      }
+    }
+    t.deepEqual(accepted, [], `${fileName} reports the cut wherever the file ends`);
+  }
   t.end();
 });
 
@@ -679,6 +788,23 @@ test('#loader-registry -> excel files become row datasets', async t => {
   t.end();
 });
 
+test('#loader-registry -> Excel and JSON keep columns missing from the first row', async t => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([['id', 'population'], ['a'], ['b', 12345]]);
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Data');
+  for (const file of [
+    new File([XLSX.write(workbook, {type: 'array', bookType: 'xlsx'})], 'sparse.xlsx'),
+    new File(['[{"id":"a"},{"population":12345,"id":"b"}]'], 'sparse.json')
+  ]) {
+    const [{data}] = await processFileData({content: await readLastBatch(file), fileCache: []});
+    checkColumn(t, data, 'id', 'string', ['a', 'b'], file.name);
+    checkColumn(t, data, 'population', 'integer', [null, 12345], file.name);
+  }
+  t.end();
+});
+
 test('#loader-registry -> the default Excel worker reads a local workbook offline', async t => {
   const originalWorker = globalThis.Worker;
   let worker;
@@ -738,6 +864,90 @@ test('#loader-registry -> Excel sheet selection across workbook formats', async 
       );
     }
   }
+  t.end();
+});
+
+function formattedNumber(v, z = 'yyyy-mm-dd') {
+  return {t: 'n', v, z};
+}
+
+async function importExcelRows(rows, date1904 = false) {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const XLSX = require('xlsx');
+  const workbook = XLSX.utils.book_new();
+  workbook.Workbook = {WBProps: {date1904}};
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'Data');
+  const file = new File([XLSX.write(workbook, {type: 'array', bookType: 'xlsx'})], 'dates.xlsx');
+  const [{data}] = await processFileData({content: await readLastBatch(file), fileCache: []});
+  return data;
+}
+
+test('#loader-registry -> date-formatted Excel columns import as timestamps', async t => {
+  const data = await importExcelRows([
+    ['observed', 'plain', 'mixed'],
+    [formattedNumber(45292), 45292.5, formattedNumber(45292.5)],
+    [formattedNumber(45293.5, 'yyyy-mm-dd hh:mm:ss'), 45293.5, 0.5]
+  ]);
+  const timestamps = ['2024-01-01T00:00:00.000Z', '2024-01-02T12:00:00.000Z'];
+  checkColumn(t, data, 'observed', 'timestamp', timestamps, 'Excel');
+  checkColumn(t, data, 'plain', 'real', [45292.5, 45293.5], 'Excel');
+  checkColumn(t, data, 'mixed', 'real', [45292.5, 0.5], 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> an unrepresentable Excel date keeps its entire column numeric', async t => {
+  const data = await importExcelRows([
+    ['negative', 'dayZero', 'leapDay'],
+    [45292, 45292, 45292].map(value => formattedNumber(value)),
+    [-1, 0, 60].map(value => formattedNumber(value)),
+    [45294, 45294, 45294].map(value => formattedNumber(value))
+  ]);
+  checkColumn(t, data, 'negative', 'integer', [45292, -1, 45294], 'Excel');
+  checkColumn(t, data, 'dayZero', 'integer', [45292, 0, 45294], 'Excel');
+  checkColumn(t, data, 'leapDay', 'integer', [45292, 60, 45294], 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> Excel month and hidden-section date formats support time filters', async t => {
+  const serials = [45292, 45323];
+  const data = await importExcelRows([
+    ['month', 'hiddenSections', 'minutes', 'elapsed', 'label'],
+    ...serials.map(value => [
+      formattedNumber(value, 'mm'),
+      formattedNumber(value, 'yyyy-mm-dd;;'),
+      formattedNumber(value, 'mm:ss'),
+      formattedNumber(value, '[h]:mm'),
+      formattedNumber(value, '"pending";yyyy-mm-dd;yyyy-mm-dd')
+    ])
+  ]);
+  const timestamps = ['2024-01-01T00:00:00.000Z', '2024-02-01T00:00:00.000Z'];
+  checkColumn(t, data, 'month', 'timestamp', timestamps, 'Excel');
+  checkColumn(t, data, 'hiddenSections', 'timestamp', timestamps, 'Excel');
+  checkColumn(t, data, 'minutes', 'integer', serials, 'Excel');
+  checkColumn(t, data, 'elapsed', 'integer', serials, 'Excel');
+  checkColumn(t, data, 'label', 'integer', serials, 'Excel');
+  t.end();
+});
+
+test('#loader-registry -> Excel rounds to milliseconds in the workbook date system', async t => {
+  const nextMidnight = 43831;
+  const beforeMidnight = nextMidnight - 0.3 / 86_400_000;
+  const data = await importExcelRows(
+    [
+      ['observed'],
+      ...[0, 60, beforeMidnight, nextMidnight].map(value => [
+        formattedNumber(value, 'yyyy-mm-dd hh:mm:ss.000')
+      ])
+    ],
+    true
+  );
+  const timestamps = [
+    '1904-01-01T00:00:00.000Z',
+    '1904-03-01T00:00:00.000Z',
+    '2024-01-02T00:00:00.000Z',
+    '2024-01-02T00:00:00.000Z'
+  ];
+  checkColumn(t, data, 'observed', 'timestamp', timestamps, 'Excel 1904');
   t.end();
 });
 

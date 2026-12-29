@@ -14,7 +14,13 @@ import {
   ActionHandler,
   VisStateActions
 } from '@kepler.gl/actions';
-import {ChartType, LayerChartType, createChart, toChartableDataset} from '@kepler.gl/charts';
+import {
+  ChartType,
+  LayerChartType,
+  createChart,
+  supportsLayerChartType,
+  toChartableDataset
+} from '@kepler.gl/charts';
 import {VisState} from '@kepler.gl/schemas';
 import {Datasets} from '@kepler.gl/table';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -143,9 +149,10 @@ export default function ChartManagerFactory(
     const onAddChart = useCallback(
       (type: ChartType | LayerChartType) => {
         const firstDataset = Object.values(datasets)[0];
-        const isLayer =
-          type === LayerChartType.BREAKDOWN_BY_CATEGORY || type === LayerChartType.TIME_SERIES;
-        const layer = isLayer ? layers[0] : undefined;
+        const isLayer = (Object.values(LayerChartType) as string[]).includes(type);
+        const layer = isLayer
+          ? layers.find(candidate => supportsLayerChartType(candidate.type, type))
+          : undefined;
         const dataId = layer?.config.dataId || firstDataset?.id;
         const dataset = dataId
           ? toChartableDataset(datasets[dataId])

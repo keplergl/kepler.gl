@@ -6,7 +6,7 @@ import {deviation, mean, quantileSorted} from 'd3-array';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {Bin} from '@kepler.gl/types';
 
-import {isNumber} from './data-utils';
+import {int64ToNumber, isNumber} from './data-utils';
 import {histogramFromValues} from './plot';
 import quickInsertionSort from './quick-insertion-sort';
 import {DataContainerInterface} from './data-container-interface';
@@ -76,9 +76,7 @@ function percentNulls(total: number, valid: number): number | null {
 function getNumericStats(values: readonly unknown[]): NumericColumnStats {
   const filtered: number[] = [];
   for (const value of values) {
-    // Arrow 64-bit integers are BigInts. Numeric summaries use Number precision,
-    // while the underlying cells keep their original values.
-    const number = typeof value === 'bigint' ? Number(value) : value;
+    const number = int64ToNumber(value);
     if (isNumber(number)) filtered.push(number);
   }
   quickInsertionSort(filtered);

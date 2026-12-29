@@ -2,21 +2,33 @@
 // Copyright contributors to the kepler.gl project
 
 import {z} from 'zod';
-import {layerVisConfigChange} from '@kepler.gl/actions';
+import {layerVisConfigChange, layerVisualChannelConfigChange} from '@kepler.gl/actions';
+import {getDonutCategories} from '@kepler.gl/layers';
 import type {Layer} from '@kepler.gl/layers';
 import type KeplerTable from '@kepler.gl/table';
 import type {KeplerContext, RoomCommand} from './types';
+import {buildDonutComposition, donutOptions} from './donut-options';
 import {buildZarrLayer, zarrOptions} from './surface-layer-options';
 
-export const layerOptionsSchema = z.record(
-  z.string(),
-  z.union([
-    z.number().finite(),
-    z.boolean(),
-    z.string(),
-    z.tuple([z.number().finite(), z.number().finite()])
-  ])
-);
+const h3FieldBinding = z
+  .string()
+  .min(1)
+  .nullable()
+  .optional()
+  .describe('Numeric H3 field name, or null to clear the binding.');
+export const layerOptionsSchema = z
+  .object({
+    sizeField: h3FieldBinding,
+    elevationOffsetField: h3FieldBinding
+  })
+  .catchall(
+    z.union([
+      z.number().finite(),
+      z.boolean(),
+      z.string(),
+      z.tuple([z.number().finite(), z.number().finite()])
+    ])
+  );
 const ageStyleSchema = z
   .object({
     timeField: z.string().min(1),
@@ -51,12 +63,21 @@ const inputSchema = z.object({
         'Opacity multiplies existing alpha; omitted channels keep the base style. Null clears the style.'
     ),
   zarr: zarrOptions.strict().optional(),
+  donut: donutOptions
+    .optional()
+    .describe('For donut layers: replaces the complete ordered category list.'),
   wmsLayer: z
     .string()
     .min(1)
     .optional()
     .describe(
       'For WMS: a service layer name returned by map.get-layer-options or map.load-tileset.'
+    ),
+  arcgisLayer: z
+    .string()
+    .optional()
+    .describe(
+      'For ArcGIS: the name of a map sublayer (its id) or raster function returned by map.get-layer-options or map.load-tileset. An empty string selects the default view.'
     )
 });
 
@@ -72,31 +93,57 @@ function supportedOptions(layer: Layer) {
   );
 }
 
-export function validateLayerOptions(
-  layer: Layer,
-  dataset: KeplerTable,
-  input: unknown
-): z.infer<typeof layerOptionsSchema> {
+const MAX_MAP_UNIT_RADIUS = 1e7;
+const sizeUnitsDescription =
+  'Units for point radii. auto: default zoom scaling. pixels: constant screen size. meters: ground size. ' +
+  'common: meters at the equator, constant relative to the flat map at every latitude; meters on a globe. ' +
+  'Applies to radius, or to radiusRange when a size field is set. ' +
+  `meters and common accept radii up to ${MAX_MAP_UNIT_RADIUS}.`;
+
+/** Radius limits are tuned for screen sizes; ground sizes need far larger values. */
+function numberRange(key: string, range: number[], sizeUnits: unknown) {
+  return ['radius', 'radiusRange'].includes(key) &&
+    (sizeUnits === 'meters' || sizeUnits === 'common')
+    ? [range[0], MAX_MAP_UNIT_RADIUS]
+    : range;
+}
+
+const h3Channels = {sizeField: 'size', elevationOffsetField: 'elevationOffset'} as const;
+function numericFields(dataset: KeplerTable) {
+  return dataset.fields.filter(field => field.type === 'integer' || field.type === 'real');
+}
+
+export function validateLayerOptions(layer: Layer, dataset: KeplerTable, input: unknown) {
   const options = layerOptionsSchema.parse(input);
+  const bindings: {key: string; channel: string; field: KeplerTable['fields'][number] | null}[] =
+    [];
+  if (layer.type === 'hexagonId') {
+    for (const [key, channel] of Object.entries(h3Channels)) {
+      if (!(key in options)) continue;
+      const name = options[key];
+      const field = name === null ? null : numericFields(dataset).find(f => f.name === name);
+      if (field === undefined) throw new Error(`${key} must name a numeric field in this dataset.`);
+      bindings.push({key, channel, field});
+      delete options[key];
+    }
+  }
   const settings = supportedOptions(layer);
+  const sizeUnits = options.sizeUnits ?? layer.config.visConfig.sizeUnits;
   for (const [key, value] of Object.entries(options)) {
     const setting = Object.prototype.hasOwnProperty.call(settings, key) ? settings[key] : undefined;
     if (!setting)
       throw new Error(`Unsupported option "${key}" for ${layer.type}. Use map.get-layer-options.`);
     if (setting.type === 'number') {
+      const range = numberRange(key, setting.range, sizeUnits);
       if (setting.isRanged) {
         if (
           !Array.isArray(value) ||
-          value.some(endpoint => endpoint < setting.range[0] || endpoint > setting.range[1])
+          value.some(endpoint => endpoint < range[0] || endpoint > range[1])
         ) {
-          throw new Error(`${key} must be two numbers in [${setting.range.join(', ')}].`);
+          throw new Error(`${key} must be two numbers in [${range.join(', ')}].`);
         }
-      } else if (
-        typeof value !== 'number' ||
-        value < setting.range[0] ||
-        value > setting.range[1]
-      ) {
-        throw new Error(`${key} must be a number in [${setting.range.join(', ')}].`);
+      } else if (typeof value !== 'number' || value < range[0] || value > range[1]) {
+        throw new Error(`${key} must be a number in [${range.join(', ')}].`);
       }
     } else if (setting.type === 'boolean') {
       if (typeof value !== 'boolean') throw new Error(`${key} must be a boolean.`);
@@ -107,13 +154,21 @@ export function validateLayerOptions(
       }
     }
     if (
+      key === 'hillshadeField' &&
+      value &&
+      !dataset.fields.some(
+        field => field.name === value && (field.type === 'integer' || field.type === 'real')
+      )
+    )
+      throw new Error('Experimental hillshade requires a numeric elevation field in meters.');
+    if (
       key === 'pulseTimeField' &&
       value &&
       !dataset.fields.some(field => field.name === value && field.type === 'timestamp')
     )
       throw new Error('pulseTimeField must name a timestamp field in this dataset.');
   }
-  return options;
+  return {options, bindings};
 }
 
 export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
@@ -131,18 +186,45 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
         const {layerId} = z.object({layerId: z.string().min(1)}).parse(input);
         const layer = ctx.getVisState().layers.find(l => l.id === layerId);
         if (!layer) throw new Error(`Layer "${layerId}" not found.`);
-        const settings = Object.fromEntries(
+        const settings: Record<string, unknown> = Object.fromEntries(
           Object.entries(supportedOptions(layer)).map(([key, setting]) => [
             key,
             {
               type: setting.type,
               value: layer.config.visConfig[key],
               ...(setting.type === 'number' && setting.isRanged ? {isRanged: true} : {}),
-              ...('range' in setting ? {range: setting.range} : {}),
-              ...('options' in setting ? {options: setting.options} : {})
+              ...('range' in setting
+                ? {range: numberRange(key, setting.range, layer.config.visConfig.sizeUnits)}
+                : {}),
+              ...('options' in setting ? {options: setting.options} : {}),
+              ...(key === 'sizeUnits' ? {description: sizeUnitsDescription} : {}),
+              ...(key === 'hillshadeField'
+                ? {
+                    experimental: true,
+                    description:
+                      'Dense H3 terrain in meters at a single resolution. Choose an empty string to disable.',
+                    options: [
+                      '',
+                      ...(ctx.getVisState().datasets[layer.config.dataId]?.fields ?? [])
+                        .filter(field => field.type === 'integer' || field.type === 'real')
+                        .map(field => field.name)
+                    ]
+                  }
+                : {})
             }
           ])
         );
+        const dataset = ctx.getVisState().datasets[layer.config.dataId];
+        if (layer.type === 'hexagonId' && dataset) {
+          for (const key of Object.keys(h3Channels)) {
+            settings[key] = {
+              type: 'select',
+              value: layer.config[key]?.name ?? null,
+              clearable: true,
+              options: numericFields(dataset).map(field => field.name)
+            };
+          }
+        }
         return {
           success: true,
           commandId: id,
@@ -150,7 +232,13 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
             layerId,
             layerType: layer.type,
             settings,
+            ...(layer.getPresentationMetrics
+              ? {presentationMetrics: layer.getPresentationMetrics()}
+              : {}),
             ...(layer.supportsAgeStyle ? {ageStyle: layer.config.visConfig.ageStyle ?? null} : {}),
+            ...(layer.type === 'donut'
+              ? {donut: {categories: getDonutCategories(layer.config.visConfig.composition)}}
+              : {}),
             ...(layer.type === 'zarr'
               ? {
                   zarr: {
@@ -175,6 +263,12 @@ export function getLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
               : {}),
             ...(layer.type === 'wms'
               ? {wmsLayers: ctx.getVisState().datasets[layer.config.dataId]?.metadata?.layers}
+              : {}),
+            ...(layer.type === 'arcgisImage'
+              ? {
+                  arcgisLayer: layer.config.visConfig.arcgisLayer?.name ?? '',
+                  arcgisLayers: dataset?.metadata?.layers
+                }
               : {})
           }
         };
@@ -196,7 +290,7 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Set layer options',
     group: 'Map',
     description:
-      'Patch visual settings using keys from map.get-layer-options. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes.',
+      'Patch visual settings using keys from map.get-layer-options. For H3, elevationOffsetField sets the base and sizeField sets the height when enable3d is true. Set either field to null to clear its binding. Ranged settings (isRanged: true) accept two-number tuples, such as radiusRange: [1, 8], within the advertised range. For point, icon and GeoJSON point radii, sizeUnits selects auto, pixels, meters or common; set it together with radius. Supports feature ageStyle bands, point glow/pulse/ripple, heatmap surfaces, flow-field density/trails/timing, and model settings. Event pulses also require an enabled time filter on pulseTimeField. Use zarr for validated variable, dimension, axis, frame and rescale changes, and donut to replace the segments of a donut layer.',
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
     inputSchema,
     execute: (_execution, input) => {
@@ -207,11 +301,12 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
         if (!layer) throw new Error(`Layer "${args.layerId}" not found.`);
         const dataset = datasets[layer.config.dataId];
         if (!dataset) throw new Error('Layer dataset not found.');
-        let options: Record<string, unknown> = validateLayerOptions(
+        const {options: validated, bindings} = validateLayerOptions(
           layer,
           dataset,
           args.options ?? {}
         );
+        let options: Record<string, unknown> = validated;
         if (args.ageStyle !== undefined) {
           if (!layer.supportsAgeStyle)
             throw new Error(
@@ -237,6 +332,10 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
               );
           }
           options.ageStyle = style ?? {};
+        }
+        if (args.donut) {
+          if (layer.type !== 'donut') throw new Error('donut options require a donut layer.');
+          options.composition = buildDonutComposition(dataset, args.donut);
         }
         if (args.zarr) {
           if (layer.type !== 'zarr') throw new Error('zarr options require a Zarr layer.');
@@ -270,9 +369,28 @@ export function getSetLayerOptionsCommand(ctx: KeplerContext): RoomCommand {
           if (!serviceLayer) throw new Error(`WMS service layer "${args.wmsLayer}" not found.`);
           options.wmsLayer = serviceLayer;
         }
-        if (!Object.keys(options).length)
-          throw new Error('Provide options, ageStyle or zarr settings to update.');
-        ctx.dispatch(layerVisConfigChange(layer, options));
+        if (args.arcgisLayer !== undefined) {
+          if (layer.type !== 'arcgisImage')
+            throw new Error('arcgisLayer requires an ArcGIS image layer.');
+          const serviceLayer = dataset.metadata?.layers?.find(
+            item => item.name === args.arcgisLayer
+          );
+          if (!serviceLayer) throw new Error(`ArcGIS layer "${args.arcgisLayer}" not found.`);
+          options.arcgisLayer = serviceLayer;
+        }
+        if (!bindings.length && !Object.keys(options).length)
+          throw new Error('Provide options, ageStyle, donut or zarr settings to update.');
+        if (bindings.length) {
+          for (const {key, channel, field} of bindings) {
+            ctx.dispatch(layerVisualChannelConfigChange(layer, {[key]: field}, channel, options));
+          }
+          options = {
+            ...options,
+            ...Object.fromEntries(bindings.map(({key, field}) => [key, field?.name ?? null]))
+          };
+        } else {
+          ctx.dispatch(layerVisConfigChange(layer, options));
+        }
         return {success: true, commandId: id, data: {layerId: layer.id, options}};
       } catch (error) {
         return {

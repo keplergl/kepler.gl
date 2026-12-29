@@ -233,6 +233,25 @@ describe('forwarded task destinations', () => {
     await dispatch({type: 'START'});
     expect(received).toEqual([result, result]);
   });
+
+  it('runs a thunk result with the unscoped store dispatch and keeps scoping plain results', async () => {
+    const received: any[] = [];
+    const thunk = jest.fn(storeDispatch => storeDispatch({type: 'APP_ACTION'}));
+    const results = [thunk, {type: 'DONE'}].map(result =>
+      fromCallback((_, done) => done(null, result), 'RESULT')()
+    );
+    const handleAction = taskMiddleware({dispatch: action => dispatch(action)})(action => {
+      if (action.type === 'START') withTask({}, results);
+      else received.push(action);
+    });
+    // Same order as an app store that applies redux-thunk before taskMiddleware.
+    const dispatch = action =>
+      typeof action === 'function' ? action(dispatch) : handleAction(action);
+
+    await dispatch(forward('mapA', {type: 'START'}));
+    expect(thunk).toHaveBeenCalledTimes(1);
+    expect(received).toEqual([{type: 'APP_ACTION'}, forward('mapA', {type: 'DONE'})]);
+  });
 });
 
 it('isolates interleaved map loads and their follow-up tasks', async () => {

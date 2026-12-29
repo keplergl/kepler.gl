@@ -87,7 +87,8 @@ export default class ScatterplotIconLayer extends ScatterplotLayer<any, Scatterp
     if (model) {
       model.shaderInputs.setProps({
         globeMode: {
-          globeModeMod: (this.context.viewport as any).resolution ? -0.5 : 1
+          // Reverse the globe mesh axes at the same scale as the flat mesh.
+          globeModeMod: this.context.viewport.resolution ? -1 : 1
         }
       });
     }

@@ -2,17 +2,15 @@
 // Copyright contributors to the kepler.gl project
 
 import classNames from 'classnames';
-import React, {ComponentType} from 'react';
+import React, {ElementType} from 'react';
 import styled, {withTheme} from 'styled-components';
 
 import {FormattedMessage} from '@kepler.gl/localization';
 import {getApplicationConfig} from '@kepler.gl/utils';
 
-import {BaseProps} from '../../common/icons';
-
 export type LayerTypeListItemProps = {
   value: {
-    icon: ComponentType<Partial<BaseProps>>;
+    icon: ElementType;
     label: string;
   };
   isTile?: boolean;

@@ -1,34 +1,19 @@
 ---
 name: keplergl-python
-description: Create interactive map visualizations and export to standalone HTML using the keplergl Python package. Use when the user wants to create maps, visualize geospatial data, plot locations on a map, or generate HTML map files from DataFrames, GeoDataFrames, PyArrow tables, GeoJSON, or CSV data with coordinates.
+description: Write Python scripts and notebooks using keplergl, map DataFrames or Parquet, and build custom multilayer maps or animations. Use interactive-maps for ordinary CSV and GeoJSON map exports.
 ---
 
-# Create Maps with keplergl
+# Create maps with keplergl in Python
 
-Use the `keplergl` Python package to create standalone, interactive HTML map files from geospatial data. The exported HTML loads kepler.gl from CDN — no JavaScript build or server is needed. The resulting `.html` file can be opened directly in any browser.
-
-## Two surfaces
-
-kepler.gl reaches an AI assistant two ways, and this plugin ships a skill for
-each:
-
-| Surface | What it does | Skill |
-|---------|--------------|-------|
-| `keplergl` Python package | Builds a map from data and exports standalone HTML | this skill (`keplergl-python`) |
-| Live kepler.gl app over `map.*` commands | Mutates a map that is already open in the app | `kepler-gl-app` |
-
-Use this skill when the deliverable is an HTML file or a Python script. Use
-`kepler-gl-app` when the user is looking at a running map and asks you to change
-it. The two are not interchangeable — the same layer can need a different type
-string on each surface (see [Layer Types](#layer-types)).
+Use this workflow for Python or custom map requests. For simple HTML maps from CSV or GeoJSON, use interactive-maps. For an attached WebMCP map, use kepler-gl-app. Layer names can vary between Python and app commands (see [Layer Types](#layer-types)).
 
 ## Installation
 
 ```bash
-pip install keplergl
+pip install 'keplergl>=0.5.0'
 ```
 
-Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serialization API and the examples in this skill will not work. Requirements: Python >= 3.9. Dependencies (`pandas`, `geopandas`, `shapely`) are installed automatically.
+Requires `keplergl >= 0.5.0`. Earlier versions lack image export, the GeoDataFrame trip helper, and the contour, Voronoi and camera tour support described in this skill. Requirements: Python >= 3.9. Dependencies (`pandas`, `geopandas`, `shapely`) are installed automatically.
 
 ## Instructions
 
@@ -37,7 +22,7 @@ Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serializat
 3. Create a map with `KeplerGl(data={'name': data_object})`
 4. Optionally configure layers, colors, and map state via a `config` dict (default to quantile color scale and a vibrant palette for quantitative color encoding when the user does not specify)
 5. Export with `map.save_to_html(file_name='output.html', center_map=True)` to fit the data, or pass `center_map=False` to keep a composed viewport. These explicit settings work with older releases too.
-6. The output HTML is fully standalone — open it in any browser
+6. The HTML embeds the data and loads libraries and map resources online.
 
 ## API Reference
 
@@ -82,7 +67,7 @@ argument. Pass `center_map=False` to preserve a saved latitude, longitude, and z
 
 Writes a PNG from a notebook or a plain Python script. No widget has to be displayed. The image is a new render of the same data and config as `save_to_html()`, captured by kepler.gl's Export Image action in headless Chromium.
 
-Requires `pip install 'keplergl[image]'` and `python -m playwright install chromium`, plus network access to the kepler.gl CDN and basemap tiles. `width` and `height` are PNG pixels (each edge 1–8192, product ≤ 25,000,000), not the notebook widget height. `legend=True` draws the legend. `file_name=None` returns the PNG bytes without writing a file. `center_map` follows `save_to_html()`.
+Requires `pip install 'keplergl[image]>=0.5.0'` and `python -m playwright install chromium`, plus network access to the kepler.gl CDN and basemap tiles. `width` and `height` are PNG pixels (each edge 1–8192, product ≤ 25,000,000), not the notebook widget height. `legend=True` draws the legend. `file_name=None` returns the PNG bytes without writing a file. `center_map` follows `save_to_html()`. A trip map is captured at the start of its animation, before any trail is visible, unless the config sets `animationConfig.currentTime`; see [Trip Animation Map](references/trip-animation-map.md).
 
 ```python
 map_1.save_to_image(file_name='cities.png', width=1600, height=900, legend=True)
@@ -381,3 +366,7 @@ with open('my_config.json', 'r') as f:
 map_2 = KeplerGl(data={'data_1': df}, config=config)
 map_2.save_to_html(file_name='map.html')
 ```
+
+## Before your final message
+
+Check that each layer references the intended dataset and fields. For a script, identify the required packages and report whether you ran it. For an export, verify the file, rows and layer types before sharing it.

@@ -38,7 +38,7 @@ Before you can build Kepler.gl, you must install and configure the following dep
 
 #### Fork Kepler.gl Repo
 
-If you plan to contribute code to kepler.gl, you must have a [GitHub account](https://github.com/signup/free) so you can push code and open Pull Requests in the [GitHub Repository][github]. You must [fork](http://help.github.com/forking) the
+If you plan to contribute code to kepler.gl, you must have a [GitHub account](https://github.com/signup/free) so you can push code and open Pull Requests in the [GitHub Repository][github]. You must [fork](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/fork-a-repo) the
 [main kepler.gl repository][github] to [create a Pull Request][github-pr].
 
 #### Developing kepler.gl
@@ -221,6 +221,56 @@ To generate and merge Tape and Jest coverage reports:
 yarn cover
 ```
 
+### Visual tests
+
+The `Visual diff` workflow draws every layer type with a pull request and with its base commit,
+and compares the screenshots. Each scene is one screenshot of several maps side by side, one per
+set of layer options. No reference images are stored: the base branch is the reference, so
+merging a pull request updates it.
+
+When the job fails, open the summary of its run and click `View the images` to see the reference,
+actual and diff images side by side. You need to be signed in to GitHub, and the images are kept
+for 14 days. If the change is intended, a maintainer adds the `visual-change` label and re-runs
+the job. The label does not accept scenes that failed to render.
+
+Scenes are in `test/visual/scenes.ts`. Add a variant there when you add a layer option that
+changes how a layer looks, or that filters or colors its data in a new way. A scene can have up to
+6 variants: fill an empty place in an existing scene before you add a new one. Scenes must not
+depend on the network, the clock or random numbers.
+The `globe` scenes draw the globe without a basemap, because its tiles come from the network. Their
+data goes around the planet, so that they also show when the far side is no longer hidden.
+Vector tile, raster tile, WMS, 3D tile and Zarr layers have no scene yet, because they need
+tile fixtures.
+
+To compare two versions on your computer:
+
+```sh
+# On the version to compare with. List scene names to capture only those.
+yarn test-visual:capture visual-diff/reference point arc
+
+# On your version
+yarn test-visual:capture visual-diff/actual point arc
+yarn test-visual:compare visual-diff/reference visual-diff/actual visual-diff/report
+```
+
+Then open `visual-diff/report/visual-diff.html`.
+
+### Benchmark data loading and processing
+
+`yarn benchmark` compares the working tree with another commit. It covers loading CSV,
+GeoJSON and Arrow files, adding datasets to the map, filtering and sorting.
+
+```bash
+# Compare with the previous commit
+yarn benchmark
+
+# Compare with another revision, with fewer rounds for a quicker, noisier result
+yarn benchmark master --rounds=3
+```
+
+CI runs it when data packages change and shows a warning for any case that is more than
+30% slower. It does not block a pull request. Add new cases in `test/benchmark/cases.js`.
+
 ## Test React components
 
 Write new component tests with [React Testing Library](https://testing-library.com/docs/react-testing-library/intro)
@@ -390,9 +440,10 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 ### Publish kepler.gl package to NPM
 
-1. **Prepare the release PR** from an up-to-date checkout of `master`. The release commit includes local edits and untracked, non-ignored files. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
+1. **Prepare the release PR** from up-to-date `master`. The command fetches `origin/master` and stops before changing any file if the current commit is not the latest one there, for example on an old release branch whose PR was squash-merged. If your `master` has unpushed commits, run `git switch --detach origin/master` instead of pulling. The release commit includes uncommitted local edits and untracked, non-ignored files. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
 
    ```bash
+   git switch master && git pull
    git fetch --tags
    yarn release:prepare 3.3.0-alpha.24
    ```
@@ -401,7 +452,7 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 2. **Review the generated changes** and push any changelog edits to the release branch. Mark the PR ready for review and merge it into `master` after review.
 
-3. **Publish** through GitHub **Actions → npm Manual Publisher → Run workflow**. Select `master`, confirm the prefilled version, and check **publish**. CI checks again, publishes the packages to npm `latest` (including alphas), and creates the GitHub release automatically.
+3. **Publish** through GitHub **Actions → Kepler (publish npm packages) → Run workflow**. Select `master`, confirm the prefilled version, and check **publish**. CI checks again, publishes the packages to npm `latest` (including alphas), and creates the GitHub release automatically.
 
 After publishing, run `yarn example-version`, refresh affected example lockfiles, and commit those updates.
 

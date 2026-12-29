@@ -15,8 +15,9 @@ import {Datasets} from '@kepler.gl/table';
 import {canApplyFeatureFilter, getApplicationConfig, isExtractableLayer} from '@kepler.gl/utils';
 
 import ActionPanel, {ActionPanelItem} from '../common/action-panel';
-import {Trash, Layers, Copy, Checkmark, Edit, Files} from '../common/icons';
+import {Trash, Layers, Copy, Checkmark, Edit, Files, Histogram} from '../common/icons';
 import FeaturePropertiesEditor from './feature-properties-editor';
+import RasterBandMeans, {BandMeansLayer, hasBandMeans} from './raster-band-means';
 
 const LAYOVER_OFFSET = 4;
 
@@ -54,7 +55,8 @@ const defaultActionIcons = {
   copy: Copy,
   copied: Checkmark,
   edit: Edit,
-  extract: Files
+  extract: Files,
+  bandMeans: Histogram
 };
 PureFeatureActionPanelFactory.deps = [];
 
@@ -99,6 +101,7 @@ export function PureFeatureActionPanelFactory(): React.FC<FeatureActionPanelProp
   }: FeatureActionPanelProps) => {
     const [copied, setCopied] = useState(false);
     const [showProperties, setShowProperties] = useState(false);
+    const [bandMeansLayer, setBandMeansLayer] = useState<BandMeansLayer | null>(null);
     const {layerId = []} = currentFilter || {};
     const intl = useIntl();
 
@@ -121,6 +124,7 @@ export function PureFeatureActionPanelFactory(): React.FC<FeatureActionPanelProp
 
     useEffect(() => {
       setShowProperties(false);
+      setBandMeansLayer(null);
     }, [selectedFeature?.id]);
 
     if (!position) {
@@ -132,6 +136,10 @@ export function PureFeatureActionPanelFactory(): React.FC<FeatureActionPanelProp
     const extractableLayers = canFilterLayers
       ? (extractLayers ?? layers).filter(layer => isExtractableLayer(layer, datasets))
       : [];
+    const bandMeansLayers =
+      selectedFeature?.geometry?.type === 'Polygon'
+        ? (extractLayers ?? layers).filter(hasBandMeans)
+        : [];
     return (
       <StyledActionsLayer
         ref={refs.setFloating}
@@ -225,6 +233,31 @@ export function PureFeatureActionPanelFactory(): React.FC<FeatureActionPanelProp
               )}
             </ActionPanelItem>
           ) : null}
+          {bandMeansLayers.length ? (
+            <ActionPanelItem
+              className="editor-band-means-list"
+              label={intl.formatMessage({id: 'editor.bandMeans', defaultMessage: 'Band means'})}
+              Icon={actionIcons.bandMeans}
+            >
+              {bandMeansLayers.map((layer, index) => (
+                <ActionPanelItem
+                  key={layer.id || index}
+                  label={intl.formatMessage(
+                    {id: 'editor.extractFromLayer', defaultMessage: 'from {layerName} layer'},
+                    {layerName: layer.config.label}
+                  )}
+                  // @ts-ignore
+                  color={datasets[layer.config.dataId]?.color}
+                  isSelection={true}
+                  isActive={bandMeansLayer?.id === layer.id}
+                  onClick={() =>
+                    setBandMeansLayer(current => (current?.id === layer.id ? null : layer))
+                  }
+                  className="band-means-layer-panel-item"
+                />
+              ))}
+            </ActionPanelItem>
+          ) : null}
           {enableSketches ? (
             <ActionPanelItem
               label={intl.formatMessage({
@@ -250,6 +283,9 @@ export function PureFeatureActionPanelFactory(): React.FC<FeatureActionPanelProp
             onClick={onDeleteFeature}
           />
         </ActionPanel>
+        {bandMeansLayer ? (
+          <RasterBandMeans layer={bandMeansLayer} feature={selectedFeature} />
+        ) : null}
         {enableSketches && showProperties ? (
           <FeaturePropertiesEditor
             selectedFeature={selectedFeature}

@@ -3,6 +3,7 @@
 
 import {default as ActionTypes} from './action-types';
 import {createAction} from '@reduxjs/toolkit';
+import type {AnyAction} from 'redux';
 
 import {
   AddDataToMapOptions,
@@ -212,14 +213,17 @@ export type ReplaceDataInMapPayload = {
   datasetToReplaceId: string;
   datasetToUse: ProtoDataset;
   options?: ReplaceDataToMapOptions;
+  /** Optional Redux action dispatched after the replacement commits. */
+  onSuccess?: AnyAction;
 };
 
 /**
- * Initialize kepler.gl reducer. It is used to pass in `mapboxApiAccessToken` to `mapStyle` reducer.
+ * Replace a dataset and remap its layers and filters when the new table is ready.
  * @memberof main
  * @param payload
- * @param payload.datasetToReplaceId - mapboxApiAccessToken to be saved to mapStyle reducer
- * @param payload.datasetToUse - mapboxApiUrl to be saved to mapStyle reducer.
+ * @param payload.datasetToReplaceId - ID of the dataset to replace
+ * @param payload.datasetToUse - Dataset to load in its place
+ * @param payload.onSuccess - Redux action to dispatch after a successful replacement
  * @public
  */
 export const replaceDataInMap: (payload: ReplaceDataInMapPayload) => {

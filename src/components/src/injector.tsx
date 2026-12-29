@@ -142,7 +142,7 @@ export interface WithState<RootState> {
 const identity = state => state;
 // Helper to add reducer state to custom component
 export function withState(lenses: any[] = [], mapStateToProps = identity, actions = {}) {
-  return Component => {
+  return (Component: React.ComponentType<any>): React.FC<any> => {
     const WrappedComponent = ({state, ...props}) => (
       <KeplerGlContext.Consumer>
         {context => (

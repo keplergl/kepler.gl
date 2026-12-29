@@ -2,10 +2,10 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, screen} from '@testing-library/react';
+import {cleanup, fireEvent, screen} from '@testing-library/react';
 
-import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
-import {renderWithTheme} from 'test/helpers/component-jest-utils';
+import {ALL_FIELD_TYPES, DatasetType, FILTER_TYPES} from '@kepler.gl/constants';
+import {IntlWrapper, renderWithTheme} from 'test/helpers/component-jest-utils';
 
 // Break DatasetTag's package-index cycle when testing these factories directly.
 jest.mock('../../side-panel/common/dataset-tag', () => () => () => null);
@@ -16,11 +16,20 @@ import FilterSyncedDatasetPanelFactory, {
 } from './filter-synced-dataset-panel';
 import FieldPanelWithFieldSelectFactory from './filter-panel-with-field-select';
 
-const MockDatasetItem = ({dataId, datasets, fields, index, onFieldSelector, addButton}) => (
+const MockDatasetItem = ({
+  dataId,
+  datasets,
+  fields,
+  index,
+  onFieldSelector,
+  endTimeFields = [] as any[],
+  addButton
+}) => (
   <div
     data-testid={`dataset-${dataId}`}
     data-datasets={Object.keys(datasets).join(',')}
     data-fields={fields.map(field => field.name).join(',')}
+    data-end-fields={endTimeFields.map(field => field.name).join(',')}
   >
     {fields.map(field => (
       <button key={field.name} onClick={() => onFieldSelector(field, index)}>
@@ -155,6 +164,98 @@ describe('FilterSyncedDatasetPanel', () => {
   });
 });
 
+describe('FilterSyncedDatasetPanel with start and end times', () => {
+  const timeField = name => ({name, type: ALL_FIELD_TYPES.timestamp});
+  const timeDataset = (id, ...names) => ({
+    id,
+    fields: [...names.map(timeField), integerField('count')],
+    supportedFilterTypes: [ALL_FIELD_TYPES.timestamp, ALL_FIELD_TYPES.integer]
+  });
+  const timeFilter = {
+    id: 'filter',
+    dataId: ['trips'],
+    name: ['start'],
+    endName: ['end'],
+    value: [100, 200],
+    fieldType: ALL_FIELD_TYPES.timestamp,
+    type: FILTER_TYPES.timeRange
+  };
+  const trips = timeDataset('trips', 'start', 'end');
+
+  function renderPanel(datasetToAdd, filter: any = timeFilter) {
+    const setFilter = jest.fn();
+    renderWithTheme(
+      <FilterSyncedDatasetPanel
+        {...defaultProps}
+        datasets={{trips, [datasetToAdd.id]: datasetToAdd}}
+        filter={filter}
+        setFilter={setFilter}
+      />
+    );
+    return setFilter;
+  }
+
+  test('reuses the end field and keeps the window when the added dataset has it', () => {
+    const setFilter = renderPanel(timeDataset('stops', 'start', 'end'));
+
+    fireEvent.click(screen.getByRole('button', {name: 'Sync dataset'}));
+
+    expect(setFilter).toHaveBeenCalledWith(
+      2,
+      ['dataId', 'name', 'endName', 'value'],
+      ['stops', 'start', 'end', [100, 200]],
+      1
+    );
+  });
+
+  test.each([
+    ['the added dataset has no such field', timeDataset('stops', 'start'), timeFilter],
+    [
+      'the filter has no end field',
+      timeDataset('stops', 'start', 'end'),
+      {...timeFilter, endName: undefined}
+    ]
+  ])('adds only the start field when %s', (_, dataset, filter) => {
+    const setFilter = renderPanel(dataset, filter);
+
+    fireEvent.click(screen.getByRole('button', {name: 'Sync dataset'}));
+
+    expect(setFilter).toHaveBeenCalledWith(2, ['dataId', 'name'], ['stops', 'start'], 1);
+  });
+
+  test('does not use one field as both start and end after a manual field choice', () => {
+    const setFilter = renderPanel(timeDataset('stops', 'opened', 'end'));
+
+    fireEvent.click(screen.getByRole('button', {name: 'Sync dataset'}));
+    fireEvent.click(screen.getByRole('button', {name: 'end'}));
+    expect(setFilter).toHaveBeenLastCalledWith(2, ['dataId', 'name'], ['stops', 'end'], 1);
+  });
+
+  test('offers each dataset its own end fields', () => {
+    renderPanel(timeDataset('stops', 'opened', 'closed'), {
+      ...timeFilter,
+      dataId: ['trips', 'stops'],
+      name: ['start', 'opened']
+    });
+
+    expect(screen.getByTestId('dataset-trips')).toHaveAttribute('data-end-fields', 'end');
+    expect(screen.getByTestId('dataset-stops')).toHaveAttribute('data-end-fields', 'closed');
+  });
+
+  test('offers no end fields for a vector tile dataset', () => {
+    const tiles = {...timeDataset('tiles', 'start', 'end'), type: DatasetType.VECTOR_TILE};
+    const setFilter = renderPanel(tiles);
+
+    fireEvent.click(screen.getByRole('button', {name: 'Sync dataset'}));
+    expect(setFilter).toHaveBeenCalledWith(2, ['dataId', 'name'], ['tiles', 'start'], 1);
+    cleanup();
+
+    renderPanel(tiles, {...timeFilter, dataId: ['trips', 'tiles'], name: ['start', 'start']});
+    expect(screen.getByTestId('dataset-trips')).toHaveAttribute('data-end-fields', 'end');
+    expect(screen.getByTestId('dataset-tiles')).toHaveAttribute('data-end-fields', '');
+  });
+});
+
 describe('SyncedDatasetButton', () => {
   const SyncedDatasetButton = SyncedDatasetButtonFactory();
 
@@ -193,7 +294,23 @@ describe('DatasetItem', () => {
       <IconComponent />
     </button>
   );
-  const DatasetItem = DatasetItemFactory(MockSourceSelector, MockPanelHeaderAction);
+  const MockFieldSelector = ({fields, value, onSelect}) => (
+    <div data-testid="end-field" data-value={value ?? ''}>
+      {fields.map(field => (
+        <button key={field.name} onClick={() => onSelect(field)}>
+          {field.name}
+        </button>
+      ))}
+      <button onClick={() => onSelect(null)}>Clear</button>
+    </div>
+  );
+  const MockInfoHelper = () => null;
+  const DatasetItem = DatasetItemFactory(
+    MockSourceSelector,
+    MockPanelHeaderAction,
+    MockFieldSelector,
+    MockInfoHelper
+  );
 
   test('shows only the delete action for a synced dataset source', () => {
     const onRemoveSyncedFilter = jest.fn();
@@ -217,9 +334,46 @@ describe('DatasetItem', () => {
     expect(sourceSelector).toHaveStyle({minWidth: '0', overflow: 'hidden'});
     expect(sourceSelector.parentElement).toHaveStyle({width: '100%', minWidth: '0'});
     expect(screen.queryByRole('button', {name: 'tooltip.editFilterJson'})).not.toBeInTheDocument();
+    expect(screen.queryByTestId('end-field')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', {name: 'tooltip.delete'}));
     expect(onRemoveSyncedFilter).toHaveBeenCalledWith(1);
+  });
+
+  test('sets and clears the end time of its own dataset', () => {
+    const onEndFieldSelector = jest.fn();
+    const closed = {name: 'closed', type: ALL_FIELD_TYPES.timestamp};
+    renderWithTheme(
+      <IntlWrapper>
+        <DatasetItem
+          dataId="second"
+          datasets={datasets}
+          fields={[]}
+          filter={{
+            id: 'filter',
+            dataId: ['first', 'second'],
+            name: ['a', 'b'],
+            endName: ['x', 'closed']
+          }}
+          index={1}
+          onRemoveSyncedFilter={jest.fn()}
+          filterDatasetsNum={2}
+          compatibleDatasetsNum={2}
+          onSelectSyncedDataset={jest.fn()}
+          onFieldSelector={jest.fn()}
+          endTimeFields={[closed]}
+          onEndFieldSelector={onEndFieldSelector}
+        />
+      </IntlWrapper>
+    );
+
+    expect(screen.getByText('End time')).toBeInTheDocument();
+    expect(screen.getByTestId('end-field')).toHaveAttribute('data-value', 'closed');
+
+    fireEvent.click(screen.getByRole('button', {name: 'closed'}));
+    expect(onEndFieldSelector).toHaveBeenLastCalledWith(closed, 1);
+    fireEvent.click(screen.getByRole('button', {name: 'Clear'}));
+    expect(onEndFieldSelector).toHaveBeenLastCalledWith(null, 1);
   });
 });
 

@@ -38,5 +38,5 @@ yarn build
 
 The output will be in the `dist/` directory.
 
-[custom-map-styles]: https://docs.kepler.gl/docs/api-reference/advanced-usages/custom-map-styles
+[custom-map-styles]: https://github.com/keplergl/kepler.gl/blob/master/docs/api-reference/advanced-usages/custom-map-styles.md
 [yarn-install]: https://yarnpkg.com/getting-started/install

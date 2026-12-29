@@ -23,9 +23,17 @@ import {
   getLayerDataTime,
   isLayerAgeStyle
 } from './layer-age-style';
+import {applyLegendDimming} from './layer-legend-highlight';
+import {getPatternMap} from './layer-pattern-utils';
 import {diffUpdateTriggers} from './layer-update';
-import {textLabelDeckLayerId} from './layer-text-label';
+import {
+  createTextLabelRowSelector,
+  getTextLabelFieldTrigger,
+  getMultilinePointOffset,
+  textLabelDeckLayerId
+} from './layer-text-label';
 import {getVisualZoom, LayerZoomState} from './layer-zoom';
+import {hasExplicitSizeUnits, usesMercatorSymbolSizing} from './symbol-radius';
 import {getEndpointBrushingTarget} from './brushing';
 import {getSatisfiedColumnMode, FindDefaultLayerPropsReturnValue} from './layer-utils';
 
@@ -37,6 +45,7 @@ import {
   DEFAULT_LAYER_LABEL,
   DEFAULT_TEXT_LABEL,
   DataVizColors,
+  ALL_FIELD_TYPES,
   FIELD_OPTS,
   LAYER_VIS_CONFIGS,
   MAX_GPU_FILTERS,
@@ -73,6 +82,7 @@ import {
 import {
   AggregatedBin,
   ColorRange,
+  PatternRange,
   ColorUI,
   Field,
   Filter,
@@ -255,7 +265,7 @@ function* generateColor(): Generator<RGBColor> {
 
 export type LayerInfoModal = {
   id: string;
-  template: React.FC<void>;
+  template: React.ComponentType;
   modalProps: {
     title: string;
   };
@@ -278,7 +288,13 @@ class Layer implements KeplerLayer {
   _oldDataUpdateTriggers: any;
 
   private ageStyleCache?: AgeStyleAccessorCache;
-  private ageStyleRowAccessor: (datum: any) => any = datum => datum;
+  private visualChannelRowAccessor: (datum: any) => any = datum => datum;
+  private selectTextLabelRows = createTextLabelRowSelector();
+
+  get supportsLegendHighlight(): boolean {
+    // Both styles require source rows and per-feature color accessors.
+    return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
+  }
 
   get supportsAgeStyle(): boolean {
     return AGE_STYLE_LAYER_TYPES.includes(this.type || '');
@@ -332,6 +348,15 @@ class Layer implements KeplerLayer {
   get name(): string | null {
     return this.type;
   }
+
+  /** Numeric frame properties. A threshold field counts rows at or above the value. */
+  getPresentationMetrics?(): readonly {
+    id: string;
+    label: string;
+    property: string;
+    unit?: string;
+    thresholdField?: string;
+  }[];
 
   get animatableProps(): readonly LayerAnimatableProp[] {
     return DEFAULT_LAYER_ANIMATABLE_PROPS;
@@ -721,6 +746,15 @@ class Layer implements KeplerLayer {
     return [];
   }
 
+  renderLayerWithLegend(opts) {
+    return applyLegendDimming(
+      this.renderLayer(opts),
+      opts,
+      this.visualChannelRowAccessor,
+      this.type === 'geojson' ? undefined : opts.objectHovered?.object
+    );
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   getHoverData(
     object: any,
@@ -964,7 +998,8 @@ class Layer implements KeplerLayer {
 
   updateLayerConfig<
     LayerConfig extends LayerBaseConfig &
-      Partial<LayerColorConfig & LayerSizeConfig> = LayerBaseConfig
+      Partial<LayerColorConfig & LayerSizeConfig> = LayerBaseConfig &
+      Partial<LayerColorConfig & LayerSizeConfig>
   >(newConfig: Partial<LayerConfig>): Layer {
     this.config = {...this.config, ...newConfig};
     if (
@@ -1228,6 +1263,41 @@ class Layer implements KeplerLayer {
     return this.getVisChannelScale(colorScale, colorDomain, colorRange.colors.map(hexToRgb));
   }
 
+  /**
+   * Scale for a pattern channel: field values to pattern type names. Values without
+   * a pattern return null, so the channel's null value (the default pattern) applies.
+   */
+  getPatternScale(
+    patternScale: string,
+    patternDomain: VisualChannelDomain,
+    patternRange: PatternRange | undefined
+  ): GetVisChannelScaleReturnType | null {
+    if (patternScale === SCALE_TYPES.customOrdinal) {
+      const domain: (string | number)[] = [];
+      const range: string[] = [];
+      getPatternMap(patternDomain, patternRange).forEach(([values, pattern]) =>
+        values.forEach(value => {
+          domain.push(value);
+          range.push(pattern);
+        })
+      );
+      const scale = getScaleFunction(SCALE_TYPES.ordinal, range, domain as string[], false);
+      scale.unknown(null);
+      return scale as GetVisChannelScaleReturnType;
+    }
+    const patterns = patternRange?.patterns;
+    if (!patterns?.length) {
+      return null;
+    }
+    const scale = this.getVisChannelScale(patternScale, patternDomain, patterns);
+    // d3 ordinal scales add unknown values to their domain; return null instead.
+    const ordinal = scale as unknown as {unknown?: (value: null) => void};
+    if (patternScale === SCALE_TYPES.ordinal && typeof ordinal?.unknown === 'function') {
+      ordinal.unknown(null);
+    }
+    return scale;
+  }
+
   accessVSFieldValue(_field, _indexKey) {
     return defaultGetFieldValue;
   }
@@ -1274,6 +1344,12 @@ class Layer implements KeplerLayer {
           const scaleFunction =
             channelScaleType === CHANNEL_SCALES.color
               ? this.getColorScale(
+                  this.config[scale],
+                  this.config[domain],
+                  this.config.visConfig[range]
+                )
+              : channelScaleType === CHANNEL_SCALES.pattern
+              ? this.getPatternScale(
                   this.config[scale],
                   this.config[domain],
                   this.config.visConfig[range]
@@ -1330,7 +1406,7 @@ class Layer implements KeplerLayer {
       }
     });
 
-    this.ageStyleRowAccessor = dataAccessor(dataContainer);
+    this.visualChannelRowAccessor = dataAccessor(dataContainer);
     return attributeAccessors;
   }
 
@@ -1480,9 +1556,7 @@ class Layer implements KeplerLayer {
       ...(this.config.textLabel || []).reduce(
         (accu, tl, i) => ({
           ...accu,
-          [`getLabelCharacterSet-${i}`]: tl.field
-            ? {name: tl.field.name, displayFormat: tl.field.displayFormat}
-            : null
+          [`getLabelCharacterSet-${i}`]: tl.field ? getTextLabelFieldTrigger(tl.field) : null
         }),
         {}
       )
@@ -1647,9 +1721,20 @@ class Layer implements KeplerLayer {
     const visualChannel = this.visualChannels[channel];
     const {field, scale, channelScaleType} = visualChannel;
 
-    return this.config[field]
-      ? FIELD_OPTS[this.config[field].type].scale[channelScaleType]
-      : [this.getDefaultLayerConfig({dataId: ''})[scale]];
+    if (!this.config[field]) {
+      return [this.getDefaultLayerConfig({dataId: ''})[scale]];
+    }
+    const {type} = this.config[field];
+    const options = FIELD_OPTS[type].scale[channelScaleType];
+    // A layer saved with custom groups on an integer column keeps them if the column has fractions
+    // and now loads as real. The scale is not offered for other real columns.
+    return type === ALL_FIELD_TYPES.real &&
+      this.config[scale] === SCALE_TYPES.customOrdinal &&
+      FIELD_OPTS[ALL_FIELD_TYPES.integer].scale[channelScaleType].includes(
+        SCALE_TYPES.customOrdinal
+      )
+      ? [...options, SCALE_TYPES.customOrdinal]
+      : options;
   }
 
   updateLayerVisualChannel(dataset: KeplerTable, channel: string) {
@@ -1675,7 +1760,7 @@ class Layer implements KeplerLayer {
       this.ageStyleCache = undefined;
       return opts;
     }
-    const rowAccessor = this.ageStyleRowAccessor;
+    const rowAccessor = this.visualChannelRowAccessor;
     const getTimestamp = datum => field.valueAccessor(rowAccessor(datum));
     const cache = this.ageStyleCache ?? (this.ageStyleCache = new AgeStyleAccessorCache());
     cache.update([style, field, time, dataset.dataContainer, dataset.dataRevision, rowAccessor]);
@@ -1769,7 +1854,7 @@ class Layer implements KeplerLayer {
     return objectInfo?.picked && objectInfo?.layer?.props?.id === this.id;
   }
 
-  getRadiusScaleByZoom(mapState: MapState, fixedRadius?: boolean) {
+  getRadiusScaleByZoom(mapState: MapState & {zoomOffset?: number}, fixedRadius?: boolean) {
     const radiusChannel = Object.values(this.visualChannels).find(vc => vc.property === 'radius');
 
     if (!radiusChannel) {
@@ -1778,7 +1863,14 @@ class Layer implements KeplerLayer {
 
     const field = radiusChannel.field;
     const fixed = fixedRadius === undefined ? this.config.visConfig.fixedRadius : fixedRadius;
-    const {radius} = this.config.visConfig;
+    const {radius, sizeUnits} = this.config.visConfig;
+
+    if (hasExplicitSizeUnits(sizeUnits)) {
+      // Only the caller knows whether the data has its own radii; visConfig.fixedRadius is not enough.
+      const scale = this.config[field] || fixedRadius ? 1 : radius;
+      // Image export renders at a higher zoom (zoomOffset): scale pixel sizes to match.
+      return sizeUnits === 'pixels' ? scale * 2 ** (mapState.zoomOffset ?? 0) : scale;
+    }
 
     return fixed ? 1 : (this.config[field] ? 1 : radius) * this.getZoomFactor(mapState);
   }
@@ -1823,6 +1915,8 @@ class Layer implements KeplerLayer {
     // layers / 3D view write depth, so coplanar 2D layers still stack by order.
     return {
       id: this.id,
+      // Render passes can override id. Keep their owner across deferred pick events.
+      keplerLayerId: this.id,
       idx,
       coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
       pickable: true,
@@ -1876,7 +1970,7 @@ class Layer implements KeplerLayer {
       updateTriggers: {
         [key: string]: any;
       };
-      animationConfig?: any;
+      animationConfig?: AnimationConfig;
       sharedProps: any;
     },
     renderOpts
@@ -1888,6 +1982,15 @@ class Layer implements KeplerLayer {
 
     const isArrow = isArrowTable(data.data);
     const isGlobeMode = Boolean(mapState?.globe?.enabled);
+    // Layers without an active label also get here. Skip the scan of the rows for them.
+    const labelRows = data.textLabels.some(({getText}) => getText)
+      ? this.selectTextLabelRows(
+          data.data,
+          data.getFilterValue,
+          sharedProps?.filterRange,
+          updateTriggers?.getFilterValue
+        )
+      : data.data;
 
     return data.textLabels.reduce((accu, d, i) => {
       if (d.getText) {
@@ -1904,8 +2007,13 @@ class Layer implements KeplerLayer {
           ? GeoArrowTextLayer
           : TextLayer;
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
+        const pixelOffset = getPixelOffset(textLabel[i]);
         const background = userBackground || collisionEnabled;
+        const fieldTrigger = getTextLabelFieldTrigger(textLabel[i].field);
         const angle = data.textLabelAngles?.[i];
+        const extraLines =
+          (textLabel[i].alignment !== 'center' || (angle && textLabel[i].anchor !== 'middle')) &&
+          d.extraLines;
         // Distinct id when collision is on so deck.gl does not rematch the
         // previous TextLayer. Matching would keep a stale collisionPriorities
         // attribute after the extension is removed, and skip initializeState
@@ -1923,20 +2031,16 @@ class Layer implements KeplerLayer {
         const labelDepthParameters = isGlobeMode
           ? {
               // Globe far-side occlusion is the depth disk (see globe-layers.ts),
-              // not GPU face culling. Labels used to force depthTest off so they
-              // always drew on top; with cull also disabled they then showed
-              // through the planet when the parent object was on the back side.
-              // Match the editor overlay: depth-test against the disk, don't write
-              // depth, and keep cull off so billboard glyph quads are not discarded.
-              depthTest: true,
-              depthMask: false,
-              cull: false,
-              // Override GlobeView's cullMode; legacy cull alone loses at draw time.
+              // so depth-test against the disk without writing label depth.
+              // Billboard glyphs and their backgrounds must remain double-sided.
+              depthCompare: 'less-equal',
+              depthWriteEnabled: false,
               cullMode: 'none'
             }
           : {
               // text will always show on top of all layers
-              depthTest: false
+              depthCompare: 'always',
+              depthWriteEnabled: false
             };
 
         accu.push(
@@ -1944,14 +2048,16 @@ class Layer implements KeplerLayer {
           new TextLayerClass({
             ...sharedProps,
             id: labelId,
-            data: data.data,
+            data: labelRows,
             visible,
             getText,
             ...(angle ? {getAngle: angle.getAngle} : {}),
             getPosition,
             getFiltered,
             characterSet: d.characterSet,
-            getPixelOffset: getPixelOffset(textLabel[i]),
+            getPixelOffset: extraLines
+              ? getMultilinePointOffset(textLabel[i], pixelOffset, extraLines, angle?.getAngle)
+              : pixelOffset,
             getSize: PROJECTED_PIXEL_SIZE_MULTIPLIER,
             sizeScale: textLabel[i].size,
             fontWeight: textLabel[i].weight ?? DEFAULT_TEXT_LABEL.weight,
@@ -1987,19 +2093,27 @@ class Layer implements KeplerLayer {
               ...updateTriggers,
               ...(textLabel[i].angleField !== undefined ? {getAngle: angle?.trigger ?? null} : {}),
               getText: {
-                field: textLabel[i].field?.name,
-                displayFormat: textLabel[i].field?.displayFormat,
+                field: fieldTrigger.name,
+                displayFormat: fieldTrigger.displayFormat,
                 ...(updateTriggers.getText || {})
               },
               getPixelOffset: {
+                ...updateTriggers.getPixelOffset,
                 ...updateTriggers.getRadius,
                 ...updateTriggers.getPointRadius,
-                latitude: mapState.latitude,
-                zoom: mapState.zoom,
-                globe: isGlobeMode,
-                zoomOffset: mapState.zoomOffset,
-                scale: mapState.scale,
+                ...(extraLines ? {extraLines, angleField: textLabel[i].angleField} : {}),
+                ...(extraLines && Array.isArray(pixelOffset)
+                  ? {x: pixelOffset[0], y: pixelOffset[1]}
+                  : {
+                      latitude: mapState.latitude,
+                      zoom: mapState.zoom,
+                      globe: isGlobeMode,
+                      useMercatorSymbolSizing: usesMercatorSymbolSizing(mapState),
+                      zoomOffset: mapState.zoomOffset,
+                      scale: mapState.scale
+                    }),
                 radius: this.config.visConfig.radius,
+                sizeUnits: this.config.visConfig.sizeUnits,
                 fixedRadius: this.meta.fixedRadius ?? this.config.visConfig.fixedRadius,
                 size: textLabel[i].size,
                 offset: textLabel[i].offset,
@@ -2025,7 +2139,7 @@ class Layer implements KeplerLayer {
                         // Flat mode leaves parent culling alone; the background quad
                         // is camera-facing and must not be discarded if a parent
                         // parameter enables cull.
-                        ...(isGlobeMode ? null : {cull: false}),
+                        ...(isGlobeMode ? null : {cullMode: 'none'}),
                         ...(mapState?.layerParameters ?? {})
                       }
                     }

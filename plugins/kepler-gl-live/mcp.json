@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "kepler-gl-live": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "--legacy-peer-deps",
+        "--ignore-scripts",
+        "--package=@kepler.gl/mcp@3.3.0-alpha.38",
+        "--package=@babel/runtime@7.28.4",
+        "--",
+        "node",
+        "${PLUGIN_ROOT}/bridge.cjs",
+        "3.3.0-alpha.38"
+      ],
+      "cwd": "${PLUGIN_ROOT}",
+      "type": "stdio"
+    }
+  }
+}

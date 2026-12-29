@@ -160,7 +160,7 @@ All notable changes to kepler.gl will be documented in this file.
 `;
 
 const releaseWorkflowPath = '.github/workflows/npmpublish-manual.yml';
-const releaseWorkflow = `name: npm Manual Publisher
+const releaseWorkflow = `name: Kepler (publish npm packages)
 on:
   workflow_dispatch:
     inputs:
@@ -179,6 +179,8 @@ function withReleaseFixture(callback) {
   const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8', stdio: 'pipe'}).trim();
   const commit = subject => {
     git('commit', '--allow-empty', '-m', subject);
+    // Releases are prepared from the latest origin/master, so publish each commit there.
+    git('push', '--quiet', 'origin', 'HEAD:refs/heads/master');
     return git('rev-parse', '--short', 'HEAD');
   };
 
@@ -352,6 +354,106 @@ test('release:prepare includes pre-existing local changes in the release PR', t 
     );
     t.equal(git('show', 'chore/3.3.0:notes.txt'), 'local work', 'includes untracked files');
   });
+  t.end();
+});
+
+test('release:prepare runs when HEAD equals origin/master, on master or on the release branch', t => {
+  const version = '3.3.0-alpha.23';
+  for (const branch of ['master', `chore/${version}`]) {
+    withReleaseFixture(({git, commit, cli}) => {
+      const base = commit('fix: include in the release');
+      if (branch !== 'master') git('switch', '--quiet', '-c', branch);
+      const result = cli([version]);
+      t.equal(result.status, 0, result.stderr || `prepares the release from ${branch}`);
+      t.equal(git('branch', '--show-current'), `chore/${version}`, 'ends on the release branch');
+      t.equal(git('rev-parse', '--short', 'HEAD^'), base, 'adds one commit to origin/master');
+    });
+  }
+  t.end();
+});
+
+test('release:prepare refuses a HEAD that is not at the latest origin/master before changing files', t => {
+  const cases = [
+    {
+      name: 'master behind origin/master',
+      setup: ({git, commit}) => {
+        commit('fix: already pulled');
+        commit('fix: merged later');
+        git('reset', '--quiet', '--hard', 'HEAD^');
+        // Hide the new commit from the local tracking ref, so only a fetch can find it.
+        git('update-ref', 'refs/remotes/origin/master', 'HEAD');
+      },
+      message: '(master) is not at the latest origin/master: 1 behind, 0 ahead'
+    },
+    {
+      name: 'an old release branch that was squash-merged',
+      setup: ({git, commit}) => {
+        git('switch', '--quiet', '-c', 'chore/3.3.0-alpha.22');
+        git('commit', '--allow-empty', '-m', 'chore: 3.3.0-alpha.22');
+        git('switch', '--quiet', 'master');
+        commit('chore: 3.3.0-alpha.22 (#1)');
+        commit('fix: merged after the release');
+        git('switch', '--quiet', 'chore/3.3.0-alpha.22');
+      },
+      message: '(chore/3.3.0-alpha.22) is not at the latest origin/master: 2 behind, 1 ahead'
+    },
+    {
+      name: 'an unreachable origin',
+      setup: ({cwd, git, commit}) => {
+        commit('fix: include in the release');
+        git('remote', 'set-url', 'origin', path.join(cwd, 'missing.git'));
+      },
+      message: 'Could not fetch origin/master'
+    }
+  ];
+  cases.forEach(({name, setup, message}) => {
+    withReleaseFixture(fixture => {
+      const {cwd, git, cli} = fixture;
+      setup(fixture);
+      const head = git('rev-parse', 'HEAD');
+      const branches = git('branch', '--list');
+      const result = cli(['3.3.0-alpha.23']);
+      t.equal(result.status, 1, `rejects ${name}`);
+      t.ok(result.stderr.includes(message), result.stderr);
+      if (!message.startsWith('Could not fetch')) {
+        t.ok(result.stderr.includes('git switch master && git pull'), 'explains the fix');
+      }
+      t.notOk(fs.existsSync(path.join(cwd, 'bump-args.json')), 'does not bump versions');
+      t.notOk(fs.existsSync(path.join(cwd, '.git/gh-args.json')), 'does not call GitHub');
+      t.equal(git('status', '--porcelain'), '', 'leaves every file unchanged');
+      t.equal(git('rev-parse', 'HEAD'), head, 'does not commit');
+      t.equal(git('branch', '--list'), branches, 'does not create or switch branches');
+    });
+  });
+  t.end();
+});
+
+test('release:prepare offers a way past unpushed commits on master that keeps them', t => {
+  const version = '3.3.0-alpha.23';
+  for (const behind of [0, 1]) {
+    withReleaseFixture(({git, commit, read, cli}) => {
+      commit('fix: already pulled');
+      if (behind) {
+        commit('fix: merged later');
+        git('reset', '--quiet', '--hard', 'HEAD^');
+      }
+      git('commit', '--allow-empty', '-m', 'wip: not pushed');
+      const unpushed = git('rev-parse', 'HEAD');
+
+      const refused = cli([version]);
+      t.equal(refused.status, 1, `rejects master 1 ahead, ${behind} behind`);
+      t.ok(refused.stderr.includes(`${behind} behind, 1 ahead`), refused.stderr);
+      t.ok(refused.stderr.includes('git switch --detach origin/master'), 'suggests detaching');
+      t.notOk(refused.stderr.includes('git pull'), 'does not suggest pulling');
+
+      git('switch', '--quiet', '--detach', 'origin/master');
+      const retried = cli([version]);
+      t.equal(retried.status, 0, retried.stderr || 'the suggested command lets the retry succeed');
+      t.equal(git('branch', '--show-current'), `chore/${version}`, 'ends on the release branch');
+      t.equal(git('rev-parse', 'master'), unpushed, 'keeps the unpushed commit on master');
+      t.notOk(read('CHANGELOG.md').includes('wip: not pushed'), 'leaves it out of the release');
+    });
+  }
   t.end();
 });
 

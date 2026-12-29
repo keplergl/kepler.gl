@@ -20,7 +20,7 @@ const csv = `id,lat,lng,weight,group,start,end
 3,37.775,-122.419,30,B,2024-01-03T00:00:00Z,2024-01-05T00:00:00Z
 4,37.775,-122.419,-5,B,2024-01-04T00:00:00Z,2024-01-06T00:00:00Z`;
 
-function createMap(type: 'grid' | 'hexagon') {
+function createMap(type: 'grid' | 'hexagon' | 'cluster') {
   const parsed = processCsvData(csv);
   if (!parsed) throw new Error('Expected parsed CSV');
   const table = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]}).updateSchema(parsed);
@@ -142,5 +142,26 @@ test.each(['grid', 'hexagon'] as const)(
     expect(state.clicked).toBeNull();
     expect(state.hoverInfo).toMatchObject({picked: false, object: null, mapIndex: 0});
     expect(tooltip(state, pickCell(state))).toMatchObject({points: [{index: 1}], colorValue: 20});
+  }
+);
+
+test.each(['grid', 'hexagon', 'cluster'] as const)(
+  '%s tooltip aggregates only fields compatible with the selected measure',
+  type => {
+    const state = createMap(type);
+    const [layer] = state.layers;
+    const table = state.datasets.points;
+    const fields = table.fields.filter(field => ['weight', 'group'].includes(field.name));
+    const bin = {points: [{index: 0}, {index: 1}, {index: 2}]};
+    const aggregate = (measure: string) => {
+      layer.updateLayerVisConfig({colorAggregation: measure});
+      return layer.getHoverData(bin, table.dataContainer, fields).aggregatedData;
+    };
+    expect(aggregate(AGGREGATION_TYPES.sum)).toEqual({weight: {measure: 'sum', value: 60}});
+    expect(aggregate(AGGREGATION_TYPES.average)).toEqual({weight: {measure: 'average', value: 20}});
+    expect(aggregate(AGGREGATION_TYPES.mode)).toEqual({group: {measure: 'mode', value: 'A'}});
+    expect(aggregate(AGGREGATION_TYPES.countUnique)).toEqual({
+      group: {measure: 'countUnique', value: 2}
+    });
   }
 );

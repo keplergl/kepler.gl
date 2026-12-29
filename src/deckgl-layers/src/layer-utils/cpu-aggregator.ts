@@ -128,16 +128,16 @@ class BinSorter {
     return [Math.ceil((lower / 100) * (len - 1)), Math.floor((upper / 100) * (len - 1))];
   }
 
-  getValueDomainByScale(scale: string, [lower = 0, upper = 100]: number[] = []) {
+  getValueDomainByScale(scale: string, [lower = 0, upper = 100]: number[] = [], classCount = 0) {
     if (!this.sortedBins) {
       this.sortedBins = this.aggregatedBins.sort((a, b) => ascending(a.value, b.value));
     }
     if (!this.sortedBins.length) return [];
     const indexEdge = this._percentileToIndex([lower, upper]);
-    return this._getScaleDomain(scale, indexEdge);
+    return this._getScaleDomain(scale, indexEdge, classCount);
   }
 
-  _getScaleDomain(scaleType: string, [lowerIdx, upperIdx]: number[]) {
+  _getScaleDomain(scaleType: string, [lowerIdx, upperIdx]: number[], classCount: number) {
     const bins = this.sortedBins;
     switch (scaleType) {
       case 'quantize':
@@ -147,6 +147,13 @@ class BinSorter {
         return getQuantileDomain(bins.slice(lowerIdx, upperIdx + 1), d => d.value);
       case 'ordinal':
         return getOrdinalDomain(bins, d => d.value);
+      case SCALE_TYPES.jenks: {
+        const values: number[] = [];
+        for (let i = lowerIdx; i <= upperIdx; i++) {
+          if (Number.isFinite(bins[i].value)) values.push(bins[i].value);
+        }
+        return naturalBreaks(values, classCount);
+      }
       default:
         return [bins[lowerIdx].value, bins[upperIdx].value];
     }
@@ -282,18 +289,17 @@ export function getDimensionValueDomain(this: CPUAggregator, step, props, dimens
     triggers: {lowerPercentile, upperPercentile, scaleType}
   } = step;
 
-  if (!this.state.dimensions[key].sortedBins) {
-    // the previous step should set sortedBins, if not, something went wrong
+  const {sortedBins} = this.state.dimensions[key];
+  if (!sortedBins) {
+    // the previous step should set sortedBins
     return;
   }
 
-  let valueDomain =
-    // for log and sqrt scale, returns linear domain by default
-    // TODO: support other scale function domain in bin sorter
-    this.state.dimensions[key].sortedBins.getValueDomainByScale(props[scaleType.prop], [
-      props[lowerPercentile.prop],
-      props[upperPercentile.prop]
-    ]);
+  const scale = props[scaleType.prop];
+  const classCount =
+    scale === SCALE_TYPES.jenks && Array.isArray(props.colorRange) ? props.colorRange.length : 0;
+  const percentiles = [props[lowerPercentile.prop], props[upperPercentile.prop]];
+  let valueDomain = sortedBins.getValueDomainByScale(scale, percentiles, classCount);
 
   if (props.colorScaleType === 'custom' && props.colorMap) {
     // for custom scale, return custom breaks as value domain directly
@@ -301,14 +307,6 @@ export function getDimensionValueDomain(this: CPUAggregator, step, props, dimens
       (prev, cur) => (Number.isFinite(cur[0]) ? prev.concat(cur[0]) : prev),
       []
     );
-  }
-
-  if (props.colorScaleType === SCALE_TYPES.jenks) {
-    const values = this.state.dimensions[key].sortedBins.aggregatedBins
-      .map(bin => bin.value)
-      .filter(Number.isFinite);
-    const k = Array.isArray(props.colorRange) ? props.colorRange.length : 0;
-    valueDomain = naturalBreaks(values, k);
   }
 
   this._setDimensionState(key, {valueDomain});
@@ -477,7 +475,8 @@ export const defaultColorDimension: DimensionType<RGBAColor> = {
         upperPercentile: {
           prop: 'upperPercentile'
         },
-        scaleType: {prop: 'colorScaleType'}
+        scaleType: {prop: 'colorScaleType'},
+        paletteSize: {prop: 'colorRange'}
       },
       updater: getDimensionValueDomain
     },
@@ -718,6 +717,12 @@ export default class CPUAggregator {
           changeFlags.updateTriggersChanged &&
           (changeFlags.updateTriggersChanged.all ||
             changeFlags.updateTriggersChanged[item.updateTrigger])
+        );
+      }
+      if (dimensionStep.key === 'getDomain' && item.prop === 'colorRange') {
+        return (
+          props.colorScaleType === SCALE_TYPES.jenks &&
+          oldProps.colorRange?.length !== props.colorRange?.length
         );
       }
       // fallback to direct comparison

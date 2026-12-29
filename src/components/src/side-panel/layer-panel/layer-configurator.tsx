@@ -13,7 +13,10 @@ import FieldSelectorFactory from '../../common/field-selector';
 import InfoHelperFactory from '../../common/info-helper';
 import TippyTooltip from '../../common/tippy-tooltip';
 import Switch from '../../common/switch';
+import {getInertAttribute} from '../../common/inert-attribute';
 import {
+  Button,
+  ButtonGroup,
   Input,
   InputLight,
   PanelLabel,
@@ -45,6 +48,8 @@ import ScenegraphModelSelectorFactory, {
 import RasterTileLayerConfiguratorFactory from './raster-tile-layer-configurator';
 import VectorTileLayerConfiguratorFactory from './vector-tile-layer-configurator';
 import LayerApiKeyInput from './layer-api-key-input';
+import {FillPatternByValueEditor} from './fill-pattern-by-value-editor';
+import {ModelByValueEditor} from './model-by-value-editor';
 import ZarrAxisSelector from './zarr-axis-selector';
 import DonutLayerConfiguratorFactory from './donut-layer-configurator';
 
@@ -73,12 +78,13 @@ import {
   isExplicitZarrAxis,
   formatZarrCoordinate
 } from '@kepler.gl/table';
-import {ColorUI, Field, LayerVisConfig, NestedPartial} from '@kepler.gl/types';
+import {ColorUI, Field, LayerVisConfig, MapState, NestedPartial} from '@kepler.gl/types';
 import {
   capitalizeFirstLetter,
   clamp,
   colorMaybeToRGB,
   getApplicationConfig,
+  getBitmapBoundsFromMapState,
   getNumericStepSize
 } from '@kepler.gl/utils';
 
@@ -132,7 +138,7 @@ function PulseDurationInput({
   );
 }
 
-type LayerConfiguratorProps = {
+export type LayerConfiguratorProps = {
   layer: Layer;
   datasets: Datasets;
   layerTypeOptions: {
@@ -154,6 +160,8 @@ type LayerConfiguratorProps = {
   updateLayerTextLabel: (idx: number | 'all', prop: string, value: any) => void;
   updateDatasetProps?: ActionHandler<typeof updateDatasetProps>;
   disableTypeSelect?: boolean;
+  /** Current map view, used to place a bitmap layer in view */
+  mapState?: MapState;
 };
 
 type AggregationSelectorProps = {
@@ -176,6 +184,16 @@ const StyledLayerConfigurator = styled.div.attrs({
   padding: ${props => props.theme.layerConfiguratorPadding};
   border-left: ${props => props.theme.layerConfiguratorBorder} dashed
     ${props => props.theme.layerConfiguratorBorderColor};
+`;
+
+// Sits between config groups, outside a disabled group, so it stays readable.
+const StyledConfigGroupHint = styled.div`
+  color: ${props => props.theme.subtextColor};
+  font-size: 11px;
+  line-height: 1.4;
+  padding-left: ${props => props.theme.layerConfigGroupPaddingLeft}px;
+  margin-top: -${props => props.theme.layerConfigGroupMarginBottom / 2}px;
+  margin-bottom: ${props => props.theme.layerConfigGroupMarginBottom}px;
 `;
 
 const StyledLayerVisualConfigurator = styled.div.attrs({
@@ -315,10 +333,12 @@ const BitmapImageSourceSection: React.FC<BitmapImageSourceProps> = ({dataset, on
   }, []);
 
   const onUrlBlur = useCallback(() => {
-    if (url) {
+    const current = dataset?.metadata as BitmapDatasetMetadata | undefined;
+    // An emptied field clears the previous URL, but never a loaded local file.
+    if (url || (current?.imageUrl && !current.isDataUri)) {
       updateImage(url, false);
     }
-  }, [url, updateImage]);
+  }, [url, dataset, updateImage]);
 
   const handleFile = useCallback(
     (file: File) => {
@@ -366,6 +386,8 @@ const BitmapImageSourceSection: React.FC<BitmapImageSourceProps> = ({dataset, on
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = e.target.files;
       if (files && files.length > 0) handleFile(files[0]);
+      // Browsers fire no change event when the input already holds the selected file.
+      e.target.value = '';
     },
     [handleFile]
   );
@@ -459,6 +481,12 @@ const AlignModeResetButton = styled.button`
   }
 `;
 
+const BitmapActionRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+`;
+
 const AlignPointCount = styled.span`
   font-weight: 600;
   color: ${props => props.theme.activeColor};
@@ -500,6 +528,146 @@ const BitmapAlignModeUI: React.FC<BitmapAlignModeUIProps> = ({layer, onChange}) 
   );
 };
 
+// The bitmap layer allows one map editing mode at a time.
+const BITMAP_EDIT_MODES = [
+  {id: 'off', label: 'layerVisConfigs.bitmapEditOff'},
+  {id: 'editBounds', label: 'layerVisConfigs.bitmapEditMove'},
+  {id: 'editWarp', label: 'layerVisConfigs.bitmapEditWarp'},
+  {id: 'alignMode', label: 'layerVisConfigs.bitmapEditAlign'}
+] as const;
+
+type BitmapEditMode = (typeof BITMAP_EDIT_MODES)[number]['id'];
+
+const BitmapEditModeButtons = styled(ButtonGroup)`
+  .button {
+    flex: 1;
+    justify-content: center;
+    padding: 7px 3px;
+    color: ${props => props.theme.textColor};
+    border-radius: 0;
+    border-bottom: 2px solid ${props => props.theme.panelBorderColor};
+  }
+  .button[aria-pressed='true'] {
+    color: ${props => props.theme.textColorHl};
+    border-bottom-color: ${props => props.theme.activeColor};
+  }
+`;
+
+const BitmapEditModeSelector: React.FC<{
+  layer: BitmapOverlayLayer;
+  onChange: (v: Record<string, any>) => void;
+}> = ({layer, onChange}) => {
+  const {visConfig} = layer.config;
+  const active: BitmapEditMode =
+    BITMAP_EDIT_MODES.find(({id}) => id !== 'off' && visConfig[id])?.id ?? 'off';
+  const intl = useIntl();
+  return (
+    <SidePanelSection>
+      <BitmapEditModeButtons
+        role="group"
+        aria-label={intl.formatMessage({id: 'layerVisConfigs.bitmapEditMode'})}
+      >
+        {BITMAP_EDIT_MODES.map(({id, label}) => (
+          <Button
+            key={id}
+            link
+            small
+            type="button"
+            aria-pressed={active === id}
+            onClick={() =>
+              onChange({
+                editBounds: id === 'editBounds',
+                alignMode: id === 'alignMode',
+                editWarp: id === 'editWarp'
+              })
+            }
+          >
+            <FormattedMessage id={label} />
+          </Button>
+        ))}
+      </BitmapEditModeButtons>
+    </SidePanelSection>
+  );
+};
+
+// One zoom level in, the view spans half the width and height around the same center.
+const HALF_VIEW_ZOOM_OFFSET = 1;
+
+// Place the image in the current map view, keeping its aspect ratio once its size is known.
+const BitmapFitToViewButton: React.FC<{
+  imageUrl?: string;
+  mapState?: MapState;
+  onChange: (v: Record<string, any>) => void;
+}> = ({imageUrl, mapState, onChange}) => {
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const cancel = useCallback(() => {
+    if (imageRef.current) {
+      imageRef.current.onload = null;
+      imageRef.current.onerror = null;
+      imageRef.current = null;
+    }
+  }, []);
+  // A fit still loading the previous image must not move the new one.
+  useEffect(() => cancel, [cancel, imageUrl]);
+
+  const canFit = Boolean(imageUrl && getBitmapBoundsFromMapState(mapState));
+  const fit = useCallback(
+    (zoomOffset: number) => {
+      // Unsynced split maps place the image in the first viewport, so zoom that one too.
+      const view = mapState && {
+        ...mapState,
+        zoom: mapState.zoom + zoomOffset,
+        splitMapViewports: mapState.splitMapViewports?.map(viewport => ({
+          ...viewport,
+          zoom: (viewport.zoom ?? mapState.zoom) + zoomOffset
+        }))
+      };
+      const viewBounds = getBitmapBoundsFromMapState(view);
+      if (!imageUrl || !viewBounds) return;
+      const apply = ([west, south, east, north]: [number, number, number, number]) =>
+        onChange({boundsWest: west, boundsSouth: south, boundsEast: east, boundsNorth: north});
+      cancel();
+      const image = new Image();
+      imageRef.current = image;
+      image.onload = () => {
+        cancel();
+        apply(
+          getBitmapBoundsFromMapState(view, {
+            width: image.naturalWidth,
+            height: image.naturalHeight
+          }) || viewBounds
+        );
+      };
+      // An image the browser can't decode fills the whole view.
+      image.onerror = () => {
+        cancel();
+        apply(viewBounds);
+      };
+      image.src = imageUrl;
+    },
+    [imageUrl, mapState, onChange, cancel]
+  );
+
+  return (
+    <SidePanelSection>
+      <BitmapActionRow>
+        <Button secondary small type="button" disabled={!canFit} onClick={() => fit(0)}>
+          <FormattedMessage id="layerVisConfigs.bitmapFitToView" />
+        </Button>
+        <Button
+          secondary
+          small
+          type="button"
+          disabled={!canFit}
+          onClick={() => fit(HALF_VIEW_ZOOM_OFFSET)}
+        >
+          <FormattedMessage id="layerVisConfigs.bitmapFitToHalfView" />
+        </Button>
+      </BitmapActionRow>
+    </SidePanelSection>
+  );
+};
+
 export const getLayerFields = (datasets: Datasets, layer: Layer) =>
   datasets[layer.config?.dataId || ''] ? datasets[layer.config.dataId].fields : [];
 
@@ -518,7 +686,9 @@ export const getLayerConfiguratorProps = (props: LayerConfiguratorProps) => ({
 export const getVisConfiguratorProps = (props: LayerConfiguratorProps) => ({
   layer: props.layer,
   fields: getLayerFields(props.datasets, props.layer),
+  dataset: getLayerDataset(props.datasets, props.layer),
   onChange: props.updateLayerVisConfig,
+  setLayerVisualChannelConfig: props.updateLayerVisualChannelConfig,
   setColorUI: props.updateLayerColorUI
 });
 
@@ -551,6 +721,7 @@ function getSourceColumnModes({type, supportedColumnModes}: Layer) {
 
 // Specialized tooltips use picking metadata or composition rather than dataset fields.
 const NON_FIELD_TOOLTIP_LAYERS = new Set<string>([
+  LAYER_TYPES.arcgisImage,
   LAYER_TYPES.bitmap,
   LAYER_TYPES.contour,
   LAYER_TYPES.donut,
@@ -613,7 +784,36 @@ export default function LayerConfiguratorFactory(
     return (
       <TextLabelPanel
         {...props}
+        // Count labels use the text baseline directly, without the point-radius offset.
+        aboveAlignment="bottom"
         fields={[createPointCountLabelField(intl.formatMessage({id: 'property.pointCount'}))]}
+      />
+    );
+  };
+
+  const FillPatternSelector: React.FC<{
+    layer: Layer;
+    disabled: boolean;
+    onChange: LayerConfiguratorProps['updateLayerVisConfig'];
+  }> = ({layer, disabled, onChange}) => {
+    const intl = useIntl();
+    // Plain string labels keep the list item titles readable.
+    const options = (layer.visConfigSettings.fillPattern?.options || []).map(id => ({
+      id,
+      label: intl.formatMessage({id: `layerVisConfigs.fillPatternTypes.${id}`})
+    }));
+    return (
+      <ItemSelector
+        selectedItems={options.find(
+          ({id}) => id === (layer.config.visConfig.fillPattern || 'solid')
+        )}
+        options={options}
+        disabled={disabled}
+        displayOption="label"
+        getOptionValue="id"
+        multiSelect={false}
+        searchable={false}
+        onChange={value => onChange({fillPattern: value})}
       />
     );
   };
@@ -758,7 +958,7 @@ export default function LayerConfiguratorFactory(
         id,
         label: <FormattedMessage id={`layerVisConfigs.point.${id}`} />
       }));
-      const opacityFields =
+      const numericPointFields =
         layer.type === LAYER_TYPES.point
           ? (visConfiguratorProps.fields || []).filter(
               ({type}) => type === ALL_FIELD_TYPES.integer || type === ALL_FIELD_TYPES.real
@@ -793,7 +993,7 @@ export default function LayerConfiguratorFactory(
               <LayerColorSelector {...layerConfiguratorProps} />
             )}
 
-            {opacityFields.length ? (
+            {numericPointFields.length ? (
               <LayerConfigGroup
                 label="layerVisConfigs.opacity"
                 collapsible
@@ -810,7 +1010,7 @@ export default function LayerConfiguratorFactory(
                       <FormattedMessage id="layerVisConfigs.point.fillOpacityField" />
                     </PanelLabel>
                     <FieldSelector
-                      fields={opacityFields}
+                      fields={numericPointFields}
                       value={layer.config.visConfig.fillOpacityField || 'placeholder.selectField'}
                       onSelect={field => {
                         const name = (field as Field | null)?.name;
@@ -935,6 +1135,31 @@ export default function LayerConfiguratorFactory(
               <VisConfigSwitch {...layer.visConfigSettings.billboard} {...visConfiguratorProps} />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
+
+          {numericPointFields.length > 0 ? (
+            <LayerConfigGroup
+              {...layer.visConfigSettings.drawOrderEnabled}
+              {...visConfiguratorProps}
+            >
+              {layer.config.visConfig.drawOrderEnabled ? (
+                <SidePanelSection>
+                  <PanelLabel>
+                    <FormattedMessage id="layerVisConfigs.point.drawOrderField" />
+                  </PanelLabel>
+                  <FieldSelector
+                    fields={numericPointFields}
+                    value={layer.config.visConfig.drawOrderField || 'placeholder.selectField'}
+                    onSelect={field =>
+                      visConfiguratorProps.onChange({
+                        drawOrderField: (field as Field | null)?.name || ''
+                      })
+                    }
+                    erasable
+                  />
+                </SidePanelSection>
+              ) : null}
+            </LayerConfigGroup>
+          ) : null}
 
           {/* text label */}
           <TextLabelPanel
@@ -1390,6 +1615,45 @@ export default function LayerConfiguratorFactory(
     }
 
     // TODO: Shan move these into layer class
+    _renderElevationOffset({layer, visConfiguratorProps, layerChannelConfigProps}) {
+      const {visConfig} = layer.config;
+      return (
+        <LayerConfigGroup
+          label={'layerVisConfigs.elevationOffset'}
+          description={'layerVisConfigs.elevationOffsetDescription'}
+          collapsible
+          disabled={!visConfig.filled}
+        >
+          {!layer.config.elevationOffsetField ? (
+            <VisConfigSlider
+              {...layer.visConfigSettings.elevationOffset}
+              {...visConfiguratorProps}
+              label={false}
+            />
+          ) : (
+            <VisConfigSlider
+              {...layer.visConfigSettings.elevationOffsetRange}
+              {...visConfiguratorProps}
+              label={false}
+              disabled={visConfig.fixedElevation}
+            />
+          )}
+          <ConfigGroupCollapsibleContent>
+            <ChannelByValueSelector
+              channel={layer.visualChannels.elevationOffset}
+              {...layerChannelConfigProps}
+            />
+            {layer.config.elevationOffsetField ? (
+              <VisConfigSwitch
+                {...layer.visConfigSettings.fixedElevation}
+                {...visConfiguratorProps}
+              />
+            ) : null}
+          </ConfigGroupCollapsibleContent>
+        </LayerConfigGroup>
+      );
+    }
+
     _renderHexagonIdLayerConfig({
       layer,
       visConfiguratorProps,
@@ -1501,6 +1765,8 @@ export default function LayerConfiguratorFactory(
               <VisConfigSwitch {...layer.visConfigSettings.fixedHeight} {...visConfiguratorProps} />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
+
+          {this._renderElevationOffset({layer, visConfiguratorProps, layerChannelConfigProps})}
 
           {/* text label */}
           <TextLabelPanel
@@ -1714,6 +1980,10 @@ export default function LayerConfiguratorFactory(
             />
             <ConfigGroupCollapsibleContent>
               <VisConfigSwitch {...layer.visConfigSettings.fadeTrail} {...visConfiguratorProps} />
+              <VisConfigSwitch
+                {...layer.visConfigSettings.useShortestPath}
+                {...visConfiguratorProps}
+              />
             </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
 
@@ -1846,9 +2116,26 @@ export default function LayerConfiguratorFactory(
         meta: {featureTypes = {}},
         config: {visConfig}
       } = layer;
+      const hasOutlinesAndLines = featureTypes.line && (featureTypes.point || featureTypes.polygon);
+      const pointOutlinesOff = Boolean(
+        featureTypes.point && !featureTypes.line && !featureTypes.polygon && !visConfig.stroked
+      );
       const elevationOffsetActive = Boolean(
         layer.config.elevationOffsetField || visConfig.elevationOffset > 0
       );
+
+      // Extruded polygons (height or elevation offset, with the fill on) draw no outlines. The
+      // elevation offset turns off point outlines too; height keeps them, so the switch still
+      // matters for points.
+      const polygonOutlinesHidden = Boolean(featureTypes.polygon && layer.isExtruded());
+      const outlinesHidden =
+        Boolean(elevationOffsetActive && visConfig.filled) ||
+        Boolean(polygonOutlinesHidden && !featureTypes.point);
+      const polygonStrokeDisabled = Boolean(
+        featureTypes.polygon && !featureTypes.line && outlinesHidden
+      );
+      const hoverOutlineOnly = pointOutlinesOff && visConfig.allowHover && !layer.isExtruded();
+      const pointWidthDisabled = pointOutlinesOff && !hoverOutlineOnly;
 
       return (
         <StyledLayerVisualConfigurator>
@@ -1874,11 +2161,19 @@ export default function LayerConfiguratorFactory(
 
           {/* stroke color */}
           <LayerConfigGroup
-            {...layer.visConfigSettings.stroked}
+            {...(featureTypes.line ? {} : layer.visConfigSettings.stroked)}
             {...visConfiguratorProps}
             label="layer.strokeColor"
-            disabled={Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={polygonStrokeDisabled}
           >
+            {hasOutlinesAndLines ? (
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.stroked}
+                label="layer.outline"
+                disabled={outlinesHidden}
+              />
+            ) : null}
             <ChannelByValueSelector
               channel={layer.visualChannels.strokeColor}
               {...layerChannelConfigProps}
@@ -1894,34 +2189,42 @@ export default function LayerConfiguratorFactory(
             )}
             <VisConfigSlider {...layer.visConfigSettings.strokeOpacity} {...visConfiguratorProps} />
           </LayerConfigGroup>
+          {polygonOutlinesHidden ? (
+            <StyledConfigGroupHint>
+              <FormattedMessage
+                id={
+                  visConfig.enable3d
+                    ? 'layer.polygonOutlineHeightHint'
+                    : 'layer.polygonOutlineElevationOffsetHint'
+                }
+              />
+            </StyledConfigGroupHint>
+          ) : null}
 
           {/* Stroke Width */}
           <LayerConfigGroup
             {...visConfiguratorProps}
-            {...(featureTypes.polygon ? layer.visConfigSettings.stroked : {})}
-            label="layer.strokeWidth"
+            {...(featureTypes.polygon && !featureTypes.line ? layer.visConfigSettings.stroked : {})}
+            label={hoverOutlineOnly ? 'layer.hoverOutlineWidth' : 'layer.strokeWidth'}
             collapsible
-            disabled={Boolean(featureTypes.polygon && elevationOffsetActive)}
+            disabled={pointWidthDisabled || polygonStrokeDisabled}
           >
-            {layer.config.sizeField ? (
+            <div inert={getInertAttribute(pointWidthDisabled)}>
               <VisConfigSlider
-                {...layer.visConfigSettings.sizeRange}
+                {...(layer.config.sizeField
+                  ? layer.visConfigSettings.sizeRange
+                  : layer.visConfigSettings.thickness)}
                 {...visConfiguratorProps}
-                label={false}
+                label={hoverOutlineOnly ? 'layer.hoverOutlineWidth' : false}
+                hideLabel
               />
-            ) : (
-              <VisConfigSlider
-                {...layer.visConfigSettings.thickness}
-                {...visConfiguratorProps}
-                label={false}
-              />
-            )}
-            <ConfigGroupCollapsibleContent>
-              <ChannelByValueSelector
-                channel={layer.visualChannels.size}
-                {...layerChannelConfigProps}
-              />
-            </ConfigGroupCollapsibleContent>
+              <ConfigGroupCollapsibleContent>
+                <ChannelByValueSelector
+                  channel={layer.visualChannels.size}
+                  {...layerChannelConfigProps}
+                />
+              </ConfigGroupCollapsibleContent>
+            </div>
           </LayerConfigGroup>
 
           {featureTypes.line ? (
@@ -1936,6 +2239,64 @@ export default function LayerConfiguratorFactory(
                   {...visConfiguratorProps}
                 />
                 <VisConfigSlider {...layer.visConfigSettings.gapLength} {...visConfiguratorProps} />
+              </ConfigGroupCollapsibleContent>
+            </LayerConfigGroup>
+          ) : null}
+
+          {/* Fill pattern */}
+          {featureTypes.polygon ? (
+            <LayerConfigGroup
+              label="layerVisConfigs.fillPattern"
+              collapsible
+              disabled={!visConfig.filled}
+            >
+              {/* With a pattern field, the layer's pattern is set as "Other values" below. */}
+              {layer.config.fillPatternField ? null : (
+                <FillPatternSelector
+                  layer={layer}
+                  disabled={!visConfig.filled}
+                  onChange={visConfiguratorProps.onChange}
+                />
+              )}
+              {/* The group only blocks the mouse; inert also keeps keyboard focus out. */}
+              <ConfigGroupCollapsibleContent inert={getInertAttribute(!visConfig.filled)}>
+                <ChannelByValueSelector
+                  channel={layer.visualChannels.fillPattern}
+                  {...layerChannelConfigProps}
+                  disabled={!visConfig.filled}
+                />
+                {layer.config.fillPatternField ? (
+                  <FillPatternByValueEditor
+                    layer={layer}
+                    disabled={!visConfig.filled}
+                    onChangeVisConfig={visConfiguratorProps.onChange}
+                    onChangeChannel={layerChannelConfigProps.onChange}
+                  />
+                ) : null}
+                {visConfig.fillPattern !== 'solid' || layer.config.fillPatternField ? (
+                  <>
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternSpacing}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternThickness}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSlider
+                      {...layer.visConfigSettings.fillPatternAngle}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                    <VisConfigSwitch
+                      {...layer.visConfigSettings.fillPatternBackground}
+                      {...visConfiguratorProps}
+                      disabled={!visConfig.filled}
+                    />
+                  </>
+                ) : null}
               </ConfigGroupCollapsibleContent>
             </LayerConfigGroup>
           ) : null}
@@ -1971,29 +2332,9 @@ export default function LayerConfiguratorFactory(
             </LayerConfigGroup>
           ) : null}
 
-          {/* Elevation Offset */}
-          {featureTypes.polygon ? (
-            <LayerConfigGroup
-              label={'layerVisConfigs.elevationOffset'}
-              description={'layerVisConfigs.elevationOffsetDescription'}
-              collapsible
-              disabled={!visConfig.filled}
-            >
-              {!layer.config.elevationOffsetField ? (
-                <VisConfigSlider
-                  {...layer.visConfigSettings.elevationOffset}
-                  {...visConfiguratorProps}
-                  label={false}
-                />
-              ) : null}
-              <ConfigGroupCollapsibleContent>
-                <ChannelByValueSelector
-                  channel={layer.visualChannels.elevationOffset}
-                  {...layerChannelConfigProps}
-                />
-              </ConfigGroupCollapsibleContent>
-            </LayerConfigGroup>
-          ) : null}
+          {featureTypes.polygon
+            ? this._renderElevationOffset({layer, visConfiguratorProps, layerChannelConfigProps})
+            : null}
 
           {/* Radius */}
           {featureTypes.point ? (
@@ -2032,6 +2373,7 @@ export default function LayerConfiguratorFactory(
           {/* text label */}
           <TextLabelPanel
             id={layer.id}
+            aboveAlignment="bottom"
             fields={visConfiguratorProps.fields}
             updateLayerTextLabel={this.props.updateLayerTextLabel}
             textLabel={layer.config.textLabel}
@@ -2040,7 +2382,7 @@ export default function LayerConfiguratorFactory(
       );
     }
 
-    _render3DLayerConfig({layer, visConfiguratorProps}) {
+    _render3DLayerConfig({layer, visConfiguratorProps, layerChannelConfigProps}) {
       return (
         <StyledLayerVisualConfigurator>
           <LayerConfigGroup label={'layer.3DModel'} collapsible>
@@ -2050,6 +2392,13 @@ export default function LayerConfiguratorFactory(
               customModelUrl={layer.config.visConfig.scenegraphCustomModelUrl}
               onChange={visConfiguratorProps.onChange}
             />
+            <ChannelByValueSelector
+              channel={layer.visualChannels.model}
+              {...layerChannelConfigProps}
+            />
+            {layer.config.modelField ? (
+              <ModelByValueEditor layer={layer} onChange={visConfiguratorProps.onChange} />
+            ) : null}
             <VisConfigSwitch
               {...layer.visConfigSettings.scenegraphColorEnabled}
               {...visConfiguratorProps}
@@ -2343,57 +2692,77 @@ export default function LayerConfiguratorFactory(
       return (
         <StyledLayerVisualConfigurator>
           <LayerConfigGroup label={'layer.imageSource'} collapsible>
-            <BitmapImageSourceSection dataset={dataset} onChange={visConfiguratorProps.onChange} />
+            {/* The key resets the URL field when the layer switches to another dataset. */}
+            <BitmapImageSourceSection
+              key={dataset?.id}
+              dataset={dataset}
+              onChange={visConfiguratorProps.onChange}
+            />
           </LayerConfigGroup>
           <LayerConfigGroup label={'layer.appearance'}>
             <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
-            <VisConfigSlider
-              {...layer.visConfigSettings.elevationOffset}
-              {...visConfiguratorProps}
-              description={undefined}
-            />
           </LayerConfigGroup>
-          <LayerConfigGroup label={'layer.bounds'} collapsible>
-            <VisConfigSwitch {...layer.visConfigSettings.editBounds} {...visConfiguratorProps} />
-            <BitmapBoundsSliders
-              key={layer.id}
-              layer={layer}
-              onChange={visConfiguratorProps.onChange}
-            />
-            <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />
-          </LayerConfigGroup>
-          <LayerConfigGroup label={'layer.alignment'} collapsible>
-            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
-            <VisConfigSwitch {...layer.visConfigSettings.alignMode} {...visConfiguratorProps} />
+          <LayerConfigGroup label={'layer.placement'}>
+            <BitmapEditModeSelector layer={layer} onChange={visConfiguratorProps.onChange} />
+            {layer.config.visConfig.editBounds && (
+              <AlignModeContainer>
+                <AlignModeStatus $highlight>
+                  <FormattedMessage id="layerVisConfigs.bitmapMoveHelp" />
+                </AlignModeStatus>
+              </AlignModeContainer>
+            )}
             {layer.config.visConfig.alignMode && (
               <BitmapAlignModeUI layer={layer} onChange={visConfiguratorProps.onChange} />
             )}
-            <VisConfigSwitch {...layer.visConfigSettings.editWarp} {...visConfiguratorProps} />
             {layer.config.visConfig.editWarp && (
               <AlignModeContainer>
                 <AlignModeStatus $highlight>
                   <FormattedMessage id="layerVisConfigs.bitmapWarpHelp" />
                 </AlignModeStatus>
-                {layer.config.visConfig.warpGrid?.points?.length !== 25 && (
-                  <AlignModeResetButton
-                    type="button"
-                    onClick={() =>
-                      visConfiguratorProps.onChange({warpGrid: layer.refineWarpGrid()})
-                    }
-                  >
-                    <FormattedMessage id="layerVisConfigs.refineBitmapGrid" />
-                  </AlignModeResetButton>
-                )}
-                {layer.config.visConfig.warpGrid?.points && (
-                  <AlignModeResetButton
-                    type="button"
-                    onClick={() => visConfiguratorProps.onChange({warpGrid: {}})}
-                  >
-                    <FormattedMessage id="layerVisConfigs.resetBitmapGrid" />
-                  </AlignModeResetButton>
-                )}
+                <BitmapActionRow>
+                  {layer.config.visConfig.warpGrid?.points?.length !== 25 && (
+                    <AlignModeResetButton
+                      type="button"
+                      onClick={() =>
+                        visConfiguratorProps.onChange({warpGrid: layer.refineWarpGrid()})
+                      }
+                    >
+                      <FormattedMessage id="layerVisConfigs.refineBitmapGrid" />
+                    </AlignModeResetButton>
+                  )}
+                  {layer.config.visConfig.warpGrid?.points && (
+                    <AlignModeResetButton
+                      type="button"
+                      onClick={() => visConfiguratorProps.onChange({warpGrid: {}})}
+                    >
+                      <FormattedMessage id="layerVisConfigs.resetBitmapGrid" />
+                    </AlignModeResetButton>
+                  )}
+                </BitmapActionRow>
               </AlignModeContainer>
             )}
+            <VisConfigSlider {...layer.visConfigSettings.rotation} {...visConfiguratorProps} />
+            <VisConfigSlider
+              {...layer.visConfigSettings.elevationOffset}
+              {...visConfiguratorProps}
+              description={undefined}
+            />
+            <BitmapFitToViewButton
+              imageUrl={(dataset?.metadata as BitmapDatasetMetadata | undefined)?.imageUrl}
+              mapState={this.props.mapState}
+              onChange={visConfiguratorProps.onChange}
+            />
+          </LayerConfigGroup>
+          <LayerConfigGroup label={'layer.bounds'} collapsible>
+            <VisConfigSwitch {...layer.visConfigSettings.showBounds} {...visConfiguratorProps} />
+            {/* Typed coordinates are for fine-tuning; placement usually happens on the map. */}
+            <ConfigGroupCollapsibleContent>
+              <BitmapBoundsSliders
+                key={layer.id}
+                layer={layer}
+                onChange={visConfiguratorProps.onChange}
+              />
+            </ConfigGroupCollapsibleContent>
           </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
       );
@@ -2454,6 +2823,47 @@ export default function LayerConfiguratorFactory(
           >
             <VisConfigSwitch {...visConfiguratorProps} {...layer.visConfigSettings.allowHover} />
           </LayerConfigGroup>
+        </StyledLayerVisualConfigurator>
+      );
+    }
+
+    _renderArcgisImageLayerConfig({layer, dataset, visConfiguratorProps}) {
+      const {layers = [], queryable} = dataset?.metadata ?? {};
+      const selectedName = layer.config.visConfig.arcgisLayer?.name ?? '';
+
+      return (
+        <StyledLayerVisualConfigurator>
+          {layers.length > 1 ? (
+            <LayerConfigGroup label={'layer.service'}>
+              <PanelLabel>
+                <FormattedMessage id={'layer.layer'} />
+              </PanelLabel>
+              <ItemSelector
+                selectedItems={layers.find(({name}) => name === selectedName) ?? null}
+                options={layers}
+                displayOption="title"
+                getOptionValue="name"
+                multiSelect={false}
+                searchable={layers.length > 10}
+                onChange={value => {
+                  // The default view has an empty name.
+                  const arcgisLayer = layers.find(({name}) => name === value);
+                  if (arcgisLayer) {
+                    visConfiguratorProps.onChange({arcgisLayer});
+                  }
+                }}
+              />
+            </LayerConfigGroup>
+          ) : null}
+          <LayerConfigGroup label={'layer.appearance'}>
+            <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
+            <VisConfigSwitch {...layer.visConfigSettings.transparent} {...visConfiguratorProps} />
+          </LayerConfigGroup>
+          {queryable ? (
+            <LayerConfigGroup label={'layer.interaction'}>
+              <VisConfigSwitch {...layer.visConfigSettings.allowHover} {...visConfiguratorProps} />
+            </LayerConfigGroup>
+          ) : null}
         </StyledLayerVisualConfigurator>
       );
     }
@@ -2554,6 +2964,13 @@ export default function LayerConfiguratorFactory(
               })}
             </LayerConfigGroup>
           ) : null}
+          <LayerConfigGroup
+            {...visConfiguratorProps}
+            label={'layer.interaction'}
+            collapsible={false}
+          >
+            <VisConfigSwitch {...visConfiguratorProps} {...layer.visConfigSettings.allowHover} />
+          </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
       );
     }
@@ -2683,12 +3100,12 @@ export default function LayerConfiguratorFactory(
             {...visConfiguratorProps}
             label="layerVisConfigs.contour.fillGroup"
           >
-            <div inert={!config.visConfig.filled}>
+            <div inert={getInertAttribute(!config.visConfig.filled)}>
               <VisConfigSlider {...settings.fillOpacity} {...visConfiguratorProps} />
             </div>
           </LayerConfigGroup>
           <LayerConfigGroup {...settings.stroked} {...visConfiguratorProps} label="layer.outline">
-            <div inert={!config.visConfig.stroked}>
+            <div inert={getInertAttribute(!config.visConfig.stroked)}>
               <ContourOutlineColorRow>
                 <Switch
                   id={`${layer.id}-contourColor-switch`}
@@ -2963,7 +3380,12 @@ export default function LayerConfiguratorFactory(
             // TODO figure out handler type. String or return type of layer.layerInfoModal ?
             <HowToButton onClick={() => openModal(layer.layerInfoModal as any)} />
           ) : null}
-          <LayerConfigGroup label={'layer.basic'} collapsible expanded={!layer.hasAllColumns()}>
+          <LayerConfigGroup
+            label={'layer.basic'}
+            collapsible
+            expanded={!layer.hasAllColumns()}
+            expandKey={config.dataId}
+          >
             <SourceDataSelector
               datasets={sourceDataSelectorOptions}
               id={layer.id}

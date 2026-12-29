@@ -51,6 +51,7 @@ import {
   MISSING_MAPBOX_TOKEN
 } from '@kepler.gl/constants';
 
+import {LayerHistoryMapRoot, withLayerEditHistory} from './layer-history-shortcuts';
 import SidePanelFactory from './side-panel';
 import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
@@ -76,6 +77,8 @@ import {
   observeDimensions,
   unobserveDimensions,
   hasPortableWidth,
+  normalizeAdditionalAttributions,
+  getAnimatedVisibility,
   getApplicationConfig,
   getConfiguredThemes
 } from '@kepler.gl/utils';
@@ -87,12 +90,12 @@ import {
   themeSpace,
   breakPointValues
 } from '@kepler.gl/styles';
-import {KeplerGlState} from '@kepler.gl/reducers';
+import {canApplyLayerEdit, getLayersHiddenByGroup, KeplerGlState} from '@kepler.gl/reducers';
 import {Provider} from '@kepler.gl/cloud-providers';
 
 // Maybe we should think about exporting this or creating a variable
 // as part of the base.js theme
-const GlobalStyle = styled.div`
+const GlobalStyle = styled(LayerHistoryMapRoot)`
   font-family: ${props => props.theme.fontFamily};
   font-weight: ${props => props.theme.fontWeight};
   font-size: ${props => props.theme.fontSize};
@@ -191,6 +194,7 @@ export const mapFieldsSelector = (props: KeplerGLProps, index = 0) => {
     onViewStateChange: props.onViewStateChange,
     onMouseMove: props.onMouseMove,
     deckGlProps: props.deckGlProps,
+    customGlobeBasemap: props.customGlobeBasemap,
     uiStateActions: props.uiStateActions,
     visStateActions: props.visStateActions,
     mapStateActions: props.mapStateActions,
@@ -240,6 +244,7 @@ export const sidePanelSelector = (props: KeplerGLProps, availableProviders, filt
   filters: props.visState.filters,
   layers: props.visState.layers,
   annotations: props.visState.annotations,
+  additionalAttributions: props.visState.additionalAttributions,
   cameraBookmarks: props.visState.cameraBookmarks,
   cameraTour: props.visState.cameraTour,
   layerOrder: props.visState.layerOrder,
@@ -266,6 +271,7 @@ export const plotContainerSelector = (props: KeplerGLProps) => ({
   charts: props.uiState.exportImage.charts,
   transparentBackground: props.uiState.exportImage.transparentBackground,
   center: props.uiState.exportImage.center,
+  customMapState: props.uiState.exportImage.customMapState,
   imageSize: props.uiState.exportImage.imageSize,
   escapeXhtmlForWebpack: props.uiState.exportImage.escapeXhtmlForWebpack,
 
@@ -305,6 +311,8 @@ export const modalContainerSelector = (props: KeplerGLProps, rootNode) => ({
 
   mapboxApiAccessToken: props.mapboxApiAccessToken,
   mapboxApiUrl: props.mapboxApiUrl,
+  customGlobeBasemap: props.customGlobeBasemap,
+  transformRequest: props.transformRequest,
   visStateActions: props.visStateActions,
   uiStateActions: props.uiStateActions,
   mapStyleActions: props.mapStyleActions,
@@ -380,35 +388,40 @@ export const datasetAttributionSelector = createSelector(
   }
 );
 
+/** Credits for the layer data and for its optional elevation source */
+const getLayerAttributions = (layer: any): AttributionWithStyle[] =>
+  [layer.meta?.attribution, layer.meta?.elevationAttribution].filter(credit => credit?.title);
+
 /**
- * Collect unique layer-level attributions from visible layers.
- * Builds a serialized cache key from attribution values so createSelector
- * can detect in-place mutations to layer.meta.
+ * Serialize the attributions of the layers drawn at `animationTimeMs`, or in the saved
+ * state when no time is given. Comparing values lets createSelector detect in-place
+ * mutations to layer.meta.
  */
-const layerAttributionKeySelector = (state: any): string => {
-  const layers: any[] = state.visState?.layers;
-  if (!layers) return '';
-  let key = '';
-  for (const layer of layers) {
-    if (layer.config?.isVisible && layer.meta?.attribution) {
-      const a = layer.meta.attribution;
-      key += `${a.title}\0${a.url}\0${a.logoUrl ?? ''}\0`;
-    }
-  }
-  return key;
+const layerAttributionKeySelector = (state: any, animationTimeMs?: number | null): string => {
+  const layers: any[] = state.visState?.layers ?? [];
+  const hiddenByGroup = getLayersHiddenByGroup(state.visState?.layerOrder, animationTimeMs);
+  return JSON.stringify(
+    layers
+      .filter(
+        layer =>
+          layer.config &&
+          !hiddenByGroup.has(layer.id) &&
+          getAnimatedVisibility(layer.config, animationTimeMs)
+      )
+      .flatMap(getLayerAttributions)
+  );
 };
 
+/**
+ * Collect unique layer-level attributions from visible layers.
+ */
 export const layerAttributionSelector = createSelector(
-  [(state: any) => state.visState?.layers, layerAttributionKeySelector],
-  (layers: any[]): AttributionWithStyle[] => {
+  [layerAttributionKeySelector],
+  (key: string): AttributionWithStyle[] => {
     const attributions: AttributionWithStyle[] = [];
-    if (!layers) return attributions;
-    for (const layer of layers) {
-      if (layer.config?.isVisible && layer.meta?.attribution) {
-        const attr = layer.meta.attribution;
-        if (attr.title && !attributions.find(a => a.title === attr.title && a.url === attr.url)) {
-          attributions.push(attr);
-        }
+    for (const attr of JSON.parse(key) as AttributionWithStyle[]) {
+      if (!attributions.find(a => a.title === attr.title && a.url === attr.url)) {
+        attributions.push(attr);
       }
     }
     return attributions;
@@ -416,10 +429,15 @@ export const layerAttributionSelector = createSelector(
 );
 
 export const attributionSelector = createSelector(
-  [datasetAttributionSelector, layerAttributionSelector],
+  [
+    datasetAttributionSelector,
+    layerAttributionSelector,
+    (state: Pick<KeplerGLProps, 'visState'>) => state.visState.additionalAttributions
+  ],
   (
     datasetAttributions: DatasetAttribution[],
-    layerAttributions: AttributionWithStyle[]
+    layerAttributions: AttributionWithStyle[],
+    additionalAttributions: DatasetAttribution[] = []
   ): {
     sources: DatasetAttribution[];
     logos: AttributionWithStyle[];
@@ -439,6 +457,20 @@ export const attributionSelector = createSelector(
         logos.push(layerAttribution);
       }
     });
+
+    for (const credit of normalizeAdditionalAttributions(additionalAttributions)) {
+      const index = uniqueTextAttributions.findIndex(
+        a =>
+          a.title === credit.title &&
+          (a.url || null) === credit.url &&
+          (!a.info || !credit.info || a.info === credit.info)
+      );
+      if (index === -1) {
+        uniqueTextAttributions.push(credit);
+      } else if (credit.info) {
+        uniqueTextAttributions[index] = credit;
+      }
+    }
 
     return {sources: uniqueTextAttributions, logos};
   }
@@ -485,6 +517,7 @@ type KeplerGLBasicProps = {
   theme?: object;
   cloudProviders?: Provider[];
   deckGlProps?: object;
+  customGlobeBasemap?: MapContainerProps['customGlobeBasemap'];
   onLoadCloudMapSuccess?: OnSuccessCallBack;
   onLoadCloudMapError?: OnErrorCallBack;
   onMouseMove?: (event: React.MouseEvent & {lngLat?: [number, number]}) => void;
@@ -499,7 +532,7 @@ type KeplerGLBasicProps = {
   topMapContainerProps?: object;
   bottomMapContainerProps?: object;
 
-  transformRequest?: (url: string) => {url: string};
+  transformRequest?: MapContainerProps['transformRequest'];
 
   /** Pass `false` to disable the remote RTL text plugin, or a URL string to self-host it. */
   RTLTextPlugin?: string | false;
@@ -536,16 +569,23 @@ function KeplerGlFactory(
 ): React.ComponentType<KeplerGLBasicProps & {selector: (...args: any[]) => KeplerGlState}> {
   const PreviewMapContainer = (props: MapContainerProps) => {
     const preview = useContext(EffectAnimationPreviewContext);
+    const animationTimeMs = preview?.animationTimeMs;
     const frame = useMemo(
-      () => projectDataTimeFrame(props.visState, preview?.animationTimeMs),
-      [props.visState, preview?.animationTimeMs]
+      () => projectDataTimeFrame(props.visState, animationTimeMs),
+      [props.visState, animationTimeMs]
     );
+    // Credit the layers drawn at the previewed frame. Layers can update their credits in place
+    // without a parent render, and reselect caches by argument identity, so pass a new object
+    // to read the current metadata.
+    const attribution = attributionSelector({visState: props.visState}, animationTimeMs);
     return (
       <MapContainer
         {...props}
         animationSourceVisState={props.visState}
         animationSourceEffects={props.visState.effects}
-        animationTimeMs={preview?.animationTimeMs}
+        animationTimeMs={animationTimeMs}
+        datasetAttributions={attribution.sources}
+        attributionLogos={attribution.logos}
         visState={preview?.effects ? {...frame, effects: preview.effects} : frame}
       />
     );
@@ -741,6 +781,10 @@ function KeplerGlFactory(
                 <ThemeProvider theme={theme}>
                   <CloudListProvider providers={cloudProviders}>
                     <GlobalStyle
+                      editable={!readOnly && !uiState.readOnly && !uiState.currentModal}
+                      canUndo={canApplyLayerEdit(visState, 'undo')}
+                      canRedo={canApplyLayerEdit(visState, 'redo')}
+                      historyActions={this.props.visStateActions}
                       className="kepler-gl"
                       id={`kepler-gl__${id}`}
                       style={{
@@ -839,10 +883,11 @@ function KeplerGlFactory(
     }
   }
 
-  return keplerGlConnect(
+  const ConnectedMap = keplerGlConnect(
     mapStateToProps,
     makeMapDispatchToProps
-  )(withTheme(KeplerGL)) as ReturnType<typeof KeplerGlFactory>;
+  )(withTheme(KeplerGL));
+  return withLayerEditHistory(ConnectedMap as ReturnType<typeof KeplerGlFactory>);
 }
 
 export function mapStateToProps(state: KeplerGlState, props: KeplerGLProps) {

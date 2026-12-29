@@ -3,6 +3,7 @@
 
 import './injector-test';
 import './container-test';
+import './map-container-test';
 
 import './modals';
 import './notifications';

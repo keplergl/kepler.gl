@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {fireEvent, within} from '@testing-library/react';
+import {act, fireEvent, screen, within} from '@testing-library/react';
 
 import {
   DatasetType,
@@ -11,12 +11,14 @@ import {
   EXPORT_MAP_FORMATS,
   PMTilesType
 } from '@kepler.gl/constants';
+import {FILE_CONFLICT_MSG} from '@kepler.gl/cloud-providers';
 import {messages} from '@kepler.gl/localization';
 import {INITIAL_UI_STATE} from '@kepler.gl/reducers';
 import {exportMapToHTML, initApplicationConfig} from '@kepler.gl/utils';
 import {IntlProvider} from 'react-intl';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 
+import {CloudListProvider} from '../../hooks/use-cloud-list-provider';
 import ExportHtmlMapFactory from './export-html-map';
 import ExportJsonMapFactory from './export-json-map';
 import ExportMapModalFactory from './export-map-modal';
@@ -540,5 +542,372 @@ describe('ExportMapModal', () => {
     expect(defaultProps.onChangeExportMapBranding).toHaveBeenCalledWith({
       appWebsite: 'https://updated.atlas.test'
     });
+  });
+});
+
+describe('ExportMapModal publishing', () => {
+  const publisher = {
+    name: 'pages',
+    displayName: 'Pages',
+    getUser: () => Promise.resolve({name: 'Ada', email: ''}),
+    canPublishHtml: () => true
+  };
+  const storage = {...publisher, name: 'drive', displayName: 'Drive', canPublishHtml: () => false};
+  // Host apps may pass providers that predate the publish hook
+  const legacy = {...publisher, name: 'legacy', displayName: 'Legacy', canPublishHtml: undefined};
+  const page = {url: 'https://pages.test/city', managementUrl: 'https://pages.test/manage/city'};
+  const onCancel = jest.fn();
+  // The container keeps the destination, because it renders the footer for downloads
+  function ControlledModal(props) {
+    const [destination, setDestination] = React.useState<any>('download');
+    return (
+      <ExportMapModal
+        {...defaultProps}
+        onCancel={onCancel}
+        destination={destination}
+        onChangeDestination={setDestination}
+        {...props}
+      />
+    );
+  }
+  const getModal = (props, providers) => (
+    <IntlProvider locale="en" messages={messages.en}>
+      <CloudListProvider providers={providers}>
+        <ControlledModal {...props} />
+      </CloudListProvider>
+    </IntlProvider>
+  );
+
+  async function renderPublish(
+    onPublishHtml,
+    providers: any[] = [storage, legacy, publisher],
+    props = {}
+  ) {
+    let view;
+    await act(async () => {
+      view = renderWithTheme(getModal({onPublishHtml, ...props}, providers));
+    });
+    return view;
+  }
+  const click = target => act(async () => void fireEvent.click(target));
+  const button = name => screen.getByRole('button', {name});
+  const destination = name =>
+    within(screen.getByRole('group', {name: 'Destination'})).getByRole('button', {name});
+  const queryFooter = () => document.querySelector<HTMLElement>('.modal--footer');
+  const footerButton = name => within(queryFooter() as HTMLElement).getByRole('button', {name});
+  const selectPublish = () => click(destination('Publish'));
+
+  test('is hidden without a provider that can publish', async () => {
+    await renderPublish(jest.fn(), [storage, legacy]);
+    expect(screen.queryByRole('group', {name: 'Destination'})).not.toBeInTheDocument();
+    expect(queryFooter()).not.toBeInTheDocument();
+  });
+
+  test('is hidden for JSON exports', async () => {
+    await act(async () => {
+      renderWithTheme(
+        getModal(
+          {
+            onPublishHtml: jest.fn(),
+            destination: 'publish',
+            options: {format: EXPORT_MAP_FORMATS.JSON}
+          },
+          [publisher]
+        )
+      );
+    });
+    expect(screen.queryByRole('group', {name: 'Destination'})).not.toBeInTheDocument();
+    expect(queryFooter()).not.toBeInTheDocument();
+  });
+
+  test('downloads by default and keeps the published address when switching back', async () => {
+    await renderPublish(jest.fn().mockResolvedValue(page));
+    expect(destination('Download')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('Pages')).not.toBeInTheDocument();
+    expect(queryFooter()).not.toBeInTheDocument();
+
+    await selectPublish();
+    expect(destination('Publish')).toHaveAttribute('aria-pressed', 'true');
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+    await click(destination('Download'));
+    expect(screen.queryByDisplayValue(page.url)).not.toBeInTheDocument();
+    expect(queryFooter()).not.toBeInTheDocument();
+
+    await selectPublish();
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+  });
+
+  test('explains publishing next to the destination without selecting it', async () => {
+    await renderPublish(jest.fn());
+    const help = button('About publishing');
+    expect(help).toHaveAttribute('aria-describedby', 'export-map-publish-help');
+
+    await click(help);
+    expect(destination('Publish')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('closes the dialog with Cancel while publishing is selected', async () => {
+    await renderPublish(jest.fn());
+    await selectPublish();
+    await click(footerButton('Cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test('ignores a result that arrives after publishing with another provider', async () => {
+    const other = {...publisher, name: 'other', displayName: 'Other'};
+    const otherPage = {url: 'https://other.test/city'};
+    let finishFirst;
+    const onPublishHtml = jest
+      .fn()
+      .mockReturnValueOnce(new Promise(resolve => (finishFirst = resolve)))
+      .mockResolvedValueOnce(otherPage);
+    await renderPublish(onPublishHtml, [publisher, other]);
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+    expect(footerButton('Publish')).toBeDisabled();
+
+    await click(screen.getByText('Other'));
+    await click(footerButton('Publish'));
+    await act(async () => finishFirst(page));
+    expect(screen.getByDisplayValue(otherPage.url)).toBeVisible();
+    expect(screen.queryByDisplayValue(page.url)).not.toBeInTheDocument();
+  });
+
+  test('warns about public data and shows the address of the published page', async () => {
+    const onPublishHtml = jest.fn().mockResolvedValue(page);
+    await renderPublish(onPublishHtml);
+    await selectPublish();
+    expect(screen.queryByText('Drive')).not.toBeInTheDocument();
+    expect(screen.getByText(/Anyone can open the published page/)).toBeVisible();
+    expect(footerButton('Publish')).toBeDisabled();
+
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+
+    expect(onPublishHtml).toHaveBeenCalledWith(publisher, {overwrite: false});
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+    expect(screen.getByRole('link', {name: 'Manage page'})).toHaveAttribute(
+      'href',
+      page.managementUrl
+    );
+  });
+
+  const KEY_WARNING = /contain access keys that will be public/;
+  const mapWith = (metadata, mapStyle = {}, layerConfig = {}) => ({
+    datasets: {a: {label: 'Roads', metadata}},
+    config: {
+      config: {
+        visState: {layers: [{config: {label: 'Trees', ...layerConfig}}]},
+        mapStyle: {mapStyles: {custom: {label: 'My style', ...mapStyle}}}
+      }
+    }
+  });
+
+  test.each([
+    ['a tile template', mapWith({tilesetDataUrl: 'https://{s}.t.test/{z}/{x}?api_key=k'}), 'Roads'],
+    ['a signed link', mapWith({source: 'https://s3.test/a.csv?X-Amz-Signature=k'}), 'Roads'],
+    [
+      'a nested address',
+      mapWith({tiles: [`https://r.test/?url=${encodeURIComponent('https://c.test/a?token=k')}`]}),
+      'Roads'
+    ],
+    ['a password', mapWith({source: 'https://me:pass@files.test/a.csv'}), 'Roads'],
+    ['a style token', mapWith({}, {accessToken: 'pk.k'}), 'My style'],
+    ['a style address', mapWith({}, {url: 'https://m.test/style.json?key=k'}), 'My style'],
+    ['a layer model', mapWith({}, {}, {visConfig: {model: 'https://m.test/?apiKey=k'}}), 'Trees']
+  ])('names what makes an access key public: %s', async (_, props, name) => {
+    await renderPublish(jest.fn(), [publisher], props);
+    await selectPublish();
+    expect(screen.getByText(KEY_WARNING)).toBeVisible();
+    expect(screen.getByText(KEY_WARNING)).toHaveTextContent(name);
+  });
+
+  test('does not warn about maps without access keys', async () => {
+    const metadata = {
+      source: 'https://files.test/a.csv?version=2&keyword=tokens',
+      tilesetDataUrl: 'https://t.test/{z}/{x}/{y}.pbf?key=',
+      description: 'Which key? None.'
+    };
+    await renderPublish(jest.fn(), [publisher], mapWith(metadata, {accessToken: ''}));
+    await selectPublish();
+    expect(screen.queryByText(KEY_WARNING)).not.toBeInTheDocument();
+  });
+
+  test('warns about 3D tiles tokens only when they are included', async () => {
+    const map = mapWith({tile3dAccessToken: 'k', tilesetUrl: 'https://t.test/tileset.json'});
+    const options = {...INITIAL_UI_STATE.exportMap, includeLayerApiKeys: false};
+    const {unmount} = await renderPublish(jest.fn(), [publisher], {...map, options});
+    await selectPublish();
+    expect(screen.queryByText(KEY_WARNING)).not.toBeInTheDocument();
+    unmount();
+
+    await renderPublish(jest.fn(), [publisher], {
+      ...map,
+      options: {...options, includeLayerApiKeys: true}
+    });
+    await selectPublish();
+    expect(screen.getByText(KEY_WARNING)).toHaveTextContent('Roads');
+  });
+
+  test('does not blame Mapbox style previews, which the export cleans', async () => {
+    const style = {url: 'mapbox://styles/me/abc', icon: 'https://m.test/a?access_token=site'};
+    await renderPublish(jest.fn(), [publisher], mapWith({}, style));
+    await selectPublish();
+    expect(screen.queryByText(KEY_WARNING)).not.toBeInTheDocument();
+  });
+
+  test.each([
+    [undefined, false],
+    ['  ', false],
+    ['pk.mine', true]
+  ])('needs a token of the user to publish a Mapbox basemap: %p', async (token, canPublish) => {
+    await renderPublish(jest.fn(), [publisher], {
+      needsMapboxToken: true,
+      options: {...INITIAL_UI_STATE.exportMap, HTML: {userMapboxToken: token}}
+    });
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+
+    expect(footerButton('Publish').hasAttribute('disabled')).toBe(!canPublish);
+    expect(screen.queryAllByText(/Enter your own Mapbox access token/)).toHaveLength(
+      canPublish ? 0 : 1
+    );
+  });
+
+  test('replaces an existing page only after confirmation', async () => {
+    const onPublishHtml = jest
+      .fn()
+      .mockRejectedValueOnce(new Error(FILE_CONFLICT_MSG))
+      .mockResolvedValueOnce(page);
+    await renderPublish(onPublishHtml);
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+    expect(screen.getByText(/already have a page with this name/)).toBeVisible();
+
+    await click(footerButton('Replace page'));
+    expect(onPublishHtml).toHaveBeenLastCalledWith(publisher, {overwrite: true});
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+  });
+
+  test('keeps the footer in view when a result appears, but not while typing a name', async () => {
+    const scrolled: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      scrolled.push(this);
+    };
+    try {
+      await renderPublish(jest.fn().mockRejectedValue(new Error(FILE_CONFLICT_MSG)), [publisher]);
+      await selectPublish();
+      await click(screen.getByText('Pages'));
+      expect(scrolled).toHaveLength(0);
+
+      await click(footerButton('Publish'));
+      expect(scrolled.pop()).toContainElement(footerButton('Replace page'));
+
+      scrolled.length = 0;
+      await click(button('Map details'));
+      const name = screen.getByRole('textbox', {name: 'Name'});
+      fireEvent.change(name, {target: {value: 'Other map'}});
+      fireEvent.change(name, {target: {value: 'City map'}});
+      expect(footerButton('Replace page')).toBeVisible();
+      expect(scrolled).toHaveLength(0);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  test.each([
+    ['a conflict', () => Promise.reject(new Error(FILE_CONFLICT_MSG)), 'Replace page'],
+    ['a published page', () => Promise.resolve(page), 'Publish']
+  ])('forgets %s when another account logs in', async (_, firstResult, label) => {
+    let user: any = {name: 'Ada', email: ''};
+    const switching = {
+      ...publisher,
+      getUser: () => Promise.resolve(user),
+      logout: async () => void (user = null),
+      login: async () => (user = {name: 'Grace', email: ''})
+    };
+    const onPublishHtml = jest.fn().mockImplementationOnce(firstResult).mockResolvedValue({
+      url: 'https://pages.test/grace'
+    });
+    await renderPublish(onPublishHtml, [switching]);
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+    expect(footerButton(label)).toBeEnabled();
+
+    await click(button('Logout'));
+    await click(button('Login'));
+    expect(screen.getByText('Grace')).toBeVisible();
+    expect(screen.queryByDisplayValue(page.url)).not.toBeInTheDocument();
+
+    await click(footerButton('Publish'));
+    expect(onPublishHtml).toHaveBeenLastCalledWith(switching, {overwrite: false});
+  });
+
+  test('publishes without a second footer in dialogs that do not handle the destination', async () => {
+    const onPublishHtml = jest.fn().mockResolvedValue(page);
+    await renderPublish(onPublishHtml, [publisher], {
+      destination: undefined,
+      onChangeDestination: undefined
+    });
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    expect(queryFooter()).not.toBeInTheDocument();
+
+    const [, publishButton] = screen.getAllByRole('button', {name: 'Publish'});
+    await click(publishButton);
+    expect(onPublishHtml).toHaveBeenCalledWith(publisher, {overwrite: false});
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+  });
+
+  test('asks again when the page name changes after a conflict', async () => {
+    const onPublishHtml = jest.fn().mockRejectedValue(new Error(FILE_CONFLICT_MSG));
+    await renderPublish(onPublishHtml, [publisher]);
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+    expect(footerButton('Replace page')).toBeVisible();
+
+    await click(button('Map details'));
+    fireEvent.change(screen.getByRole('textbox', {name: 'Name'}), {target: {value: 'Other map'}});
+    await click(footerButton('Publish'));
+    expect(onPublishHtml).toHaveBeenLastCalledWith(publisher, {overwrite: false});
+  });
+
+  test.each([
+    ['the Login button', () => button('Login')],
+    ['the provider tile', () => screen.getByText('Pages')]
+  ])('can publish again after logging in with %s when the session expires', async (_, getLogin) => {
+    const user = {name: 'Ada', email: ''};
+    const expiring = {
+      ...publisher,
+      getUser: jest.fn().mockResolvedValue(user),
+      login: jest.fn().mockResolvedValue(user)
+    };
+    await renderPublish(jest.fn().mockRejectedValue(new Error('Session expired')), [expiring]);
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+
+    expiring.getUser.mockResolvedValue(null);
+    await click(footerButton('Publish'));
+    expect(screen.queryByRole('button', {name: 'Logout'})).not.toBeInTheDocument();
+    await click(getLogin());
+
+    expect(expiring.login).toHaveBeenCalledTimes(1);
+    expect(button('Logout')).toBeInTheDocument();
+    expect(footerButton('Publish')).toBeEnabled();
+  });
+
+  test('shows why publishing failed and allows another attempt', async () => {
+    await renderPublish(jest.fn().mockRejectedValue(new Error('Storage quota exceeded')));
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+    expect(screen.getByText('Storage quota exceeded')).toBeVisible();
+    expect(footerButton('Publish')).toBeEnabled();
   });
 });

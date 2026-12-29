@@ -7,6 +7,7 @@ export enum DatasetType {
   VECTOR_TILE = 'vector-tile',
   RASTER_TILE = 'raster-tile',
   WMS_TILE = 'wms-tile',
+  ARCGIS_IMAGE = 'arcgis-image',
   TILE_3D = 'tile-3d',
   BITMAP = 'bitmap',
   ZARR = 'zarr'
@@ -252,6 +253,34 @@ export type WMSDatasetMetadata = {
   layers: WMSServiceLayer[];
   label?: string;
   attribution?: string;
+};
+
+/** ArcGIS services that render images on request. */
+export type ArcGISImageServiceType = 'MapServer' | 'ImageServer';
+
+/** A map service sublayer or an image service raster function. */
+export type ArcGISServiceLayer = {
+  /** Sublayer id or raster function name. Empty means the service's default view. */
+  name: string;
+  title: string;
+};
+
+export type ArcGISImageDatasetMetadata = {
+  type: typeof REMOTE_TILE;
+  serviceType: ArcGISImageServiceType;
+  /** Service root, without a sublayer or query. */
+  serviceUrl: string;
+  label: string;
+  attribution: string;
+  /** [west, south, east, north], or null when the service projection is not handled. */
+  bounds: [number, number, number, number] | null;
+  maxImageWidth?: number;
+  maxImageHeight?: number;
+  /** Whether the service answers identify requests. */
+  queryable: boolean;
+  layers: ArcGISServiceLayer[];
+  /** Name of the layer to show first, when the URL pointed at a sublayer. */
+  defaultLayer?: string;
 };
 
 /** A non-spatial dimension of a Zarr variable, e.g. `time`, `band`, `depth`. */

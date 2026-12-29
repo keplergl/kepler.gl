@@ -4,11 +4,13 @@
 import React, {FC, useCallback, useMemo} from 'react';
 import styled from 'styled-components';
 import {
+  ClientRect,
   DndContext,
   DragMoveEvent,
   DragStartEvent,
   DragEndEvent,
   PointerSensor,
+  getClientRect,
   useSensor,
   useSensors
 } from '@dnd-kit/core';
@@ -25,11 +27,13 @@ import {
   isAnnotationVisibleOnGlobe,
   movePoint,
   moveRulerEndpoint,
+  moveRulerVertex,
+  insertRulerVertex,
   moveText,
   resizeCircle
 } from './annotation-utils';
 
-const AnnotationOverlayContainer = styled.div`
+const AnnotationOverlayContainer = styled.div<{$isInteractive: boolean}>`
   position: absolute;
   top: 0;
   left: 0;
@@ -38,6 +42,7 @@ const AnnotationOverlayContainer = styled.div`
   pointer-events: none;
   overflow: hidden;
   z-index: 0;
+  ${props => (props.$isInteractive ? '' : '& * { pointer-events: none !important; }')}
 `;
 
 const AnnotationSvgContainer = styled.svg`
@@ -60,9 +65,13 @@ export type AnnotationOverlayProps = {
   getAnnotationOpacity?: (annotationId: string) => number;
   /** Elapsed presentation time; omitted outside animation preview or export. */
   animationTimeMs?: number | null;
+  /** Preview the first fade values on a map with a tour before playback starts. */
+  showOpeningOpacity?: boolean;
   selectedAnnotationId: string | null;
   isEditingAnnotationText: boolean;
   isAnnotationMode: boolean;
+  /** False lets every pointer event through to the map, links included. Defaults to true. */
+  isInteractive?: boolean;
   mapIndex: number;
   viewport: MapViewport;
   isGlobeEnabled?: boolean;
@@ -77,9 +86,11 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   readoutValues,
   getAnnotationOpacity = () => 1,
   animationTimeMs,
+  showOpeningOpacity = false,
   selectedAnnotationId,
   isEditingAnnotationText,
   isAnnotationMode,
+  isInteractive = true,
   mapIndex,
   viewport,
   isGlobeEnabled,
@@ -88,17 +99,22 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   updateAnnotation: onUpdateAnnotation,
   setSelectedAnnotation: onSetSelectedAnnotation
 }) => {
+  // Before playback, overlapping captions should match the opening frame.
+  // Keep faded annotations selectable while authoring outside a preview.
+  const opacityTime =
+    animationTimeMs ??
+    (showOpeningOpacity && !isAnnotationMode && !isEditingAnnotationText ? 0 : null);
   const getOpacity = useCallback(
     (annotation: Annotation) =>
-      getAnnotationOpacity(annotation.id) * getLayerOpacityFactor(annotation, animationTimeMs),
-    [getAnnotationOpacity, animationTimeMs]
+      getAnnotationOpacity(annotation.id) * getLayerOpacityFactor(annotation, opacityTime),
+    [getAnnotationOpacity, opacityTime]
   );
   const annotationsToRender = useMemo(
     () =>
       annotations
         .filter(
           ann =>
-            (ann.mapIndex ?? 0) === mapIndex &&
+            (ann.showOnBothMaps === true || (ann.mapIndex ?? 0) === mapIndex) &&
             getAnimatedVisibility(ann, animationTimeMs) &&
             // Hide annotations on the far side of the globe (occluded by the planet)
             (!isGlobeEnabled || isAnnotationVisibleOnGlobe(ann, viewport))
@@ -108,6 +124,23 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   );
 
   const draggedAnnotationRef = React.useRef<Annotation | null>(null);
+
+  // A handle is drawn at the point it drags, so it moves during its own drag. dnd-kit
+  // subtracts the dragged element's movement from the drag delta whenever it measures it
+  // again (after any change to the page), which pulls the point off the pointer. Measure
+  // the handle once per drag so the delta is the pointer's movement alone.
+  const dragStartRectRef = React.useRef<ClientRect | null>(null);
+  const measuring = useMemo(
+    () => ({
+      draggable: {
+        measure: (element: HTMLElement) => {
+          if (!dragStartRectRef.current) dragStartRectRef.current = getClientRect(element);
+          return dragStartRectRef.current;
+        }
+      }
+    }),
+    []
+  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -139,19 +172,31 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
 
   const handleDragStart = useCallback(
     (ev: DragStartEvent) => {
-      const annId = `${ev.active.id}`.split(':')[0];
-      const ann = annotations.find(a => a.id === annId) ?? null;
+      dragStartRectRef.current = null;
+      const [annId, handleKind, handleIndex] = `${ev.active.id}`.split(':');
+      let ann = annotations.find(a => a.id === annId) ?? null;
+      if (ann && handleKind === 'INSERT_RULER_VERTEX') {
+        // Split the segment at its midpoint now; the drag then moves the new point.
+        const changes = insertRulerVertex(ann, Number(handleIndex), isGlobeEnabled);
+        if (Object.keys(changes).length) {
+          ann = {...ann, ...changes} as Annotation;
+          onUpdateAnnotation(ann.id, changes);
+        } else {
+          // A full path takes no new point; dragging must not move the existing one.
+          ann = null;
+        }
+      }
       draggedAnnotationRef.current = ann;
       if (ann) {
         onSetSelectedAnnotation(ann.id, false);
       }
     },
-    [annotations, onSetSelectedAnnotation]
+    [annotations, onSetSelectedAnnotation, onUpdateAnnotation, isGlobeEnabled]
   );
 
   const handleDragMove = useCallback(
     (ev: DragMoveEvent) => {
-      const [annId, handleKind] = `${ev.active.id}`.split(':');
+      const [annId, handleKind, handleIndex] = `${ev.active.id}`.split(':');
       const draggedAnn = draggedAnnotationRef.current;
       if (!draggedAnn || draggedAnn.id !== annId) return;
 
@@ -165,6 +210,25 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
           break;
         case 'MOVE_RULER_END':
           changes = moveRulerEndpoint(draggedAnn, 'end', ev.delta, viewport, pickWorldPosition);
+          break;
+        case 'MOVE_RULER_VERTEX':
+          changes = moveRulerVertex(
+            draggedAnn,
+            Number(handleIndex),
+            ev.delta,
+            viewport,
+            pickWorldPosition
+          );
+          break;
+        case 'INSERT_RULER_VERTEX':
+          // The inserted point follows the segment's start.
+          changes = moveRulerVertex(
+            draggedAnn,
+            Number(handleIndex) + 1,
+            ev.delta,
+            viewport,
+            pickWorldPosition
+          );
           break;
         case 'MOVE_TEXT':
           changes = moveText(draggedAnn, ev.delta, viewport, pickWorldPosition);
@@ -182,6 +246,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
 
   const handleDragEnd = useCallback((_ev: DragEndEvent) => {
     draggedAnnotationRef.current = null;
+    dragStartRectRef.current = null;
   }, []);
 
   const handleSelectAnnotation = useCallback(
@@ -205,9 +270,10 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
   const {width, height} = viewport;
 
   return (
-    <AnnotationOverlayContainer>
+    <AnnotationOverlayContainer $isInteractive={isInteractive}>
       <DndContext
         sensors={sensors}
+        measuring={measuring}
         accessibility={accessibility}
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
@@ -262,6 +328,7 @@ const AnnotationOverlay: FC<AnnotationOverlayProps> = ({
                 viewport={viewport}
                 isEditing={isAnnotationMode}
                 isSelected={annotation.id === selectedAnnotationId}
+                onUpdateAnnotation={changes => onUpdateAnnotation(annotation.id, changes)}
               />
             ))}
         </AnnotationSvgContainer>

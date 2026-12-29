@@ -27,27 +27,33 @@ jest.mock('./widget', () => ({
   })
 }));
 
-import widgetView from './index';
+import createWidget from './index';
+import {KeplerGlWidget} from './widget';
 
 const MODEL_EVENTS = ['change:data', 'change:config', 'change:height'] as const;
 
-type ModelEvent = (typeof MODEL_EVENTS)[number];
+type ModelEvent = (typeof MODEL_EVENTS)[number] | 'msg:custom' | 'change:_browser_config';
+type Listener = (message?: unknown) => void;
 
 function createModel() {
-  const listeners = new Map<ModelEvent, Set<() => void>>();
+  const listeners = new Map<ModelEvent, Set<Listener>>();
+  const state: Record<string, unknown> = {_config_revision: 0, _browser_config: {}};
 
   return {
-    on(eventName: ModelEvent, callback: () => void) {
-      const handlers = listeners.get(eventName) ?? new Set<() => void>();
+    state,
+    get: (key: string) => state[key],
+    set: jest.fn(),
+    on(eventName: ModelEvent, callback: Listener) {
+      const handlers = listeners.get(eventName) ?? new Set<Listener>();
       handlers.add(callback);
       listeners.set(eventName, handlers);
     },
-    off(eventName: ModelEvent, callback: () => void) {
+    off(eventName: ModelEvent, callback: Listener) {
       listeners.get(eventName)?.delete(callback);
     },
-    emit(eventName: ModelEvent) {
+    emit(eventName: ModelEvent, message?: unknown) {
       for (const callback of listeners.get(eventName) ?? []) {
-        callback();
+        callback(message);
       }
     },
     listenerCount(eventName: ModelEvent) {
@@ -56,8 +62,14 @@ function createModel() {
   };
 }
 
-function renderView(model: ReturnType<typeof createModel>) {
-  const cleanup = widgetView.render({
+function initializeWidget(model: ReturnType<typeof createModel>) {
+  const widget = createWidget();
+  const dispose = widget.initialize({model: model as unknown as WidgetModel});
+  return {widget, dispose};
+}
+
+function renderView(model: ReturnType<typeof createModel>, {widget} = initializeWidget(model)) {
+  const cleanup = widget.render({
     model: model as unknown as WidgetModel,
     el: document.createElement('div')
   });
@@ -121,5 +133,31 @@ describe('jupyter widget view listeners', () => {
     cleanupSecond();
     model.emit(eventName);
     expect(second[handler]).toHaveBeenCalledTimes(2);
+  });
+
+  test('keeps following other pages after its views are removed', () => {
+    const model = createModel();
+    const initialized = initializeWidget(model);
+    renderView(model, initialized)();
+
+    const config = {version: 'v1', config: {mapState: {zoom: 9}}};
+    model.state._browser_config = {id: 'another-page-1', config, revision: 0};
+    model.emit('change:_browser_config');
+    expect(model.set).toHaveBeenCalledWith('config', config);
+
+    initialized.dispose();
+    expect(model.listenerCount('msg:custom')).toBe(0);
+    expect(model.listenerCount('change:_browser_config')).toBe(0);
+  });
+
+  test('gives all views of a model the same config sync', () => {
+    const model = createModel();
+    const initialized = initializeWidget(model);
+    (KeplerGlWidget as unknown as jest.Mock).mockClear();
+    renderView(model, initialized);
+    renderView(model, initialized);
+    const [first, second] = (KeplerGlWidget as unknown as jest.Mock).mock.calls;
+    expect(first[2]).toBeDefined();
+    expect(second[2]).toBe(first[2]);
   });
 });

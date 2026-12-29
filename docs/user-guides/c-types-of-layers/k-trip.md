@@ -80,6 +80,10 @@ B,40.64222,-74.33001,1565578243
 
   Trail length determines how long it takes for a path to completely fade out in seconds. This can be adjusted using the slider. Short trail length retains few historical locations while long trail length retain more and show a longer tail.
 
+- Dateline crossings
+
+  Trips follow the input longitudes by default. Turn on **Use shortest path** under **Trail Length** to take the shorter route between each pair of consecutive points. For example, a leg from 100°E to 90°W follows the input 190° west through Greenwich by default, or 170° east across the dateline with the switch on.
+
 - Animation speed
 
   Animation speed can be adjusted using the animation control at the bottom.

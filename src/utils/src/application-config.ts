@@ -111,6 +111,32 @@ export type KeplerAcceptedFileFormat =
   | 'fgb'
   | 'flatgeobuf';
 
+/** Elevation source that serves DEM image tiles */
+export type RasterElevationSource = {
+  /** Tile URL template with {z}, {x} and {y}, or a URL of a raster .pmtiles archive */
+  url: string;
+  /** How elevation is stored in pixel colors. Default is 'terrarium'. */
+  encoding?: 'terrarium' | 'mapbox';
+  /** Lowest zoom level that has tiles. Default is 0. */
+  minZoom?: number;
+  /** Highest zoom level to request. Deeper zooms and gaps in coverage use parent tiles. Default is 15. */
+  maxZoom?: number;
+  /** Credit displayed on the map */
+  attribution?: {title: string; url: string};
+};
+
+/**
+ * Public global elevation tiles by Mapterhorn. No API key is needed.
+ * The project publishes no usage limits or availability guarantees.
+ */
+export const MAPTERHORN_ELEVATION_SOURCE: RasterElevationSource = {
+  url: 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp',
+  encoding: 'terrarium',
+  // Some regions have deeper tiles, but the extra detail isn't visible in a simplified mesh
+  maxZoom: 15,
+  attribution: {title: '© Mapterhorn', url: 'https://mapterhorn.com/attribution'}
+};
+
 export type KeplerApplicationConfig = {
   /** Default name of export HTML file, can be overridden by user */
   defaultHtmlName?: string;
@@ -164,6 +190,12 @@ export type KeplerApplicationConfig = {
   rasterServerUrls?: string[];
   /** If true then try to fetch quantized elevation meshes from raster servers */
   rasterServerSupportsElevation?: boolean;
+  /**
+   * DEM tiles used to elevate raster tile layers without a mesh server. Not set by default, because
+   * the tile host can see which areas are viewed. When set, it's used instead of raster servers.
+   * See MAPTERHORN_ELEVATION_SOURCE for a public global source.
+   */
+  rasterElevationSource?: RasterElevationSource | null;
   /** How many times to retry a request if case of rasterServerServerErrorsToRetry errors */
   rasterServerMaxRetries?: number;
   /** How long between retries */
@@ -178,6 +210,11 @@ export type KeplerApplicationConfig = {
   // WMS layer config -- Experimental
   // WMS layer is under development and not ready for production use. Disabled by default.
   enableWMSLayer?: boolean;
+
+  // ArcGIS map and image service layer config
+  // Enabled by default. Set false to hide ArcGIS in Add Data and layer type pickers.
+  // Existing ArcGIS layers in saved maps can still render.
+  enableArcGISLayer?: boolean;
 
   // Zarr layer config -- Experimental
   // Enabled by default. Set false to hide Zarr in Add Data and layer type pickers.
@@ -255,10 +292,26 @@ export type KeplerApplicationConfig = {
   enableMapNavigationControl?: boolean;
 
   /**
+   * Whether to show a side panel header button that toggles full screen for the kepler.gl UI.
+   * Enabled by default. Application UI rendered outside of kepler.gl is hidden in full screen.
+   * The button is not shown where the browser does not allow full screen, such as an iframe
+   * without `allow="fullscreen"`.
+   *
+   * @example
+   * ```
+   * initApplicationConfig({enableFullscreenControl: false});
+   * ```
+   */
+  enableFullscreenControl?: boolean;
+
+  /**
    * Whether to enable the map context menu for coordinates and annotations. Enabled by default.
    * Disable this when the host application handles the map's context menu event.
    */
   enableMapContextMenu?: boolean;
+
+  /** Allow legend range highlighting and fading other layers. Enabled by default. */
+  enableLegendHighlight?: boolean;
 
   /** Whether to show the map scale bar at the bottom-left of the map. Enabled by default. */
   enableMapScale?: boolean;
@@ -283,8 +336,18 @@ export type KeplerApplicationConfig = {
   /** Whether to show the option to switch to the globe view. Enabled by default. */
   enableGlobeView?: boolean;
 
+  /**
+   * Animate switches between the Top (2D), 3D and globe views: the camera tilts between
+   * Top and 3D, and the map projection bends into and out of the globe on supported
+   * browsers. Enabled by default.
+   */
+  enableViewTransitions?: boolean;
+
   /** Whether to enable the layer groups feature. Enabled by default. */
   enableLayerGroups?: boolean;
+
+  /** Whether to record layer, filter value and base map edits and enable undo/redo keyboard shortcuts. Enabled by default. */
+  enableUndoRedo?: boolean;
 
   /**
    * Whether to show per-layer tooltip field controls. Enabled by default.
@@ -318,6 +381,9 @@ export type KeplerApplicationConfig = {
    * name and description card. Enabled by default.
    */
   enableMapInfo?: boolean;
+
+  /** Whether to show the Additional attribution editor in Interactions. Enabled by default. */
+  enableAdditionalAttributions?: boolean;
 
   /** Whether to show the Bookmarks panel in Interactions. Enabled by default. */
   enableCameraBookmarks?: boolean;
@@ -519,6 +585,7 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   rasterServerShowServerInput: true,
   rasterServerUrls: [], // TODO: provide a default free server or leave blank
   rasterServerSupportsElevation: true,
+  rasterElevationSource: null,
   rasterServerMaxRetries: 1,
   rasterServerRetryDelay: 10000,
   rasterServerServerErrorsToRetry: [503],
@@ -526,6 +593,9 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   // WMS layer config
   enableWMSLayer: true,
+
+  // ArcGIS map and image service layer config
+  enableArcGISLayer: true,
 
   // Zarr layer config -- experimental, disable via initApplicationConfig
   enableZarrLayer: true,
@@ -572,7 +642,11 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableMapNavigationControl: true,
 
+  enableFullscreenControl: true,
+
   enableMapContextMenu: true,
+
+  enableLegendHighlight: true,
 
   enableMapScale: true,
 
@@ -582,7 +656,11 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableGlobeView: true,
 
+  enableViewTransitions: true,
+
   enableLayerGroups: true,
+
+  enableUndoRedo: true,
 
   enableLayerTooltipFields: true,
 
@@ -595,6 +673,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableChartsPanel: true,
 
   enableMapInfo: true,
+
+  enableAdditionalAttributions: true,
 
   enableCameraBookmarks: true,
 

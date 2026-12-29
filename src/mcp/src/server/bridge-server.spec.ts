@@ -372,6 +372,7 @@ describe('kepler-mcp bridge server', () => {
         'vectorTile',
         'rasterTile',
         'wms',
+        'arcgisImage',
         'tile3d'
       ])
     );
@@ -382,6 +383,7 @@ describe('kepler-mcp bridge server', () => {
       ['map.set-layer-options', 'options'],
       ['map.set-layer-options', 'ageStyle'],
       ['map.set-layer-options', 'ageMs'],
+      ['map.set-layer-options', 'arcgisLayer'],
       ['map.camera-bookmarks', 'camera'],
       ['map.camera-tour', 'holdDurationMs'],
       ['map.render-preview', 'cameraTimeMs'],

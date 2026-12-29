@@ -48,7 +48,7 @@ import {generateHashId, toArray, notNullorUndefined, getCentroid} from '@kepler.
 import {DataContainerInterface} from './data-container-interface';
 import {getApplicationConfig} from './application-config';
 import {set} from './utils';
-import {timeToUnixMilli, unique} from './data-utils';
+import {int64ToNumber, timeToUnixMilli, unique} from './data-utils';
 import {
   mergePolygonLayerIndexes,
   updateTimeFilterPlotType,
@@ -666,6 +666,26 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
       return data => {
         return layer.isInPolygon(data, data.index, filter.value);
       };
+    case LAYER_TYPES.s2:
+    case LAYER_TYPES.a5:
+    case LAYER_TYPES.geohash:
+      return layer.hasAllColumns?.() === false
+        ? () => false
+        : data => layer.isInPolygon(dataContainer, data.index, filter.value);
+    case LAYER_TYPES['3D']:
+      if (layer.hasAllColumns?.() === false) {
+        return () => false;
+      }
+      return data => {
+        const position =
+          layer.config.columnMode === 'geojson' ? layer.centroids[data.index] : getPosition(data);
+        return (
+          hasFiniteLngLat(position) &&
+          position.every(Number.isFinite) &&
+          isInPolygon(position, filter.value)
+        );
+      };
+    case LAYER_TYPES.flowField:
     case LAYER_TYPES.heatmap:
     case LAYER_TYPES.contour:
       if (layer.centroids?.length) {
@@ -805,7 +825,7 @@ function getFilterPredicate<L extends {config: {dataId: string | null}; id: stri
 ): filterFunction | null {
   switch (filter.type) {
     case FILTER_TYPES.range:
-      return data => isInRange(valueAccessor(data), filter.value);
+      return data => isInRange(int64ToNumber(valueAccessor(data)), filter.value);
     case FILTER_TYPES.multiSelect:
       return data => filter.value.includes(valueAccessor(data));
     case FILTER_TYPES.select:
@@ -1096,7 +1116,7 @@ export function getNumericFieldDomain(
   let domain: [number, number] = [0, 1];
   let step = 0.1;
 
-  const mappedValue = dataContainer.mapIndex(valueAccessor);
+  const mappedValue = dataContainer.mapIndex(d => int64ToNumber(valueAccessor(d)));
 
   if (dataContainer.numRows() > 0) {
     domain = ScaleUtils.getLinearDomain(mappedValue);
@@ -1187,11 +1207,14 @@ export function getTimestampFieldDomain(
  * @returns {Number} rounded number
  */
 export function formatNumberByStep(val: number, step: number, bound: 'floor' | 'ceil'): number {
-  if (bound === 'floor') {
-    return Math.floor(val * (1 / step)) / (1 / step);
+  if (!Number.isFinite(val) || !(step > 0)) {
+    return val;
   }
-
-  return Math.ceil(val * (1 / step)) / (1 / step);
+  // Round in decimal: with binary floats, 0.07 * 100 is 7.000000000000001 and
+  // 1 / 0.00001 is 99999.99999999999, which moves a bound that is already on a step
+  return new Decimal(val)
+    .toNearest(step, bound === 'floor' ? Decimal.ROUND_FLOOR : Decimal.ROUND_CEIL)
+    .toNumber();
 }
 
 export function isInRange(val: any, domain: number[]): boolean {
@@ -1857,6 +1880,25 @@ export function validateFiltersUpdateDatasets<
             ...animatableLayers.map(l => l.config.animation.domain || [0, 0]),
             validatedFilter.domain
           ]);
+        }
+
+        // Keep saved endpoints when an empty sample supplied the slider's fallback range.
+        const saved = filterToValidate.value;
+        if (
+          validatedFilter.type === FILTER_TYPES.range &&
+          domain &&
+          Array.isArray(saved) &&
+          saved.length === 2 &&
+          saved.every(Number.isFinite) &&
+          saved[0] <= saved[1] &&
+          datasetIds.some(
+            (id, i) =>
+              datasets[id]?.type === DatasetType.VECTOR_TILE &&
+              datasets[id].fields[validatedFilter.fieldIdx[i]]?.metadata?.emptyTileSample
+          )
+        ) {
+          domain = [Math.min(domain[0], saved[0]), Math.max(domain[1], saved[1])];
+          validatedFilter.domain = domain;
         }
 
         // Tile metadata only lists suggestions, not every value present in remote tiles.

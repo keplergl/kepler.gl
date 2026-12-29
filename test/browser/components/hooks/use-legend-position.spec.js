@@ -215,6 +215,46 @@ describe('useLegendPosition', () => {
     expect(onChangeSettings).toHaveBeenCalledWith({contentHeight: 190});
   });
 
+  test.each([
+    ['top', 'bottom', -50],
+    ['bottom', 'top', 50]
+  ])('keeps a clamped %s edge fixed when shrinking from the %s', (anchorY, edge, deltaY) => {
+    const panel = setupResizeFixture({
+      contentHeight: 200,
+      legendRect: {left: 600, right: 790, top: 10, bottom: 244},
+      rootRect: {left: 0, right: 800, top: 0, bottom: 274}
+    });
+    const content = panel.querySelector('.map-control__panel-content');
+    Object.defineProperty(panel, 'offsetHeight', {get: () => 34 + content.offsetHeight});
+    const settings = {position: {anchorX: 'right', x: 10, anchorY, y: 130}, contentHeight: 200};
+    const onChangeSettings = jest.fn();
+    const {result, rerender} = renderHook(
+      currentSettings =>
+        useLegendPosition({
+          legendContentRef: {current: panel},
+          isSidePanelShown: false,
+          settings: currentSettings,
+          onChangeSettings,
+          theme: THEME,
+          mapHeight: 274,
+          mapWidth: 800
+        }),
+      {initialProps: settings}
+    );
+    const fixedOffset = result.current.positionStyles[anchorY];
+    expect(fixedOffset).toBeLessThan(settings.position.y);
+
+    act(() => {
+      result.current.startResize();
+      result.current.resize(deltaY, edge);
+    });
+    const [change] = onChangeSettings.mock.lastCall;
+    Object.defineProperty(content, 'offsetHeight', {value: change.contentHeight});
+    rerender({...settings, ...change});
+    expect(result.current.contentHeight).toBe(150);
+    expect(result.current.positionStyles[anchorY]).toBe(fixedOffset);
+  });
+
   test('bottom-edge resize cannot grow a legend already at the bottom', () => {
     const onChangeSettings = jest.fn();
     const legendContent = setupResizeFixture({

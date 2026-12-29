@@ -4,9 +4,15 @@
 import test from 'tape';
 import sinon from 'sinon';
 import Supercluster from 'supercluster';
-import {LayerManager, WebMercatorViewport} from '@deck.gl/core';
+import {LayerExtension, LayerManager, WebMercatorViewport, _GlobeViewport} from '@deck.gl/core';
+import {ScatterplotLayer} from '@deck.gl/layers';
 import {device} from '@deck.gl/test-utils';
-import {DeckGLClusterLayer} from '@kepler.gl/deckgl-layers';
+import {
+  DeckGLClusterLayer,
+  EnhancedGridLayer,
+  EnhancedHexagonLayer
+} from '@kepler.gl/deckgl-layers';
+import {projectLayer, ProjectionMix} from '../../../src/components/src/map/projection-mix';
 
 import {
   testCreateCases,
@@ -248,6 +254,35 @@ test('#ClusterLayer -> renderLayer', t => {
         const [clusterLayer, scatterplotLayer] = deckLayers;
         const {props} = clusterLayer;
         const scatterplotLayerProp = scatterplotLayer.props;
+        t.equal(scatterplotLayerProp.radiusUnits, 'pixels', 'flat circles use screen pixels');
+        t.equal(scatterplotLayerProp.radiusScale, 1, 'count scale is not converted to meters');
+        const cell = scatterplotLayerProp.data[0];
+        const pick = clusterLayer.getPickingInfo({info: {picked: true, index: cell.index}});
+        const options = {
+          data: {},
+          gpuFilter: preparedDataset.gpuFilter,
+          layerCallbacks: {},
+          visible: true,
+          objectHovered: {...pick, layer: clusterLayer}
+        };
+        const [, flatHover] = layer.renderLayer({...options, mapState: INITIAL_MAP_STATE});
+        const [globe, globeHover] = layer.renderLayer({
+          ...options,
+          mapState: {...INITIAL_MAP_STATE, globe: {enabled: true}}
+        });
+        t.equal(flatHover.props.radiusUnits, 'pixels', 'flat hover uses the same units');
+        t.equal(
+          flatHover.props.getRadius(pick.object),
+          scatterplotLayerProp.getRadius(cell),
+          'flat hover matches the circle radius'
+        );
+        t.equal(globe.props.radiusUnits, 'meters', 'globe retains meter sizing');
+        t.equal(globeHover.props.radiusUnits, 'meters', 'globe hover retains meter sizing');
+        t.equal(
+          globeHover.props.getRadius(pick.object),
+          pick.object.scaledRadiusValue,
+          'globe hover uses the legacy picked value'
+        );
 
         const expectedProps = {
           colorRange: [
@@ -323,8 +358,8 @@ test('#ClusterLayer -> renderLayer', t => {
         t.equal(labelLayer.props.getTextAnchor, 'middle', 'count is centered on the bubble');
         t.equal(labelLayer.props.getAlignmentBaseline, 'center', 'count is centered on the bubble');
         t.equal(
-          labelLayer.props.parameters.depthTest,
-          false,
+          labelLayer.props.parameters.depthCompare,
+          'always',
           'labels draw on top of geometry, like geojson text'
         );
         t.deepEqual(
@@ -745,6 +780,103 @@ test('#ClusterLayer -> meter groups survive camera changes, filter updates and u
   } finally {
     load.restore();
     manager.finalize();
+  }
+  t.end();
+});
+
+test('#Aggregation layers -> bins and their counts follow the same projection', t => {
+  const flat = {
+    ...INITIAL_MAP_STATE,
+    longitude: -122,
+    latitude: 37,
+    zoom: 5,
+    width: 800,
+    height: 600
+  };
+  const globe = {...flat, globe: {...flat.globe, enabled: true}};
+  const mix = new ProjectionMix(flat, globe, 0, false);
+  const view = new _GlobeViewport(mix.globeCamera);
+  const customExtension = new LayerExtension();
+  for (const LayerClass of [EnhancedGridLayer, EnhancedHexagonLayer, DeckGLClusterLayer]) {
+    const manager = new LayerManager(device, {viewport: view});
+    const source = new LayerClass({
+      id: 'test-bins',
+      wrapLongitude: true,
+      ...(LayerClass === DeckGLClusterLayer
+        ? {extensions: [customExtension]}
+        : {_subLayerProps: {cells: {extensions: [customExtension]}}}),
+      colorRange: [
+        [0, 0, 0],
+        [255, 255, 255]
+      ],
+      data: [{position: [-122, 37]}, {position: [-122, 37]}],
+      getPosition: d => d.position,
+      zoom: flat.zoom,
+      width: flat.width,
+      height: flat.height,
+      renderCountLabels: data => [
+        new ScatterplotLayer({id: 'counts', data, getPosition: d => d.position})
+      ],
+      onError: error => {
+        throw error;
+      }
+    });
+    try {
+      manager.setLayers([source]);
+      const aggregator = source.state.aggregator ?? source.state.cpuAggregator;
+      for (const projection of [mix, null]) {
+        const root = projectLayer(source, projection);
+        manager.setLayers([root]);
+        manager.updateLayers();
+        const [cells, counts] = root.getSubLayers();
+        t.notOk(
+          cells.props.extensions.includes(customExtension),
+          'preserves native cell extensions'
+        );
+        if (LayerClass === DeckGLClusterLayer) {
+          t.equal(cells.props.wrapLongitude, false, 'preserves native cluster circle wrapping');
+        }
+        t.equal(
+          root.state.aggregator ?? root.state.cpuAggregator,
+          aggregator,
+          'retains the aggregator'
+        );
+        t.deepEqual(
+          counts.props.data.map(d => d.count),
+          [2],
+          'retains both source rows in one bin'
+        );
+        if (projection) {
+          const extension = counts.props.extensions.find(e => e.opts?.mix === projection);
+          const uniforms = sinon.stub();
+          const renderLabel = {context: {viewport: view, device}, setShaderModuleProps: uniforms};
+          extension.draw.call(
+            renderLabel,
+            {shaderModuleProps: {collision: {drawToCollisionMap: true}}},
+            extension
+          );
+          t.ok(
+            uniforms.lastCall.args[0].projectionMix.activeMix < 0,
+            'count overlap uses the native globe anchors'
+          );
+          extension.draw.call(renderLabel, {}, extension);
+          t.equal(
+            uniforms.lastCall.args[0].projectionMix.activeMix,
+            1,
+            'visible counts use the moving surface'
+          );
+        }
+        for (const sublayer of [cells, counts]) {
+          t.equal(
+            sublayer.props.extensions.some(e => e.opts?.mix === mix),
+            Boolean(projection),
+            `${sublayer.id} follows the active projection`
+          );
+        }
+      }
+    } finally {
+      manager.finalize();
+    }
   }
   t.end();
 });

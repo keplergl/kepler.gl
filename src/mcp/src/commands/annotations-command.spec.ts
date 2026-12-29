@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
+import {getAnimatedVisibility, DEFAULT_ANNOTATION_ELEVATION} from '@kepler.gl/utils';
 
 import {
   addAnnotation,
@@ -86,6 +86,21 @@ test('lists annotations for zoom fades and creates saved text and ruler via the 
       ]
     })
   ).toMatchObject({success: true});
+});
+
+test('preserves a shared annotation through a kind change and accepts a single-pane assignment', async () => {
+  const {context, dispatch} = setup();
+  await execute(getAddAnnotationCommand(context), {...text, showOnBothMaps: true});
+  dispatch(updateAnnotation(text.id, {kind: AnnotationKind.POINT}));
+  const list = getListAnnotationsCommand(context);
+  expect((await execute(list)).data.annotations).toMatchObject([
+    {id: text.id, kind: 'point', showOnBothMaps: true, mapIndex: 0}
+  ]);
+
+  await execute(getUpdateAnnotationCommand(context), {id: text.id, mapIndex: 1});
+  const [updated] = (await execute(list)).data.annotations;
+  expect(updated.mapIndex).toBe(1);
+  expect(updated).not.toHaveProperty('showOnBothMaps');
 });
 
 test.each([
@@ -505,6 +520,44 @@ test('creates, lists and updates viewport captions without requiring geographic 
   expect(context.getVisState().annotations[0].anchorPoint).toEqual([12, 24]);
 });
 
+test('uses editor fonts for live values and keeps the rest of the style on a font-only edit', async () => {
+  const {context} = setup();
+  const add = getAddAnnotationCommand(context);
+  const input = {
+    ...caption,
+    id: 'live',
+    label: '',
+    fontSize: 59,
+    textColor: '#FFD18A',
+    readout: {type: 'progress', durationMs: 20000}
+  };
+  expect(await execute(add, {...input, fontFamily: 'Georgia; color: red'})).toMatchObject({
+    success: false
+  });
+  expect(await execute(add, {...input, fontFamily: 'Georgia'})).toMatchObject({
+    success: true,
+    data: {fontFamily: 'Georgia'}
+  });
+  const {visState} = JSON.parse(
+    JSON.stringify(visStateSchema.v1.save(context.getVisState() as any))
+  );
+  expect(visStateSchema.v1.load(visState).visState).toMatchObject({
+    annotations: [
+      {
+        editorState: {
+          root: {children: [{children: [{style: expect.stringContaining('font-family: Georgia')}]}]}
+        }
+      }
+    ]
+  });
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {id: 'live', fontFamily: 'Arial'})
+  ).toMatchObject({
+    success: true,
+    data: {fontFamily: 'Arial', fontSize: 59, textColor: '#FFD18A', readout: input.readout}
+  });
+});
+
 test('supports static captions and count readouts from an existing dataset', async () => {
   const {context} = setup();
   expect(
@@ -846,7 +899,12 @@ test.each([
   {labelBackground: {color: 'red', opacity: 1, padding: 8}},
   {labelBackground: {color: '#000000', opacity: 2, padding: 8}},
   {labelBackground: {color: '#000000', opacity: 1, padding: -1}},
-  {fontWeight: 'heavy'}
+  {fontWeight: 'heavy'},
+  {lineStyle: {dash: 'wavy'}},
+  {lineStyle: {dashScale: 0.1}},
+  {lineStyle: {dashScale: 5}},
+  {lineStyle: {cap: 'square'}},
+  {lineStyle: {dash: 'dashed', color: '#000000'}}
 ])('rejects invalid ruler presentation settings without changing state: %j', async changes => {
   const {context, dispatch} = setup();
   await execute(getAddAnnotationCommand(context), {...text, kind: 'ruler', endPoint: [0, 0]});
@@ -857,12 +915,217 @@ test.each([
   expect(dispatch).not.toHaveBeenCalled();
 });
 
-test('rejects ruler-only presentation on a text annotation', async () => {
-  const {context, dispatch} = setup();
+test.each([{rulerStyle: {unit: 'm'}}, {lineStyle: {dash: 'dashed'}}])(
+  'rejects ruler-only presentation on a text annotation: %j',
+  async changes => {
+    const {context, dispatch} = setup();
+    expect(await execute(getAddAnnotationCommand(context), {...text, ...changes})).toMatchObject({
+      success: false
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  }
+);
+
+test('round-trips ruler line styles, merges patches and restores a solid line', async () => {
+  let {context} = setup();
   expect(
-    await execute(getAddAnnotationCommand(context), {...text, rulerStyle: {unit: 'm'}})
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [1, 0],
+      lineStyle: {dash: 'dashed'}
+    })
+  ).toMatchObject({
+    success: true,
+    data: {lineStyle: {dash: 'dashed', dashScale: 1, cap: 'round'}}
+  });
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed).toMatchObject({lineStyle: {dash: 'dashed', dashScale: 1, cap: 'round'}});
+  expect(listed).not.toHaveProperty('rulerStyle');
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {cap: 'butt', dashScale: 2}
+    })
+  ).toMatchObject({success: true, data: {lineStyle: {dash: 'dashed', dashScale: 2, cap: 'butt'}}});
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {id: text.id, lineStyle: null})
+  ).toMatchObject({success: true});
+  expect(context.getVisState().annotations[0]).not.toHaveProperty('lineStyle');
+});
+
+test('creates a multi-segment ruler, lists its path and returns it to one segment', async () => {
+  let {context} = setup();
+  const created = await execute(getAddAnnotationCommand(context), {
+    ...text,
+    kind: 'ruler',
+    endPoint: [1, 1],
+    waypoints: [
+      [1, 0],
+      [1, 0.5, 20]
+    ]
+  });
+  expect(created).toMatchObject({
+    success: true,
+    data: {
+      waypoints: [
+        [1, 0],
+        [1, 0.5, 20]
+      ],
+      endPoint: [1, 1]
+    }
+  });
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed.waypoints).toEqual([
+    [1, 0],
+    [1, 0.5, 20]
+  ]);
+  const straight = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    waypoints: null
+  });
+  expect(straight).toMatchObject({success: true});
+  expect(straight.data).not.toHaveProperty('waypoints');
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'not-a-ruler',
+      kind: 'point',
+      waypoints: [[1, 0]]
+    })
   ).toMatchObject({success: false});
-  expect(dispatch).not.toHaveBeenCalled();
+});
+
+test('smooths a multi-segment ruler, lists the amount and straightens it at zero', async () => {
+  let {context} = setup();
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      smoothing: 0.75
+    })
+  ).toMatchObject({success: true, data: {smoothing: 0.75}});
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed.smoothing).toBe(0.75);
+  const straight = await execute(getUpdateAnnotationCommand(context), {id: text.id, smoothing: 0});
+  expect(straight).toMatchObject({success: true});
+  expect(straight.data).not.toHaveProperty('smoothing');
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'not-a-ruler',
+      kind: 'point',
+      smoothing: 0.5
+    })
+  ).toMatchObject({success: false});
+});
+
+test('bends ruler segments into arcs, lists them and straightens them with an empty list', async () => {
+  let {context} = setup();
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [2, 0],
+      waypoints: [[1, 1]],
+      segmentCurvature: [0.3, -0.5, 0.9]
+    })
+  ).toMatchObject({success: true, data: {segmentCurvature: [0.3, -0.5]}});
+  ({context} = roundTrip(context));
+  const listed = (await execute(getListAnnotationsCommand(context))).data.annotations[0];
+  expect(listed.segmentCurvature).toEqual([0.3, -0.5]);
+  const straight = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    segmentCurvature: []
+  });
+  expect(straight).toMatchObject({success: true});
+  expect(straight.data).not.toHaveProperty('segmentCurvature');
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'too-curved',
+      kind: 'ruler',
+      endPoint: [2, 0],
+      segmentCurvature: [1.5]
+    })
+  ).toMatchObject({success: false});
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      id: 'not-a-ruler',
+      kind: 'point',
+      segmentCurvature: [0.5]
+    })
+  ).toMatchObject({success: false});
+});
+
+test('draws a ruler as arrows and drops their settings with the arrows', async () => {
+  let {context} = setup();
+  const lineStyle = {dash: 'arrows', arrowScale: 2, arrowWidth: 0.5, arrowSpacing: 3};
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [1, 0],
+      lineStyle
+    })
+  ).toMatchObject({success: true, data: {lineStyle}});
+  ({context} = roundTrip(context));
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {arrowScale: 100}
+    })
+  ).toMatchObject({success: false});
+  const dashed = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    lineStyle: {dash: 'dashed'}
+  });
+  expect(dashed.data.lineStyle).toEqual({dash: 'dashed', dashScale: 1, cap: 'round'});
+});
+
+test('adds ruler end markers, keeps them through partial patches and removes them', async () => {
+  let {context} = setup();
+  expect(
+    await execute(getAddAnnotationCommand(context), {
+      ...text,
+      kind: 'ruler',
+      endPoint: [1, 0],
+      lineStyle: {endMarker: 'arrow', markerScale: 1.5}
+    })
+  ).toMatchObject({
+    success: true,
+    data: {lineStyle: {dash: 'solid', endMarker: 'arrow', markerScale: 1.5}}
+  });
+  ({context} = roundTrip(context));
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {dash: 'dashed', startMarker: 'tick'}
+    })
+  ).toMatchObject({
+    success: true,
+    data: {
+      lineStyle: {dash: 'dashed', startMarker: 'tick', endMarker: 'arrow', markerScale: 1.5}
+    }
+  });
+  const removed = await execute(getUpdateAnnotationCommand(context), {
+    id: text.id,
+    lineStyle: {startMarker: 'none', endMarker: 'none'}
+  });
+  expect(removed).toMatchObject({success: true});
+  expect(removed.data.lineStyle).toEqual({dash: 'dashed', dashScale: 1, cap: 'round'});
+  expect(
+    await execute(getUpdateAnnotationCommand(context), {
+      id: text.id,
+      lineStyle: {endMarker: 'chevron'}
+    })
+  ).toMatchObject({success: false});
 });
 
 test('creates, patches, duplicates and reopens a point elevation callout with a captured source', async () => {
@@ -1149,4 +1412,131 @@ test('a partial scale patch on a point without a scale returns the documented de
     success: true,
     data: {verticalScale: {min: 0, max: 1000, tickSpacing: 250, unit: 'm', precision: 2}}
   });
+});
+
+test('validates aggregate and layer bindings before dispatch and preserves them in saved annotations', async () => {
+  const {context} = setup();
+  const original = context.getVisState;
+  context.getVisState = () =>
+    ({
+      ...original(),
+      datasets: {
+        obs: {
+          fields: [
+            {name: 'x', type: 'real'},
+            {name: 'label', type: 'string'}
+          ]
+        }
+      }
+    } as any);
+  const readout = {type: 'aggregate', operation: 'sum', dataId: 'obs', field: 'x', format: 'usd'};
+  const add = (source: unknown) =>
+    execute(getAddAnnotationCommand(context), {...caption, readout: source});
+  for (const bad of [
+    {...readout, field: 'label'},
+    {...readout, operation: 'eval'},
+    {type: 'layer', layerId: 'gone', metric: 'x'}
+  ])
+    expect(await add(bad)).toMatchObject({success: false});
+  expect(await add(readout)).toMatchObject({success: true});
+  const saved = JSON.parse(JSON.stringify(visStateSchema.v1.save(original() as any)));
+  expect(visStateSchema.v1.load(saved.visState).visState).toMatchObject({annotations: [{readout}]});
+});
+
+test('binds an existing numeric filter and restores its bound from a saved caption', async () => {
+  const {context} = setup();
+  const original = context.getVisState;
+  context.getVisState = () =>
+    ({
+      ...original(),
+      filters: [{id: 'depth', type: 'range', domain: [-5, 4], value: [0, 4]}]
+    } as any);
+  const readout = {
+    type: 'range',
+    filterId: 'depth',
+    property: 'rangeMin',
+    format: 'integer',
+    suffix: ' m'
+  };
+  const add = (source: unknown) =>
+    execute(getAddAnnotationCommand(context), {...caption, readout: source});
+  expect(await add({...readout, filterId: 'missing'})).toMatchObject({success: false});
+  expect(await add({...readout, suffix: 'x'.repeat(129)})).toMatchObject({success: false});
+  expect(await add({...readout, property: 'dataTime'})).toMatchObject({success: false});
+  expect(await add(readout)).toMatchObject({success: true});
+  const saved = JSON.parse(JSON.stringify(visStateSchema.v1.save(original() as any)));
+  expect(saved.visState.annotations[0].presentationReadout).toEqual(readout);
+  expect(visStateSchema.v1.load(saved.visState).visState).toMatchObject({annotations: [{readout}]});
+});
+
+test('new readouts retain static labels for older loaders and restore on new builds', async () => {
+  const {context} = setup();
+  const readout = {type: 'progress', durationMs: 16000};
+  expect(await execute(getAddAnnotationCommand(context), {...caption, readout})).toMatchObject({
+    success: true
+  });
+  const {visState} = JSON.parse(
+    JSON.stringify(visStateSchema.v1.save(context.getVisState() as any))
+  );
+  expect(visState.annotations[0]).not.toHaveProperty('readout');
+  expect(visState.annotations[0]).toMatchObject({
+    label: caption.label,
+    presentationReadout: readout
+  });
+  expect(visStateSchema.v1.load(visState).visState).toMatchObject({annotations: [{readout}]});
+});
+test('imports the experimental H3 title and layer metrics only once', () => {
+  const visState = {
+    layers: [
+      {
+        id: 'ridge',
+        type: 'hexagonId',
+        config: {
+          dataId: 'data',
+          columns: {hex_id: 'hex_id'},
+          visConfig: {shadedRelief: true, reliefTitle: 'Beneath|Hawaiʻi', reliefHeader: 'DAY 20'}
+        },
+        visualChannels: {}
+      }
+    ]
+  };
+  const first = visStateSchema.v1.load(visState as any).visState as any;
+  expect(first.annotations.map(a => a.label)).toEqual([
+    'DAY 20',
+    'Beneath\nHawaiʻi',
+    'Simulated sea level',
+    'Exposed hexagons'
+  ]);
+  expect(first.annotations[3].readout).toEqual({
+    type: 'layer',
+    layerId: 'ridge',
+    metric: 'exposedCells'
+  });
+  const again = visStateSchema.v1.load({...visState, annotations: first.annotations} as any)
+    .visState as any;
+  expect(again.annotations).toHaveLength(4);
+  expect(first.annotations[1].textHeight).toBeFalsy();
+  const old = visState.layers[0];
+  const track = {id: 'water', startTimeMs: 0, endTimeMs: 10000, startValue: 0, endValue: -5000};
+  const migrated = visStateSchema.v1.load({
+    layers: [
+      {
+        ...old,
+        config: {
+          ...old.config,
+          propertyTransitions: {waterLevel: [track]},
+          visConfig: {...old.config.visConfig, reliefCaptions: 'start|middle|end'}
+        }
+      }
+    ]
+  } as any).visState as any;
+  const lines = migrated.annotations.slice(-3);
+  for (const line of lines) expect(720 - 2 * line.viewport.margin[1]).toBeGreaterThan(0);
+  const visible = (t: number | null) =>
+    lines.filter(a => getAnimatedVisibility(a, t)).map(a => a.label);
+  expect(visible(null)).toEqual(['start']);
+  expect(visible(2300)).toEqual(['start']);
+  expect(visible(5000)).toEqual(['middle']);
+  expect(visible(9000)).toEqual(['end']);
+  expect(visible(0)).toEqual(['start']);
 });

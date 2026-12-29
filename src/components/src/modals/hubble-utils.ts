@@ -9,7 +9,8 @@ import {
   FILTER_VIEW_TYPES,
   FILTER_TYPES,
   GLOBE_MIN_ZOOM,
-  GLOBE_MAX_ZOOM
+  GLOBE_MAX_ZOOM,
+  MapSplitMode
 } from '@kepler.gl/constants';
 import {getLayerBlendingParameters, getBaseMapLibrary} from '@kepler.gl/utils';
 import {getGlobeBaseLayers, getGlobeTopLayers, KeplerGlobeView} from '@kepler.gl/deckgl-layers';
@@ -17,15 +18,26 @@ import {computeDeckLayers} from '@kepler.gl/reducers';
 import {isMapboxURL, transformMapboxUrl} from 'maplibregl-mapbox-request-transformer';
 import {point} from '@turf/helpers';
 import {transformTranslate} from '@turf/transform-translate';
-import {InteractionConfig, LayerCallbacks, TimeRangeFilter} from '@kepler.gl/types';
+import {InteractionConfig, LayerCallbacks, MapState, TimeRangeFilter} from '@kepler.gl/types';
 
 import {projectDataTimeFrame} from '../animation/data-time-frame';
+import type {MapContainerProps} from '../map-container';
+import {
+  CustomGlobeBasemap,
+  getCustomGlobeBasemapLayers,
+  getGlobeBasemapSource
+} from '../map/globe-basemap';
 
 type KeplerState = {
   visState: any;
   mapState: any;
   mapStyle: any;
+  customGlobeBasemap?: CustomGlobeBasemap;
 };
+
+export function isDualViewMode(mapState: Pick<MapState, 'isSplit' | 'mapSplitMode'>): boolean {
+  return mapState.isSplit && mapState.mapSplitMode === MapSplitMode.DUAL_MAP;
+}
 
 type MapboxLayerRef = {
   id: string;
@@ -120,7 +132,10 @@ export function getTimeRangeFilterKeyframes({
         // Hubble's interval evaluator returns the start of the current segment.
         // A terminal hold gives the last bin its own segment instead of leaving
         // the animation on the penultimate bin through the end of the recording.
-        keyframes: [...bins, bins[bins.length - 1]].map(bin => ({value: [bin.x0, bin.x1]})),
+        // Time filters include both endpoints; histogram bins exclude x1.
+        keyframes: [...bins, bins[bins.length - 1]].map(bin => ({
+          value: [bin.x0, Math.max(bin.x0, bin.x1 - 1)]
+        })),
         easings: hold
       };
     }
@@ -143,7 +158,8 @@ export function getStaticMapProps(
   keplerState: KeplerState,
   onViewChange: (viewState: Record<string, any>) => void,
   mapboxApiAccessToken: string,
-  mapboxApiUrl: string = DEFAULT_MAPBOX_API_URL
+  mapboxApiUrl: string = DEFAULT_MAPBOX_API_URL,
+  transformRequest?: MapContainerProps['transformRequest']
 ): Record<string, any> {
   const currentStyle = keplerState.mapStyle?.mapStyles?.[keplerState.mapStyle.styleType];
   const accessToken = currentStyle?.accessToken || mapboxApiAccessToken;
@@ -171,7 +187,7 @@ export function getStaticMapProps(
     preserveDrawingBuffer: true,
     mapboxApiAccessToken: accessToken,
     mapboxApiUrl,
-    transformRequest: mapboxTransformRequest,
+    transformRequest: transformRequest ?? mapboxTransformRequest,
     mapStyle: bottomMapStyle,
     onViewportChange: onViewChange,
     mapLib: import('maplibre-gl')
@@ -217,6 +233,21 @@ function getHubbleParameters(keplerState: KeplerState): Record<string, any> {
   return getLayerBlendingParameters(keplerState.visState.layerBlending);
 }
 
+/**
+ * Same rule as the live globe in map-container: deck-wide blending would also
+ * apply to the globe's own layers (atmosphere, surface, depth disk), so only the
+ * data layers receive it, through `mapState.layerParameters`. `normal` is omitted
+ * because it would override intentional `blend: false` settings.
+ */
+function getGlobeDataLayerState(keplerState: KeplerState): KeplerState {
+  const {layerBlending} = keplerState.visState;
+  if (!layerBlending || layerBlending === 'normal') return keplerState;
+  return {
+    ...keplerState,
+    mapState: {...keplerState.mapState, layerParameters: getHubbleParameters(keplerState)}
+  };
+}
+
 export function getHubbleDeckGlProps(
   keplerState: KeplerState,
   mapboxApiAccessToken: string,
@@ -248,7 +279,7 @@ export function getHubbleDeckGlProps(
     globe,
     zoom: keplerState.mapState.zoom - (keplerState.mapState.zoomOffset || 0)
   });
-  const dataLayers = computeDeckLayers(keplerState, {
+  const dataLayers = computeDeckLayers(getGlobeDataLayerState(keplerState), {
     primaryMap: true,
     mapboxApiAccessToken,
     mapboxApiUrl
@@ -276,10 +307,8 @@ export function getHubbleDeckGlProps(
   };
 
   return {
-    parameters: {
-      ...getHubbleParameters(keplerState),
-      cull: true
-    },
+    // Blending goes to the data layers only, see getGlobeDataLayerState.
+    parameters: {cull: true},
     // Match the interactive globe controller bounds so panning/zoom feels the
     // same in the preview as on the main map.
     controller: {
@@ -321,15 +350,26 @@ function scaleGlobeExportTileLayers(layers: any[], zoomOffset: number): any[] {
 }
 
 /** Preserve source-map tile detail and atmosphere fades in the smaller export viewport. */
-function getGlobeExportBaseLayers(keplerState: KeplerState, mapboxApiAccessToken = '') {
+function getGlobeExportBaseLayers(
+  keplerState: KeplerState,
+  mapboxApiAccessToken = '',
+  mapIndex = 0
+) {
   const {globe, latitude, zoom, zoomOffset = 0} = keplerState.mapState;
+  const basemapLayers = getCustomGlobeBasemapLayers(keplerState.customGlobeBasemap, {
+    mapState: keplerState.mapState,
+    mapStyle: keplerState.mapStyle,
+    mapIndex,
+    isExport: true
+  });
   return scaleGlobeExportTileLayers(
     getGlobeBaseLayers({
-      mapboxApiAccessToken,
+      ...getGlobeBasemapSource(keplerState.mapStyle, mapboxApiAccessToken),
       globe,
       mapStyleType: keplerState.mapStyle?.styleType,
       latitude,
-      zoom: zoom - zoomOffset
+      zoom: zoom - zoomOffset,
+      basemapLayers
     }),
     zoomOffset
   );
@@ -349,8 +389,9 @@ function getExportLayerCallbacks(
       const layer = keplerState.visState.layers[index];
       onLayerError(
         new Error(
-          `Tileset for layer "${layer.config.label || layer.id}" could not load. ` +
-            (kind === 'token' ? 'Check its access token.' : 'Check its URL and connection.')
+          `Tileset for layer "${layer.config.label || layer.id}" could not load. ${
+            kind === 'token' ? 'Check its access token.' : 'Check its URL and connection.'
+          }`
         )
       );
     }
@@ -389,7 +430,7 @@ export function getGlobeExportLayers(
     animationTimeMs,
     mapState: {...keplerState.mapState, ...viewState}
   };
-  const globeBaseLayers = getGlobeExportBaseLayers(frameState, mapboxApiAccessToken);
+  const globeBaseLayers = getGlobeExportBaseLayers(frameState, mapboxApiAccessToken, mapIndex);
   const globeTopLayers = getGlobeTopLayers({
     globe,
     zoom: frameState.mapState.zoom - (frameState.mapState.zoomOffset || 0)
@@ -397,7 +438,7 @@ export function getGlobeExportLayers(
   // Same as hubble createKeplerLayers: fold the animated camera into mapState so
   // zoom-dependent props (scatterplot radiusScale) update each frame.
   const dataLayers = computeDeckLayers(
-    frameState,
+    getGlobeDataLayerState(frameState),
     {
       mapIndex,
       primaryMap: mapIndex === 0,
@@ -449,11 +490,11 @@ export function getFlatExportLayers(
   );
 }
 
-/** Match authored fade thresholds to the resized preview camera without changing saved settings. */
-export function scaleZoomOpacityForVideoExport(
-  interactionConfig: InteractionConfig | undefined,
+/** Match authored fade thresholds to a resized image or video export camera without changing saved settings. */
+export function scaleZoomOpacityForVideoExport<T extends InteractionConfig | undefined>(
+  interactionConfig: T,
   zoomOffset: number
-): InteractionConfig | undefined {
+): T {
   const zoomOpacity = interactionConfig?.zoomOpacity;
   if (!zoomOpacity || !Number.isFinite(zoomOffset) || zoomOffset === 0) return interactionConfig;
   return {

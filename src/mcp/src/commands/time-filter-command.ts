@@ -9,8 +9,10 @@ import {
   addFilter,
   setFilter,
   setFilterAnimationTime,
-  setFilterAnimationWindow
+  setFilterAnimationWindow,
+  setFilterPlot
 } from '@kepler.gl/actions';
+import {getBinThresholds, getDefaultTimeFormat} from '@kepler.gl/utils';
 import type {KeplerContext} from './types';
 
 export type IntervalKey =
@@ -87,7 +89,7 @@ export function getAddTimeFilterCommand(ctx: KeplerContext): RoomCommand {
     id: addTimeFilterCommandId,
     name: 'Add time filter',
     group: 'Map',
-    description: `Add a time-range filter to animate a NON-trip layer over a TIMESTAMP/DATE column. The time controller appears at the bottom of the map.
+    description: `Add a time-range filter to animate a NON-trip layer over a TIMESTAMP column. The time controller appears at the bottom of the map.
 
 DO NOT call this for a trip layer — trips have built-in time animation.
 
@@ -100,7 +102,7 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
       dateTimeColumn: z
         .string()
         .describe(
-          'A TIMESTAMP or DATE column in the dataset. Do NOT pass an integer/string epoch column — build a real TIMESTAMP column first.'
+          'A TIMESTAMP column in the dataset. Convert date-only fields or epoch values to a TIMESTAMP first.'
         ),
       interval: z
         .enum(['1-second', '1-minute', '1-hour', '1-day', '1-week', '1-month', '3-month', '1-year'])
@@ -151,9 +153,9 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
               .join(', ')}`
           );
         }
-        if (filterField.type !== 'timestamp' && filterField.type !== 'date') {
+        if (filterField.type !== 'timestamp') {
           throw new Error(
-            `Column ${dateTimeColumn} is of type "${filterField.type}", not timestamp/date. Build a real TIMESTAMP column first (Kepler.gl cannot animate on integer/string epochs).`
+            `Column ${dateTimeColumn} is of type "${filterField.type}", not a timestamp. Convert it to a TIMESTAMP column first.`
           );
         }
 
@@ -205,7 +207,9 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
         if (targetFilter?.domain && targetFilter.domain.length === 2) {
           if (!resolvedInterval) {
             let mappedValues: number[] | undefined;
-            const fieldIdx = dataset.fields?.indexOf(filterField) ?? -1;
+            // Look up by name: creating the filter replaces the field objects,
+            // so filterField is no longer in dataset.fields.
+            const fieldIdx = dataset.fields?.findIndex(f => f.name === dateTimeColumn) ?? -1;
             if (fieldIdx >= 0 && dataset.dataContainer) {
               const rows = dataset.dataContainer.numRows();
               mappedValues = [];
@@ -222,13 +226,27 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
                 }
               }
             }
-            resolvedInterval = detectIntervalFromDomain(
-              targetFilter.domain as [number, number],
-              mappedValues
-            );
+            // Without timestamps to read (e.g. vector tiles), the domain alone
+            // gives a one-bin interval, so keep the one the filter already has.
+            resolvedInterval =
+              (mappedValues?.length ? undefined : targetFilter.plotType?.interval) ??
+              detectIntervalFromDomain(targetFilter.domain as [number, number], mappedValues);
           }
 
-          ctx.dispatch(setFilter(filterIdx, 'plotType', {interval: resolvedInterval}));
+          // setFilterPlot merges into the current plotType. Replacing plotType
+          // with only an interval makes the reducer fall back to its defaults.
+          ctx.dispatch(
+            setFilterPlot(filterIdx, {
+              plotType: {
+                interval: resolvedInterval,
+                defaultTimeFormat: getDefaultTimeFormat(resolvedInterval)
+              }
+            })
+          );
+          // The reducer coarsens intervals that would create too many bins, so
+          // use the interval it settled on from here on.
+          resolvedInterval =
+            ctx.getVisState().filters?.[filterIdx]?.plotType?.interval ?? resolvedInterval;
           ctx.dispatch(setFilterAnimationWindow({id: filterId, animationWindow: 'free'}));
 
           // Poll for timeBins to become available (kepler computes them async).
@@ -260,7 +278,14 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
               );
             } else {
               const domainStart = (finalFilter.domain as number[])[0];
-              const windowSize = INTERVAL_MILLIS[resolvedInterval as IntervalKey] ?? MILLIS_YEAR;
+              // A coarsened interval (e.g. '5-minute') is not in INTERVAL_MILLIS.
+              const [binStart, binEnd] = getBinThresholds(
+                resolvedInterval as string,
+                finalFilter.domain
+              );
+              const windowSize =
+                INTERVAL_MILLIS[resolvedInterval as IntervalKey] ??
+                (binEnd > binStart ? binEnd - binStart : MILLIS_YEAR);
               ctx.dispatch(
                 setFilterAnimationTime(filterIdx, 'value', [domainStart, domainStart + windowSize])
               );
@@ -286,7 +311,7 @@ Pass the datasetName and the dateTimeColumn to animate over. The interval is aut
           error: error instanceof Error ? error.message : 'Unknown error',
           data: {
             instruction:
-              'Check that the dataset exists, the column is a TIMESTAMP/DATE, and a layer for the dataset is already on the map. Do not retry more than once.'
+              'Check that the dataset exists, the column is a TIMESTAMP, and a layer for the dataset is already on the map. Do not retry more than once.'
           }
         };
       }

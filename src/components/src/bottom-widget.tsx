@@ -99,7 +99,7 @@ const CategoryFilterTitle = styled(SelectTextBold)`
 `;
 
 export type BottomWidgetProps = {
-  rootRef: React.ForwardedRef<HTMLDivElement>;
+  rootRef?: React.ForwardedRef<HTMLDivElement>;
   containerW: number;
   readOnly?: boolean;
 } & ReturnType<typeof bottomWidgetSelector>;
@@ -125,7 +125,9 @@ export default function BottomWidgetFactory(
   LayerAnimationController: ReturnType<typeof LayerAnimationControllerFactory>,
   ZarrAxisAnimation: ReturnType<typeof ZarrAxisAnimationFactory>,
   MultiSelectFilter: ReturnType<typeof MultiSelectFilterFactory> = MultiSelectFilterFactory()
-): React.FC<BottomWidgetThemedProps> {
+): React.ComponentType<
+  BottomWidgetProps & Partial<ThemeProp> & React.RefAttributes<HTMLDivElement>
+> {
   const LayerAnimationControl = styled(AnimationControl)`
     background-color: ${props => props.theme.sidePanelBg};
   `;
@@ -360,7 +362,7 @@ export default function BottomWidgetFactory(
             filterIdx={animatedFilterIdx > -1 ? animatedFilterIdx : enlargedFilterIdx}
             setFilterAnimationTime={visStateActions.setFilterAnimationTime}
           >
-            {(isAnimating, start, pause, resetAnimation, timeline, setTimelineValue) =>
+            {(isAnimating, start, pause, resetAnimation, timeline) =>
               showTimeWidget && timeline ? (
                 <TimeWidget
                   // TimeWidget uses React.memo, here we pass width
@@ -372,7 +374,7 @@ export default function BottomWidgetFactory(
                   readOnly={readOnly}
                   showTimeDisplay={showFloatingTimeDisplay}
                   setFilterPlot={visStateActions.setFilterPlot}
-                  setFilterAnimationTime={setTimelineValue}
+                  setFilterAnimationTime={visStateActions.setFilterAnimationTime}
                   setFilterAnimationTimeConfig={visStateActions.setFilterAnimationTimeConfig}
                   setFilterAnimationWindow={visStateActions.setFilterAnimationWindow}
                   setFilterSyncTimelineMode={visStateActions.setTimeFilterSyncTimelineMode}
@@ -396,9 +398,10 @@ export default function BottomWidgetFactory(
 
   return React.memo(
     withTheme(
-      forwardRef((props: BottomWidgetThemedProps, ref: React.ForwardedRef<HTMLDivElement>) => (
-        <BottomWidget {...props} rootRef={ref} />
-      ))
+      forwardRef<HTMLDivElement, BottomWidgetThemedProps>((props, ref) => {
+        const rootRef = useMergeRefs([props.rootRef, ref]);
+        return <BottomWidget {...props} rootRef={rootRef} />;
+      })
     )
   );
 }

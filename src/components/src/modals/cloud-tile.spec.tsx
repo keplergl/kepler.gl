@@ -115,6 +115,19 @@ test('an expired cached session logs in on selection and selects only once', asy
   expect(screen.getByText(user.name)).toBeInTheDocument();
 });
 
+test('logging in again keeps an already selected provider selected', async () => {
+  const cloud = makeProvider();
+  mockContext.mockReturnValue({provider: cloud.provider, cloudProviders: [], setProvider});
+  cloud.getUser.mockResolvedValueOnce(user).mockResolvedValueOnce(null);
+  render(tile(cloud.provider));
+  await screen.findByText(user.name);
+  fireEvent.click(screen.getByText(cloud.name));
+  await waitFor(() => expect(cloud.login).toHaveBeenCalledTimes(1));
+  await screen.findByText(user.name);
+  // setProvider toggles, so calling it would deselect the provider
+  expect(setProvider).not.toHaveBeenCalled();
+});
+
 test('a transient recheck failure keeps the cached session and avoids another login popup', async () => {
   const cloud = makeProvider();
   cloud.getUser.mockResolvedValueOnce(user).mockRejectedValueOnce(new Error('Network unavailable'));
@@ -150,11 +163,27 @@ test('failed selection login displays the error and clears selection without an 
   expect(screen.queryByText('Loading ...')).not.toBeInTheDocument();
 });
 
+test('a failed login can be retried with the Login button', async () => {
+  const cloud = makeProvider();
+  cloud.getUser.mockResolvedValue(null);
+  cloud.login.mockRejectedValueOnce(new Error('Login timed out'));
+  render(tile(cloud.provider));
+  await waitFor(() => expect(screen.queryByText('Loading ...')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', {name: 'Login'}));
+  await screen.findByText('Login timed out');
+  expect(screen.queryByRole('button', {name: 'Logout'})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: 'Login'}));
+  await screen.findByText(user.name);
+  expect(screen.queryByText('Login timed out')).not.toBeInTheDocument();
+  expect(setProvider).toHaveBeenCalledWith(cloud.provider);
+});
+
 test('a mount session error is surfaced and a subsequent login clears it', async () => {
   const cloud = makeProvider();
   cloud.getUser.mockRejectedValue(new Error('Session unavailable'));
   render(tile(cloud.provider));
   await screen.findByText('Session unavailable');
+  expect(screen.getByRole('button', {name: 'Logout'})).toBeInTheDocument();
   fireEvent.click(screen.getByText(cloud.name));
   await screen.findByText(user.name);
   expect(screen.queryByText('Session unavailable')).not.toBeInTheDocument();

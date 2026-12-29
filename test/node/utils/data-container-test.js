@@ -7,7 +7,11 @@ import {
   createDataContainer,
   createIndexedDataContainer,
   compactArrowTable,
-  ArrowDataContainer
+  ArrowDataContainer,
+  arrowDataTypeToAnalyzerDataType,
+  arrowDataTypeToFieldType,
+  isArrowFixedSizeList,
+  isArrowStruct
 } from '@kepler.gl/utils';
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
@@ -750,6 +754,102 @@ test('compactArrowTable -> dictionary, WKB, and nested GeoArrow keep values', t 
   t.end();
 });
 
+test('compactArrowTable -> multi-batch timestamps keep exact raw storage', t => {
+  const timestampVector = (type, values) =>
+    arrow.makeVector({
+      type,
+      data: new BigInt64Array(values.map(value => value ?? 0n)),
+      nullBitmap: new Uint8Array([
+        values.reduce((bits, v, i) => (v == null ? bits : bits | (1 << i)), 0)
+      ]),
+      nullCount: values.filter(value => value == null).length
+    });
+  // Raw Int64 storage of a timestamp chunk, and of each list row's only item.
+  const raw = data =>
+    Array.from({length: data.length}, (_, i) =>
+      data.getValid(i) ? data.values[data.offset + i] : null
+    );
+  const rawListItems = data => {
+    const items = data.children[0];
+    return Array.from({length: data.length}, (_, i) =>
+      data.getValid(i) ? items.values[items.offset + data.valueOffsets[data.offset + i]] : null
+    );
+  };
+
+  for (const [type, left, right] of [
+    [new arrow.TimestampMicrosecond('UTC'), [9007199254740993n, null], [9007199254740995n]],
+    [new arrow.TimestampNanosecond('UTC'), [1704067200123456789n, null], [1704067200123456790n]]
+  ]) {
+    const listType = new arrow.List(new arrow.Field('item', type, true));
+    const structType = new arrow.Struct([new arrow.Field('time', type, true)]);
+    const dictType = new arrow.Dictionary(type, new arrow.Int8(), 41);
+    const batch = values => {
+      const time = timestampVector(type, values);
+      return new arrow.Table({
+        time,
+        struct: arrow.makeVector(
+          arrow.makeData({type: structType, length: values.length, children: time.data})
+        ),
+        list: arrow.makeVector(
+          arrow.makeData({
+            type: listType,
+            length: values.length,
+            nullCount: time.nullCount,
+            nullBitmap: time.data[0].nullBitmap,
+            valueOffsets: Int32Array.from({length: values.length + 1}, (_, i) => i),
+            child: time.data[0]
+          })
+        ),
+        // Each batch carries its own dictionary; compaction has to merge them.
+        dict: arrow.makeVector(
+          arrow.makeData({
+            type: dictType,
+            length: values.length,
+            nullCount: time.nullCount,
+            nullBitmap: time.data[0].nullBitmap,
+            data: new Int8Array(values.length),
+            dictionary: timestampVector(type, [values[0]])
+          })
+        )
+      });
+    };
+    const source = batch(left).concat(batch(right));
+    t.equal(source.batches.length, 2, `${type} fixture has two record batches`);
+
+    for (const [name, table, expected] of [
+      ['multi-batch', source, [...left, ...right]],
+      ['sliced', source.slice(1), [...left, ...right].slice(1)]
+    ]) {
+      for (const compacted of [
+        compactArrowTable(table, 1),
+        arrow.tableFromIPC(arrow.tableToIPC(compactArrowTable(table, 1)))
+      ]) {
+        t.equal(compacted.batches.length, 1, `${type} ${name} collapses to one batch`);
+        t.deepEqual(
+          compacted.schema.fields.map(field => String(field.type)),
+          source.schema.fields.map(field => String(field.type)),
+          `${type} ${name} keeps timestamp types`
+        );
+        const [time, struct, list, dict] = compacted.batches[0].data.children;
+        t.deepEqual(raw(time), expected, `${type} ${name} keeps exact flat values and nulls`);
+        t.deepEqual(
+          raw(struct.children[0]),
+          expected,
+          `${type} ${name} keeps exact struct child values`
+        );
+        t.deepEqual(rawListItems(list), expected, `${type} ${name} keeps exact list child values`);
+        const dictionary = dict.dictionary.data[0];
+        t.deepEqual(
+          raw(dict).map(index => (index === null ? null : dictionary.values[Number(index)])),
+          expected,
+          `${type} ${name} keeps exact dictionary values`
+        );
+      }
+    }
+  }
+  t.end();
+});
+
 test('compactArrowTable -> duplicate field names keep both columns', t => {
   const duplicateNameTable = (floatValues, intValues) => {
     const schema = new arrow.Schema([
@@ -953,6 +1053,55 @@ test('ArrowDataContainer.append rejects nested and geoarrow columns', t => {
     t.equal(geoDc.numRows(), 1, 'rejected append must not mutate a geoarrow table');
   } finally {
     console.warn = originalWarn;
+  }
+  t.end();
+});
+
+test('ArrowDataContainer keeps Arrow Time values in native units', t => {
+  for (const [type, values, key] of [
+    [new arrow.TimeSecond(), [43200, null], 43200],
+    [new arrow.TimeMillisecond(), [43200000, null], 43200000],
+    [new arrow.TimeMicrosecond(), [43200000001n, null], 43200000001n]
+  ]) {
+    const source = new arrow.Table({
+      id: arrow.vectorFromArray(['a', 'b'], new arrow.Utf8()),
+      time: arrow.vectorFromArray(values, type)
+    });
+    const dc = arrowContainerFromTable(source);
+    t.deepEqual(
+      [dc.valueAt(0, 1), dc.valueAt(1, 1)],
+      values,
+      `${type} valueAt returns the stored units`
+    );
+    t.deepEqual(
+      dc.getRowEditKeys([['x', key]], 1),
+      [key],
+      `${type} row-edit keys use stored units`
+    );
+  }
+  t.end();
+});
+
+test('ArrowDataContainer row-edit keys must be exact in an Arrow Time unit', t => {
+  for (const [type, values, exact, inexact] of [
+    [new arrow.TimeSecond(), [43200, null], 43200, [43200.5, 43200.001]],
+    [new arrow.TimeMillisecond(), [43200000, null], 43200000, [43200000.5]],
+    [new arrow.TimeMicrosecond(), [43200000001n, null], 43200000001n, [43200000001.5]]
+  ]) {
+    const source = new arrow.Table({
+      id: arrow.vectorFromArray(['a', 'b'], new arrow.Utf8()),
+      time: arrow.vectorFromArray(values, type)
+    });
+    const dc = arrowContainerFromTable(source);
+    t.deepEqual(dc.getRowEditKeys([['x', exact]], 1), [exact], `${type} accepts an exact key`);
+    t.deepEqual(dc.getRowEditKeys([['x', null]], 1), [null], `${type} accepts a null key`);
+    for (const key of inexact) {
+      t.equal(
+        dc.getRowEditKeys([['x', key]], 1),
+        null,
+        `${type} rejects ${key}, which the column would truncate onto another row`
+      );
+    }
   }
   t.end();
 });
@@ -1250,7 +1399,7 @@ test('Arrow deletion reconciles nested dictionary mappings across progressive ba
   t.end();
 });
 
-test('compactArrowTable -> nested timestamp fallback keeps exact source storage', t => {
+test('compactArrowTable -> nested timestamps keep exact source storage', t => {
   const type = new arrow.TimestampNanosecond();
   const nested = new arrow.List(new arrow.Field('time', type, true));
   const raw = [1700000000000000123n, 1700000000000000456n];
@@ -1267,9 +1416,49 @@ test('compactArrowTable -> nested timestamp fallback keeps exact source storage'
   const source = batches[0].concat(batches[1]);
   const compacted = compactArrowTable(source, 1);
   t.deepEqual(
-    compacted.getChildAt(0).data.flatMap(data => Array.from(data.children[0].values)),
+    compacted
+      .getChildAt(0)
+      .data.flatMap(({children: [child]}) =>
+        Array.from(child.values.subarray(child.offset, child.offset + child.length))
+      ),
     raw,
     'ordinary import compaction must not round nested timestamps through milliseconds'
+  );
+  t.end();
+});
+
+test('compactArrowTable -> null items inside timestamp list cells stay null', t => {
+  const type = new arrow.TimestampNanosecond('UTC');
+  const nested = new arrow.List(new arrow.Field('time', type, true));
+  // One list cell per batch; the first cell holds a null item between two values.
+  const batch = values =>
+    new arrow.Table({
+      times: arrow.makeVector({
+        type: nested,
+        valueOffsets: new Int32Array([0, values.length]),
+        child: arrow.makeData({
+          type,
+          length: values.length,
+          nullCount: values.filter(value => value === null).length,
+          nullBitmap: new Uint8Array([
+            values.reduce((bits, value, i) => (value === null ? bits : bits | (1 << i)), 0)
+          ]),
+          data: new BigInt64Array(values.map(value => value ?? 0n))
+        })
+      })
+    });
+  const expected = [1700000000000000123n, null, 1700000000000000456n, 1700000000000000789n];
+  const source = batch(expected.slice(0, 3)).concat(batch(expected.slice(3)));
+  const compacted = compactArrowTable(source, 1);
+
+  t.equal(compacted.batches.length, 1, 'timestamp list column collapses to one batch');
+  const items = compacted.batches[0].data.children[0].children[0];
+  t.deepEqual(
+    Array.from({length: items.length}, (_, i) =>
+      items.getValid(i) ? items.values[items.offset + i] : null
+    ),
+    expected,
+    'null list items stay null and the other items keep exact values'
   );
   t.end();
 });
@@ -1306,5 +1495,145 @@ test('Arrow deletion counts only retained nested dictionary entries toward capac
     'only the retained values survive IPC'
   );
   t.deepEqual(arrow.tableToIPC(source), original, 'source dictionaries are unchanged');
+  t.end();
+});
+
+test('ArrowDataContainer -> requires a list of columns', t => {
+  t.throws(() => new ArrowDataContainer({}), /no columns provided/, 'no columns');
+  t.throws(() => new ArrowDataContainer({cols: {}}), /isn't an array/, 'columns are not a list');
+  t.end();
+});
+
+test('ArrowDataContainer -> columns without fields', t => {
+  const dc = new ArrowDataContainer({cols: [arrow.vectorFromArray([1, 2], new arrow.Int32())]});
+  t.deepEqual(dc.flattenData(), [[1], [2]], 'rows can be read');
+
+  dc.update([
+    arrow.vectorFromArray([1, 2, 3], new arrow.Int32()),
+    arrow.vectorFromArray([4, 5, 6], new arrow.Int32())
+  ]);
+  t.equal(dc.numRows(), 3, 'row count follows an update');
+  t.equal(dc.numColumns(), 2, 'column count follows an update');
+  t.deepEqual(dc.rowAsArray(2), [3, 6], 'updated rows can be read');
+  t.end();
+});
+
+test('ArrowDataContainer -> find and reduce', t => {
+  const dc = arrowContainerFromTable(
+    arrow.tableFromJSON([
+      {id: 'a', value: 1},
+      {id: 'b', value: 2},
+      {id: 'c', value: 2}
+    ])
+  );
+  [undefined, true].forEach(sharedRow => {
+    const label = sharedRow ? 'shared row' : 'new rows';
+    const found = dc.find(row => row.valueAt(1) === 2, sharedRow);
+    t.equal(found.valueAt(0), 'b', `${label}: returns the first match`);
+    t.equal(
+      dc.find(row => row.valueAt(1) === 9, sharedRow),
+      undefined,
+      `${label}: undefined without a match`
+    );
+    t.deepEqual(
+      dc.reduce((acc, row, index) => [...acc, [index, row.valueAt(0)]], [], sharedRow),
+      [
+        [0, 'a'],
+        [1, 'b'],
+        [2, 'c']
+      ],
+      `${label}: visits rows in order with their index`
+    );
+  });
+  t.end();
+});
+
+test('ArrowDataContainer.remove rejects invalid indexes', t => {
+  const dc = arrowContainerFromTable(arrow.tableFromJSON([{id: 'a'}, {id: 'b'}]));
+  [undefined, [], [2], [-1], [0.5], [0, 9]].forEach(indexes => {
+    t.equal(dc.remove(indexes), false, `${JSON.stringify(indexes)} is rejected`);
+  });
+  t.deepEqual(dc.flattenData(), [['a'], ['b']], 'no row is removed');
+  t.end();
+});
+
+test('compactArrowTable -> uses combineChunks when Arrow provides it', t => {
+  const table = concatColumnTables('v', new arrow.Int32(), [1, 2], [3]);
+  const original = arrow.Vector.prototype.combineChunks;
+  let result = null;
+  let calls = 0;
+  const withCombine = combine => {
+    arrow.Vector.prototype.combineChunks = combine;
+    try {
+      return compactArrowTable(table, 1);
+    } finally {
+      if (original) arrow.Vector.prototype.combineChunks = original;
+      else delete arrow.Vector.prototype.combineChunks;
+    }
+  };
+
+  result = withCombine(function combineChunks() {
+    calls++;
+    return arrow.vectorFromArray(Array.from(this), this.type);
+  });
+  t.equal(calls, 1, 'the native method is used');
+  t.equal(result.batches.length, 1, 'chunks are combined');
+  t.deepEqual(columnCells(result), [1, 2, 3], 'values are kept');
+
+  result = withCombine(() => {
+    throw new Error('not supported');
+  });
+  t.equal(result.batches.length, 1, 'chunks are still combined when the native method fails');
+  t.deepEqual(columnCells(result), [1, 2, 3], 'values are kept after the failure');
+  t.end();
+});
+
+test('Arrow types map to kepler.gl types', t => {
+  const item = new arrow.Field('item', new arrow.Float64());
+  [
+    [new arrow.Bool(), 'boolean', 'BOOLEAN'],
+    [new arrow.Int64(), 'integer', 'INT'],
+    [new arrow.Float32(), 'real', 'FLOAT'],
+    [new arrow.DateDay(), 'date', 'DATE'],
+    [new arrow.TimestampMillisecond(), 'timestamp', 'DATETIME'],
+    [new arrow.TimeSecond(), 'timestamp', 'DATETIME'],
+    [new arrow.Utf8(), 'string', 'STRING'],
+    [new arrow.Null(), 'string', 'STRING'],
+    [new arrow.Dictionary(new arrow.Utf8(), new arrow.Int32()), 'string', 'STRING'],
+    [new arrow.Dictionary(new arrow.Float64(), new arrow.Int32()), 'object', 'OBJECT'],
+    [new arrow.Binary(), 'object', 'OBJECT'],
+    [new arrow.FixedSizeBinary(4), 'object', 'OBJECT'],
+    [new arrow.List(item), 'object', 'OBJECT'],
+    [new arrow.FixedSizeList(2, item), 'object', 'OBJECT'],
+    [new arrow.Struct([item]), 'object', 'OBJECT'],
+    // not supported, shown as text
+    [new arrow.Decimal(2, 10), 'string', 'STRING']
+  ].forEach(([type, fieldType, analyzerType]) => {
+    t.equal(arrowDataTypeToFieldType(type), fieldType, `${type} is a ${fieldType} field`);
+    t.equal(arrowDataTypeToAnalyzerDataType(type), analyzerType, `${type} is ${analyzerType}`);
+  });
+  t.end();
+});
+
+test('Arrow nested types are recognized without instanceof', t => {
+  const item = new arrow.Field('item', new arrow.Float64());
+  const list = new arrow.FixedSizeList(2, item);
+  const struct = new arrow.Struct([item]);
+  // DuckDB bundles its own Arrow, whose types are not instances of these classes.
+  const foreign = type => ({typeId: type.typeId, children: type.children, listSize: type.listSize});
+  const foreignStruct = {typeId: struct.typeId, children: struct.children};
+
+  [list, foreign(list)].forEach(type => {
+    t.equal(isArrowFixedSizeList(type), true, 'fixed-size list');
+    t.equal(isArrowStruct(type), false, 'a fixed-size list is not a struct');
+  });
+  [struct, foreignStruct].forEach(type => {
+    t.equal(isArrowStruct(type), true, 'struct');
+    t.equal(isArrowFixedSizeList(type), false, 'a struct is not a fixed-size list');
+  });
+  [null, undefined, 'Struct', new arrow.Utf8()].forEach(type => {
+    t.equal(isArrowFixedSizeList(type), false, `${type} is not a fixed-size list`);
+    t.equal(isArrowStruct(type), false, `${type} is not a struct`);
+  });
   t.end();
 });

@@ -578,7 +578,6 @@ export const StyledAttribution = styled.div
   .attrition-link {
     display: flex;
     align-items: center;
-    margin-left: 10px;
 
     a,
     .pipe-separator {

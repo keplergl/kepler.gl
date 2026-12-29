@@ -130,6 +130,13 @@ const tourSchema = z.object({
     .optional()
     .describe(
       'Required for set: ordered stops; [] clears the tour. Snapshots are independent of bookmarks.'
+    ),
+  loop: z
+    .boolean()
+    .optional()
+    .describe(
+      'For set: travel from the last stop back to the first, smoothing through it. ' +
+        "Omit to keep the current tour's setting."
     )
 });
 
@@ -141,7 +148,8 @@ export function getCameraTourCommand(ctx: KeplerContext): RoomCommand {
     group: 'Map',
     description:
       'Get or replace the saved location-animation tour, seek to elapsedMs, play or pause. ' +
-      'Each stop holds before travelling to the next; the last travel duration is unused. ' +
+      'Each stop holds before travelling to the next; the last travel duration is unused ' +
+      'unless loop is true, when it returns to the first stop and the tour ends there. ' +
       'Play resumes the shared player even with the side panel closed; manual camera navigation pauses it. ' +
       'Seek pauses and moves immediately. Split views target the primary pane and respect viewport sync/zoom lock; globe cameras use globe constraints.',
     metadata: {readOnly: false, riskLevel: 'low'},
@@ -152,7 +160,8 @@ export function getCameraTourCommand(ctx: KeplerContext): RoomCommand {
         let tour: CameraTour | null = ctx.getVisState().cameraTour ?? null;
         if (args.action === 'set') {
           if (!args.stops) throw new Error('stops is required to set a tour; use [] to clear it.');
-          tour = normalizeCameraTour({stops: args.stops});
+          const loop = args.loop ?? Boolean(tour?.loop);
+          tour = normalizeCameraTour(loop ? {stops: args.stops, loop} : {stops: args.stops});
           if (args.stops.length && (!tour || tour.stops.length !== args.stops.length)) {
             throw new Error(
               'Tour stop ids must be unique and total duration must not exceed Number.MAX_SAFE_INTEGER.'

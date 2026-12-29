@@ -43,6 +43,7 @@ This guide will teach you how to perform data analysis in Kepler.gl by adding da
 * [Raster Tile Layer](./c-types-of-layers/n-raster-tile-layer.md)
 * [Zarr Layer](./c-types-of-layers/s-zarr-layer.md)
 * [WMS Layer](./c-types-of-layers/o-wms-layer.md)
+* [ArcGIS Image Layer](./c-types-of-layers/u-arcgis-image-layer.md)
 
 #### [Layer attributes](./d-layer-attributes.md)
 
@@ -84,6 +85,10 @@ This guide will teach you how to perform data analysis in Kepler.gl by adding da
 #### [SQL Data Explorer](./sql-data-explorer.md)
 
 #### [AI Assistant](./ai-assistant.md)
+
+#### [Kepler.gl MCP](./kepler-gl-mcp.md)
+
+Turn NOAA elevation data into a 3D map of the Hawaiian Ridge and animate a falling waterline in Codex or Claude Code.
 
 #### [Time playback](./h-playback.md)
 

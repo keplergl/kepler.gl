@@ -6,6 +6,8 @@ on:
 
 jobs:
   publish-npm:
+    # Plugins have their own independent GitHub releases.
+    if: "!startsWith(github.event.release.tag_name, 'plugin-')"
     runs-on: ubuntu-latest
 
     env:

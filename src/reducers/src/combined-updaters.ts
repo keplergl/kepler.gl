@@ -14,6 +14,7 @@ import {
   layerTypeChangeUpdater,
   toggleSplitMapUpdater as visStateToggleSplitMapUpdater
 } from './vis-state-updaters';
+import type {DatasetReplacementOptions} from './vis-state-updaters';
 import {
   receiveMapConfigUpdater as stateMapConfigUpdater,
   toggleSplitMapUpdater as mapStateToggleSplitMapUpdater,
@@ -165,7 +166,7 @@ export const addDataToMapUpdater = (
   const {payload, onFinish} = action;
   // Internal context carried only by replaceDataInMapUpdater.
   const {replacement} = action as typeof action & {
-    replacement?: {datasetToReplaceId: string; deleteOriginalDataset: boolean};
+    replacement?: DatasetReplacementOptions;
   };
   const {datasets, config, info} = payload;
 
@@ -770,7 +771,7 @@ export const replaceDataInMapUpdater = (
   state: KeplerGlState,
   {payload}: {payload: ReplaceDataInMapPayload}
 ): KeplerGlState => {
-  const {datasetToReplaceId, datasetToUse, options = {}} = payload;
+  const {datasetToReplaceId, datasetToUse, options = {}, onSuccess} = payload;
   const {deleteOriginalDataset = true, ...replaceOptions} = options;
   const addDataToMapOptions = {...defaultReplaceDataToMapOptions, ...replaceOptions};
 
@@ -789,7 +790,7 @@ export const replaceDataInMapUpdater = (
       datasets: datasetToUse,
       options: addDataToMapOptions
     },
-    replacement: {datasetToReplaceId, deleteOriginalDataset}
+    replacement: {datasetToReplaceId, deleteOriginalDataset, onSuccess}
   };
   return addDataToMapUpdater(state, action);
 };

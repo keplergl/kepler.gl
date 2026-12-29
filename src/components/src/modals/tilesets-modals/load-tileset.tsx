@@ -11,12 +11,14 @@ import {
   VectorTileIcon,
   RasterTileIcon,
   WMSLayerIcon,
+  ArcGISImageLayerIcon,
   Tile3DLayerIcon,
   BitmapLayerIcon,
   ZarrLayerIcon
 } from '@kepler.gl/layers';
 import {getError, getApplicationConfig} from '@kepler.gl/utils';
 import {DatasetType, ZarrDatasetMetadata} from '@kepler.gl/constants';
+import {MapState} from '@kepler.gl/types';
 
 import LoadingSpinner from '../../common/loading-spinner';
 import {MetaResponse} from './common';
@@ -26,6 +28,7 @@ import TilesetVectorForm from './tileset-vector-form';
 import TilesetRasterForm from './tileset-raster-form';
 
 import TilesetWMSForm from './tileset-wms-form';
+import TilesetArcGISForm from './tileset-arcgis-form';
 import TilesetTile3DForm from './tileset-tile3d-form';
 import TilesetBitmapForm from './tileset-bitmap-form';
 import TilesetZarrForm from './tileset-zarr-form';
@@ -48,7 +51,7 @@ const Container = styled.div`
 
 const TilesetTypeContainer = styled.div`
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, ${WIDTH_ICON}));
+  grid-template-columns: repeat(7, minmax(0, ${WIDTH_ICON}));
   gap: 6px;
   margin-bottom: 20px;
 
@@ -123,12 +126,19 @@ type LoadTilesetTabProps = {
   isAddingDatasets: boolean;
   onTilesetAdded: (tilesetInfo: any, metadata?: any) => void;
   intl: IntlShape;
+  /** Current map state, used to place bitmap images over the visible area. */
+  mapState?: MapState;
+  /** Tile type selected when the tab opens, e.g. 'bitmap'. */
+  initialTileType?: string;
+  /** File handed to the selected form, e.g. an image dropped on Load Files. */
+  initialFile?: File | null;
   /** The parent modal owns Cancel / Add Data, so this tab only reports readiness. */
   confirmInParent?: boolean;
   onTilesetDraftChange?: (draft: {
     canAdd: boolean;
     loading?: boolean;
     error?: string | null;
+    warning?: string | null;
     dataset?: any;
     metadata?: any;
   }) => void;
@@ -152,6 +162,12 @@ const TILE_TYPES = [
     label: 'WMS',
     Icon: WMSLayerIcon,
     Component: TilesetWMSForm
+  },
+  {
+    id: 'arcgis',
+    label: 'ArcGIS',
+    Icon: ArcGISImageLayerIcon,
+    Component: TilesetArcGISForm
   },
   {
     id: 'tile3d',
@@ -182,12 +198,15 @@ function LoadTilesetTabFactory() {
     onTilesetAdded,
     isAddingDatasets,
     confirmInParent = false,
-    onTilesetDraftChange
+    onTilesetDraftChange,
+    mapState,
+    initialTileType,
+    initialFile
   }) => {
-    const [typeIndex, setTypeIndex] = useState<number>(0);
     const [response, setResponse] = useState<MetaResponse>({});
 
     const error = response.error;
+    const warning = response.warning;
     const loading = response.loading;
     const data = response.metadata;
     const isZarr = response.dataset?.type === DatasetType.ZARR;
@@ -213,14 +232,16 @@ function LoadTilesetTabFactory() {
         canAdd: isReady(response),
         loading: Boolean(response.loading),
         error: error ? getError(error) : null,
+        warning: warning ? getError(warning) : null,
         dataset: response.dataset,
         metadata: response.metadata
       });
-    }, [error, onTilesetDraftChange, response]);
+    }, [error, warning, onTilesetDraftChange, response]);
 
     // temp patch to hide raster tile layer while in development
     const enableRasterTileLayer = getApplicationConfig().enableRasterTileLayer;
     const enableWMSLayer = getApplicationConfig().enableWMSLayer;
+    const enableArcGISLayer = getApplicationConfig().enableArcGISLayer;
     const enableBitmapLayer = getApplicationConfig().enableBitmapLayer;
     const enableZarrLayer = getApplicationConfig().enableZarrLayer;
 
@@ -233,6 +254,9 @@ function LoadTilesetTabFactory() {
         if (tileType.id === 'wms') {
           return enableWMSLayer;
         }
+        if (tileType.id === 'arcgis') {
+          return enableArcGISLayer;
+        }
         if (tileType.id === 'bitmap') {
           return enableBitmapLayer;
         }
@@ -242,7 +266,26 @@ function LoadTilesetTabFactory() {
         return true; // Include all other types by default
       });
       return types;
-    }, [enableRasterTileLayer, enableWMSLayer, enableBitmapLayer, enableZarrLayer]);
+    }, [
+      enableRasterTileLayer,
+      enableWMSLayer,
+      enableArcGISLayer,
+      enableBitmapLayer,
+      enableZarrLayer
+    ]);
+    const [typeIndex, setTypeIndex] = useState<number>(() =>
+      Math.max(
+        0,
+        tileTypes.findIndex(tileType => tileType.id === initialTileType)
+      )
+    );
+    // The dropped file is handed over once; picking a type drops it, so a cleared
+    // image does not come back when the form remounts.
+    const [pendingFile, setPendingFile] = useState(initialFile);
+    const selectType = useCallback((index: number) => {
+      setPendingFile(null);
+      setTypeIndex(index);
+    }, []);
 
     const CurrentForm = tileTypes[typeIndex].Component;
 
@@ -256,13 +299,17 @@ function LoadTilesetTabFactory() {
                   key={tileType.label}
                   name={tileType.label}
                   Icon={<tileType.Icon height={WIDTH_ICON} />}
-                  onClick={() => setTypeIndex(index)}
+                  onClick={() => selectType(index)}
                   selected={typeIndex === index}
                 />
               ))}
             </TilesetTypeContainer>
             <div>
-              <CurrentForm setResponse={setResponse} />
+              <CurrentForm
+                setResponse={setResponse}
+                mapState={mapState}
+                initialFile={tileTypes[typeIndex].id === initialTileType ? pendingFile : null}
+              />
             </div>
           </div>
           <MetaContainer>
@@ -297,6 +344,7 @@ function LoadTilesetTabFactory() {
             onConfirm={createTileDataset}
             confirmText="tilesetSetup.addTilesetText"
             errorText={error && getError(error)}
+            warningText={warning && getError(warning)}
           />
         )}
       </LoadTilesetTabContainer>

@@ -212,8 +212,16 @@ export type FieldPair = {
 
 export type SizeRange = [number, number];
 
+/** One of the fields in a label that shows several. */
+export type LayerTextLabelEntry = {
+  field: Field;
+  /** Used when the field has no display format of its own. */
+  format?: string | null;
+};
+
 export type LayerTextLabel = {
-  field: Field | null;
+  /** A single field, or a list of fields drawn together, one per line. */
+  field: Field | LayerTextLabelEntry[] | null;
   /** Point labels: name of an optional numeric field containing rotation in degrees. */
   angleField?: string | null;
   color: RGBColor;
@@ -240,6 +248,35 @@ export type ColorRangeConfig = {
 };
 
 export type ColorMap = [string[] | number[] | string | number | null, HexColor][];
+
+/** Field values, or the values of one class, mapped to a fill pattern type. */
+export type PatternMap = [(string | number)[], string][];
+
+/** Range of a pattern visual channel: one pattern per class or value. */
+export type PatternRange = {
+  /** Patterns used in turn by the automatic scales (ordinal, quantize, quantile). */
+  patterns: string[];
+  /** Explicit value-to-pattern assignment, used by the customOrdinal scale. */
+  patternMap?: PatternMap | null;
+};
+
+/** 3D model shown for some of a field's values. */
+export type ScenegraphModelMapEntry = {
+  values: (string | number | boolean)[];
+  /** Gallery model id, or 'custom' to load `url`. */
+  model: string;
+  url?: string;
+  /** Size of this model relative to the layer's model size. */
+  scale?: number;
+  /** [roll, pitch, yaw] in degrees, added to the layer's angles. */
+  angles?: [number, number, number];
+};
+
+/** Range of a model visual channel. */
+export type ScenegraphModelRange = {
+  modelMap: ScenegraphModelMapEntry[];
+};
+
 // Key is HexColor but as key we can use only string
 export type ColorLegends = {[key: HexColor]: string};
 

@@ -19,7 +19,8 @@ import {
   FILTER_TYPES,
   GEOARROW_EXTENSIONS,
   GEOARROW_METADATA_KEY,
-  GEOJSON_FIELDS
+  GEOJSON_FIELDS,
+  PROJECTED_PIXEL_SIZE_MULTIPLIER
 } from '@kepler.gl/constants';
 import {getShaderAssembler} from '@deck.gl/core';
 import {
@@ -34,6 +35,7 @@ import {
 import {StateWTripGeojson, StateWFiles} from 'test/helpers/mock-state';
 
 import {visStateSchemaV1} from '../../../src/schemas/src/vis-state-schema';
+import {LABEL_FEATURE_GAP} from '../../../src/layers/src/layer-text-label';
 
 const {PointLayer, ArcLayer, GeojsonLayer, LineLayer} = KeplerGlLayers;
 
@@ -191,6 +193,7 @@ test('layerUtils -> built-in layers expose usable scalar and color transitions',
       'saturationValue'
     ],
     wms: [],
+    arcgisImage: [],
     tile3d: ['pointSize', 'color'],
     bitmap: ['elevationOffset'],
     zarr: []
@@ -518,7 +521,7 @@ test('layerUtils -> point labels follow the rendered radius cap at high zoom', t
     {position: [0, 0], radius: 1},
     {position: [0, 0], radius: 50}
   ];
-  const render = (zoom, getRadius) =>
+  const render = (zoom, getRadius, latitude = 0) =>
     renderDeckGlLayer(
       {
         layer,
@@ -529,7 +532,7 @@ test('layerUtils -> point labels follow the rendered radius cap at high zoom', t
           getRadius
         },
         datasets: {survey: {gpuFilter: {filterRange: [], filterValueUpdateTriggers: {}}}},
-        mapState: {...INITIAL_MAP_STATE, latitude: 0, longitude: 0, zoom},
+        mapState: {...INITIAL_MAP_STATE, latitude, longitude: 0, zoom},
         interactionConfig: INITIAL_VIS_STATE.interactionConfig
       },
       {}
@@ -556,6 +559,12 @@ test('layerUtils -> point labels follow the rendered radius cap at high zoom', t
     [cap + 20, 0],
     'a large field radius is capped'
   );
+  const [, northernLabel] = render(22, getRadius, 60);
+  t.deepEqual(
+    rows.map(northernLabel.props.getPixelOffset),
+    rows.map(sizedLabel.props.getPixelOffset),
+    'flat-map label offsets match across latitudes both below and at the cap'
+  );
   const [, lowZoomLabel] = render(14, getRadius);
   t.ok(
     lowZoomLabel.props.getPixelOffset(rows[1])[0] < cap + 20,
@@ -567,8 +576,8 @@ test('layerUtils -> point labels follow the rendered radius cap at high zoom', t
   const [, bottomLabel] = render(22, getRadius);
   t.deepEqual(
     bottomLabel.props.getPixelOffset(rows[1]),
-    [cap + 20, cap + 20 + bottomTextLabel.size],
-    'bottom-aligned labels include the capped radius, padding and text size'
+    [cap + 20, cap + LABEL_FEATURE_GAP + bottomTextLabel.size * PROJECTED_PIXEL_SIZE_MULTIPLIER],
+    'bottom-aligned labels include the capped radius, gap and rendered text height'
   );
 
   layer.updateLayerVisConfig({fixedRadius: true});
@@ -610,7 +619,7 @@ test('layerUtils -> point and line frame properties leave saved settings and dec
   for (const LayerClass of [PointLayer, LineLayer, PrivatePointLayer]) {
     const layer = new LayerClass({id: 'animated', dataId: 'survey'});
     layer.updateLayerVisConfig({
-      radius: 10,
+      radius: 1,
       thickness: 2,
       outline: true,
       filled: true,
@@ -670,12 +679,12 @@ test('layerUtils -> point and line frame properties leave saved settings and dec
       t.equal(animated.props.lineWidthScale, 5, 'point stroke interpolates');
       t.equal(
         animated.props.radiusScale,
-        original.props.radiusScale * 1.5,
+        original.props.radiusScale * 15,
         'point radius interpolates without rebuilding data'
       );
       t.equal(
         render(5000).props.radiusScale,
-        original.props.radiusScale * 2.5,
+        original.props.radiusScale * 25,
         'point radius holds its final value'
       );
       const hovered = renderDeckGlLayer(

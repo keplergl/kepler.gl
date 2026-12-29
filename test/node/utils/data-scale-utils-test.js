@@ -26,7 +26,7 @@ import {
   selectRestCategoricalColorMapByIndex
 } from '@kepler.gl/utils';
 import {StateWFilesFiltersLayerColor} from 'test/helpers/mock-state';
-import {SCALE_FUNC, SCALE_TYPES} from '@kepler.gl/constants';
+import {NO_VALUE_COLOR, SCALE_FUNC, SCALE_TYPES} from '@kepler.gl/constants';
 
 function numberSort(a, b) {
   return a - b;
@@ -399,6 +399,31 @@ test('DataScaleUtils -> getQuantLegends preserves zero boundaries', t => {
   t.end();
 });
 
+test('DataScaleUtils -> getQuantLegends reads back negative breaks written by d3-format', t => {
+  // a field displayFormat reaches the legend as d3Format(displayFormat), which writes '−' (U+2212)
+  const scale = SCALE_FUNC[SCALE_TYPES.threshold]()
+    .domain([-2500, -1000, 1500])
+    .range(['#ff0000', '#00ff00', '#0000ff', '#ffffff']);
+  scale.scaleType = SCALE_TYPES.threshold;
+  const legends = getQuantLegends(scale, d3Format('.2s'));
+  t.deepEqual(
+    legends.map(({label}) => label),
+    ['Less than \u22122.5k', '\u22122.5k to \u22121.0k', '\u22121.0k to 1.5k', '1.5k or more'],
+    'labels use the d3 minus sign'
+  );
+  t.deepEqual(
+    legends.map(({inputs}) => inputs),
+    [
+      [null, -2500],
+      [-2500, -1000],
+      [-1000, 1500],
+      [1500, null]
+    ],
+    'inputs are the negative break values, not NaN'
+  );
+  t.end();
+});
+
 test('DataScaleUtils -> getQuantLegends handles missing and invalid boundaries', t => {
   [SCALE_TYPES.threshold, SCALE_TYPES.custom, SCALE_TYPES.jenks].forEach(scaleType => {
     [null, undefined, NaN, ''].forEach(boundary => {
@@ -766,6 +791,40 @@ test('DataScaleUtils -> numeric categorical colors preserve explicit assignments
     ],
     'does not mutate saved assignments'
   );
+  t.end();
+});
+
+test('DataScaleUtils -> getCategoricalColorScale -> empty rows', t => {
+  const categoryRows = [
+    ['a', '#00ff00'],
+    [['b', 'c'], '#ff0000'],
+    ['d', '#0000ff']
+  ];
+  const emptyRows = [
+    [null, '#ffa500'],
+    [null, '#800080'],
+    [[], '#ff00ff'],
+    [null, '#ffff00']
+  ];
+  const [a, bc, d] = categoryRows;
+  const [e1, e2, e3, e4] = emptyRows;
+
+  for (const [colorMap, nullColor, message] of [
+    [categoryRows, NO_VALUE_COLOR, 'no empty rows'],
+    [[a, e1, bc, d], '#ffa500', 'one empty row'],
+    [[...emptyRows, ...categoryRows], '#ffa500', 'leading empty rows'],
+    [[a, e1, bc, e2, e3, e4, d], '#ffa500', 'interleaved empty rows'],
+    [[...categoryRows, ...emptyRows], '#ffa500', 'trailing empty rows']
+  ]) {
+    const scale = getCategoricalColorScale([], {colorMap}, false);
+    t.deepEqual(
+      ['a', 'b', 'c', 'd'].map(scale),
+      ['#00ff00', '#ff0000', '#ff0000', '#0000ff'],
+      `${message}: each category gets the color of its own row`
+    );
+    t.deepEqual(scale(null), nullColor, `${message}: null gets the first null row color, if any`);
+    t.deepEqual(scale('missing'), NO_VALUE_COLOR, `${message}: unknown category has no color`);
+  }
   t.end();
 });
 

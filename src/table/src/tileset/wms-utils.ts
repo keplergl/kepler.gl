@@ -199,6 +199,61 @@ export function buildWmsGetLegendGraphicUrl(
   });
 }
 
+const EARTH_RADIUS = 6378137;
+const MAX_MERCATOR_LAT = 85.0511287798;
+
+function lngLatToPseudoMercator([lng, lat]: [number, number]): [number, number] {
+  const clampedLat = Math.max(-MAX_MERCATOR_LAT, Math.min(MAX_MERCATOR_LAT, lat));
+  return [
+    (lng * Math.PI * EARTH_RADIUS) / 180,
+    EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + (clampedLat * Math.PI) / 360))
+  ];
+}
+
+/**
+ * GetMap URL for a lon/lat bbox, requested in EPSG:3857 like the rendered 2D layer.
+ * EPSG:3857 keeps x/y axis order in both WMS 1.1.1 (SRS) and 1.3.0 (CRS).
+ */
+export function buildWmsGetMapUrl(
+  serviceUrl: string,
+  options: {
+    layerName: string;
+    bbox: [number, number, number, number];
+    width: number;
+    height: number;
+    version?: string;
+    transparent?: boolean;
+    format?: string;
+  }
+): string | null {
+  const {layerName, bbox, width, height} = options;
+  if (!serviceUrl || !layerName || !bbox.every(Number.isFinite)) {
+    return null;
+  }
+  const version = options.version || '1.3.0';
+  const [minX, minY] = lngLatToPseudoMercator([bbox[0], bbox[1]]);
+  const [maxX, maxY] = lngLatToPseudoMercator([bbox[2], bbox[3]]);
+  const url = buildWmsRequestUrl(serviceUrl, {
+    SERVICE: 'WMS',
+    REQUEST: 'GetMap',
+    VERSION: version,
+    LAYERS: layerName,
+    FORMAT: options.format || 'image/png',
+    TRANSPARENT: options.transparent === false ? 'FALSE' : 'TRUE',
+    [version === '1.3.0' ? 'CRS' : 'SRS']: 'EPSG:3857',
+    BBOX: [minX, minY, maxX, maxY].join(','),
+    WIDTH: String(Math.max(1, Math.round(width))),
+    HEIGHT: String(Math.max(1, Math.round(height)))
+  });
+  if (!url) {
+    return null;
+  }
+  // STYLES is required by the spec; an empty value selects the default style.
+  const parsed = new URL(url);
+  parsed.searchParams.set('STYLES', '');
+  return parsed.toString();
+}
+
 export function wmsCapabilitiesToDatasetMetadata(
   capabilities: {
     layers?: Array<{

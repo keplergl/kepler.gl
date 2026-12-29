@@ -30,6 +30,7 @@ import {
 import {applyDefaultColorField} from '../layer-color-utils';
 import {default as KeplerTable} from '@kepler.gl/table';
 import PointLayerIcon from './point-layer-icon';
+import {getDrawOrder, getOrderedArrowPointChunks, PointGeoArrowLayer} from './point-draw-order';
 import PulseRippleExtension, {
   EventPulseRippleExtension,
   encodePulseTime,
@@ -44,9 +45,16 @@ import {
   CHANNEL_SCALES,
   FILTER_TYPES,
   DEFAULT_COLOR_UI,
-  ALL_FIELD_TYPES
+  ALL_FIELD_TYPES,
+  GEOARROW_METADATA_KEY
 } from '@kepler.gl/constants';
 import {getTextOffsetByRadius, formatTextLabelData} from '../layer-text-label';
+import {
+  getSymbolRadiusProps,
+  hasExplicitSizeUnits,
+  symbolSizeUnitsVisConfig,
+  SymbolSizeUnits
+} from '../symbol-radius';
 import {
   assignPointPairToLayerColumn,
   isLayerHoveredFromArrow,
@@ -80,6 +88,7 @@ import {
 export type PointLayerVisConfigSettings = {
   radius: VisConfigNumber;
   fixedRadius: VisConfigBoolean;
+  sizeUnits: VisConfigSelection;
   opacity: VisConfigNumber;
   outline: VisConfigBoolean;
   thickness: VisConfigNumber;
@@ -88,6 +97,8 @@ export type PointLayerVisConfigSettings = {
   strokeColorRange: VisConfigColorRange;
   radiusRange: VisConfigRange;
   filled: VisConfigBoolean;
+  drawOrderEnabled: VisConfigBoolean;
+  drawOrderField: VisConfigSelection;
   glowEnabled: VisConfigBoolean;
   glowExtent: VisConfigNumber;
   glowStrength: VisConfigNumber;
@@ -112,6 +123,7 @@ export type PointLayerColumnsConfig = {
 export type PointLayerVisConfig = {
   radius: number;
   fixedRadius: boolean;
+  sizeUnits?: SymbolSizeUnits;
   opacity: number;
   fillOpacityField?: string;
   fillOpacityScale?: 'linear' | 'identity';
@@ -123,6 +135,8 @@ export type PointLayerVisConfig = {
   strokeColorRange: ColorRange;
   radiusRange: [number, number];
   filled: boolean;
+  drawOrderEnabled: boolean;
+  drawOrderField: string;
   glowEnabled: boolean;
   glowExtent: number;
   glowStrength: number;
@@ -250,6 +264,7 @@ function pushPointPosition(data: any[], pos: number[], index: number, neighbors?
 export const pointVisConfigs: {
   radius: 'radius';
   fixedRadius: 'fixedRadius';
+  sizeUnits: VisConfigSelection;
   opacity: 'opacity';
   outline: 'outline';
   thickness: 'thickness';
@@ -258,6 +273,8 @@ export const pointVisConfigs: {
   strokeColorRange: 'strokeColorRange';
   radiusRange: 'radiusRange';
   filled: VisConfigBoolean;
+  drawOrderEnabled: VisConfigBoolean;
+  drawOrderField: VisConfigSelection;
   glowEnabled: VisConfigBoolean;
   glowExtent: VisConfigNumber;
   glowStrength: VisConfigNumber;
@@ -273,6 +290,21 @@ export const pointVisConfigs: {
   showNeighborOnHover: 'showNeighborOnHover';
   showHighlightColor: 'showHighlightColor';
 } = {
+  drawOrderEnabled: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.point.drawOrder',
+    property: 'drawOrderEnabled',
+    group: 'display'
+  },
+  drawOrderField: {
+    type: 'select',
+    defaultValue: '',
+    options: [],
+    label: 'layerVisConfigs.point.drawOrderField',
+    property: 'drawOrderField',
+    group: 'display'
+  },
   pulseTrigger: {
     type: 'select',
     defaultValue: 'continuous',
@@ -356,6 +388,7 @@ export const pointVisConfigs: {
   } as VisConfigNumber,
   radius: 'radius',
   fixedRadius: 'fixedRadius',
+  sizeUnits: symbolSizeUnitsVisConfig,
   opacity: 'opacity',
   outline: 'outline',
   thickness: 'thickness',
@@ -380,6 +413,16 @@ type PointRow = {index: number};
 type PointFillColor = number[] | ((row: PointRow) => number[]);
 type PointFillOpacityAccessor = (row: PointRow) => number[];
 
+function findNumericField(fields: Field[], name?: string) {
+  return name
+    ? fields.find(
+        field =>
+          field.name === name &&
+          (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
+      )
+    : undefined;
+}
+
 function isFillOpacityRange(value: unknown): value is [number, number] {
   return (
     Array.isArray(value) &&
@@ -389,16 +432,6 @@ function isFillOpacityRange(value: unknown): value is [number, number] {
     value[1] <= 1 &&
     value[0] <= value[1]
   );
-}
-
-function findFillOpacityField(fields: Field[], fieldName?: string) {
-  return fieldName
-    ? fields.find(
-        field =>
-          field.name === fieldName &&
-          (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
-      )
-    : undefined;
 }
 
 function getFillOpacityDomainField(field: Field): Field {
@@ -599,13 +632,10 @@ export default class PointLayer extends Layer {
       fillOpacityRange: _range,
       ...rest
     } = visConfig;
-    return dataset.fields.some(
-      field =>
-        field.name === fillOpacityField &&
-        (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
-    )
-      ? visConfig
-      : rest;
+    const config = findNumericField(dataset.fields, fillOpacityField) ? visConfig : rest;
+    return config.drawOrderField && !findNumericField(dataset.fields, config.drawOrderField)
+      ? {...config, drawOrderField: ''}
+      : config;
   }
 
   get type(): 'point' {
@@ -751,7 +781,32 @@ export default class PointLayer extends Layer {
     };
   }
 
-  calculateDataAttribute({filteredIndex, dataContainer}: KeplerTable, getPosition) {
+  private getDrawOrderField(dataset: KeplerTable) {
+    const {drawOrderEnabled, drawOrderField} = this.config.visConfig;
+    return drawOrderEnabled === true ? findNumericField(dataset.fields, drawOrderField) : undefined;
+  }
+
+  getDataUpdateTriggers(dataset: KeplerTable) {
+    const triggers = super.getDataUpdateTriggers(dataset);
+    triggers.getData.drawOrderField = this.getDrawOrderField(dataset)?.fieldIdx;
+    return triggers;
+  }
+
+  private orderedArrowPointChunks?: ReturnType<typeof getOrderedArrowPointChunks>;
+
+  getFilteredItemCount() {
+    if (!this.orderedArrowPointChunks) return super.getFilteredItemCount();
+    const counts = Object.values(this.filteredItemCount);
+    return counts.length ? counts.reduce((total, count) => total + count, 0) : null;
+  }
+
+  calculateDataAttribute(dataset: KeplerTable, getPosition) {
+    const {filteredIndex, dataContainer} = dataset;
+    const field = this.getDrawOrderField(dataset);
+    const order = field
+      ? getDrawOrder(filteredIndex, dataContainer, field.fieldIdx)
+      : filteredIndex;
+    this.orderedArrowPointChunks = undefined;
     const {columnMode} = this.config;
 
     // 1) COLUMN_MODE_GEOARROW - when we have a geoarrow point column
@@ -774,6 +829,9 @@ export default class PointLayer extends Layer {
         this.geoArrowVector = createGeoArrowPointVector(dataContainer, getPosition);
       }
 
+      if (field && this.geoArrowVector) {
+        this.orderedArrowPointChunks = getOrderedArrowPointChunks(this.geoArrowVector, order);
+      }
       return dataContainer.getTable();
     }
 
@@ -783,8 +841,8 @@ export default class PointLayer extends Layer {
 
     const data: PointLayerData[] = [];
 
-    for (let i = 0; i < filteredIndex.length; i++) {
-      const index = filteredIndex[i];
+    for (let i = 0; i < order.length; i++) {
+      const index = order[i];
       let neighbors;
 
       if (this.config.columnMode === COLUMN_MODE_POINTS) {
@@ -833,6 +891,7 @@ export default class PointLayer extends Layer {
       oldLayerData,
       data,
       dataContainer,
+      collectLineCounts: true,
       filteredIndex: this.filteredIndex
     });
 
@@ -858,7 +917,7 @@ export default class PointLayer extends Layer {
       : null;
 
     const accessors = this.getAttributeAccessors({dataContainer});
-    const fillOpacityField = findFillOpacityField(fields, this.config.visConfig.fillOpacityField);
+    const fillOpacityField = findNumericField(fields, this.config.visConfig.fillOpacityField);
     const fillOpacityDomain =
       fillOpacityField && this.config.visConfig.fillOpacityScale === 'linear'
         ? this.getFillOpacityDomain(datasets[this.config.dataId], fillOpacityField)
@@ -871,6 +930,7 @@ export default class PointLayer extends Layer {
 
     return {
       data,
+      ...(this.orderedArrowPointChunks ? {orderedPointChunks: this.orderedArrowPointChunks} : {}),
       getPosition,
       getFilterValue: gpuFilter.filterValueAccessor(dataContainer)(),
       getFiltered: isFilteredAccessor,
@@ -945,7 +1005,11 @@ export default class PointLayer extends Layer {
 
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       const getFeature = this.getPositionAccessor();
-      this.dataToFeature = getGeojsonPointDataMaps(dataContainer, getFeature);
+      const geoArrowEncoding =
+        dataset.fields[this.config.columns.geojson.fieldIdx]?.metadata?.get?.(
+          GEOARROW_METADATA_KEY
+        );
+      this.dataToFeature = getGeojsonPointDataMaps(dataContainer, getFeature, geoArrowEncoding);
       const positions = this.dataToFeature.flatMap<number[]>(coordinates =>
         !coordinates
           ? []
@@ -977,7 +1041,7 @@ export default class PointLayer extends Layer {
   }
 
   protected getAdditionalPolygonDomain(dataset: KeplerTable) {
-    const field = findFillOpacityField(dataset.fields, this.config.visConfig.fillOpacityField);
+    const field = findNumericField(dataset.fields, this.config.visConfig.fillOpacityField);
     if (!field || this.config.visConfig.fillOpacityScale !== 'linear') return undefined;
 
     return {
@@ -1055,7 +1119,12 @@ export default class PointLayer extends Layer {
 
     // if no field size is defined we need to pass fixed radius = false
     const fixedRadius = this.config.visConfig.fixedRadius && Boolean(this.config.sizeField);
-    const radiusScale = this.getRadiusScaleByZoom(mapState, fixedRadius);
+    const {radiusScale, radiusUnits} = getSymbolRadiusProps(
+      this.getRadiusScaleByZoom(mapState, fixedRadius),
+      fixedRadius,
+      mapState,
+      this.config.visConfig.sizeUnits
+    );
     const {pulseEnabled, pulseMode, pulseSpeed, pulseExpansion, pulseTrigger, pulseDurationMs} =
       this.config.visConfig;
     const continuous = pulseEnabled && pulseTrigger !== 'event';
@@ -1077,7 +1146,10 @@ export default class PointLayer extends Layer {
       lineWidthScale: this.config.visConfig.thickness,
       billboard: this.config.visConfig.billboard,
       radiusScale,
-      ...(this.config.visConfig.fixedRadius ? {} : {radiusMaxPixels: 500})
+      radiusUnits,
+      ...(this.config.visConfig.fixedRadius || hasExplicitSizeUnits(this.config.visConfig.sizeUnits)
+        ? {}
+        : {radiusMaxPixels: 500})
     };
 
     const visualChannelUpdateTriggers = this.getVisualChannelUpdateTriggers(opts);
@@ -1116,7 +1188,8 @@ export default class PointLayer extends Layer {
       radiusScale,
       data.getRadius,
       mapState,
-      layerProps.radiusMaxPixels
+      layerProps.radiusMaxPixels,
+      radiusUnits
     );
     const extensions = [
       ...defaultLayerProps.extensions,
@@ -1177,12 +1250,12 @@ export default class PointLayer extends Layer {
       hoverData = hoveredObject ? [hoveredObject] : [];
     }
 
-    let ScatterplotLayerClass: typeof ScatterplotLayer | typeof GeoArrowScatterplotLayer =
+    let ScatterplotLayerClass: typeof ScatterplotLayer | typeof PointGeoArrowLayer =
       ScatterplotLayer;
     let deckLayerData = data.data;
     let getPosition = data.getPosition;
     if (useArrowLayer) {
-      ScatterplotLayerClass = GeoArrowScatterplotLayer;
+      ScatterplotLayerClass = PointGeoArrowLayer;
       deckLayerData = dataset.dataContainer.getTable();
       getPosition = this.geoArrowVector;
     }
@@ -1223,7 +1296,6 @@ export default class PointLayer extends Layer {
 
     return [
       ...withGlow(
-        // @ts-expect-error
         new ScatterplotLayerClass({
           ...defaultLayerProps,
           ...brushingProps,
@@ -1248,7 +1320,6 @@ export default class PointLayer extends Layer {
       ),
       ...(showEventOverlay
         ? [
-            // @ts-expect-error Scatterplot and GeoArrow have different data signatures.
             new ScatterplotLayerClass({
               ...defaultLayerProps,
               ...brushingProps,
@@ -1352,13 +1423,16 @@ export default class PointLayer extends Layer {
     ];
   }
 
-  hasHoveredObject(objectInfo: {index: number}) {
+  hasHoveredObject(objectInfo: {index: number; orderedPointPosition?: number[]}) {
     if (
       this.geoArrowVector &&
       isLayerHoveredFromArrow(objectInfo, this.id) &&
       objectInfo.index >= 0 &&
       this.dataContainer
     ) {
+      if (objectInfo.orderedPointPosition) {
+        return {index: objectInfo.index, position: objectInfo.orderedPointPosition};
+      }
       if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
         const coordinates = this.dataToFeature[objectInfo.index];
         if (!coordinates) return null;

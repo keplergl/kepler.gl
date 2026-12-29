@@ -1,8 +1,8 @@
 {
   "name": "kepler-gl",
   "displayName": "kepler.gl",
-  "description": "kepler.gl skills for AI assistants: create standalone HTML maps from Python data with keplergl, and drive a live kepler.gl map with map.* commands (layers, time animation, basemaps).",
-  "version": "0.1.0",
+  "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map.",
+  "version": "0.2.2",
   "author": {
     "name": "kepler.gl"
   },
@@ -13,16 +13,29 @@
   "logo": "assets/icon-large.svg",
   "keywords": [
     "maps",
+    "interactive map",
     "geospatial",
-    "visualization",
-    "kepler.gl",
-    "keplergl",
+    "GIS",
+    "data visualization",
+    "heatmap",
+    "choropleth",
+    "hexbin",
+    "arcs",
+    "CSV",
     "GeoJSON",
     "DataFrame",
+    "pandas",
+    "Jupyter",
     "HTML",
-    "mcp"
+    "kepler.gl",
+    "keplergl",
+    "deck.gl"
   ],
   "category": "data-visualization",
-  "tags": ["maps", "geospatial", "agent-skills"],
+  "tags": [
+    "maps",
+    "geospatial",
+    "agent-skills"
+  ],
   "skills": "./skills/"
 }

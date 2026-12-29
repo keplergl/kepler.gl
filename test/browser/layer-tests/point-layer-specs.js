@@ -12,6 +12,9 @@ import PulseRippleExtension, {
   encodePulseTime
 } from '../../../src/layers/src/point-layer/pulse-ripple-extension';
 import PointGlowExtension from '../../../src/layers/src/point-layer/point-glow-extension';
+import {getOrderedArrowPointChunks} from '../../../src/layers/src/point-layer/point-draw-order';
+import {getCentroidFromGeometry} from '../../../src/layers/src/geojson-layer/geojson-utils';
+import {LABEL_FEATURE_GAP} from '../../../src/layers/src/layer-text-label';
 import moment from 'moment';
 import {
   getFlatExportLayers,
@@ -36,7 +39,7 @@ import {
   renderDeckGlLayer
 } from '@kepler.gl/reducers';
 import {copyTableAndUpdate, KeplerTable} from '@kepler.gl/table';
-import {hexToRgb} from '@kepler.gl/utils';
+import {getPolygonFilterFunctor, hexToRgb} from '@kepler.gl/utils';
 
 import {geoJsonWithStyle, geojsonData} from 'test/fixtures/geojson';
 import testArcData, {pointFromNeighbor} from 'test/fixtures/test-arc-data';
@@ -56,6 +59,8 @@ import {
   pointLayerMeta,
   fieldDomain
 } from 'test/helpers/layer-utils';
+
+const equatorialUnitsPerMeter = getDistanceScales({longitude: 0, latitude: 0}).unitsPerMeter[0];
 
 const {PointLayer} = KeplerGlLayers;
 
@@ -661,6 +666,79 @@ test('#PointLayer -> native separated points preserve every coordinate through i
           'vector radius uses the correct row across unequal batches'
         );
       });
+      layer.updateLayerVisConfig({
+        drawOrderEnabled: true,
+        drawOrderField: 'value',
+        glowEnabled: false,
+        pulseEnabled: false
+      });
+      const orderedData = layer.formatLayerData({[dataset.id]: dataset}, formatted);
+      const [ordered] = layer.renderLayer({
+        data: orderedData,
+        dataset,
+        idx: 0,
+        mapState: INITIAL_MAP_STATE,
+        gpuFilter: dataset.gpuFilter,
+        interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+        visible: true
+      });
+      const [child] = ordered.renderLayers();
+      const expectedRows = rowIndices
+        .flat()
+        .filter(index => dataset.filteredIndex.includes(index))
+        .sort((a, b) => values.flat()[a] - values.flat()[b]);
+      t.deepEqual(
+        child.props.data.map(p => p.index),
+        expectedRows,
+        'one global order across Arrow batches'
+      );
+      const sourceCoords = coordinates.flat();
+      const expectedCoords = [...new Set(expectedRows)].flatMap(row =>
+        geometryType === 'multipoint' ? sourceCoords[row] : [sourceCoords[row]]
+      );
+      t.deepEqual(
+        child.props.data.map(child.props.getPosition),
+        expectedCoords,
+        'positions follow the global draw order'
+      );
+      for (const [i, point] of child.props.data.entries()) {
+        t.equal(
+          child.props.getRadius(point),
+          values.flat()[expectedRows[i]],
+          'radius uses the source row'
+        );
+        const info = ordered.getPickingInfo({
+          info: {index: i, picked: true, layer: ordered},
+          sourceLayer: child
+        });
+        t.equal(info.index, expectedRows[i], 'pick maps to original Arrow row');
+        t.equal(
+          info.object.value,
+          values.flat()[expectedRows[i]],
+          'tooltip row matches its source value'
+        );
+        t.deepEqual(
+          layer.hasHoveredObject(info).position,
+          expectedCoords[i],
+          'highlight uses the picked coordinate'
+        );
+      }
+      layer.updateLayerVisConfig({drawOrderEnabled: false});
+      const restored = layer.formatLayerData({[dataset.id]: dataset}, orderedData);
+      const [original] = layer.renderLayer({
+        data: restored,
+        dataset,
+        idx: 0,
+        mapState: INITIAL_MAP_STATE,
+        gpuFilter: dataset.gpuFilter,
+        interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+        visible: true
+      });
+      t.equal(
+        original.renderLayers().length,
+        2,
+        'turning ordering off restores native record batches'
+      );
       t.deepEqual(
         arrow.tableToIPC(table, 'file'),
         originalBytes,
@@ -669,6 +747,171 @@ test('#PointLayer -> native separated points preserve every coordinate through i
       t.end();
     });
   });
+});
+
+test('#PointLayer -> ordered Arrow excludes invalid coordinates from the position buffer', async t => {
+  const coordinates = [[12, 43, 6], null, [NaN, 42, 1], [2, null, 1], [0, 0, 9], [4, 5, Infinity]];
+  const magnitude = arrow.vectorFromArray([7, 9, 10, 12, 1, 8], new arrow.Float64());
+  const axes = ['x', 'y', 'z'];
+  const manager = new LayerManager(device, {
+    viewport: new MapView().makeViewport({width: 400, height: 400, viewState: INITIAL_MAP_STATE})
+  });
+  try {
+    for (const layout of ['struct', 'fixed-size list', 'numeric columns']) {
+      let table;
+      if (layout === 'numeric columns') {
+        table = new arrow.Table({
+          ...Object.fromEntries(
+            axes.map((axis, i) => [
+              axis,
+              arrow.vectorFromArray(
+                coordinates.map(p => p?.[i] ?? null),
+                new arrow.Float64()
+              )
+            ])
+          ),
+          magnitude
+        });
+      } else {
+        const type =
+          layout === 'struct'
+            ? new arrow.Struct(axes.map(name => new arrow.Field(name, new arrow.Float64(), true)))
+            : new arrow.FixedSizeList(3, new arrow.Field('xyz', new arrow.Float64(), true));
+        const values =
+          layout === 'struct'
+            ? coordinates.map(p => p && Object.fromEntries(axes.map((axis, i) => [axis, p[i]])))
+            : coordinates;
+        table = new arrow.Table({geometry: arrow.vectorFromArray(values, type), magnitude});
+        table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.point');
+      }
+      const dataset = new KeplerTable({info: {id: layout}, color: [0, 0, 0]});
+      await dataset.importData({data: processArrowBatches(table.batches)});
+      const numeric = layout === 'numeric columns';
+      const layer = new PointLayer({
+        dataId: dataset.id,
+        columnMode: numeric ? 'points' : 'geoarrow',
+        columns: numeric
+          ? {
+              lng: {value: 'x', fieldIdx: 0},
+              lat: {value: 'y', fieldIdx: 1},
+              altitude: {value: 'z', fieldIdx: 2}
+            }
+          : {geoarrow: {value: 'geometry', fieldIdx: 0}}
+      });
+      layer.updateLayerVisConfig({drawOrderEnabled: true, drawOrderField: 'magnitude'});
+      let data;
+      const render = () => {
+        data = layer.formatLayerData({[dataset.id]: dataset}, data);
+        const [core] = layer.renderLayer({
+          data,
+          dataset,
+          idx: 0,
+          mapState: INITIAL_MAP_STATE,
+          gpuFilter: dataset.gpuFilter,
+          interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+          visible: true
+        });
+        manager.setLayers([core]);
+        return core.getSubLayers()[0];
+      };
+      const child = render();
+      t.equal(child.getNumInstances(), 2, `${layout}: only valid points generate instances`);
+      const positions = child.getAttributeManager().getAttributes().instancePositions.value;
+      t.deepEqual(
+        Array.from(positions.subarray(0, 6)),
+        [0, 0, 9, 12, 43, 6],
+        `${layout}: the sole origin in the GPU attribute is the real source point`
+      );
+      dataset.filteredIndex = [1, 2, 3, 5];
+      t.equal(
+        render().getNumInstances(),
+        0,
+        `${layout}: an all-invalid selection renders no points`
+      );
+    }
+  } finally {
+    manager.finalize();
+    t.end();
+  }
+});
+
+test('#PointLayer -> ordered Arrow picks original MultiPoint parts across chunk boundaries', async t => {
+  const xy = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), true));
+  const type = new arrow.List(new arrow.Field('points', xy, true));
+  const makeBatch = (coords, values) => {
+    const table = new arrow.Table({
+      geometry: arrow.vectorFromArray(coords, type),
+      magnitude: arrow.vectorFromArray(values, new arrow.Float64())
+    });
+    table.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.multipoint');
+    return table;
+  };
+  const table = makeBatch(
+    [
+      [
+        [90, 9],
+        [null, 9],
+        [91, 9],
+        [92, 9]
+      ],
+      null
+    ],
+    [9, 8]
+  ).concat(makeBatch([[null, [20, 2], [NaN, 2], [21, 2], [22, 2]], [], [[60, 6]]], [2, 5, 6]));
+  const dataset = new KeplerTable({info: {id: 'ordered-multipoint'}, color: [0, 0, 0]});
+  await dataset.importData({data: processArrowBatches(table.batches, {compact: false})});
+  const layer = new PointLayer({
+    dataId: dataset.id,
+    columnMode: 'geoarrow',
+    columns: {geoarrow: {value: 'geometry', fieldIdx: 0}}
+  });
+  layer.updateLayerVisConfig({drawOrderEnabled: true, drawOrderField: 'magnitude'});
+  const data = layer.formatLayerData({[dataset.id]: dataset});
+  // Use the same chunk builder with a small limit so one feature spans two draws.
+  const chunks = getOrderedArrowPointChunks(table.getChild('geometry'), [2, 3, 4, 1, 0], 2);
+  const [core] = layer.renderLayer({
+    data: {...data, orderedPointChunks: chunks},
+    dataset,
+    idx: 0,
+    mapState: INITIAL_MAP_STATE,
+    gpuFilter: dataset.gpuFilter,
+    interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+    visible: true,
+    layerCallbacks: {
+      onFilteredItemsChange: ({id, count}) => {
+        layer.filteredItemCount[id] = count;
+      }
+    }
+  });
+  const children = core.renderLayers();
+  t.deepEqual(
+    children.map(child => child.getNumInstances()),
+    [2, 2, 2, 1],
+    'draws stay within the picking limit'
+  );
+  const picks = children.flatMap(child => {
+    child.props.onFilteredItemsChange({id: child.id, count: child.getNumInstances()});
+    return child.props.data.map((_, index) => {
+      const info = child.getPickingInfo({info: {index, picked: true}});
+      const pick = core.getPickingInfo({info, sourceLayer: child});
+      return [pick.index, pick.object.magnitude, pick.orderedPointPosition];
+    });
+  });
+  t.deepEqual(
+    picks,
+    [
+      [2, 2, [20, 2]],
+      [2, 2, [21, 2]],
+      [2, 2, [22, 2]],
+      [4, 6, [60, 6]],
+      [0, 9, [90, 9]],
+      [0, 9, [91, 9]],
+      [0, 9, [92, 9]]
+    ],
+    'local picks cover every ordered part and recover the source row across record batches'
+  );
+  t.equal(layer.getFilteredItemCount(), 7, 'filter counts cover all ordered draws');
+  t.end();
 });
 
 test('#PointLayer -> MultiPoint IPC offset padding and vector attributes', async t => {
@@ -848,6 +1091,61 @@ test('#PointLayer -> constructor', t => {
   };
 
   testCreateCases(t, PointLayer, TEST_CASES.CREATE);
+  t.end();
+});
+
+test('#PointLayer -> draw order preserves source rows and prioritizes the largest visible value', async t => {
+  const dataset = new KeplerTable({info: {id: 'overlap'}, color: [0, 0, 0]});
+  const fields = ['lat', 'lng', 'magnitude', 'depth'].map(name => ({name, type: 'real'}));
+  await dataset.importData({
+    data: {
+      fields,
+      rows: [
+        [1, 2, 9, 0],
+        [1, 2, null, 4],
+        [1, 2, -2, 3],
+        [1, 2, -2, 2],
+        [1, 2, NaN, 1]
+      ]
+    }
+  });
+  const layer = new PointLayer({
+    dataId: dataset.id,
+    columns: {
+      lat: {value: 'lat', fieldIdx: 0},
+      lng: {value: 'lng', fieldIdx: 1}
+    }
+  });
+  const datasets = {[dataset.id]: dataset};
+  let formatted;
+  const draw = () => {
+    formatted = layer.formatLayerData(datasets, formatted);
+    return formatted.data.map(point => point.index);
+  };
+  t.equal(layer.config.visConfig.drawOrderEnabled, false, 'ordering defaults to off');
+  layer.updateLayerVisConfig({drawOrderField: 'magnitude'});
+  t.deepEqual(draw(), [0, 1, 2, 3, 4], 'selecting a field alone preserves source order');
+  layer.updateLayerVisConfig({drawOrderEnabled: true});
+  t.deepEqual(
+    draw(),
+    [1, 4, 2, 3, 0],
+    'missing values draw first, ties are stable, largest draws last'
+  );
+  const points = formatted.data;
+  t.equal(
+    layer.getHoverData(points.at(-1), dataset.dataContainer).valueAt(2),
+    9,
+    'top point picks the magnitude 9 row'
+  );
+  draw();
+  t.equal(formatted.data, points, 'unrelated redraw reuses the ordered data');
+  layer.updateLayerVisConfig({drawOrderField: 'depth'});
+  t.deepEqual(draw(), [0, 4, 3, 2, 1], 'changing just the order field invalidates the order');
+  dataset.filteredIndex = [2, 4];
+  t.deepEqual(draw(), [4, 2], 'ordering respects the filtered subset');
+  t.deepEqual(dataset.filteredIndex, [2, 4], 'source indices retain their order');
+  layer.updateLayerVisConfig({drawOrderField: 'missing'});
+  t.deepEqual(draw(), [2, 4], 'unavailable field falls back to source order');
   t.end();
 });
 
@@ -1381,7 +1679,8 @@ test('#PointLayer -> renderLayer', t => {
           opacity: layer.config.visConfig.opacity,
           stroked: layer.config.visConfig.outline,
           filled: layer.config.visConfig.filled,
-          radiusScale: layer.getRadiusScaleByZoom(INITIAL_MAP_STATE),
+          radiusUnits: 'common',
+          radiusScale: layer.getRadiusScaleByZoom(INITIAL_MAP_STATE) * equatorialUnitsPerMeter,
           lineWidthScale: layer.config.visConfig.thickness,
           filterRange: preparedDataset.gpuFilter.filterRange
         };
@@ -1446,10 +1745,9 @@ test('#PointLayer -> renderLayer', t => {
           deckLayers[2].props;
         const {getPixelOffset: getPixelOffset1} = deckLayers[4].props;
 
-        const distanceScale = getDistanceScales(INITIAL_MAP_STATE);
         const radiusScale = layer.getRadiusScaleByZoom(INITIAL_MAP_STATE);
         const pixelRadius =
-          radiusScale * distanceScale.unitsPerMeter[0] * zoomToScale(INITIAL_MAP_STATE.zoom);
+          radiusScale * equatorialUnitsPerMeter * zoomToScale(INITIAL_MAP_STATE.zoom);
 
         const padding = 20;
 
@@ -1459,7 +1757,10 @@ test('#PointLayer -> renderLayer', t => {
         // anchor: 'middle', alignment: 'bottom'
         const expectedPixelOffset1 = [
           0 * (pixelRadius + padding),
-          1 * (pixelRadius + padding + DEFAULT_TEXT_LABEL.size)
+          1 *
+            (pixelRadius +
+              LABEL_FEATURE_GAP +
+              DEFAULT_TEXT_LABEL.size * PROJECTED_PIXEL_SIZE_MULTIPLIER)
         ];
 
         t.deepEqual(
@@ -1642,10 +1943,9 @@ test('#PointLayer -> renderLayer', t => {
         // test test_layer_1-label-types
         const {getColor, getSize, getPixelOffset} = deckLayers[2].props;
 
-        const distanceScale = getDistanceScales(INITIAL_MAP_STATE);
         const radiusScale = layer.getRadiusScaleByZoom(INITIAL_MAP_STATE);
         const pixelRadius =
-          radiusScale * distanceScale.unitsPerMeter[0] * zoomToScale(INITIAL_MAP_STATE.zoom);
+          radiusScale * equatorialUnitsPerMeter * zoomToScale(INITIAL_MAP_STATE.zoom);
 
         const padding = 20;
 
@@ -1654,7 +1954,7 @@ test('#PointLayer -> renderLayer', t => {
 
         const expectedPixelOffset1 = [
           getRadius * pixelRadius + padding,
-          getRadius * pixelRadius + padding + 10
+          getRadius * pixelRadius + LABEL_FEATURE_GAP + 10 * PROJECTED_PIXEL_SIZE_MULTIPLIER
         ];
         t.deepEqual(getColor, [2, 2, 2], 'Should calculate correct getColor');
         t.deepEqual(getSize, PROJECTED_PIXEL_SIZE_MULTIPLIER, 'Should calculate correct getSize');
@@ -1794,31 +2094,31 @@ test('#PointLayer -> renderLayer globe mode text labels', t => {
   const flatLabel = renderWithMapState(INITIAL_MAP_STATE);
   t.ok(flatLabel, 'should create a text label layer in flat mode');
   t.equal(
-    flatLabel.props.parameters.depthTest,
-    false,
+    flatLabel.props.parameters.depthCompare,
+    'always',
     'should not depth-test labels outside globe mode'
   );
-  t.notOk('cull' in flatLabel.props.parameters, 'should not touch culling outside globe mode');
+  t.notOk('cullMode' in flatLabel.props.parameters, 'should not touch culling outside globe mode');
   t.notOk(
     flatLabel.props._subLayerProps.characters,
     'should not override the glyph sublayer outside globe mode'
   );
   t.equal(
-    flatLabel.props._subLayerProps.background.parameters.depthTest,
-    false,
+    flatLabel.props._subLayerProps.background.parameters.depthCompare,
+    'always',
     'should not depth-test the label background outside globe mode'
   );
 
-  // globe mode sets a global `cull: true`, which would otherwise discard the glyph quads
+  // GlobeView sets `cullMode: 'back'`, which would otherwise discard the glyph quads
   const globeLabel = renderWithMapState({...INITIAL_MAP_STATE, globe: {enabled: true}});
-  t.equal(globeLabel.props.parameters.cull, false, 'should disable culling in globe mode');
+  t.equal(globeLabel.props.parameters.cullMode, 'none', 'should disable culling in globe mode');
   t.equal(
-    globeLabel.props.parameters.depthTest,
-    true,
+    globeLabel.props.parameters.depthCompare,
+    'less-equal',
     'should depth-test labels against the globe depth disk'
   );
   t.equal(
-    globeLabel.props.parameters.depthMask,
+    globeLabel.props.parameters.depthWriteEnabled,
     false,
     'should not write depth so labels do not occlude each other'
   );
@@ -1833,12 +2133,12 @@ test('#PointLayer -> renderLayer globe mode text labels', t => {
     'should render the label background with the globe back-face culling sublayer'
   );
   t.equal(
-    globeLabel.props._subLayerProps.background.parameters.depthTest,
-    true,
+    globeLabel.props._subLayerProps.background.parameters.depthCompare,
+    'less-equal',
     'should depth-test the label background against the globe depth disk'
   );
   t.equal(
-    globeLabel.props._subLayerProps.background.parameters.depthMask,
+    globeLabel.props._subLayerProps.background.parameters.depthWriteEnabled,
     false,
     'should not write depth from the label background'
   );
@@ -2041,29 +2341,52 @@ test('#PointLayer -> formatLayerData -> Geojson column mode', async t => {
       }),
       assert: result => {
         const {layerData, layer} = result;
-        t.equal(layer.meta.bounds, null, 'unsupported polygon geometry has no zoom bounds');
-        const expectedLayerData = {
-          data: [],
-          getFilterValue: () => {},
-          getLineColor: () => {},
-          getFillColor: () => {},
-          getRadius: () => {},
-          getPosition: () => {},
-          textLabels: []
-        };
-        t.deepEqual(
-          Object.keys(layerData).sort,
-          Object.keys(expectedLayerData).sort,
-          'layerData should have 7 keys'
+        const centroids = geojsonData.features.map(({geometry}) =>
+          getCentroidFromGeometry(geometry)
         );
-        // data
         t.deepEqual(
           layerData.data,
-          expectedLayerData.data,
-          'should format correct geojson layerData'
+          centroids.map((position, index) => ({index, position})),
+          'should draw one point per polygon at its centroid'
         );
-        // empty data since Point layer only supports GeoJson column with Point geometries
-        t.equal(layerData.data.length, 0, 'geojson layerData.data should be empty');
+        t.deepEqual(
+          layer.meta.bounds,
+          [
+            Math.min(...centroids.map(([lng]) => lng)),
+            Math.min(...centroids.map(([, lat]) => lat)),
+            Math.max(...centroids.map(([lng]) => lng)),
+            Math.max(...centroids.map(([, lat]) => lat))
+          ],
+          'zoom bounds include every centroid'
+        );
+        const [lng, lat] = centroids[0];
+        const isInArea = getPolygonFilterFunctor(
+          layer,
+          {
+            value: {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [lng - 1e-6, lat - 1e-6],
+                    [lng + 1e-6, lat - 1e-6],
+                    [lng + 1e-6, lat + 1e-6],
+                    [lng - 1e-6, lat + 1e-6],
+                    [lng - 1e-6, lat - 1e-6]
+                  ]
+                ]
+              }
+            }
+          },
+          geojsonPolygonDataset
+        );
+        t.deepEqual(
+          layerData.data.filter(isInArea).map(d => d.index),
+          [0],
+          'polygon filter matches centroids'
+        );
       }
     },
     {
@@ -3540,7 +3863,7 @@ test('#PointLayer -> globe rotation preserves point size at constant camera dist
     const rotated = render(latitude, zoom);
     t.ok(
       Math.abs(rotated.props.radiusScale - equator.props.radiusScale) < 1e-9,
-      'rotation preserves the radius uniform at latitude ' + latitude
+      `rotation preserves the radius uniform at latitude ${latitude}`
     );
     t.equal(rotated.props.data, equator.props.data, 'rotation reuses point data');
     t.deepEqual(
@@ -3592,14 +3915,22 @@ test('#PointLayer -> projection toggles refresh field-sized label offsets only',
     {point: PointLayer}
   );
   const data = testFormatLayerData(t, layer, {[dataId]: preparedDataset});
-  const render = globe =>
+  const render = (globe, useMercatorSymbolSizing) =>
     renderDeckGlLayer(
       {
         datasets: {[dataId]: preparedDataset},
         layer,
         layerIndex: 0,
         data,
-        mapState: {...INITIAL_MAP_STATE, latitude: 60, zoom: 3, globe: {enabled: globe}},
+        // Above the zoom-factor cutoff, globe latitude compensation no longer
+        // cancels the label's meter-to-pixel conversion at this latitude.
+        mapState: {
+          ...INITIAL_MAP_STATE,
+          latitude: 60,
+          zoom: 16,
+          globe: {enabled: globe},
+          useMercatorSymbolSizing
+        },
         interactionConfig: INITIAL_VIS_STATE.interactionConfig
       },
       {}
@@ -3638,6 +3969,25 @@ test('#PointLayer -> projection toggles refresh field-sized label offsets only',
     'projection does not invalidate scatterplot attributes'
   );
   t.equal(globe[0].props.data, flat[0].props.data, 'projection reuses point data');
+
+  const hostGlobeLabel = label(render(false, false));
+  const hostFlatLabel = label(render(false, true));
+  t.deepEqual(
+    hostGlobeLabel.props.getPixelOffset(sizedPoint),
+    globeLabel.props.getPixelOffset(sizedPoint),
+    'field-sized labels follow the host globe with the Kepler globe switch off'
+  );
+  t.deepEqual(
+    hostFlatLabel.props.getPixelOffset(sizedPoint),
+    flatLabel.props.getPixelOffset(sizedPoint),
+    'switching the host back restores the Mercator offset'
+  );
+  t.notDeepEqual(
+    hostGlobeLabel.props.updateTriggers.getPixelOffset,
+    hostFlatLabel.props.updateTriggers.getPixelOffset,
+    'changing only the host view invalidates cached per-row offsets'
+  );
+  t.equal(hostFlatLabel.props.data, hostGlobeLabel.props.data, 'the host switch reuses label rows');
   t.end();
 });
 

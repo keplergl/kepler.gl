@@ -68,8 +68,22 @@ export type MultiSelectFilterProps = {
   ) => void;
 };
 
+/**
+ * Update the current filter's plot. The update applies to every dataset in the filter:
+ * `valueIndex` is forwarded to the `setFilterPlot` action, but the default reducer ignores it.
+ */
+export type TimeWidgetPlotUpdater = (
+  newProp: Parameters<typeof setFilterPlot>[1],
+  valueIndex?: number
+) => void;
+
 export type TimeWidgetTopProps = {
   filter: Filter;
+  /** Context provided by TimeWidget to injected headers. Optional for standalone headers. */
+  datasets?: Readonly<Datasets>;
+  index?: number;
+  /** Bound to the displayed filter, so no filter index is needed when updating its plot. */
+  setFilterPlot?: TimeWidgetPlotUpdater;
   readOnly: boolean;
   onClose: () => void;
   onToggleMinify: () => void;

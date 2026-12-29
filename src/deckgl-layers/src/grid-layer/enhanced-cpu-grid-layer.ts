@@ -3,6 +3,7 @@
 
 import {GridLayer, GridLayerPickingInfo} from '@deck.gl/aggregation-layers';
 import {DefaultProps, GetPickingInfoParams, Layer, PickingInfo, Viewport} from '@deck.gl/core';
+import {CULL_MODE} from '@kepler.gl/constants';
 import {enrichedAggregationUpdate, enrichedRenderLayers} from '../layer-utils/aggregation-utils';
 import {
   makeGlobeCellLayerClass,
@@ -82,6 +83,16 @@ export default class ScaleEnhancedGridLayer extends GridLayer<any> {
       };
     }
     return resolved;
+  }
+
+  // deck.gl draws each cell as a cube, even when it is not extruded. Without culling, the
+  // top and bottom faces of a flat cell both blend, so the cell looks more opaque than the
+  // layer opacity. Cull per layer: deck-wide back-face culling would hide text, icons and arcs.
+  getSubLayerProps(sublayerProps: any = {}): any {
+    const props = super.getSubLayerProps(sublayerProps);
+    return sublayerProps.id === 'cells'
+      ? {...props, parameters: {...props.parameters, cullMode: CULL_MODE.BACK}}
+      : props;
   }
 
   getPickingInfo(params: GetPickingInfoParams): PickingInfo {

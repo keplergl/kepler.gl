@@ -62,7 +62,12 @@ const ScenegraphInfoModalFactory = () => {
           the gallery, or provide a URL to a{' '}
         </span>
         <code>glTF (GLB or Embedded)</code>
-        <span> file.</span>
+        <span>
+          {' '}
+          file. To show different models in one layer, choose a field under “model based on”. Its
+          values can be model names from the gallery or model URLs, or you can assign a model to
+          each value.
+        </span>
       </div>
       <div className="scenegraph-info-modal__example">
         <StyledTitle>Example:</StyledTitle>

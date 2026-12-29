@@ -5,7 +5,9 @@ import React, {MouseEvent, useCallback, useId, useMemo} from 'react';
 import styled from 'styled-components';
 import {KEPLER_COLOR_PALETTES, PALETTE_TYPES, ColorPalette} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {ColorRange, ColorUI, NestedPartial} from '@kepler.gl/types';
+import {ColorRange, ColorUI} from '@kepler.gl/types';
+import type {Layer, VisualChannel} from '@kepler.gl/layers';
+import type {KeplerTable} from '@kepler.gl/table';
 import {
   hasColorMap,
   updateColorRangeBySelectedPalette,
@@ -14,20 +16,48 @@ import {
   paletteIsColorBlindSafe
 } from '@kepler.gl/utils';
 import ItemSelector from '../../common/item-selector/item-selector';
-import {PanelLabel, Tooltip} from '../../common/styled-components';
+import {Button, PanelLabel, Tooltip} from '../../common/styled-components';
+import {ArrowDown, ArrowUp} from '../../common/icons';
+import TippyTooltip from '../../common/tippy-tooltip';
 import Switch from '../../common/switch';
 import ColorPalettePanel from './color-palette';
-import CustomPaletteFactory from './custom-palette';
+import CustomPaletteFactory, {
+  RefreshAdditionalColorPaletteGroupsFunc,
+  SetColorUIFunc
+} from './custom-palette';
+import type {SetLayerVisualChannelConfigFunc} from './channel-by-value-selector';
 
 import {capitalizeFirstLetter} from '@kepler.gl/utils';
 import {range} from 'd3-array';
 
-type ColorRangeSelectorProps = {
+export type RangeProps = {
+  layer?: Layer;
+  dataset?: KeplerTable;
+  channel?: VisualChannel;
+  ordinalDomain?: number[] | string[];
+};
+
+/** A host-managed group. Its open state and palette filtering belong to the host. */
+export type AdditionalColorPaletteGroup = {
+  id: string;
+  title: React.ReactNode;
+  colorPalettes: ColorPalette[];
+  isGroupOpen: boolean;
+  onToggleGroupOpen?: () => void;
+  secondaryTitleAction?: React.ReactNode;
+};
+
+export type ColorRangeSelectorProps<C extends ColorUI = ColorUI> = {
   colorPalettes?: ColorPalette[];
-  colorPaletteUI: ColorUI;
+  colorPaletteUI: C;
   selectedColorRange: ColorRange;
   onSelectColorRange: (p: ColorRange, e: MouseEvent) => void;
-  setColorPaletteUI: (newConfig: NestedPartial<ColorUI>) => void;
+  setColorPaletteUI: SetColorUIFunc<C>;
+  additionalColorPaletteGroups?: AdditionalColorPaletteGroup[];
+  refreshAdditionalColorPaletteGroups?: RefreshAdditionalColorPaletteGroupsFunc;
+  rangeProps?: RangeProps;
+  setLayerVisualChannelConfig?: SetLayerVisualChannelConfigFunc;
+  createNewPaletteTitle?: React.ReactNode;
 };
 
 type PaletteConfigProps = {
@@ -41,6 +71,7 @@ type PaletteConfigProps = {
   disabled?: boolean;
   prop: string;
   reason?: string;
+  title?: React.ReactNode;
 };
 
 // @ts-ignore cant concat 'all' to PALETTE_TYPES values
@@ -78,6 +109,19 @@ const StyledPaletteConfig = styled.div`
   }
 `;
 
+const StyledPaletteGroupHeader = styled.div.attrs({className: 'accordion-title'})`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+
+  .primary-left-title-content {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+`;
+
 const CONFIG_SETTINGS = {
   type: {
     type: 'select',
@@ -109,19 +153,34 @@ const noop = () => {
   // do nothing
 };
 
-ColorRangeSelectorFactory.deps = [CustomPaletteFactory];
+ColorPaletteItemFactory.deps = [];
+export function ColorPaletteItemFactory(): React.FC<ColorPaletteItemProps> {
+  return ColorPaletteItem;
+}
+
+ColorRangeSelectorFactory.deps = [CustomPaletteFactory, ColorPaletteItemFactory];
 function ColorRangeSelectorFactory(
-  CustomPalette: ReturnType<typeof CustomPaletteFactory>
+  CustomPalette: ReturnType<typeof CustomPaletteFactory>,
+  PaletteItem: ReturnType<typeof ColorPaletteItemFactory> = ColorPaletteItem
 ): React.FC<ColorRangeSelectorProps> {
   const ColorRangeSelector: React.FC<ColorRangeSelectorProps> = ({
     colorPalettes = KEPLER_COLOR_PALETTES,
     colorPaletteUI,
     setColorPaletteUI = noop,
     onSelectColorRange = noop,
-    selectedColorRange
+    selectedColorRange,
+    additionalColorPaletteGroups = [],
+    refreshAdditionalColorPaletteGroups,
+    rangeProps = {},
+    setLayerVisualChannelConfig,
+    createNewPaletteTitle
   }) => {
     const {customPalette, showSketcher, colorRangeConfig} = colorPaletteUI;
     const {type, steps, colorBlindSafe, reversed} = colorRangeConfig;
+    const {layer, channel} = rangeProps;
+    const channelDomain = channel && layer?.config[channel.domain];
+    const ordinalDomain =
+      rangeProps.ordinalDomain ?? (Array.isArray(channelDomain) ? channelDomain : undefined);
 
     const filteredColorPalettes = useMemo(() => {
       return (
@@ -149,8 +208,11 @@ function ColorRangeSelectorFactory(
     }, [setColorPaletteUI]);
 
     const _onApply = useCallback(
-      e => onSelectColorRange(customPalette, e),
-      [customPalette, onSelectColorRange]
+      e => {
+        _onCustomPaletteCancel();
+        onSelectColorRange(customPalette, e);
+      },
+      [_onCustomPaletteCancel, customPalette, onSelectColorRange]
     );
 
     const _onSelectPalette = useCallback(
@@ -164,6 +226,25 @@ function ColorRangeSelectorFactory(
       },
       [selectedColorRange, reversed, steps, onSelectColorRange]
     );
+    const renderPaletteList = (palettes: ColorPalette[], showTooltip = false) => (
+      <div className="color-palette__group">
+        {palettes.map((colorPalette, i) => (
+          <PaletteItem
+            key={`${colorPalette.name}-${i}`}
+            colorPalette={colorPalette}
+            selectedColorRange={selectedColorRange}
+            onSelect={_onSelectPalette}
+            reversed={reversed}
+            steps={steps}
+            tooltip={showTooltip ? colorPalette.name : undefined}
+            rangeProps={rangeProps}
+            setColorPaletteUI={setColorPaletteUI}
+            setLayerVisualChannelConfig={setLayerVisualChannelConfig}
+            refreshAdditionalColorPaletteGroups={refreshAdditionalColorPaletteGroups}
+          />
+        ))}
+      </div>
+    );
     return (
       <StyledColorRangeSelector>
         <StyledColorConfig>
@@ -173,6 +254,7 @@ function ColorRangeSelectorFactory(
                 key={key}
                 prop={key}
                 label={CONFIG_SETTINGS[key].label || key}
+                title={key === 'custom' ? createNewPaletteTitle : undefined}
                 config={CONFIG_SETTINGS[key]}
                 value={colorRangeConfig[key]}
                 onChange={_updateConfig}
@@ -193,6 +275,11 @@ function ColorRangeSelectorFactory(
             </StyledColorPalette>
             <CustomPalette
               customPalette={customPalette}
+              colorPaletteUI={colorPaletteUI}
+              selectedColorRange={selectedColorRange}
+              ordinalDomain={ordinalDomain}
+              refreshAdditionalColorPaletteGroups={refreshAdditionalColorPaletteGroups}
+              closeOnApply={false}
               showSketcher={showSketcher}
               onApply={_onApply}
               setColorPaletteUI={setColorPaletteUI}
@@ -200,18 +287,40 @@ function ColorRangeSelectorFactory(
             />
           </>
         ) : (
-          <div className="color-palette__group">
-            {filteredColorPalettes.map((colorPalette, i) => (
-              <ColorPaletteItem
-                key={`${colorPalette.name}-${i}`}
-                colorPalette={colorPalette}
-                selectedColorRange={selectedColorRange}
-                onSelect={_onSelectPalette}
-                reversed={reversed}
-                steps={steps}
-              />
-            ))}
-          </div>
+          <>
+            {additionalColorPaletteGroups.length ? (
+              <div className="accordion-container">
+                {additionalColorPaletteGroups.map(group => (
+                  <div className="accordion-section" key={group.id}>
+                    <StyledPaletteGroupHeader>
+                      <Button
+                        type="button"
+                        className="primary-left-title-content"
+                        link
+                        disabled={!group.onToggleGroupOpen}
+                        aria-expanded={group.isGroupOpen}
+                        onClick={group.onToggleGroupOpen}
+                      >
+                        {group.isGroupOpen ? (
+                          <ArrowUp height="16px" />
+                        ) : (
+                          <ArrowDown height="16px" />
+                        )}
+                        {group.title}
+                      </Button>
+                      {group.secondaryTitleAction ? (
+                        <span className="secondary-right-title-content">
+                          {group.secondaryTitleAction}
+                        </span>
+                      ) : null}
+                    </StyledPaletteGroupHeader>
+                    {group.isGroupOpen ? renderPaletteList(group.colorPalettes, true) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {renderPaletteList(filteredColorPalettes)}
+          </>
         )}
       </StyledColorRangeSelector>
     );
@@ -227,7 +336,8 @@ export const PaletteConfig: React.FC<PaletteConfigProps> = ({
   config: {type, options},
   onChange,
   disabled,
-  reason
+  reason,
+  title
 }) => {
   const switchId = useId();
   const updateSelect = useCallback(val => onChange({key: prop, value: val}), [onChange, prop]);
@@ -240,7 +350,7 @@ export const PaletteConfig: React.FC<PaletteConfigProps> = ({
     <StyledPaletteConfig className="color-palette__config" onClick={e => e.stopPropagation()}>
       <div className="color-palette__config__label">
         <PanelLabel htmlFor={type === 'switch' ? switchId : undefined}>
-          <FormattedMessage id={`color.${label}`} />
+          {title ?? <FormattedMessage id={`color.${label}`} />}
         </PanelLabel>
       </div>
       <div
@@ -291,13 +401,18 @@ const StyledColorRange = styled.div.attrs({
   }
 `;
 
-type ColorPaletteItemProps = {
+export type ColorPaletteItemProps<C extends ColorUI = ColorUI> = {
   reversed?: boolean;
   selected?: ColorRange;
   colorPalette: ColorPalette;
   selectedColorRange: ColorRange;
   onSelect: (colorPalette: ColorPalette, e: MouseEvent) => void;
   steps: number;
+  tooltip?: React.ReactNode;
+  rangeProps?: RangeProps;
+  setColorPaletteUI?: SetColorUIFunc<C>;
+  setLayerVisualChannelConfig?: SetLayerVisualChannelConfigFunc;
+  refreshAdditionalColorPaletteGroups?: RefreshAdditionalColorPaletteGroupsFunc;
 };
 
 export const ColorPaletteItem: React.FC<ColorPaletteItemProps> = ({
@@ -305,17 +420,27 @@ export const ColorPaletteItem: React.FC<ColorPaletteItemProps> = ({
   steps,
   selectedColorRange,
   onSelect,
-  reversed
+  reversed,
+  tooltip
 }) => {
   const colors = useMemo(() => colorPalette.colors(steps), [colorPalette, steps]);
   const onClick = useCallback(e => onSelect(colorPalette, e), [colorPalette, onSelect]);
+  const swatches = (
+    <ColorPalettePanel
+      colors={colors}
+      isReversed={reversed}
+      isSelected={colorPalette.name === selectedColorRange.name}
+    />
+  );
   return (
     <StyledColorRange onClick={onClick}>
-      <ColorPalettePanel
-        colors={colors}
-        isReversed={reversed}
-        isSelected={colorPalette.name === selectedColorRange.name}
-      />
+      {tooltip ? (
+        <TippyTooltip duration={[300, 0]} placement="top" render={() => tooltip}>
+          <div>{swatches}</div>
+        </TippyTooltip>
+      ) : (
+        swatches
+      )}
     </StyledColorRange>
   );
 };

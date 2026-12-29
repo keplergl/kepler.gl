@@ -61,6 +61,8 @@ interface RangeSliderProps {
   isRanged?: boolean;
   isEnlarged?: boolean;
   showInput?: boolean;
+  /** Disable the slider handles and number inputs. */
+  disabled?: boolean;
   inputTheme?: string;
   inputSize?: string;
   inputIdPrefix?: string;
@@ -304,6 +306,7 @@ export default function RangeSliderFactory(
           id={`${this.props.inputIdPrefix ?? 'slider-input'}-${key}`}
           key={key}
           value={this.state[key]}
+          disabled={this.props.disabled}
           onChange={onChange}
           onKeyPress={e => {
             if (e.key === 'Enter') {
@@ -433,6 +436,7 @@ export default function RangeSliderFactory(
                     onChange([val0, val1]);
                   }}
                   enableBarDrag
+                  disabled={Boolean(this.props.disabled)}
                   scaleConfig={scaleConfig}
                 />
                 {!isRanged && showInput ? this._renderInput('value1') : null}

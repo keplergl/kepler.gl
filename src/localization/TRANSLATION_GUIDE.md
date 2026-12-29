@@ -93,9 +93,11 @@ Or switch languages at runtime using the locale panel in the map controls (globe
 
 ## Updating Existing Translations
 
-When new English strings are added, other translation files may fall behind. To find missing translations:
+When you add, rename or remove an English string, make the same change in every other translation file. If you can't translate a new string, copy the English text and add a `// TODO: translate` comment. `src/messages.spec.ts` fails when a file has missing or extra keys, or uses a placeholder that English doesn't provide.
 
-1. Compare your translation file against `en.ts` to identify missing keys
+To find strings that still need translation:
+
+1. Run `yarn jest src/localization` to list missing keys
 2. Search for `// TODO` comments in existing translation files
 3. Check for keys that still have English values in non-English files
 

@@ -9,13 +9,15 @@ import {
   FourByThreeRatioOption,
   KEPLER_GL_NAME,
   KEPLER_GL_WEBSITE,
+  MAP_LIB_OPTIONS,
   OneXResolutionOption,
   type ExportResolutionOption
 } from '@kepler.gl/constants';
-import {ExportImage} from '@kepler.gl/types';
+import {ExportImage, ExportImageCamera} from '@kepler.gl/types';
 import domtoimage from './dom-to-image';
 import {exportMapToHTML} from './export-map-html';
 import {getApplicationConfig} from './application-config';
+import {getBaseMapLibrary} from './map-style-utils/mapbox-utils';
 
 const defaultResolution = OneXResolutionOption;
 
@@ -50,6 +52,20 @@ export function isValidCustomPngSize(width: number, height: number) {
     height <= MAX_CUSTOM_PNG_EDGE &&
     width * height <= MAX_CUSTOM_PNG_PIXELS
   );
+}
+
+const EXPORT_IMAGE_CAMERA_FIELDS = ['latitude', 'longitude', 'zoom', 'bearing', 'pitch'] as const;
+
+/** Keep only the finite camera fields that an image export can override. */
+export function getExportImageCamera(customMapState?: ExportImageCamera): ExportImageCamera {
+  const camera: ExportImageCamera = {};
+  for (const key of EXPORT_IMAGE_CAMERA_FIELDS) {
+    const value = customMapState?.[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      camera[key] = value;
+    }
+  }
+  return camera;
 }
 
 export function calculateExportImageSize({
@@ -317,7 +333,48 @@ export function resolveMapboxTokenForExport(
   return userMapboxToken?.trim() || exportMapboxAccessToken?.trim() || undefined;
 }
 
-export function exportHtml(state, options) {
+const ICON_ACCESS_TOKEN = /([?&]access_token=)[^&#]*/;
+
+/**
+ * Previews of custom Mapbox styles are requested with the token of the app that created them.
+ * Use the token of the style or the page instead, or leave the preview out if there is none.
+ */
+function replaceStyleIconTokens(savedMap, pageToken?: string) {
+  const mapStyle = savedMap.config?.config?.mapStyle;
+  if (!mapStyle?.mapStyles) {
+    return savedMap;
+  }
+
+  const mapStyles = Object.fromEntries(
+    Object.entries<any>(mapStyle.mapStyles).map(([id, style]) => {
+      if (
+        getBaseMapLibrary(style) !== MAP_LIB_OPTIONS.MAPBOX ||
+        !ICON_ACCESS_TOKEN.test(style.icon)
+      ) {
+        return [id, style];
+      }
+      const {icon, ...styleWithoutIcon} = style;
+      const token = style.accessToken || pageToken;
+      return [
+        id,
+        token
+          ? {...style, icon: icon.replace(ICON_ACCESS_TOKEN, (_, param) => `${param}${token}`)}
+          : styleWithoutIcon
+      ];
+    })
+  );
+
+  return {
+    ...savedMap,
+    config: {
+      ...savedMap.config,
+      config: {...savedMap.config.config, mapStyle: {...mapStyle, mapStyles}}
+    }
+  };
+}
+
+/** Build the standalone HTML page for a map, without downloading it. */
+export function getMapHtml(state, options): string {
   const {
     userMapboxToken,
     exportMapboxAccessToken,
@@ -330,10 +387,17 @@ export function exportHtml(state, options) {
   } = options;
   const exportAppName = appName || state.appName || KEPLER_GL_NAME;
   const exportAppWebsite = appWebsite ?? state.appWebsite ?? KEPLER_GL_WEBSITE;
+  const mapboxApiAccessToken = resolveMapboxTokenForExport(
+    userMapboxToken,
+    exportMapboxAccessToken
+  );
 
   const data = {
-    ...getMapJSON(state, {hasData: true, includeLayerApiKeys}),
-    mapboxApiAccessToken: resolveMapboxTokenForExport(userMapboxToken, exportMapboxAccessToken),
+    ...replaceStyleIconTokens(
+      getMapJSON(state, {hasData: true, includeLayerApiKeys}),
+      mapboxApiAccessToken
+    ),
+    mapboxApiAccessToken,
     mode,
     appName: exportAppName,
     appWebsite: exportAppWebsite,
@@ -341,7 +405,11 @@ export function exportHtml(state, options) {
     appNameColor
   };
 
-  const fileBlob = new Blob([exportMapToHTML(data)], {type: 'text/html'});
+  return exportMapToHTML(data);
+}
+
+export function exportHtml(state, options) {
+  const fileBlob = new Blob([getMapHtml(state, options)], {type: 'text/html'});
   downloadFile(
     fileBlob,
     getExportFileName(

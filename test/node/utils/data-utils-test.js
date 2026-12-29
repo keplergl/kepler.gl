@@ -14,7 +14,8 @@ import {
   defaultFormatter,
   formatNumber,
   roundToFour,
-  timeToUnixMilli
+  timeToUnixMilli,
+  reverseFormatNumber
 } from '@kepler.gl/utils';
 import {processLayerBounds} from '@kepler.gl/reducers';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
@@ -25,6 +26,9 @@ test('dataUtils -> timeToUnixMilli preserves explicit numeric ISO offsets', t =>
   t.equal(timeToUnixMilli('2024-01-02T05:30:00.125+05:30', format), midnight + 125);
   t.equal(timeToUnixMilli('2024-01-01T20:30:00-0330', format), midnight);
   t.equal(timeToUnixMilli('2024-01-02 02:00:00+02:00', 'YYYY-M-D H:m:s'), midnight);
+  // Postgres writes whole-hour offsets without minutes.
+  t.equal(timeToUnixMilli('2024-01-01 16:00:00-08', 'YYYY-M-D H:m:s'), midnight);
+  t.equal(timeToUnixMilli('2024-01-02 00:00:00.5+00', 'YYYY-M-D H:m:s'), midnight + 500);
   t.equal(timeToUnixMilli('2024-01-02T02:00+02:00', 'YYYY-MM-DD[T]HH:mm'), midnight);
   t.equal(timeToUnixMilli('2024-01-02T02:00:00.12+02:00', format), midnight + 120);
   t.ok(Number.isNaN(timeToUnixMilli('2024-01-02T24:01:00+02:00', format)));
@@ -55,6 +59,21 @@ test('dataUtils -> preciseRound', t => {
   t.equal(preciseRound(13, 2), '13.00', 'should round 13 correctly');
   t.equal(preciseRound(1.437, 2), '1.44', 'should round 1.437 correctly');
   t.equal(preciseRound(0.09999999999999987, 8), '0.10000000', 'should round 0.10000000 correctly');
+  t.equal(preciseRound(1.24, 1), '1.2', 'should round 1.24 down to 1.2');
+  t.equal(preciseRound(0.44, 1), '0.4', 'should round 0.44 down to 0.4');
+  t.equal(preciseRound(10.249, 1), '10.2', 'should round 10.249 down to 10.2');
+  t.equal(preciseRound(1.004999, 2), '1.00', 'should round 1.004999 down to 1.00');
+  t.equal(preciseRound(1.005, 2), '1.01', 'should round 1.005 up to 1.01');
+  t.equal(preciseRound(1.25, 1), '1.3', 'should round 1.25 up to 1.3');
+  t.equal(preciseRound(-1.25, 1), '-1.3', 'should round -1.25 away from zero');
+  t.equal(preciseRound(-1.24, 1), '-1.2', 'should round -1.24 to -1.2');
+  t.equal(preciseRound(1e-7, 8), '0.00000010', 'should round 1e-7 correctly');
+  t.equal(preciseRound(2.5, 0), '3', 'should round 2.5 to 3');
+  t.equal(preciseRound(-2.5, 0), '-2', 'should round -2.5 up to -2 like Math.round');
+  t.equal(preciseRound(-0.5, 0), '0', 'should round -0.5 up to 0 like Math.round');
+  t.equal(preciseRound(null, 1), '0.0', 'should treat null as 0');
+  t.equal(preciseRound(undefined, 1), 'NaN', 'should return NaN for undefined');
+  t.equal(preciseRound('1.24', 1), '1.2', 'should round a numeric string');
   t.end();
 });
 
@@ -68,6 +87,12 @@ test('dataUtils -> roundToFour', t => {
     0.1,
     'should round 0.09999999999999987 to 4 decimals correctly'
   );
+  t.equal(roundToFour(1e-7), 0, 'should round 1e-7 to 0');
+  t.equal(roundToFour(-3.2e-7), 0, 'should round -3.2e-7 to 0');
+  t.equal(roundToFour(0.00004567), 0, 'should round 0.00004567 to 0');
+  t.equal(roundToFour(0.00005678), 0.0001, 'should round 0.00005678 to 0.0001');
+  t.equal(roundToFour(1.5e21), 1.5e21, 'should keep 1.5e21');
+  t.equal(roundToFour(-1.23456), -1.2346, 'should round -1.23456 to 4 decimals correctly');
   t.end();
 });
 
@@ -333,5 +358,36 @@ test('dataUtils -> validateBounds', t => {
     t.deepEqual(output, tc.output, tc.message);
   });
 
+  t.end();
+});
+
+test('dataUtils -> reverseFormatNumber', t => {
+  t.equal(reverseFormatNumber('1,234'), 1234, 'should remove thousands separators');
+  t.equal(reverseFormatNumber('1.5k'), 1500, 'should parse k');
+  t.equal(reverseFormatNumber('2.5M'), 2500000, 'should parse M');
+  t.equal(reverseFormatNumber('12m'), 0.012, 'should parse m');
+  t.equal(
+    reverseFormatNumber('12µ'),
+    12 * Math.pow(10, -6),
+    'should parse µ (micro sign) as written by d3-format'
+  );
+  t.equal(reverseFormatNumber('12μ'), 12 * Math.pow(10, -6), 'should parse μ (Greek mu)');
+  t.equal(reverseFormatNumber('1.001k'), 1001, 'should not add float noise to k');
+  t.equal(reverseFormatNumber('1.005T'), 1005000000000, 'should not add float noise to T');
+  t.equal(reverseFormatNumber('-4.123M'), -4123000, 'should parse negative values');
+  t.equal(reverseFormatNumber('7.7µ'), 0.0000077, 'should not add float noise to µ');
+  t.ok(Number.isNaN(reverseFormatNumber('NaN')), 'should keep NaN');
+  // d3-format writes negative numbers with U+2212, e.g. a legend that uses a field's displayFormat
+  t.equal(
+    reverseFormatNumber('\u22121.5k'),
+    -1500,
+    'should parse the minus sign written by d3-format'
+  );
+  t.equal(
+    reverseFormatNumber('\u22122,500.00'),
+    -2500,
+    'should parse d3 minus sign without a prefix'
+  );
+  t.equal(reverseFormatNumber('\u221212m'), -0.012, 'should parse d3 minus sign with m');
   t.end();
 });

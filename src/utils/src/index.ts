@@ -3,9 +3,30 @@
 
 // UTILS
 export {
+  buildAnnotationEditorState,
+  describeAnnotationText,
+  getAnnotationText
+} from './annotation-text';
+export {presentationTemplates, makePresentation, legacyReliefCaptions} from './presentation';
+export {
   DEFAULT_RULER_STYLE,
   normalizeRulerStyle,
-  normalizeAnnotationLabelBackground
+  normalizeRulerWaypoints,
+  MAX_RULER_WAYPOINTS,
+  DEFAULT_RULER_SMOOTHING,
+  normalizeRulerSmoothing,
+  DEFAULT_RULER_CURVATURE,
+  normalizeRulerSegmentCurvature,
+  normalizeAnnotationLabelBackground,
+  DEFAULT_ANNOTATION_LINE_STYLE,
+  ANNOTATION_LINE_DASH_SCALE_RANGE,
+  ANNOTATION_LINE_MARKERS,
+  ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  ANNOTATION_LINE_ARROW_RANGES,
+  normalizeAnnotationLineStyle,
+  isDefaultAnnotationLineStyle,
+  hasAnnotationLineMarker,
+  getAnnotationLineDashArray
 } from './annotation-ruler';
 export {
   normalizeAnnotationViewport,
@@ -13,7 +34,12 @@ export {
   normalizeAnnotationCaption
 } from './annotation-caption';
 export {getCameraSnapshot, normalizeCameraBookmarks, cameraForMap} from './camera-utils';
-export {normalizeCameraTour, getCameraTourDuration, evaluateCameraTour} from './camera-tour';
+export {
+  normalizeCameraTour,
+  getCameraTourDuration,
+  evaluateCameraTour,
+  isClosedCameraTour
+} from './camera-tour';
 export {
   getLayerOpacityFactor,
   getAnnotationOpacityDuration,
@@ -24,6 +50,7 @@ export {
   getAnimatableProperties,
   DEFAULT_LAYER_ANIMATABLE_PROPS,
   normalizeLayerPropertyTransitions,
+  getRangeFilterProperties,
   getLayerPropertyTransitions,
   getLayerAnimationTracks,
   getLayerAnimationDuration,
@@ -132,6 +159,7 @@ export {
 export {exportMapToHTML} from './export-map-html';
 export {
   calculateExportImageSize,
+  getExportImageCamera,
   isValidCustomPngSize,
   MAX_CUSTOM_PNG_EDGE,
   MAX_CUSTOM_PNG_PIXELS,
@@ -139,6 +167,7 @@ export {
   dataURItoBlob,
   downloadFile,
   exportHtml,
+  getMapHtml,
   exportImage,
   exportJson,
   exportMap,
@@ -154,7 +183,13 @@ export {
 export {getFormatValue, getDefaultTimeFormat} from './format';
 export {getLayerBlendingParameters, patchDeckRendererForPostProcessing} from './gl-utils';
 export {flattenMessages, mergeMessages} from './locale-utils';
-export {isValidMapInfo, optionalMapInfo, optionalMapText} from './map-info-utils';
+export {
+  isAttributionUrl,
+  isValidMapInfo,
+  normalizeAdditionalAttributions,
+  optionalMapInfo,
+  optionalMapText
+} from './map-info-utils';
 export {
   editBottomMapStyle,
   editTopMapStyle,
@@ -203,6 +238,7 @@ export {
   compactArrowTable,
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,
+  getArrowTimeToMilliseconds,
   isArrowTable,
   isArrowFixedSizeList,
   isArrowStruct,
@@ -223,10 +259,15 @@ export {
   extractRowsInsideFeature,
   extractVectorTileFeaturesInsideFeature,
   extractRasterInsideFeature,
+  extractTile3DInsideFeature,
+  extractWMSInsideFeature,
   isExtractableDataset,
   isExtractableLayer,
+  isGoogle3DTilesDataset,
   isRasterTileExtractLayer,
-  isVectorTileExtractLayer
+  isTile3DExtractLayer,
+  isVectorTileExtractLayer,
+  isWMSExtractLayer
 } from './extract-dataset-utils';
 export type {
   ExtractableDataset,
@@ -266,12 +307,31 @@ export {
   removeCategoricalValueFromColorMap,
   addCategoricalValuesToColorMap
 } from './data-scale-utils';
-export type {ColorBreak, ColorBreakOrdinal, DomainQuantiles, DomainStops} from './data-scale-utils';
+export type {
+  ColorBreak,
+  ColorBreakOrdinal,
+  D3ScaleFunction,
+  DomainQuantiles,
+  DomainStops
+} from './data-scale-utils';
 
 export {DataRow} from './data-row';
 
 // Application config
-export {getApplicationConfig, initApplicationConfig} from './application-config';
+export {
+  getApplicationConfig,
+  initApplicationConfig,
+  MAPTERHORN_ELEVATION_SOURCE
+} from './application-config';
+export {
+  parseArcGISServiceUrl,
+  arcGISExtentToBounds,
+  arcGISServiceToDatasetMetadata,
+  fetchArcGISJson,
+  getArcGISError,
+  getArcGISImageMetadata
+} from './arcgis-utils';
+export type {ArcGISServiceUrl} from './arcgis-utils';
 export {
   getConfiguredThemes,
   shouldShowThemeSwitcher,
@@ -285,7 +345,8 @@ export type {
   MapLibInstance,
   GetMapRef,
   SvgIcon,
-  ReduxLogLevel
+  ReduxLogLevel,
+  RasterElevationSource
 } from './application-config';
 export type {DatabaseAdapter, DatabaseConnection} from './application-config-types';
 

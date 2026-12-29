@@ -10,6 +10,9 @@ import {
   ChartType,
   LayerChartType,
   BinType,
+  SortType,
+  CHART_COLORS,
+  MAX_CHART_POINTS,
   buildBigNumber,
   buildGroupedBins,
   buildHeatmapCells,
@@ -19,9 +22,12 @@ import {
   propsForChartDatasetChange,
   toChartableDataset,
   computeDatasetChart,
+  computeLayerChart,
   formatNumber,
   displayBinKey,
-  getHoverRowIndexes
+  rgbToCss,
+  getHoverRowIndexes,
+  supportsLayerChartType
 } from '@kepler.gl/charts';
 
 function mockDataset(rows) {
@@ -56,6 +62,38 @@ test('charts -> createChart builders', t => {
     LayerChartType.BREAKDOWN_BY_CATEGORY
   );
   t.equal(createChart({type: LayerChartType.TIME_SERIES, dataset}), null);
+  const pointValues = createChart({type: LayerChartType.POINT_VALUES, layerId: 'raster'});
+  t.equal(pointValues.layerId, 'raster', 'point charts attach to the chosen layer');
+  t.equal(pointValues.title, 'Point values', 'point charts get a descriptive title');
+  t.equal(
+    createChart({type: LayerChartType.VERTICAL_PROFILE, layerId: 'zarr'}).title,
+    'Vertical profile'
+  );
+  t.equal(createChart({type: LayerChartType.POINT_TIME_SERIES}), null, 'needs a layer');
+  t.deepEqual(
+    computeLayerChart(pointValues, dataset, [0]),
+    {
+      kind: 'empty',
+      message:
+        'Turn on Allow hover for the layer, then click it on the map to see this chart in its tooltip.'
+    },
+    'the panel explains where coordinate charts appear instead of reading table rows'
+  );
+  t.end();
+});
+
+test('charts -> coordinate layer charts only attach to layers that supply their values', t => {
+  t.ok(supportsLayerChartType('rasterTile', LayerChartType.POINT_VALUES));
+  t.ok(supportsLayerChartType('wms', LayerChartType.POINT_VALUES));
+  t.notOk(supportsLayerChartType('zarr', LayerChartType.POINT_VALUES));
+  t.ok(supportsLayerChartType('zarr', LayerChartType.POINT_TIME_SERIES));
+  t.ok(supportsLayerChartType('zarr', LayerChartType.VERTICAL_PROFILE));
+  t.notOk(supportsLayerChartType('point', LayerChartType.VERTICAL_PROFILE));
+  t.notOk(supportsLayerChartType(undefined, LayerChartType.POINT_TIME_SERIES));
+  t.ok(
+    supportsLayerChartType('point', LayerChartType.BREAKDOWN_BY_CATEGORY),
+    'row-based layer charts keep accepting any layer'
+  );
   t.end();
 });
 
@@ -499,6 +537,11 @@ test('charts -> calendar dates use UTC days without shifting timestamp instants'
     ]
   );
   t.deepEqual(bins[1].filterValue, [Date.UTC(2016, 8, 17), Date.UTC(2016, 8, 18)]);
+  t.deepEqual(
+    bins.map(bin => bin.position),
+    [Date.UTC(2016, 8, 16), Date.UTC(2016, 8, 17), Date.UTC(2016, 8, 18)],
+    'line points are positioned at their period start'
+  );
   const grouped = buildGroupedBins({
     dataset: mockDataset([
       {time: '09/17/2016', value: 1},
@@ -681,6 +724,20 @@ test('charts -> formatNumber uses compact SI instead of scientific notation', t 
   t.end();
 });
 
+test('charts -> formatNumber picks the unit after rounding', t => {
+  t.equal(formatNumber(999949), '999.9k');
+  t.equal(formatNumber(999999), '1M', 'not 1000k');
+  t.equal(formatNumber(-999999), '-1M');
+  t.equal(formatNumber(999999999), '1G', 'not 1000M');
+  t.equal(formatNumber(999999999999), '1T', 'not 1000G');
+  t.equal(formatNumber(9999.6), '10k', 'like 10000');
+  t.equal(formatNumber(10000), '10k');
+  t.equal(formatNumber(999.96), '1,000', 'like 1000');
+  t.equal(formatNumber(1000), '1,000');
+  t.equal(formatNumber(999.94), '999.9');
+  t.end();
+});
+
 test('charts -> toChartableDataset does not look up missing fields', t => {
   const missingLookups = [];
   const raw = {
@@ -731,6 +788,61 @@ test('charts -> stale line-chart field does not emit bins', t => {
   const view = computeDatasetChart(chart, dataset);
   t.equal(view.kind, 'line');
   t.deepEqual(view.bins, []);
+  t.end();
+});
+
+test('charts -> dataset time line chart keeps the width of skipped periods', t => {
+  const dataset = mockDataset([
+    {category: 'A', value: 1, time: Date.UTC(2020, 0, 1), id: '1'},
+    {category: 'A', value: 2, time: Date.UTC(2020, 0, 2), id: '2'},
+    {category: 'A', value: 3, time: Date.UTC(2020, 0, 6), id: '3'}
+  ]);
+  const chart = createChart({type: ChartType.lineChart, dataset});
+  chart.xAxis = {
+    field: {name: 'time', type: 'timestamp'},
+    aggregation: BinType.timeBin,
+    interval: 'day'
+  };
+  chart.yAxis = {field: {name: 'value', type: 'real'}, aggregation: 'sum'};
+  const view = computeDatasetChart(chart, dataset);
+  t.equal(view.kind, 'line');
+  t.deepEqual(
+    view.bins.map(bin => bin.position),
+    [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 6)],
+    'points sit at their period start, so Jan 3-5 keep their width'
+  );
+  t.equal(view.timeAxis, true, 'ticks label evenly spaced instants, not nearest bins');
+
+  chart.xAxis = {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin};
+  t.ok(
+    computeDatasetChart(chart, dataset).bins.every(bin => bin.position === undefined),
+    'category axes stay evenly spaced'
+  );
+  t.notOk(computeDatasetChart(chart, dataset).timeAxis, 'category axes label their bins');
+  t.end();
+});
+
+test('charts -> layer time-series chart labels a time axis', t => {
+  const dataset = mockDataset([
+    {value: 1, time: Date.UTC(2020, 0, 1)},
+    {value: 2, time: Date.UTC(2020, 0, 2)},
+    {value: 3, time: Date.UTC(2020, 0, 6)}
+  ]);
+  const view = computeLayerChart(
+    {
+      layerChartType: LayerChartType.TIME_SERIES,
+      xAxis: {field: {name: 'time', type: 'timestamp'}, interval: 'day'},
+      yAxis: {field: {name: 'value', type: 'real'}, aggregation: 'sum'}
+    },
+    dataset,
+    [0, 1, 2]
+  );
+  t.equal(view.kind, 'line');
+  t.deepEqual(
+    view.bins.map(bin => bin.position),
+    [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 6)]
+  );
+  t.equal(view.timeAxis, true, 'ticks label evenly spaced instants, not nearest bins');
   t.end();
 });
 
@@ -805,5 +917,247 @@ test('charts -> slash dates follow declared format and preserve the month-first 
       `respects ${format || 'missing format'}, skipping invalid values`
     );
   }
+  t.end();
+});
+
+test('charts -> pivot displays categorical modes and marks empty extrema cells', t => {
+  const dataset = mockDataset([
+    {region: 'North', quarter: 'Q1', status: 'Open', value: 0},
+    {region: 'North', quarter: 'Q1', status: 'Open', value: 0},
+    {region: 'North', quarter: 'Q1', status: 'Closed', value: 0},
+    {region: 'South', quarter: 'Q2', status: 'Closed', value: 20}
+  ]);
+  dataset.fields.push(
+    {name: 'region', type: 'string'},
+    {name: 'quarter', type: 'string'},
+    {name: 'status', type: 'string'}
+  );
+  const args = {
+    dataset,
+    applyFilters: false,
+    xAxis: {field: {name: 'region', type: 'string'}},
+    yAxis: {field: {name: 'quarter', type: 'string'}}
+  };
+  const mode = buildPivotTable({
+    ...args,
+    valueAxis: {field: {name: 'status', type: 'string'}, aggregation: 'mode'}
+  });
+  t.equal(mode.formattedValues?.Q1?.North, 'Open', 'North mode preserves category');
+  t.equal(mode.formattedValues?.Q2?.South, 'Closed', 'South mode preserves category');
+  t.equal(mode.missingValues?.Q1?.South, true, 'no mode for an empty combination');
+  for (const aggregation of ['maximum', 'median']) {
+    const table = buildPivotTable({
+      ...args,
+      valueAxis: {field: {name: 'value', type: 'real'}, aggregation}
+    });
+    t.equal(table.values.Q1.North, 0, 'retains a real zero');
+    t.equal(table.missingValues?.Q1?.North, undefined, 'real zero is not missing');
+    t.equal(table.values.Q2.South, 20, 'preserves populated cell');
+    t.equal(table.missingValues?.Q1?.South, true, 'empty combination is missing');
+  }
+  t.end();
+});
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+function categoryBins(options) {
+  const rows = ['b', 'b', 'b', 'a', 'c', 'c', 'd'].map((category, i) => ({category, value: i}));
+  return buildGroupedBins({
+    dataset: mockDataset(rows),
+    applyFilters: false,
+    binAxis: {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin},
+    ...options
+  });
+}
+
+function timeSeries(times, options = {}) {
+  const dataset = mockDataset(times.map(time => ({time, value: 1})));
+  return buildTimeSeries({
+    dataset,
+    indexes: dataset.allIndexes,
+    xAxis: {field: {name: 'time', type: 'timestamp'}},
+    ...options
+  });
+}
+
+test('charts -> buildGroupedBins sorts by value or name', t => {
+  const keys = sort => categoryBins({sort}).map(bin => bin.key);
+  t.deepEqual(keys(undefined), ['b', 'a', 'c', 'd'], 'data order by default');
+  t.deepEqual(keys(SortType.ascending), ['a', 'd', 'c', 'b'], 'smallest first');
+  t.deepEqual(keys(SortType.descending), ['b', 'c', 'a', 'd'], 'largest first');
+  t.deepEqual(keys(SortType.alphaAsc), ['a', 'b', 'c', 'd'], 'A to Z');
+  t.deepEqual(keys(SortType.alphaDesc), ['d', 'c', 'b', 'a'], 'Z to A');
+  t.end();
+});
+
+test('charts -> buildGroupedBins drops or folds the categories over the limit', t => {
+  const options = {sort: SortType.descending, numGroups: 2};
+  t.deepEqual(
+    categoryBins(options).map(bin => [bin.key, bin.value]),
+    [
+      ['b', 3],
+      ['c', 2]
+    ],
+    'the rest is dropped'
+  );
+  const folded = categoryBins({...options, groupOthers: true});
+  t.deepEqual(
+    folded.map(bin => [bin.key, bin.value]),
+    [
+      ['b', 3],
+      ['c', 2],
+      ['Other', 2]
+    ],
+    'the rest is counted together'
+  );
+  t.deepEqual(folded[2].filterValue, ['a', 'd'], 'Other selects every folded category');
+  t.equal(categoryBins({...options, truncate: false}).length, 4, 'truncation can be turned off');
+  t.end();
+});
+
+test('charts -> buildGroupedBins leaves out rows without a category', t => {
+  const bins = buildGroupedBins({
+    dataset: mockDataset(['a', null, '', undefined, 'a'].map(category => ({category}))),
+    applyFilters: false,
+    binAxis: {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin}
+  });
+  t.deepEqual(
+    bins.map(bin => [bin.key, bin.count]),
+    [['a', 2]],
+    'empty cells are not a category'
+  );
+  t.end();
+});
+
+test('charts -> buildTimeSeries groups by calendar period', t => {
+  const at = (...args) => Date.UTC(...args);
+  const times = [at(2020, 0, 31, 22, 30), at(2020, 1, 1, 0, 15), at(2021, 5, 2, 12)];
+  const expected = {
+    year: [
+      ['2020', at(2020, 0, 1), at(2021, 0, 1), 2],
+      ['2021', at(2021, 0, 1), at(2022, 0, 1), 1]
+    ],
+    month: [
+      ['2020-01', at(2020, 0, 1), at(2020, 1, 1), 1],
+      ['2020-02', at(2020, 1, 1), at(2020, 2, 1), 1],
+      ['2021-06', at(2021, 5, 1), at(2021, 6, 1), 1]
+    ],
+    // UTC weeks start on Sunday
+    week: [
+      ['Week of 2020-01-26', at(2020, 0, 26), at(2020, 1, 2), 2],
+      ['Week of 2021-05-30', at(2021, 4, 30), at(2021, 5, 6), 1]
+    ],
+    hour: [
+      ['2020-01-31 22:00', at(2020, 0, 31, 22), at(2020, 0, 31, 23), 1],
+      ['2020-02-01 00:00', at(2020, 1, 1, 0), at(2020, 1, 1, 1), 1],
+      ['2021-06-02 12:00', at(2021, 5, 2, 12), at(2021, 5, 2, 13), 1]
+    ]
+  };
+  Object.entries(expected).forEach(([interval, rows]) => {
+    t.deepEqual(
+      timeSeries(times, {interval}).map(bin => [bin.key, ...bin.filterValue, bin.count]),
+      rows,
+      `${interval} label, filter range and row count`
+    );
+  });
+  t.end();
+});
+
+test('charts -> buildTimeSeries picks a period from the time span', t => {
+  const start = Date.UTC(2020, 0, 1);
+  [
+    [0, '2020-01-01'],
+    [2 * DAY, '2020-01-01 00:00'],
+    [100 * DAY, '2020-01-01'],
+    [1000 * DAY, 'Week of 2019-12-29'],
+    [3000 * DAY, '2020-01'],
+    [20000 * DAY, '2020'],
+    [90000 * DAY, '2020']
+  ].forEach(([span, label]) => {
+    t.equal(timeSeries([start, start + span])[0].key, label, `${span / DAY} days`);
+  });
+  t.end();
+});
+
+test('charts -> buildTimeSeries caps dense periods without losing rows', t => {
+  const start = Date.UTC(2020, 0, 1);
+  const count = MAX_CHART_POINTS + 200;
+  const hours = Array.from({length: count}, (_, i) => start + i * HOUR);
+  const capped = timeSeries(hours, {interval: 'hour'});
+  t.equal(capped.length, MAX_CHART_POINTS, 'a chosen period falls back to equal ranges');
+  t.equal(
+    capped.reduce((sum, bin) => sum + bin.count, 0),
+    count,
+    'every row is still counted'
+  );
+  t.equal(capped[0].filterValue[0], start, 'ranges start at the first row');
+  t.equal(capped[capped.length - 1].filterValue[1], hours[count - 1], 'ranges end at the last row');
+
+  const years = Array.from({length: count}, (_, i) => Date.UTC(2000 + i, 6, 1));
+  const auto = timeSeries(years);
+  t.equal(auto.length, MAX_CHART_POINTS, 'an automatic period is capped once years are too many');
+  t.equal(
+    auto.reduce((sum, bin) => sum + bin.count, 0),
+    count,
+    'every year is still counted'
+  );
+  t.end();
+});
+
+test('charts -> charts stay empty when a field is missing or has no values', t => {
+  const dataset = mockDataset([{category: 'a', value: null, time: null}]);
+  const gone = {field: {name: 'gone', type: 'string'}};
+  const category = {field: {name: 'category', type: 'string'}};
+  const base = {dataset, applyFilters: false};
+
+  t.deepEqual(buildGroupedBins({...base, binAxis: gone}), [], 'bars for a removed field');
+  t.deepEqual(
+    buildGroupedBins({...base, binAxis: {field: {name: 'value', type: 'real'}}}),
+    [],
+    'bars for a numeric field without numbers'
+  );
+  t.deepEqual(timeSeries([null, 'not a date']), [], 'line for a time field without dates');
+  t.deepEqual(timeSeries([0], {xAxis: undefined}), [], 'line without a time field');
+  t.deepEqual(timeSeries([0], {xAxis: gone}), [], 'line for a removed time field');
+  t.deepEqual(buildHeatmapCells({...base, xAxis: category}), [], 'heatmap without a y axis');
+  t.deepEqual(buildHeatmapCells({...base, xAxis: category, yAxis: gone}), [], 'removed y axis');
+  t.deepEqual(
+    buildPivotTable({...base, xAxis: category}),
+    {rowKeys: [], columnKeys: [], values: {}},
+    'pivot table without rows'
+  );
+  t.deepEqual(
+    buildBigNumber({...base, axis: {...gone, aggregation: 'sum'}}),
+    {value: 1, count: 1},
+    'big number for a removed field counts rows'
+  );
+  t.deepEqual(
+    buildBigNumber({...base, axis: {field: {name: 'value', type: 'real'}, aggregation: 'sum'}}),
+    {value: 0, count: 1},
+    'sum without numbers'
+  );
+  t.end();
+});
+
+test('charts -> variance and numeric mode', t => {
+  const dataset = mockDataset([2, 4, 4, 6].map(value => ({value})));
+  const bigNumber = aggregation =>
+    buildBigNumber({
+      dataset,
+      applyFilters: false,
+      axis: {field: {name: 'value', type: 'real'}, aggregation}
+    }).value;
+  t.ok(Math.abs(bigNumber('variance') - 8 / 3) < 1e-12, 'sample variance');
+  t.equal(bigNumber('mode'), 4, 'most frequent number');
+  t.end();
+});
+
+test('charts -> number, color and bin labels handle unusual input', t => {
+  t.equal(formatNumber(NaN), '0');
+  t.equal(formatNumber(Infinity), '0');
+  t.equal(rgbToCss([1, 2, 3]), 'rgb(1, 2, 3)');
+  t.equal(rgbToCss(undefined), CHART_COLORS[0], 'a dataset without a color uses the first one');
+  t.equal(displayBinKey('a\u001fb'), 'a\u001fb', 'a category that only looks like a range');
   t.end();
 });

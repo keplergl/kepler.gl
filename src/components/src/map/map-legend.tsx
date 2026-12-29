@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {FC, useCallback, useId, useState, ComponentType} from 'react';
+import React, {FC, useCallback, useId, useMemo, useState, ComponentType} from 'react';
 import styled from 'styled-components';
 import {rgb} from 'd3-color';
 import {format as d3Format} from 'd3-format';
 import {useIntl} from 'react-intl';
-import ColorLegendFactory, {LegendRowFactory, StyledLegend} from '../common/color-legend';
+import ColorLegendFactory, {
+  LegendRowFactory,
+  LegendRowPattern,
+  StyledLegend
+} from '../common/color-legend';
 import RadiusLegend from '../common/radius-legend';
 import {DonutLegend} from './donut-layer-info';
-import {CHANNEL_SCALES, DIMENSIONS} from '@kepler.gl/constants';
+import {FillPatternSwatch} from '../common/fill-pattern-swatch';
+import {ALL_FIELD_TYPES, CHANNEL_SCALES, DIMENSIONS, SCALE_TYPES} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {
   Layer,
@@ -17,10 +22,15 @@ import {
   LayerBaseConfig,
   VisualChannel,
   VisualChannelDescription,
-  KeplerGlLayers
+  KeplerGlLayers,
+  getSymbolRadiusProps,
+  getPatternClasses,
+  getPatternsOfLegendClasses,
+  LegendClass
 } from '@kepler.gl/layers';
-import {LayerVisConfig, LayerOrder, MapState, RGBColor} from '@kepler.gl/types';
-import {getDistanceScales, zoomToScale} from '@math.gl/web-mercator';
+import {LayerVisConfig, LayerOrder, MapState, PatternRange, RGBColor} from '@kepler.gl/types';
+import {formatNumber, getLayerColorScale} from '@kepler.gl/utils';
+import {unitsPerMeter, zoomToScale} from '@math.gl/web-mercator';
 import {ArrowDown, ArrowRight, EyeSeen, EyeUnseen} from '../common/icons';
 import PanelHeaderActionFactory from '../side-panel/panel-header-action';
 import {getFlatLayerOrder, getLayersHiddenByGroup, isLayerShownInLegend} from '@kepler.gl/reducers';
@@ -214,6 +224,8 @@ export type LayerColorLegendProps = {
   isExport?: boolean;
   mapState?: MapState;
   actionIcons: MapLegendIcons;
+  /** Fill pattern of each color class, when the layer's pattern classifies the same field. */
+  rowPatterns?: LegendRowPattern[] | null;
 };
 
 LayerColorLegendFactory.deps = [
@@ -235,7 +247,8 @@ export function LayerColorLegendFactory(
     onLayerVisConfigChange,
     isExport,
     mapState,
-    actionIcons
+    actionIcons,
+    rowPatterns
   }) => {
     const intl = useIntl();
     const enableColorBy = description.measure;
@@ -281,6 +294,7 @@ export function LayerColorLegendFactory(
                 <ColorLegend
                   layer={layer}
                   isExpanded={isExpanded}
+                  colorField={colorField}
                   scaleType={colorScale}
                   displayLabel
                   domain={colorDomain}
@@ -290,6 +304,7 @@ export function LayerColorLegendFactory(
                   disableEdit={disableEdit || Boolean(isExport)}
                   isFixed={isFixed}
                   mapState={mapState}
+                  rowPatterns={rowPatterns}
                   orientation={isHeatmap ? 'horizontal' : 'vertical'}
                   endpointLabels={
                     isHeatmap
@@ -326,14 +341,23 @@ export function LayerColorLegendFactory(
   return React.memo(LayerColorLegend);
 }
 
-function getLayerRadiusScaleMetersToPixelsMultiplier(layer, mapState) {
-  // @ts-ignore this actually exist
-  const {metersPerUnit} = getDistanceScales(mapState);
+function getLegendRadiusScale(layer: Layer, mapState: MapState) {
+  const isGeoJson = layer instanceof KeplerGlLayers.GeojsonLayer;
+  const fixedRadius = isGeoJson
+    ? !layer.config.radiusField && Boolean(layer.meta.fixedRadius)
+    : Boolean(layer.config.visConfig.fixedRadius && layer.config.sizeField);
+  const isSymbolLayer =
+    isGeoJson ||
+    layer instanceof KeplerGlLayers.PointLayer ||
+    layer instanceof KeplerGlLayers.IconLayer;
+  const zoomRadiusScale = layer.getRadiusScaleByZoom(mapState, fixedRadius);
+  const {radiusScale, radiusUnits} = isSymbolLayer
+    ? getSymbolRadiusProps(zoomRadiusScale, fixedRadius, mapState, layer.config.visConfig.sizeUnits)
+    : {radiusScale: zoomRadiusScale, radiusUnits: 'meters'};
+  if (radiusUnits === 'pixels') return radiusScale;
   const scale = mapState.scale ?? zoomToScale(mapState.zoom);
-  const metersPerPixel = metersPerUnit[0] / scale;
-  // if no field size is defined we need to pass fixed radius = false
-  const fixedRadius = layer.config.visConfig.fixedRadius && Boolean(layer.config.sizeField);
-  return layer.getRadiusScaleByZoom(mapState, fixedRadius) / metersPerPixel;
+  // Common units ignore latitude. Meter radii use the camera latitude.
+  return radiusScale * (radiusUnits === 'common' ? 1 : unitsPerMeter(mapState.latitude)) * scale;
 }
 
 export type MapLegendIcons = {
@@ -360,7 +384,7 @@ export const LayerRadiusLegend: FC<LayerRadiusLegendProps> = React.memo(
     let sizeRange = config.visConfig[range];
 
     if (mapState) {
-      const radiusMultiplier = getLayerRadiusScaleMetersToPixelsMultiplier(layer, mapState);
+      const radiusMultiplier = getLegendRadiusScale(layer, mapState);
       sizeRange = sizeRange.map(v => v * radiusMultiplier);
     }
 
@@ -387,6 +411,173 @@ export const LayerRadiusLegend: FC<LayerRadiusLegendProps> = React.memo(
   }
 );
 
+const StyledPatternLegend = styled.div`
+  margin-top: 6px;
+
+  .legend--pattern-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 18px;
+    color: ${props => props.theme.textColor};
+  }
+
+  .legend--pattern-swatch {
+    flex-shrink: 0;
+  }
+
+  .legend--pattern-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+`;
+
+export type LayerPatternLegendProps = {
+  layer: Layer;
+  visualChannel: VisualChannel;
+};
+
+const getPatternRotation = (config: LayerBaseConfig): number =>
+  Number.isFinite(config.visConfig.fillPatternAngle) ? config.visConfig.fillPatternAngle : 0;
+
+/** Pattern of values in no pattern class, and of missing values: the layer's own pattern. */
+const getOtherValuesPattern = (config: LayerBaseConfig, visualChannel: VisualChannel): string =>
+  String(
+    (typeof visualChannel.nullValue === 'function'
+      ? visualChannel.nullValue(config)
+      : visualChannel.nullValue) ?? 'solid'
+  );
+
+const isChannelShown = (config: LayerBaseConfig, visualChannel: VisualChannel) =>
+  !visualChannel.condition || visualChannel.condition(config);
+
+/** Classes of a color channel, in the order its legend lists them. */
+function getColorLegendClasses(layer: Layer, colorChannel: VisualChannel): LegendClass[] | null {
+  const {config} = layer;
+  const scaleType = config[colorChannel.scale];
+  const range = config.visConfig[colorChannel.range];
+  const scale = getLayerColorScale({range, domain: config[colorChannel.domain], scaleType, layer});
+  if (!scale || scale.byZoom) {
+    return null;
+  }
+  if (scaleType === SCALE_TYPES.customOrdinal && range?.colorMap) {
+    return range.colorMap.map(([values]) => ({values: Array.isArray(values) ? values : [values]}));
+  }
+  if (
+    scaleType === SCALE_TYPES.ordinal ||
+    scaleType === SCALE_TYPES.customOrdinal ||
+    config[colorChannel.field]?.type === ALL_FIELD_TYPES.string
+  ) {
+    return scale.domain().map(value => ({values: [value]}));
+  }
+  if (typeof scale.invertExtent !== 'function' || typeof scale.copy !== 'function') {
+    return null;
+  }
+  // Invert bin indices rather than colors, which a color range may repeat.
+  const indexed = scale.copy().range(scale.range().map((_, index) => index));
+  return scale.range().map((_, index) => ({extent: indexed.invertExtent(index)}));
+}
+
+type MergedPatternLegend = {
+  colorChannelKey: string;
+  patternChannelKey: string;
+  rowPatterns: LegendRowPattern[];
+};
+
+/**
+ * When the fill color and fill pattern classify the same field so that each color class has
+ * one pattern, draws the patterns into the color legend instead of a legend of their own.
+ */
+function getMergedPatternLegend(layer: Layer): MergedPatternLegend | null {
+  const {config} = layer;
+  const channels = Object.values(layer.getLegendVisualChannels()) as VisualChannel[];
+  const patternChannel = channels.find(
+    vc => vc.channelScaleType === CHANNEL_SCALES.pattern && isChannelShown(config, vc)
+  );
+  const colorChannel = channels.find(
+    vc => isColorChannel(vc) && vc.accessor === 'getFillColor' && isChannelShown(config, vc)
+  );
+  const patternField = patternChannel && config[patternChannel.field];
+  const colorField = colorChannel && config[colorChannel.field];
+  if (!patternChannel || !colorChannel || !patternField || patternField.name !== colorField?.name) {
+    return null;
+  }
+  const legendClasses = getColorLegendClasses(layer, colorChannel);
+  const patterns =
+    legendClasses &&
+    getPatternsOfLegendClasses(
+      legendClasses,
+      getPatternClasses(
+        config[patternChannel.scale],
+        config[patternChannel.domain],
+        config.visConfig[patternChannel.range]
+      ),
+      getOtherValuesPattern(config, patternChannel)
+    );
+  if (!patterns) {
+    return null;
+  }
+  const rotation = getPatternRotation(config);
+  const background = Boolean(config.visConfig.fillPatternBackground);
+  return {
+    colorChannelKey: colorChannel.key,
+    patternChannelKey: patternChannel.key,
+    rowPatterns: patterns.map(pattern => ({pattern, rotation, background}))
+  };
+}
+
+/** Fill pattern swatches for each value group or range of a pattern channel. */
+export const LayerPatternLegend: FC<LayerPatternLegendProps> = React.memo(
+  ({layer, visualChannel}) => {
+    const intl = useIntl();
+    const {config} = layer;
+    const description = layer.getVisualChannelDescription(visualChannel.key);
+    const field = config[visualChannel.field];
+    const range: PatternRange | undefined = config.visConfig[visualChannel.range];
+    const classes = getPatternClasses(
+      config[visualChannel.scale],
+      config[visualChannel.domain],
+      range
+    );
+    const rotation = getPatternRotation(config);
+    const fieldType = field?.type ?? 'real';
+    const rows = [
+      ...classes.map(({pattern, values, extent}) => ({
+        pattern,
+        label: extent
+          ? `${formatNumber(extent[0], fieldType)} – ${formatNumber(extent[1], fieldType)}`
+          : (values ?? []).map(String).join(', ')
+      })),
+      {
+        // Values in no group, and missing values, use the layer's own pattern.
+        pattern: getOtherValuesPattern(config, visualChannel),
+        label: intl.formatMessage({id: 'layerVisConfigs.fillPatternOtherValues'})
+      }
+    ];
+    return (
+      <div className="legend--layer__item">
+        {description.measure ? <VisualChannelMetric name={description.measure} /> : null}
+        <StyledPatternLegend role="list">
+          {rows.map(({pattern, label}, index) => (
+            <div className="legend--pattern-row" role="listitem" key={index} title={label}>
+              <FillPatternSwatch
+                className="legend--pattern-swatch"
+                pattern={pattern}
+                rotation={rotation}
+              />
+              <span className="legend--pattern-label">{label}</span>
+            </div>
+          ))}
+        </StyledPatternLegend>
+      </div>
+    );
+  }
+);
+
+LayerPatternLegend.displayName = 'LayerPatternLegend';
+
 const isColorChannel = visualChannel =>
   [CHANNEL_SCALES.color, CHANNEL_SCALES.colorAggr].includes(visualChannel.channelScaleType);
 
@@ -397,6 +588,8 @@ export type LayerLegendHeaderProps = {
     showLayerName?: boolean;
   };
   isExport?: boolean;
+  /** The legend is read-only. Lets a replacement header offer viewer controls instead. */
+  disableEdit?: boolean;
   onToggleLayerVisibility?: (layer: Layer) => void;
   isSplit?: boolean;
   splitMaps?: {layers: {[key: string]: boolean}}[];
@@ -639,6 +832,9 @@ export function LayerLegendContentFactory(
     onLayerVisConfigChange,
     actionIcons
   }) => {
+    // Layer updates may keep the instance and replace its config.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const mergedPattern = useMemo(() => getMergedPatternLegend(layer), [layer, layer.config]);
     if (layer.type === 'donut') {
       return (
         <DonutLegend
@@ -698,14 +894,32 @@ export function LayerLegendContentFactory(
             mapState={mapState}
             onLayerVisConfigChange={onLayerVisConfigChange}
             actionIcons={actionIcons}
+            rowPatterns={
+              mergedPattern?.colorChannelKey === colorChannel.key
+                ? mergedPattern.rowPatterns
+                : undefined
+            }
           />
         ))}
         {nonColorChannels.map((visualChannel: VisualChannel) => {
+          if (mergedPattern?.patternChannelKey === visualChannel.key) {
+            // Shown in the color legend.
+            return null;
+          }
           const matchCondition = !visualChannel.condition || visualChannel.condition(layer.config);
           const enabled = layer.config[visualChannel.field] || visualChannel.defaultMeasure;
 
           if (matchCondition && enabled) {
             const description = layer.getVisualChannelDescription(visualChannel.key);
+            if (visualChannel.channelScaleType === CHANNEL_SCALES.pattern) {
+              return (
+                <LayerPatternLegend
+                  key={visualChannel.key}
+                  layer={layer}
+                  visualChannel={visualChannel}
+                />
+              );
+            }
             if (isRadiusChannel(visualChannel)) {
               return (
                 <LayerRadiusLegend
@@ -802,10 +1016,11 @@ function MapLegendFactory(
           options={options}
           layer={layer}
           hiddenByGroup={hiddenByGroup}
-          onToggleLayerVisibility={onToggleLayerVisibility}
+          disableEdit={disableEdit}
+          onToggleLayerVisibility={disableEdit ? undefined : onToggleLayerVisibility}
           isSplit={isSplit}
           splitMaps={splitMaps}
-          onMapToggleLayer={onMapToggleLayer}
+          onMapToggleLayer={disableEdit ? undefined : onMapToggleLayer}
           isExpanded={isExpanded}
           onToggleExpanded={isExport ? undefined : handleToggleExpanded}
         />

@@ -4,12 +4,13 @@
 import Console from 'global/console';
 import type {Feature as GeoJsonFeature} from 'geojson';
 
-import {GEOCODER_LAYER_ID, LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
+import {GEOCODER_LAYER_ID, LEGEND_FADE_FACTOR, LIGHT_AND_SHADOW_EFFECT} from '@kepler.gl/constants';
 import {Layer as DeckLayer} from '@deck.gl/core';
 type DeckLayerProps = any;
 import {
   Field,
   LayerVisConfig,
+  LegendRangeHighlight,
   VisualChannel,
   TooltipField,
   CompareType,
@@ -39,6 +40,7 @@ import KeplerTable from '@kepler.gl/table';
 import {VisState} from '@kepler.gl/schemas';
 import {
   isFunction,
+  getApplicationConfig,
   getMapLayersFromSplitMaps,
   DataRow,
   isPlainObject,
@@ -47,6 +49,7 @@ import {
   getLayerAnimatedConfig
 } from '@kepler.gl/utils';
 import {arrayMove, generateHashId} from '@kepler.gl/common-utils';
+import {getPickedLayer} from './tooltip-picking';
 import {getLayerZoomOpacityFactor} from './interaction-utils';
 
 import {ThreeDBuildingLayer} from '@kepler.gl/deckgl-layers';
@@ -254,7 +257,7 @@ export function getLayerHoverProp({
     const {object, layer: overlay} = hoverInfo;
 
     // deckgl layer to kepler-gl layer
-    const layer = layers[overlay.props.idx];
+    const layer = getPickedLayer(layers, hoverInfo);
 
     // NOTE: for binary format GeojsonLayer, deck will return object=null but hoverInfo.index >= 0
     if (
@@ -271,15 +274,15 @@ export function getLayerHoverProp({
         return null;
       }
       const {dataContainer, fields} = datasets[dataId];
-      const datasetFields = interactionConfig.tooltip.config.fieldsToShow[dataId];
+      const datasetFields = interactionConfig.tooltip.config.fieldsToShow[dataId] ?? [];
       const fieldsToShow = tooltipFields
         ? tooltipFields.map(
-            name => datasetFields?.find(field => field.name === name) ?? {name, format: null}
+            name => datasetFields.find(field => field.name === name) ?? {name, format: null}
           )
         : datasetFields;
       let hoverFields = fields;
       if (layer.isAggregated) {
-        const requestedFields = new Set((fieldsToShow || []).map(field => field.name));
+        const requestedFields = new Set(fieldsToShow.map(field => field.name));
         // Compute the pinned cell's comparison fields, but keep its visible rows unchanged.
         if (
           comparisonLayer?.layer.isAggregated &&
@@ -320,6 +323,9 @@ export function getLayerHoverProp({
   return null;
 }
 
+// Deck raises its opacity prop to 1 / 2.2 before blending. Match the linear
+// alpha multiplier applied to individual feature colors.
+const DECK_LEGEND_OPACITY_FACTOR = LEGEND_FADE_FACTOR ** 2.2;
 const ZOOM_OPACITY_PROP_KEYS = ['opacity', 'lineOpacity', 'strokeOpacity'];
 
 /** Stroke and outline props replace the parent opacity, so they need the same factor. */
@@ -377,9 +383,11 @@ function applyZoomOpacityToDeckLayer(deckLayer: any, factor: number): any {
 function renderLayerWithAnimation(
   layer: Layer,
   renderOptions: Parameters<Layer['renderLayer']>[0],
-  animationTimeMs?: number | null
+  animationTimeMs?: number | null,
+  legendHighlight?: LegendRangeHighlight
 ) {
   const {data, mapState, interactionConfig} = renderOptions;
+  const selected = legendHighlight?.layerId === layer.id;
   const animatedConfig = getLayerAnimatedConfig(layer, animationTimeMs);
   if (animatedConfig.isVisible === false) return [];
   const authoredConfig = layer.config;
@@ -414,11 +422,17 @@ function renderLayerWithAnimation(
     // Keep the real instance for private fields and caches. Deferred accessors
     // capture config/values during render, before authored settings are restored.
     if (renderConfig !== authoredConfig) layer.config = renderConfig;
-    rendered = layer.renderLayer({...renderOptions, data: frameData});
+    const opts = {...renderOptions, data: frameData};
+    rendered =
+      selected && layer.supportsLegendHighlight
+        ? layer.renderLayerWithLegend({...opts, legendHighlight})
+        : layer.renderLayer(opts);
   } finally {
     if (renderConfig !== authoredConfig) layer.config = authoredConfig;
   }
+  const fade = legendHighlight && !selected && interactionConfig.legend?.config?.fadeOtherLayers;
   const factor =
+    (fade ? DECK_LEGEND_OPACITY_FACTOR : 1) *
     getLayerZoomOpacityFactor(layer.id, mapState?.zoom, interactionConfig) *
     getLayerAnimationOpacityFactor(layer, animationTimeMs);
   return applyZoomOpacityToDeckLayer(rendered, factor);
@@ -441,6 +455,10 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
     mapLayers,
     experimentalContext
   } = props;
+  const legendHighlight =
+    props.legendHighlight && getApplicationConfig().enableLegendHighlight
+      ? props.legendHighlight
+      : undefined;
   const dataset = datasets[layer.config.dataId];
   const {gpuFilter} = dataset || {};
   const objectHovered = clicked || hoverInfo;
@@ -465,7 +483,8 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
         dataset,
         experimentalContext
       },
-      animationTimeMs
+      animationTimeMs,
+      legendHighlight
     );
   } catch (error) {
     // A synchronous renderer failure must not escape into React and unmount
@@ -502,6 +521,8 @@ export function isLayerVisible(layer, mapLayers, animationTimeMs?: number | null
 
 // Prepare a dict of layers rendered by the deck.gl
 // Note, isVisible: false layer is passed to deck.gl here
+// A layer disabled by an error is not: deck.gl would keep its state and, after a reset,
+// skip a url that it has already tried to load.
 // return {[id]: true \ false}
 export function prepareLayersForDeck(
   layers: Layer[],
@@ -512,6 +533,7 @@ export function prepareLayersForDeck(
     layers.map((layer, idx) => [
       layer.id,
       layer.overlayType === OVERLAY_TYPE_CONST.deckgl &&
+        (layer.isValid !== false || layer.config.isVisible) &&
         isLayerRenderable(layer, layerData[idx], animationTimeMs)
     ])
   );
@@ -556,6 +578,7 @@ export function getCustomDeckLayers(deckGlProps?: any): [CustomDeckLayer[], Cust
 }
 
 export type ComputeDeckLayersProps = {
+  legendHighlight?: LegendRangeHighlight;
   mapIndex?: number;
   mapboxApiAccessToken?: string;
   mapboxApiUrl?: string;
@@ -613,6 +636,7 @@ function computeDeckLayersFromLayerOrder(
     hasShadowEffect: boolean;
     isAnnotationMode?: boolean;
     pick3DSurfaces: boolean;
+    legendHighlight?: LegendRangeHighlight;
   },
   layerCallbacks?: any
 ): any[] {
@@ -679,6 +703,7 @@ function computeDeckLayersFromLayerOrder(
           animationTimeMs,
           filters,
           mapLayers,
+          legendHighlight: renderProps.legendHighlight,
           experimentalContext: {
             hasShadowEffect,
             isAnnotationMode,
@@ -697,7 +722,7 @@ export function computeDeckLayers(
   options?: ComputeDeckLayersProps,
   layerCallbacks?: LayerCallbacks,
   deckGlProps?: any
-): Layer[] {
+): DeckLayer<DeckLayerProps>[] {
   const {
     datasets,
     effects,
@@ -763,7 +788,8 @@ export function computeDeckLayers(
                 mapLayers,
                 hasShadowEffect,
                 isAnnotationMode,
-                pick3DSurfaces
+                pick3DSurfaces,
+                legendHighlight: options?.legendHighlight
               },
               layerCallbacks
             )
@@ -797,6 +823,7 @@ export function computeDeckLayers(
             animationTimeMs,
             filters,
             mapLayers,
+            legendHighlight: options?.legendHighlight,
             experimentalContext: {
               hasShadowEffect,
               isAnnotationMode,
@@ -1149,10 +1176,12 @@ export function getLayerHoverPropValue(
   return data[fieldIndex];
 }
 
-/** Checks if any Deck layers are in the process of loading. */
+/** Checks if any visible Deck layers are in the process of loading. */
 export function areAnyDeckLayersLoading(layers: DeckLayer[]): boolean {
   return layers.some(
+    // Hidden layers stay in Deck. One that was disabled because its data failed to load
+    // never becomes loaded, so waiting for it would never end.
     // layer.isLoaded changes frequently in Deck (even on hover) so we check additional properties
-    layer => layer.internalState && !layer.isLoaded
+    layer => layer.props?.visible !== false && layer.internalState && !layer.isLoaded
   );
 }

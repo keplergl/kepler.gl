@@ -91,7 +91,7 @@ function EffectManagerFactory(
   EffectList: ReturnType<typeof EffectListFactory>,
   SidePanelTitle: ReturnType<typeof SidePanelTitleFactory>,
   EffectTypeSelector: ReturnType<typeof EffectTypeSelectorFactory>
-): React.FC<EffectManagerProps> {
+): React.FC<Partial<EffectManagerState>> {
   const EffectManager = (props: EffectManagerWithIntlProp & Partial<EffectManagerState>) => {
     const {intl, children} = props;
     const dispatch = useDispatch();
@@ -188,7 +188,7 @@ function EffectManagerFactory(
     );
   };
 
-  return injectIntl(React.memo(EffectManager)) as React.FC<EffectManagerProps>;
+  return injectIntl(React.memo(EffectManager)) as React.FC<Partial<EffectManagerState>>;
 }
 
 export default EffectManagerFactory;

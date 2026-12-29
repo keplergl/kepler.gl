@@ -23,8 +23,13 @@ import {
 } from '@kepler.gl/constants';
 import TripLayerIcon from './trip-layer-icon';
 import {
+  countExtraLines,
   formatTextLabelData,
-  getSingleTextLabelValue,
+  getMultilinePointOffset,
+  getTextLabelFieldTrigger,
+  getTextLabelFields,
+  getTextLabelValue,
+  mapTextLabelField,
   getTextOffsetByRadius
 } from '../layer-text-label';
 
@@ -41,7 +46,12 @@ import {
 import {
   getAnimationDomainFromTimestamps,
   isTripGeoJsonField,
-  parseTripGeoJsonTimestamp
+  parseTripGeoJsonTimestamp,
+  getTripLongitude,
+  createTripTrailsSelector,
+  getTripVertexAccessor,
+  TRIP_SEGMENT,
+  tripLongitudeOffset
 } from './trip-utils';
 import TripInfoModalFactory from './trip-info-modal';
 import {bisectRight} from 'd3-array';
@@ -59,7 +69,7 @@ import {
   AnimationConfig,
   RGBColor
 } from '@kepler.gl/types';
-import {default as KeplerTable, Datasets} from '@kepler.gl/table';
+import {default as KeplerTable, Datasets, type GpuFilter} from '@kepler.gl/table';
 import {DataContainerInterface} from '@kepler.gl/utils';
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {ScenegraphLayer as DeckScenegraphLayer} from '@deck.gl/mesh-layers';
@@ -71,6 +81,7 @@ export type TripLayerVisConfigSettings = {
   thickness: VisConfigNumber;
   colorRange: VisConfigColorRange;
   trailLength: VisConfigNumber;
+  useShortestPath: VisConfigBoolean;
   sizeScale: VisConfigNumber;
   adjustRoll: VisConfigNumber;
   adjustPitch: VisConfigNumber;
@@ -92,6 +103,7 @@ export type TripLayerVisConfig = {
   sizeRange: [number, number];
   billboard: boolean;
   fadeTrail: boolean;
+  useShortestPath: boolean;
   sizeScale: number;
   adjustRoll: number;
   adjustPitch: number;
@@ -147,6 +159,7 @@ export const tripVisConfigs: {
   colorRange: 'colorRange';
   trailLength: 'trailLength';
   fadeTrail: 'fadeTrail';
+  useShortestPath: VisConfigBoolean;
   billboard: 'billboard';
   sizeRange: 'strokeWidthRange';
   sizeScale: VisConfigNumber;
@@ -182,6 +195,14 @@ export const tripVisConfigs: {
   colorRange: 'colorRange',
   trailLength: 'trailLength',
   fadeTrail: 'fadeTrail',
+  useShortestPath: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.useShortestPath',
+    description: 'layerVisConfigs.useShortestPathDescription',
+    group: PROPERTY_GROUPS.stroke,
+    property: 'useShortestPath'
+  },
   billboard: 'billboard',
   sizeRange: 'strokeWidthRange',
   sizeScale: {
@@ -285,6 +306,7 @@ type DatumForFeatureByTime = {
   coords: any;
   datum: any[] | null;
   advancement?: any;
+  useShortestPath?: boolean;
   prevDatum?: any;
 };
 
@@ -313,6 +335,7 @@ export default class TripLayer extends Layer {
 
   dataToFeature: GeojsonDataMaps;
   dataToTimeStamp: any[];
+  private getTripTrails = createTripTrailsSelector();
   private _filteredTimestamps = new WeakMap<Feature, number[]>();
   getFeature: (columns: TripLayerColumnsConfig) => (dataContainer: DataContainerInterface) => any;
   _layerInfoModal: Record<string, () => JSX.Element>;
@@ -613,6 +636,7 @@ export default class TripLayer extends Layer {
   }
 
   getHoverData(object, dataContainer: DataContainerInterface, fields, animationConfig) {
+    object = object[TRIP_SEGMENT]?.object ?? object;
     if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
       // index for dataContainer is saved to feature.properties
       return dataContainer.row(object.properties.index);
@@ -648,7 +672,7 @@ export default class TripLayer extends Layer {
         };
       }
 
-      const field = fields.find(fld => fld.name === (tl.field as Field).name);
+      const field = mapTextLabelField(tl.field, ({name}) => fields.find(fld => fld.name === name));
       if (!field) {
         return {
           getText: null,
@@ -658,7 +682,7 @@ export default class TripLayer extends Layer {
 
       const getText = (f, animationConfig) => {
         const {datum} = this._findDatumForFeatureByTime(f, animationConfig);
-        return getSingleTextLabelValue({field, format: ''}, datum);
+        return getTextLabelValue(field, datum);
       };
 
       return {
@@ -666,8 +690,12 @@ export default class TripLayer extends Layer {
         getText,
         updateTriggers: {
           getText: {
-            field: field.name,
-            fieldDisplayName: field.displayName
+            field: getTextLabelFields(field)
+              .map(({name}) => name)
+              .join(),
+            fieldDisplayName: getTextLabelFields(field)
+              .map(({displayName}) => displayName)
+              .join()
           }
         }
       };
@@ -732,7 +760,7 @@ export default class TripLayer extends Layer {
           if (!field) {
             return f => '';
           }
-          return f => getSingleTextLabelValue({field, format: ''}, {index: f.properties.index});
+          return f => getTextLabelValue(field, {index: f.properties.index});
         };
         textLabels = formatTextLabelData({
           textLabel,
@@ -767,13 +795,43 @@ export default class TripLayer extends Layer {
       valueAccessor
     );
 
+    const hasVertexFilter =
+      this.config.columnMode === COLUMN_MODE_TABLE &&
+      Object.values(gpuFilter.filterValueUpdateTriggers).some(Boolean);
+
     return {
       data,
       getFilterValue,
+      ...(hasVertexFilter && {
+        getModelFilterValue: this._getModelFilterValueGetter(gpuFilter, dataContainer)
+      }),
       getPath: d => d.geometry.coordinates,
       getTimestamps: d => this._getTimestamps(d),
       textLabels,
       ...accessors
+    };
+  }
+
+  private _getModelFilterValueGetter(gpuFilter: GpuFilter, dataContainer: DataContainerInterface) {
+    // A trail needs a value for each vertex. Each model instance only needs one value:
+    // the playhead itself for the trip's timestamp, or the row it last reached for other fields.
+    const getVertexFilterValue = gpuFilter.filterValueAccessor(dataContainer)(
+      undefined,
+      (_container, {feature, index, currentTime}) =>
+        (field: Field) =>
+          // A time filter synced with the layer timeline starts or ends exactly at the playhead,
+          // so the timestamp of either neighboring row can fall outside of it.
+          field.fieldIdx === this.config.columns.timestamp?.fieldIdx
+            ? currentTime
+            : field.valueAccessor(feature.properties.values[index])
+    );
+
+    return (feature, animationConfig: AnimationConfig) => {
+      const {idx, advancement} = this._findDatumForFeatureByTime(feature, animationConfig, false);
+      // The lookup returns the segment end. Trail segments are filtered by their start vertex,
+      // so use the same row until the playhead reaches the end.
+      const index = idx > 0 && advancement !== 1 ? idx - 1 : Math.max(0, idx);
+      return getVertexFilterValue({feature, index, currentTime: animationConfig.currentTime});
     };
   }
 
@@ -900,10 +958,33 @@ export default class TripLayer extends Layer {
 
     const billboardWidthFactor = visConfig.billboard ? PROJECTED_PIXEL_SIZE_MULTIPLIER : 1;
 
+    const {useShortestPath} = visConfig;
+    const globe = Boolean(mapState.globe?.enabled);
     const layerProps = {
       ...baseLayerProps,
       ...data,
-      getTimestamps: d => (data.getTimestamps(d) || []).map(ts => ts - domain0),
+      data: useShortestPath ? this.getTripTrails(data.data, globe) : data.data,
+      // Globe paths already contain the grid vertices used by the timestamp and stroke accessors.
+      ...(useShortestPath && globe && {_pathType: 'open' as const}),
+      getPath: d => {
+        const path = d[TRIP_SEGMENT]?.path;
+        return globe && path ? path.flatMap(([x, y, z]) => [x, y, z]) : path ?? data.getPath(d);
+      },
+      getTimestamps: d => {
+        const times = data.getTimestamps(d[TRIP_SEGMENT]?.object ?? d) || [];
+        const path = d[TRIP_SEGMENT]?.path;
+        if (!path) return times.map(ts => ts - domain0);
+        return path.map(([, , , vertex]) => {
+          const i = Math.floor(vertex);
+          const fraction = vertex - i;
+          return times[i] - domain0 + fraction * (times[Math.ceil(vertex)] - times[i]);
+        });
+      },
+      ...(useShortestPath && {
+        getColor: getTripVertexAccessor(data.getColor, 4),
+        getWidth: getTripVertexAccessor(data.getWidth, 1),
+        getFilterValue: getTripVertexAccessor(data.getFilterValue)
+      }),
       widthScale: visConfig.thickness * zoomFactor * zoomFactorValue * billboardWidthFactor,
       capRounded: true,
       jointRounded: true,
@@ -921,7 +1002,18 @@ export default class TripLayer extends Layer {
       id: `${baseLayerProps.id}${mapState.globe?.enabled ? '-globe' : ''}`
     };
 
-    const getPixelOffset = getTextOffsetByRadius(10, () => 1, mapState);
+    const getRadiusOffset = getTextOffsetByRadius(10, () => 1, mapState);
+    // Trip label text can change every frame, so count its lines when placing it.
+    const getPixelOffset = (textLabel: LayerTextLabel) => {
+      const offset = getRadiusOffset(textLabel);
+      const label = data.textLabels?.[this.config.textLabel.indexOf(textLabel)];
+      if (textLabel.alignment === 'center' || typeof label?.getText !== 'function') {
+        return offset;
+      }
+      return getMultilinePointOffset(textLabel, offset, f =>
+        countExtraLines(label.getText(f, animationConfig))
+      );
+    };
     const getPosition = f => {
       const {coords} = this._findDatumForFeatureByTime(f, animationConfig);
       if (!coords) {
@@ -936,17 +1028,20 @@ export default class TripLayer extends Layer {
       layers.push(
         new DeckScenegraphLayer({
           ...baseLayerProps,
-          // gpu data filtering is not supported at the moment in scenegraphLayer https://github.com/visgl/deck.gl/issues/8099
-          extensions: [],
           id: `${layerProps.id}-scenegraph`,
           ...data,
+          onFilteredItemsChange: undefined,
+          getFilterValue: data.getModelFilterValue
+            ? feature => data.getModelFilterValue(feature, animationConfig)
+            : data.getFilterValue,
+          wrapLongitude: !useShortestPath,
           opacity: 1.0,
           fetch: fetchGltf,
           scenegraph: scenegraph.url,
           getColor: this._getColorGetter(data, animationConfig),
           getPosition,
           getTranslation: SCENEGRAPH_DEFAULT_TRANSITION,
-          getTransformMatrix: this._getTransformMatrixGetter(animationConfig),
+          getTransformMatrix: this._getTransformMatrixGetter(animationConfig, globe),
           _lighting: 'pbr',
           _animations: {
             '*': {speed: 5}
@@ -954,7 +1049,9 @@ export default class TripLayer extends Layer {
           parameters: {depthTest: true, blend: false, ...(mapState?.layerParameters ?? {})},
           updateTriggers: {
             getTransformMatrix: {
+              globe,
               currentTime: animationConfig.currentTime,
+              useShortestPath,
               rollField,
               pitchField,
               yawField,
@@ -980,8 +1077,15 @@ export default class TripLayer extends Layer {
                   }
                 : {})
             },
-            getPosition: {...this.config.columns, currentTime: animationConfig.currentTime},
-            getFilterValue: gpuFilter.filterValueUpdateTriggers
+            getPosition: {
+              ...this.config.columns,
+              useShortestPath,
+              currentTime: animationConfig.currentTime
+            },
+            getFilterValue: {
+              ...gpuFilter.filterValueUpdateTriggers,
+              ...(data.getModelFilterValue && {currentTime: animationConfig.currentTime})
+            }
           }
         })
       );
@@ -998,10 +1102,15 @@ export default class TripLayer extends Layer {
             updateTriggers: {
               getPosition: {
                 columns: this.config.columns,
+                useShortestPath,
                 currentTime: animationConfig.currentTime
               },
               getText: {
                 currentTime: animationConfig.currentTime
+              },
+              getPixelOffset: {
+                currentTime: animationConfig.currentTime,
+                fields: this.config.textLabel.map(tl => getTextLabelFieldTrigger(tl.field).name)
               }
             },
             sharedProps: null
@@ -1025,7 +1134,7 @@ export default class TripLayer extends Layer {
     return scenegraph;
   }
 
-  _getTransformMatrixGetter(animationConfig: AnimationConfig) {
+  _getTransformMatrixGetter(animationConfig: AnimationConfig, globe = false) {
     const scenegraph = this._getScenegraph();
     const {
       visConfig: {adjustRoll = 0, adjustPitch = 0, adjustYaw = 0, sizeScale = 1}
@@ -1040,17 +1149,18 @@ export default class TripLayer extends Layer {
     return feature => {
       const dataForTime = this._findDatumForFeatureByTime(feature, animationConfig);
       const {idx} = dataForTime;
-      const {coordinates} = feature.geometry;
       let roll = 0;
       let pitch = 0;
       let yaw = 0;
       if (idx >= 0) {
         roll = this._getRoll(dataForTime);
         pitch = this._getPitch(dataForTime);
-        yaw = this._getYaw(dataForTime, coordinates);
+        yaw = this._getYaw(dataForTime, feature.geometry.coordinates);
       }
 
-      const q2 = toQuaternion(roll, -pitch, yaw);
+      // In globe view deck.gl points a model's local x west and y south, instead of east and north.
+      // Yaw is the outermost rotation, so half a turn here corrects the heading and keeps z up.
+      const q2 = toQuaternion(roll, -pitch, yaw + (globe ? 180 : 0));
       // @ts-ignore
       q2.multiply(q);
 
@@ -1102,7 +1212,7 @@ export default class TripLayer extends Layer {
       yawField,
       visConfig: {invertYaw}
     } = this.config;
-    const {idx, datum, prevDatum, advancement} = dataForTime;
+    const {idx, datum, prevDatum, advancement, useShortestPath = false} = dataForTime;
     let yaw = 0;
     let nextYaw;
     let prevYaw;
@@ -1111,8 +1221,8 @@ export default class TripLayer extends Layer {
       prevYaw = 90 - (invertYaw ? -1 : 1) * prevDatum?.[fieldIdx];
       nextYaw = 90 - (invertYaw ? -1 : 1) * (datum?.[fieldIdx] ?? 0);
     } else if (coordinates && coordinates.length >= 2) {
-      prevYaw = idx > 1 ? getYawFromSpeedVector(coordinates[idx - 2], coordinates[idx - 1]) : 0;
-      nextYaw = getYawFromSpeedVector(coordinates[idx - 1], coordinates[idx]);
+      prevYaw = idx > 1 ? getYawFromSpeedVector(coordinates, idx - 1, useShortestPath) : 0;
+      nextYaw = getYawFromSpeedVector(coordinates, idx, useShortestPath);
     }
     if (
       idx > 1 ||
@@ -1178,13 +1288,22 @@ export default class TripLayer extends Layer {
         const advancement =
           idx > 0 ? (timeDiff === 0 ? 1 : (currentTime - timestamps[idx - 1]) / timeDiff) : 0;
 
+        const {useShortestPath} = this.config.visConfig;
         if (interpolateCoords) {
           coords = interpolateArray(prevCoords, coords)(advancement);
+          if (useShortestPath) {
+            coords[0] = getTripLongitude(
+              coordinates,
+              idx > 0 ? idx - 1 + advancement : 0,
+              coords[0]
+            );
+          }
         }
 
         return {
           idx,
           coords,
+          useShortestPath,
           datum,
           advancement,
           prevDatum: idx > 0 ? coordinates[idx - 1]?.datum : null
@@ -1242,11 +1361,16 @@ function toQuaternion(roll: number, pitch: number, yaw: number): Quaternion {
     .rotateX(degreesToRadians(roll));
 }
 
-function getYawFromSpeedVector(prevPoint: number[], nextPoint: number[]) {
+function getYawFromSpeedVector(coordinates: number[][], index: number, useShortestPath: boolean) {
+  const prevPoint = coordinates[index - 1];
+  const nextPoint = coordinates[index];
   if (!prevPoint || !nextPoint) return 0;
   try {
     const p1 = lngLatToWorld(prevPoint);
-    const p2 = lngLatToWorld(nextPoint);
+    const p2 = lngLatToWorld([
+      nextPoint[0] + (useShortestPath ? tripLongitudeOffset(coordinates, index) : 0),
+      nextPoint[1]
+    ]);
     const dx = p2[0] - p1[0];
     const dy = p2[1] - p1[1];
     return radiansToDegrees(Math.atan2(dy, dx));

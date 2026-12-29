@@ -129,7 +129,29 @@ describe('camera commands', () => {
     expect(ctx.getVisState().cameraTour).toBeNull();
   });
 
+  it('closes a looped tour, keeps loop when it is omitted and turns it off explicitly', async () => {
+    const {ctx} = makeContext();
+    const command = getCameraTourCommand(ctx);
+    const stops = [stop, {...stop, id: 'b', camera: {...camera, longitude: -120}}];
+    const looped = await execute(command, {action: 'set', stops, loop: true});
+    expect(looped.data.tour.loop).toBe(true);
+    // The last stop's travel now returns to the first stop, where the tour ends.
+    expect(looped.data.durationMs).toBe(2200);
+    await execute(command, {action: 'seek', elapsedMs: 2200});
+    expect(ctx.getMapState?.()).toMatchObject(camera);
+    const edited = await execute(command, {action: 'set', stops: [...stops].reverse()});
+    expect(edited.data.tour).toMatchObject({loop: true, stops: [{id: 'b'}, {id: 'a'}]});
+    const open = await execute(command, {action: 'set', stops, loop: false});
+    expect(open.data.tour).not.toHaveProperty('loop');
+    expect(open.data.durationMs).toBe(1200);
+  });
+
   it.each([
+    {
+      action: 'set',
+      loop: true,
+      stops: [stop, {...stop, id: 'b', travelDurationMs: Number.MAX_SAFE_INTEGER}]
+    },
     {action: 'set', stops: [stop, stop]},
     {action: 'set', stops: [{...stop, holdDurationMs: -1}]},
     {

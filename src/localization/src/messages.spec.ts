@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {createIntl} from 'react-intl';
+
 import {flattenMessages, messages} from './messages';
 import {LOCALES} from './locales';
 import en from './translations/en';
@@ -34,6 +36,41 @@ describe('bundled locale messages', () => {
         expect(messages[locale][key]).toBe(messages.en[key]);
       }
       expect(Object.keys(messages.en).every(key => key in messages[locale])).toBe(true);
+    }
+  );
+
+  test.each(Object.keys(translations))('%s defines the same messages as English', locale => {
+    const translated = Object.keys(flattenMessages(translations[locale]));
+
+    expect(translated.sort()).toEqual(Object.keys(messages.en).sort());
+  });
+
+  test.each(Object.keys(translations))(
+    '%s only uses placeholders that English provides',
+    locale => {
+      const getFormatErrors = (language: string, id: string) => {
+        const errors: string[] = [];
+        const intl = createIntl({
+          locale: 'en',
+          messages: {[id]: messages[language][id]},
+          onError: error => errors.push(error.code)
+        });
+        const placeholders = Array.from(messages.en[id].matchAll(/\{\s*(\w+)/g), match => match[1]);
+        intl.formatMessage(
+          {id},
+          {
+            ...Object.fromEntries(placeholders.map(name => [name, 1])),
+            strong: chunks => String(chunks)
+          }
+        );
+        return errors;
+      };
+      // some messages, such as Markdown with JSON samples, are not ICU messages in English either
+      const invalidIds = Object.keys(messages.en).filter(
+        id => getFormatErrors(locale, id).length && !getFormatErrors('en', id).length
+      );
+
+      expect(invalidIds).toEqual([]);
     }
   );
 

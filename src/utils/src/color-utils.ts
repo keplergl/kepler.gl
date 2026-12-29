@@ -49,7 +49,9 @@ export function isHexColor(hex: string): RegExpExecArray | null {
 }
 
 function PadNum(c) {
-  const hex = c.toString(16);
+  // channels can be fractional (e.g. from an hsl() string parsed by d3-color) or out of range,
+  // and toString(16) would then write a hex fraction such as "3f.c"
+  const hex = Math.round(Math.min(255, Math.max(0, c))).toString(16);
   return hex.length === 1 ? `0${hex}` : hex;
 }
 

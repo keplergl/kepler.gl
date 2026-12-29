@@ -15,6 +15,11 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
+  $isElementNode,
+  $isRangeSelection,
+  COMMAND_PRIORITY_HIGH,
+  CONTROLLED_TEXT_INSERTION_COMMAND,
   EditorState,
   SerializedEditorState
 } from 'lexical';
@@ -157,6 +162,45 @@ const EditorStateSync: FC<{
   return null;
 };
 
+/**
+ * Formatting set outside this editor on an empty paragraph is stored on an empty
+ * text node. A caret placed there starts unstyled, and typing would reset the node,
+ * so hand its formatting to the caret first.
+ */
+function restoreEmptyParagraphFormatting(): boolean {
+  const selection = $getSelection();
+  if ($isRangeSelection(selection) && selection.isCollapsed() && !selection.style) {
+    const anchorNode = selection.anchor.getNode();
+    // A caret on the root has no paragraph of its own; typing starts in the first one.
+    const paragraph = anchorNode.getTopLevelElement() ?? $getRoot().getFirstChild();
+    const node =
+      $isElementNode(paragraph) && paragraph.getTextContent() === ''
+        ? paragraph.getAllTextNodes()[0]
+        : undefined;
+    if (node) {
+      selection.setStyle(node.getStyle());
+      // Keep a format already chosen for this caret, such as bold from a shortcut.
+      if (!selection.format) selection.format = node.getFormat();
+    }
+  }
+  // Let Lexical insert the text.
+  return false;
+}
+
+const EmptyParagraphFormattingPlugin: FC = () => {
+  const [editor] = useLexicalComposerContext();
+  useEffect(
+    () =>
+      editor.registerCommand(
+        CONTROLLED_TEXT_INSERTION_COMMAND,
+        restoreEmptyParagraphFormatting,
+        COMMAND_PRIORITY_HIGH
+      ),
+    [editor]
+  );
+  return null;
+};
+
 const LexicalEditorInner: FC<LexicalRichTextEditorProps> = ({isEditable, onChange}) => {
   const [editor] = useLexicalComposerContext();
 
@@ -194,6 +238,7 @@ const LexicalEditorInner: FC<LexicalRichTextEditorProps> = ({isEditable, onChang
       <LinkPlugin />
       <ClickableLinkPlugin newTab={true} />
       <HistoryPlugin />
+      <EmptyParagraphFormattingPlugin />
       <OnChangePlugin onChange={handleChange} ignoreSelectionChange={true} />
       <FloatingLinkEditorPlugin />
     </div>

@@ -57,7 +57,15 @@ class KeplerGl(anywidget.AnyWidget):
     _css = _STATIC_DIR / "widget.css"
 
     data = _WidgetData({}).tag(sync=True, to_json=data_to_json, from_json=data_from_json)
-    config = traitlets.Dict({}).tag(sync=True)
+    config = traitlets.Dict({}).tag(sync=True, echo_update=False)
+    # Counts the configs assigned in Python. The browser returns the count its map is based on,
+    # so that a config it sent before it received the latest assignment can be recognized.
+    _config_revision = traitlets.Int(0).tag(sync=True)
+    # The last config the browser sent. Pages that show this widget follow it, and Colab, which
+    # starts each output from the state Python has sent, needs it to show the current map.
+    # `config` itself is not sent back, because that could undo a newer change on the map.
+    _browser_config = traitlets.Dict({}).tag(sync=True)
+    _received_config = None
     _height_explicit = False
     height = _WidgetHeight(400).tag(sync=True)
     mapbox_token = traitlets.Unicode("").tag(sync=True)
@@ -89,6 +97,7 @@ class KeplerGl(anywidget.AnyWidget):
         self._use_arrow = use_arrow
         self._dataset_use_arrow = {}
         super().__init__(**kwargs)
+        self.on_msg(self._on_browser_message)
         self.theme = theme
         self.app_name = app_name
         if height is not _UNSPECIFIED_HEIGHT:
@@ -100,6 +109,34 @@ class KeplerGl(anywidget.AnyWidget):
 
         if data:
             self._add_data_dict(data)
+
+    def notify_change(self, change):
+        if change["name"] == "config" and change["new"] is not self._received_config:
+            # Send both in one message. The browser must not see a revision without its config.
+            with self.hold_sync():
+                self._config_revision += 1
+                super().notify_change(change)
+        else:
+            super().notify_change(change)
+
+    def _on_browser_message(self, _widget, content, _buffers):
+        """Store a config that the browser sent, unless Python has assigned one since."""
+        if not isinstance(content, dict) or content.get("type") != "config":
+            return
+        config, revision = content["config"], content["revision"]
+        try:
+            if revision == self._config_revision:
+                self._received_config = config
+                self.set_state({"config": config})
+            if revision == self._config_revision:
+                self._browser_config = {
+                    "id": content["id"],
+                    "config": config,
+                    "revision": revision,
+                }
+        finally:
+            self._received_config = None
+            self.send({"type": "config_received", "id": content["id"]})
 
     def add_data(self, data, name="data", use_arrow=None):
         """Add data to the map.

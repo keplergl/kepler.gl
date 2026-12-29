@@ -211,8 +211,11 @@ export function getFilterMappedValue(
   }
   const mappedValue = (field.filterProps || {}).mappedValue;
   if (!mappedValue) {
-    // eslint-disable-next-line no-console, no-undef
-    console.warn(`mappedValue doesnt exist on filter field ${filter.name}`);
+    // Tile datasets have no rows to map, so this is expected for them.
+    if (!dataset.disableDataOperation) {
+      // eslint-disable-next-line no-console, no-undef
+      console.warn(`mappedValue doesnt exist on filter field ${filter.name}`);
+    }
     return null;
   }
   return mappedValue;

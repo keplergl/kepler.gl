@@ -73,6 +73,47 @@ test('publishes MCP after its workspace dependencies', () => {
   expect(workspaceNames.slice(0, mcpIndex)).toEqual(expect.arrayContaining(workspaceDependencies));
 });
 
+// The root kepler.gl bundle ships the UMD build, its declarations and the UMD
+// entry; its code comes from the scoped packages it depends on. Pack the real
+// allowlist so workspace sources and CJS/ESM builds (with their source maps)
+// under src/<package> are not published a second time.
+test('root bundle publishes UMD, types and entry without workspace copies', () => {
+  const {files} = require('../../package.json');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-root-pack-'));
+  try {
+    for (const file of [
+      'dist/components/index.d.ts',
+      'umd/keplergl.min.js',
+      'src/index.js',
+      'src/components/package.json',
+      'src/components/src/index.ts',
+      'src/components/dist/esm/index.js',
+      'src/components/dist/esm/index.js.map'
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(directory, file)), {recursive: true});
+      fs.writeFileSync(path.join(directory, file), '{}');
+    }
+    fs.writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({name: 'kepler.gl', version: '0.0.0', files})
+    );
+    const [packed] = JSON.parse(
+      execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+        cwd: directory,
+        encoding: 'utf8'
+      })
+    );
+    expect(packed.files.map(file => file.path).sort()).toEqual([
+      'dist/components/index.d.ts',
+      'package.json',
+      'src/index.js',
+      'umd/keplergl.min.js'
+    ]);
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 // Use Babel's actual ignore matching, including every CJS/ESM command, rather
 // than asserting one particular glob spelling in package.json.
 test.each(packages)('%s excludes tests from Babel output', workspace => {
@@ -345,3 +386,132 @@ for (const minify of [false, true]) {
     {cwd: demo, stdio: 'pipe', timeout: 30000}
   );
 });
+
+// Fresh worktrees often reuse node_modules without running bootstrap, which is
+// the only other step that generates the Excel worker.
+test.each([
+  ['demo-app', '--start'],
+  ['demo-app', '--build'],
+  ['demo-app-sqlrooms', '--start'],
+  ['demo-app-sqlrooms', '--build']
+])(
+  '%s %s works from a checkout without a generated Excel worker',
+  (name, mode) => {
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-demo-'));
+    try {
+      const demo = path.join(checkout, 'examples', name);
+      const processors = path.join(checkout, 'src/processors');
+      const write = (file, contents, options) => {
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, contents, options);
+      };
+      fs.mkdirSync(demo, {recursive: true});
+      fs.mkdirSync(processors, {recursive: true});
+      fs.copyFileSync(path.join(root, 'package.json'), path.join(checkout, 'package.json'));
+      for (const file of ['esbuild.config.mjs', 'index.html']) {
+        fs.copyFileSync(path.join(root, 'examples', name, file), path.join(demo, file));
+      }
+      for (const file of ['src', 'package.json', 'build-excel.mjs']) {
+        fs.symlinkSync(path.join(root, 'src/processors', file), path.join(processors, file));
+      }
+      fs.symlinkSync(path.join(root, 'node_modules'), path.join(checkout, 'node_modules'), 'dir');
+
+      // Stub the demo's separately installed dependencies. When the config
+      // starts bundling, bundle only the worker import and exit before serving.
+      const modules = path.join(demo, 'node_modules');
+      const stub = (dependency, contents) => {
+        write(path.join(modules, dependency, 'package.json'), '{"main": "index.js"}');
+        write(path.join(modules, dependency, 'index.js'), contents);
+      };
+      stub('esbuild-plugin-replace', 'exports.replace = () => ({});');
+      stub('@dotenv-run/esbuild', 'exports.dotenvRun = () => ({setup() {}});');
+      stub(
+        'esbuild',
+        `exports.build = exports.context = async () => {
+          await require(${JSON.stringify(require.resolve('esbuild'))}).build({
+            stdin: {
+              contents: "import '#excel-worker-url'",
+              resolveDir: ${JSON.stringify(processors)}
+            },
+            bundle: true,
+            write: false,
+            logLevel: 'silent'
+          });
+          console.log('worker bundled');
+          process.exit(0);
+        };`
+      );
+      write(path.join(modules, '.bin/tailwindcss'), '#!/bin/sh\n', {mode: 0o755});
+
+      const output = execFileSync(process.execPath, ['esbuild.config.mjs', mode], {
+        cwd: demo,
+        env: {...process.env, NODE_ENV: 'local'},
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 30000
+      });
+      expect(output).toContain('worker bundled');
+    } finally {
+      fs.rmSync(checkout, {recursive: true, force: true});
+    }
+  },
+  30000
+);
+
+// The dotenv plugin only fills process.env in its setup, while the bundle's
+// defines are computed as soon as the config module is evaluated.
+test.each(['demo-app', 'demo-app-sqlrooms'])(
+  '%s bundles credentials that are set only in .env',
+  name => {
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'kepler-demo-env-'));
+    try {
+      const demo = path.join(checkout, 'examples', name);
+      const write = (file, contents, options) => {
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, contents, options);
+      };
+      write(path.join(checkout, 'package.json'), '{"version": "0.0.0"}');
+      write(path.join(checkout, 'src/processors/build-excel.mjs'), '');
+      write(path.join(demo, 'index.html'), '');
+      fs.copyFileSync(
+        path.join(root, 'examples', name, 'esbuild.config.mjs'),
+        path.join(demo, 'esbuild.config.mjs')
+      );
+
+      const modules = path.join(demo, 'node_modules');
+      const stub = (dependency, contents) => {
+        write(path.join(modules, dependency, 'package.json'), '{"main": "index.js"}');
+        write(path.join(modules, dependency, 'index.js'), contents);
+      };
+      stub('esbuild-plugin-replace', 'exports.replace = () => ({});');
+      stub(
+        '@dotenv-run/esbuild',
+        `exports.dotenvRun = () => ({
+          setup() {
+            process.env.MapboxAccessToken = 'dummy-from-env-file';
+          }
+        });`
+      );
+      stub(
+        'esbuild',
+        `exports.build = async ({define}) => {
+          console.log('token=' + define['process.env.MapboxAccessToken']);
+          process.exit(0);
+        };`
+      );
+      write(path.join(modules, '.bin/tailwindcss'), '#!/bin/sh\n', {mode: 0o755});
+
+      const output = execFileSync(process.execPath, ['esbuild.config.mjs', '--build'], {
+        cwd: demo,
+        env: {...process.env, MapboxAccessToken: ''},
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 30000
+      });
+      expect(output).toContain('token="dummy-from-env-file"');
+    } finally {
+      fs.rmSync(checkout, {recursive: true, force: true});
+    }
+  },
+  30000
+);

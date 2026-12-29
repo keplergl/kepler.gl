@@ -8,7 +8,7 @@ import {
   h3IsValid,
   idToPolygonGeo
 } from '@kepler.gl/common-utils';
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
+import {ALL_FIELD_TYPES, GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import {Field, ProtoDataset} from '@kepler.gl/types';
 import {isInPolygon, timeToUnixMilli} from '@kepler.gl/utils';
 import {booleanCrosses} from '@turf/boolean-crosses';
@@ -92,11 +92,13 @@ export function suggestSpatialGeo(fields: Field[]): SpatialGeoSource | null {
   if (lat && lng) {
     return {kind: 'latlng', latField: lat.name, lngField: lng.name};
   }
-  const point = fields.find(field => field.type === ALL_FIELD_TYPES.point);
-  if (point) {
-    return {kind: 'geojson', fieldName: point.name};
-  }
-  return null;
+  const geometry = fields.find(
+    field =>
+      field.type === ALL_FIELD_TYPES.point ||
+      (field.type === ALL_FIELD_TYPES.geoarrow &&
+        field.metadata?.get?.(GEOARROW_METADATA_KEY) === GEOARROW_EXTENSIONS.WKB)
+  );
+  return geometry ? {kind: 'geojson', fieldName: geometry.name} : null;
 }
 
 function hasPolygonCoordinates(feature: Feature): boolean {

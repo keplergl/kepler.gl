@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import BigNumber from 'bignumber.js';
 import Console from 'global/console';
+import moment from 'moment';
 import {ascending, descending} from 'd3-array';
 
 import {
   TRIP_POINT_FIELDS,
   SORT_ORDER,
   ALL_FIELD_TYPES,
+  FILTER_TYPES,
   ALTITUDE_FIELDS,
   SCALE_TYPES
 } from '@kepler.gl/constants';
@@ -37,6 +40,7 @@ import {
   isNumber,
   naturalBreaks,
   timeToUnixMilli,
+  getArrowTimeToMilliseconds,
   createDataContainer,
   ArrowDataContainer,
   DataForm,
@@ -453,6 +457,7 @@ class KeplerTable<F extends Field = Field> {
     // Row snapshots must not pass leftover arrowTable into RowDataContainer.
     const dataContainerData = isRowSnapshot ? data.rows : data.arrowTable ?? data.cols ?? data.rows;
 
+    const timeUnitsBefore = this.fields.map((_, i) => getArrowTimeUnit(this.dataContainer, i));
     if (typeof this.dataContainer.update === 'function') {
       this.dataContainer.update(dataContainerData, {
         geoArrowBinaryData: data.geoArrowBinaryData
@@ -463,6 +468,10 @@ class KeplerTable<F extends Field = Field> {
         inputDataFormat: DataForm.ROWS_ARRAY
       });
     }
+
+    const timeUnitChanged = this.fields.map(
+      (_, i) => getArrowTimeUnit(this.dataContainer, i) !== timeUnitsBefore[i]
+    );
 
     // Column snapshots can reorder or replace rows without changing the schema,
     // invalidating row-indexed timestamp mappings. Collect only already-cached
@@ -482,16 +491,19 @@ class KeplerTable<F extends Field = Field> {
         };
       }) as F[];
       this.gpuFilter = getGpuFilterProps([], this.id, this.fields, undefined);
-    } else if (timestampFieldsToRebuild.length) {
+    } else if (timestampFieldsToRebuild.length || timeUnitChanged.some(Boolean)) {
       // getColumnFilterProps returns existing filterProps without recomputing.
       // Remove the stale cache so it reads the new snapshot, while preserving
       // the GPU filter configuration and channels across column updates.
-      this.fields = this.fields.map(f => {
-        if (f.type !== ALL_FIELD_TYPES.timestamp || !f.filterProps) {
+      this.fields = this.fields.map((f, i) => {
+        if (f.type !== ALL_FIELD_TYPES.timestamp || (!f.filterProps && !timeUnitChanged[i])) {
           return f;
         }
         const {filterProps: _filterProps, ...rest} = f;
-        return rest;
+        // Accessors convert by Arrow Time unit, so rebind them when it changes.
+        return timeUnitChanged[i]
+          ? {...rest, valueAccessor: getFieldValueAccessor(f, i, this.dataContainer)}
+          : rest;
       }) as F[];
     }
 
@@ -785,7 +797,7 @@ class KeplerTable<F extends Field = Field> {
    * @param layers
    * @param opt
    */
-  filterTable(filters: Filter[], layers: Layer[], opt?: FilterDatasetOpt): KeplerTable<Field> {
+  filterTable(filters: Filter[], layers: Layer[], opt?: FilterDatasetOpt): this {
     const {dataContainer, id: dataId, filterRecord: oldFilterRecord, fields} = this;
 
     // if there is no filters
@@ -851,7 +863,7 @@ class KeplerTable<F extends Field = Field> {
    * @param filters
    * @param layers
    */
-  filterTableCPU(filters: Filter[], layers: Layer[]): KeplerTable<Field> {
+  filterTableCPU(filters: Filter[], layers: Layer[]): this {
     const opt = {
       cpuOnly: true,
       ignoreDomain: true
@@ -876,8 +888,12 @@ class KeplerTable<F extends Field = Field> {
       // make a copy for cpu filtering
       const copied = copyTable(this);
 
-      copied.filterRecord = this.filterRecordCPU;
-      copied.filteredIndex = this.filteredIdxCPU || [];
+      // A previous polygon result has already discarded rows from the dataset-wide index.
+      const hadPolygon = this.filterRecordCPU?.fixedDomain.some(
+        f => f.type === FILTER_TYPES.polygon
+      );
+      copied.filterRecord = hadPolygon ? undefined : this.filterRecordCPU;
+      copied.filteredIndex = (copied.filterRecord && this.filteredIdxCPU) || this.allIndexes;
 
       const filtered = copied.filterTable(filters, layers, opt);
 
@@ -1140,6 +1156,37 @@ export function findPointFieldPairs(fields: Field[]): FieldPair[] {
   return pairs.concat(camelCasePairs);
 }
 
+function timestampSortKeys(values: Iterable<unknown>, format: string) {
+  const unix = format === 'x' || format === 'X';
+  const keys: (BigNumber | null)[] = [];
+  for (const value of values) {
+    let key: BigNumber | undefined;
+    if (unix && (typeof value === 'string' || typeof value === 'number')) {
+      const number = new BigNumber(value);
+      if (number.isFinite()) key = number;
+    } else if (typeof value === 'string') {
+      // Moment reads the UTC second. Add the source fraction without rounding it to milliseconds.
+      const iso = moment.utc(value.replace(/([.,]\d{3})\d+/, '$1'), moment.ISO_8601, true);
+      if (iso.parsingFlags().iso) {
+        const fraction = /[.,](\d+)/.exec(value)?.[1] || '0';
+        key = new BigNumber(iso.unix()).plus(`0.${fraction}`);
+      }
+    } else if (value != null) {
+      return;
+    }
+    // A different date format anywhere in the column keeps the original text ordering.
+    if (
+      !key &&
+      typeof value === 'string' &&
+      (/\d/.test(value) || isNumber(timeToUnixMilli(value, format)))
+    ) {
+      return;
+    }
+    keys.push(key?.isFinite() ? key : null);
+  }
+  return keys.some(key => key !== null) ? keys : undefined;
+}
+
 /**
  *
  * @param dataset
@@ -1167,16 +1214,25 @@ export function sortDatasetByColumn(
     return dataset;
   }
 
+  const field = fields[fieldIndex];
+  const timestamps =
+    field.type === ALL_FIELD_TYPES.timestamp
+      ? timestampSortKeys(dataContainer.column(fieldIndex), field.format || '')
+      : undefined;
+  const valueAt = (index: number) =>
+    timestamps ? timestamps[index] : dataContainer.valueAt(index, fieldIndex);
   const sortFunction = sortBy === SORT_ORDER.ASCENDING ? ascending : descending;
   const sortOrder = allIndexes.slice().sort((a, b) => {
-    const value1 = dataContainer.valueAt(a, fieldIndex);
-    const value2 = dataContainer.valueAt(b, fieldIndex);
+    const value1 = valueAt(a);
+    const value2 = valueAt(b);
     if (!notNullorUndefined(value1) && notNullorUndefined(value2)) {
       return 1;
     } else if (notNullorUndefined(value1) && !notNullorUndefined(value2)) {
       return -1;
     }
-    return sortFunction(value1, value2);
+    return timestamps && value1 !== null && value2 !== null
+      ? sortFunction(value1.comparedTo(value2), 0)
+      : sortFunction(value1, value2);
   });
 
   dataset.sortColumn = {
@@ -1229,7 +1285,7 @@ export function showAllTableColumns(dataset: KeplerTable<Field>): KeplerTable<Fi
   return copyTableAndUpdate(dataset, {hiddenColumns: []});
 }
 
-export function copyTable(original: KeplerTable<Field>): KeplerTable<Field> {
+export function copyTable<T extends KeplerTable<Field>>(original: T): T {
   return Object.assign(Object.create(Object.getPrototypeOf(original)), original);
 }
 
@@ -1237,12 +1293,12 @@ export function copyTable(original: KeplerTable<Field>): KeplerTable<Field> {
  * @type
  * @returns
  */
-export function copyTableAndUpdate(
-  original: KeplerTable<Field>,
-  options: Partial<KeplerTable<Field>> = {}
-): KeplerTable<Field> {
+export function copyTableAndUpdate<T extends KeplerTable<Field>>(
+  original: T,
+  options: Partial<T> = {}
+): T {
   return Object.entries(options).reduce((acc, entry) => {
-    acc[entry[0]] = entry[1];
+    (acc as KeplerTable<Field>)[entry[0]] = entry[1];
     return acc;
   }, copyTable(original));
 }
@@ -1252,6 +1308,12 @@ function fieldNamesMatch(current: {name: string}[], incoming: {name: string}[]):
     return false;
   }
   return current.every((field, i) => field.name === incoming[i].name);
+}
+
+/** The Arrow Time unit of a column, or undefined for any other column. */
+function getArrowTimeUnit(dc: DataContainerInterface, fieldIdx: number): unknown {
+  const type = (dc.getColumn?.(fieldIdx) as {type?: {unit?: unknown}} | undefined)?.type;
+  return getArrowTimeToMilliseconds(type) ? type?.unit : undefined;
 }
 
 /**
@@ -1271,6 +1333,15 @@ export function getFieldValueAccessor<
 >(f: F, i: number, dc: DataContainerInterface) {
   if (f.type === ALL_FIELD_TYPES.timestamp) {
     const format = f.format || '';
+    // Arrow Time columns store units since midnight; read them as milliseconds.
+    // The container keeps the raw units for numeric fields and row edits.
+    const timeToMilliseconds = getArrowTimeToMilliseconds(
+      (dc.getColumn?.(i) as {type?: unknown} | undefined)?.type
+    );
+    if (timeToMilliseconds) {
+      // The Arrow type, not the field format, defines the unit.
+      return (d: {index: number} | any[]) => timeToMilliseconds(readFieldValue(i, dc, d));
+    }
     return (d: {index: number} | any[]) => timeToUnixMilli(readFieldValue(i, dc, d), format);
   }
   if (columnContainsBigInts(f) || isInt64ArrowColumn(dc, i)) {

@@ -7,7 +7,7 @@ import {dotenvRun} from '@dotenv-run/esbuild';
 
 import process from 'node:process';
 import fs from 'node:fs';
-import {execSync, spawn} from 'node:child_process';
+import {execFileSync, execSync, spawn} from 'node:child_process';
 import {join} from 'node:path';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -172,6 +172,13 @@ const checkEnvVariables = () => {
 };
 
 const NODE_ENV = JSON.stringify(process.env.NODE_ENV || 'production');
+
+const dotenvOptions = {environment: NODE_ENV, root: '../../.env'};
+// `config.define` below reads process.env as soon as this module is evaluated,
+// before esbuild runs the plugin's setup, and its values win over the plugin's.
+// Load .env now; variables already set in the shell keep precedence.
+dotenvRun(dotenvOptions).setup({initialOptions: {}});
+
 const config = {
   platform: 'browser',
   format: 'iife',
@@ -209,11 +216,7 @@ const config = {
     'process.env.NODE_ENV': NODE_ENV
   },
   plugins: [
-    dotenvRun({
-      verbose: true,
-      environment: NODE_ENV,
-      root: '../../.env'
-    }),
+    dotenvRun({...dotenvOptions, verbose: true}),
     // automatically injected kepler.gl package version into the bundle
     replace({
       __PACKAGE_VERSION__: KeplerPackage.version,
@@ -355,6 +358,14 @@ function openURL(url) {
     join(outdir, 'index.html'),
     fs.readFileSync(join(__dirname, 'index.html'), 'utf8').replaceAll('%PUBLIC_PATH%', publicPath)
   );
+  // The demo bundles workspace sources directly, including the generated Excel
+  // worker. Fresh worktrees that reuse node_modules skip the bootstrap step
+  // that normally creates it.
+  execFileSync(process.execPath, ['build-excel.mjs', '--worker-only'], {
+    cwd: join(__dirname, SRC_DIR, 'processors'),
+    stdio: 'inherit'
+  });
+
   // local dev
 
   const modules = ['@deck.gl', '@loaders.gl', '@luma.gl', '@probe.gl'];

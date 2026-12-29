@@ -1,8 +1,8 @@
 {
   "name": "kepler.gl",
   "author": "Shan He <shan@uber.com>",
-  "version": "3.3.0-alpha.37",
-  "description": "kepler.gl is a webgl based application to visualize large scale location data in the browser",
+  "version": "3.3.0-alpha.49",
+  "description": "Interactive maps for exploring large geospatial datasets in the browser. A React component built on deck.gl and MapLibre GL",
   "license": "MIT",
   "keywords": [
     "babel",
@@ -10,7 +10,14 @@
     "react",
     "webgl",
     "visualization",
-    "deck.gl"
+    "deck.gl",
+    "map",
+    "maps",
+    "maplibre",
+    "geospatial",
+    "gis",
+    "geojson",
+    "heatmap"
   ],
   "private": true,
   "workspaces": [
@@ -57,6 +64,9 @@
     "test-node-debug": "NODE_ENV=test node -r ./babel-register.js ./test/node.js",
     "test-browser-debug": "NODE_ENV=test node -r ./babel-register.js ./test/setup-browser-env.js ./test/js-dom.js",
     "test-jest": "jest",
+    "test-visual:capture": "node ./test/visual/capture.js",
+    "test-visual:compare": "node ./test/visual/compare.js",
+    "benchmark": "node ./test/benchmark/compare.js",
     "test-tape": "yarn test-node && yarn test-browser",
     "test": "yarn test-jest && yarn test-tape",
     "agent:check": "node ./scripts/assert-node-engine.js && yarn typescript && yarn test-jest --watchAll=false",
@@ -111,12 +121,12 @@
   },
   "files": [
     "dist",
-    "src",
+    "src/index.js",
     "umd"
   ],
   "dependencies": {
     "@deck.gl/mapbox": "^9.4.1",
-    "@kepler.gl/components": "3.3.0-alpha.37",
+    "@kepler.gl/components": "3.3.0-alpha.49",
     "@loaders.gl/polyfills": "^4.4.5",
     "@types/mapbox__geo-viewport": "^0.4.1",
     "html-webpack-plugin": "^5.6.3",
@@ -212,6 +222,8 @@
     "nyc": "^15.1.0",
     "os-browserify": "^0.3.0",
     "path-browserify": "^1.0.1",
+    "pixelmatch": "^4.0.2",
+    "pngjs": "^3.3.3",
     "prettier": "2.8.8",
     "process": "^0.11.10",
     "progress-bar-webpack-plugin": "^2.1.0",

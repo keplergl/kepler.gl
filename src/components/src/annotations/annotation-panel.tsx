@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useContext} from 'react';
+import React, {useCallback, useContext, useLayoutEffect, useRef} from 'react';
 import classnames from 'classnames';
 import styled from 'styled-components';
+import {color as parseColor} from 'd3-color';
 import {injectIntl, IntlShape} from 'react-intl';
 import {
   addAnnotation,
@@ -11,6 +12,7 @@ import {
   updateAnnotation,
   duplicateAnnotation,
   setSelectedAnnotation,
+  updateMap,
   ActionHandler
 } from '@kepler.gl/actions';
 import {visStateLens, mapStateLens} from '@kepler.gl/reducers';
@@ -18,12 +20,15 @@ import {
   Annotation,
   RulerAnnotation,
   RulerStyle,
+  AnnotationLineStyle,
+  AnnotationLineMarker,
   PointAnnotation,
   AnnotationElevation,
   ElevationUnit
 } from '@kepler.gl/types';
 import {
   AnnotationKind,
+  MapSplitMode,
   AnnotationTextSide,
   AnnotationTextVerticalPosition,
   ANNOTATION_KINDS,
@@ -33,6 +38,8 @@ import {
   isAnnotationWithArm
 } from '@kepler.gl/constants';
 import {VisState} from '@kepler.gl/schemas';
+import {getDataTimeTargets} from '../animation/data-time';
+import {getAnimationExportDuration} from '../modals/camera-tour-export';
 import {MapState} from '@kepler.gl/types';
 
 import {withState} from '../injector';
@@ -68,16 +75,45 @@ import {
   StyledLayerConfigGroupAction
 } from '../side-panel/layer-panel/layer-config-group';
 import {
+  buildAnnotationEditorState,
   getCameraSnapshot,
+  getViewportFromMapState,
   hexToRgb,
   rgbToHex,
   DEFAULT_RULER_STYLE,
+  DEFAULT_RULER_SMOOTHING,
+  DEFAULT_RULER_CURVATURE,
+  normalizeRulerSegmentCurvature,
+  DEFAULT_ANNOTATION_LINE_STYLE,
+  ANNOTATION_LINE_DASH_SCALE_RANGE,
+  ANNOTATION_LINE_MARKER_SCALE_RANGE,
+  ANNOTATION_LINE_ARROW_RANGES,
+  isDefaultAnnotationLineStyle,
+  hasAnnotationLineMarker,
   DEFAULT_ANNOTATION_ELEVATION,
   DEFAULT_MAP_HEIGHT_ELEVATION
 } from '@kepler.gl/utils';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {angleForTextPlacement, getTextPlacement} from './annotation-utils';
+import {
+  angleForTextPlacement,
+  getAnnotationTextColor,
+  getSwipeAnnotationAnchor,
+  isPointNearViewCenter,
+  getTextPlacement,
+  MapViewport
+} from './annotation-utils';
+import {DEFAULT_FONT_COLOR} from './lexical-editor/lexical-constants';
 import {MapViewStateContext} from '../map-view-state-context';
+import {cameraTransition} from '../camera-navigation';
+import {
+  COORDINATE_LIMITS,
+  CoordinateAxis,
+  CoordinateParseError,
+  formatCoordinate,
+  parseCoordinatePair,
+  parseCoordinateValue,
+  wrapLongitude
+} from './annotation-coordinates';
 
 const InfoHelper = InfoHelperFactory();
 const LayerConfigGroupLabel = LayerConfigGroupLabelFactory(InfoHelper);
@@ -104,6 +140,9 @@ const ANNOTATION_ICONS = {
   [AnnotationKind.CIRCLE]: Circle,
   [AnnotationKind.RULER]: AnnotationRulerIcon
 };
+
+/** A slow fly-to, so the jump to a typed position far away is easy to follow. */
+export const ANNOTATION_REVEAL_DURATION = 2000;
 
 const MIN_LINE_WIDTH = Math.min(...ANNOTATION_LINE_WIDTH_OPTIONS);
 const MAX_LINE_WIDTH = Math.max(...ANNOTATION_LINE_WIDTH_OPTIONS);
@@ -158,7 +197,7 @@ const StyledPanelTitle = styled.div`
   letter-spacing: 1.25px;
 `;
 
-const StyledAddButton = styled.div`
+const StyledAddButton = styled.button`
   display: flex;
   align-items: center;
   height: ${props => props.theme.inputBoxHeight};
@@ -172,6 +211,10 @@ const StyledAddButton = styled.div`
   font-weight: 500;
   letter-spacing: 0.3px;
   border: none;
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   &:hover {
     background-color: ${props => props.theme.secondaryBtnBgdHover};
   }
@@ -194,6 +237,8 @@ const StyledAnnotationPanelContent = styled.div`
 `;
 
 const StyledAnnotationItemWrapper = styled.div`
+  /* Keep the full row height so a long list scrolls instead of squashing its items. */
+  flex-shrink: 0;
   font-size: 12px;
   border-radius: 1px;
   margin: 3px 16px;
@@ -355,6 +400,40 @@ const StyledSelect = styled(ItemSelector).attrs({size: 'small'})`
   }
 `;
 
+type MapPane = 'both' | 'left' | 'right';
+
+function MapPaneSelect({
+  value,
+  onChange,
+  intl
+}: {
+  value: MapPane;
+  onChange: (pane: MapPane) => void;
+  intl: IntlShape;
+}) {
+  const options = (['both', 'left', 'right'] as const).map(id => ({
+    id,
+    label: intl.formatMessage({id: `annotationManager.pane.${id}`})
+  }));
+  const label = intl.formatMessage({id: 'annotationManager.mapPane'});
+  return (
+    <StyledConfigRow role="group" aria-label={label}>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <StyledSelect
+        options={options}
+        selectedItems={options.find(option => option.id === value)}
+        displayOption="label"
+        getOptionValue="id"
+        multiSelect={false}
+        searchable={false}
+        onChange={pane => {
+          if (pane === 'both' || pane === 'left' || pane === 'right') onChange(pane);
+        }}
+      />
+    </StyledConfigRow>
+  );
+}
+
 const StyledCaptionInput = styled(Input)`
   width: 100px;
   height: ${props => props.theme.inputBoxHeightSmall};
@@ -461,6 +540,12 @@ function RulerSettings({
   const style = annotation.rulerStyle;
   const patch = (changes: Partial<RulerStyle>) =>
     onChange({rulerStyle: {...DEFAULT_RULER_STYLE, ...style, ...changes}});
+  const segmentCount = (annotation.waypoints?.length ?? 0) + 1;
+  const curvature = normalizeRulerSegmentCurvature(annotation.segmentCurvature, segmentCount);
+  const isSmoothed = Boolean(annotation.smoothing && annotation.waypoints?.length);
+  // The panel bends every segment alike; 0 makes the whole path straight.
+  const setCurvature = (value: number) =>
+    onChange({segmentCurvature: value ? Array(segmentCount).fill(value) : undefined});
   const row = (id: string, fallback: string, control: (name: string) => React.ReactNode) => {
     const name = label(id, fallback);
     return (
@@ -492,8 +577,152 @@ function RulerSettings({
         }}
       />
     ));
+  const lineStyle = annotation.lineStyle ?? DEFAULT_ANNOTATION_LINE_STYLE;
+  // A plain solid line drops the field to keep the legacy stroke.
+  const patchLineStyle = (changes: Partial<AnnotationLineStyle>) => {
+    const next = {...lineStyle, ...changes};
+    onChange({lineStyle: isDefaultAnnotationLineStyle(next) ? undefined : next});
+  };
+  const markerOptions = [
+    {id: 'none', label: label('lineMarkerNone', 'None')},
+    {id: 'arrow', label: label('lineMarkerArrow', 'Arrow')},
+    {id: 'openArrow', label: label('lineMarkerOpenArrow', 'Open arrow')},
+    {id: 'tick', label: label('lineMarkerTick', 'Tick')},
+    {id: 'dot', label: label('lineMarkerDot', 'Dot')}
+  ];
   return (
     <>
+      {select(
+        'lineDash',
+        'Line style',
+        lineStyle.dash,
+        [
+          {id: 'solid', label: label('lineSolid', 'Solid')},
+          {id: 'dashed', label: label('lineDashed', 'Dashed')},
+          {id: 'dotted', label: label('lineDotted', 'Dotted')},
+          {id: 'dashDot', label: label('lineDashDot', 'Dash-dot')},
+          {id: 'longDash', label: label('lineLongDash', 'Long dash')},
+          {id: 'arrows', label: label('lineArrows', 'Arrows')}
+        ],
+        dash => patchLineStyle({dash: dash as AnnotationLineStyle['dash']})
+      )}
+      {lineStyle.dash === 'arrows'
+        ? (
+            [
+              ['arrowScale', 'Arrow size'],
+              ['arrowWidth', 'Arrow width'],
+              ['arrowSpacing', 'Arrow spacing']
+            ] as const
+          ).map(([key, fallback]) =>
+            row(`line.${key}`, fallback, name => (
+              <CaptionMarginInput
+                label={name}
+                value={lineStyle[key] ?? 1}
+                min={ANNOTATION_LINE_ARROW_RANGES[key][0]}
+                max={ANNOTATION_LINE_ARROW_RANGES[key][1]}
+                step={0.25}
+                onChange={value => patchLineStyle({[key]: value})}
+              />
+            ))
+          )
+        : null}
+      {lineStyle.dash !== 'solid' && lineStyle.dash !== 'arrows' ? (
+        <>
+          {row('lineDashScale', 'Dash scale', name => (
+            <CaptionMarginInput
+              label={name}
+              value={lineStyle.dashScale}
+              min={ANNOTATION_LINE_DASH_SCALE_RANGE[0]}
+              max={ANNOTATION_LINE_DASH_SCALE_RANGE[1]}
+              step={0.25}
+              onChange={dashScale => patchLineStyle({dashScale})}
+            />
+          ))}
+          {select(
+            'lineCap',
+            'Line ends',
+            lineStyle.cap,
+            [
+              {id: 'round', label: label('lineCapRound', 'Round')},
+              {id: 'butt', label: label('lineCapFlat', 'Flat')}
+            ],
+            cap => patchLineStyle({cap: cap as AnnotationLineStyle['cap']})
+          )}
+        </>
+      ) : null}
+      {select(
+        'lineStartMarker',
+        'Start marker',
+        lineStyle.startMarker ?? 'none',
+        markerOptions,
+        marker => patchLineStyle({startMarker: marker as AnnotationLineMarker})
+      )}
+      {select('lineEndMarker', 'End marker', lineStyle.endMarker ?? 'none', markerOptions, marker =>
+        patchLineStyle({endMarker: marker as AnnotationLineMarker})
+      )}
+      {hasAnnotationLineMarker(lineStyle)
+        ? row('lineMarkerScale', 'Marker size', name => (
+            <CaptionMarginInput
+              label={name}
+              value={lineStyle.markerScale ?? 1}
+              min={ANNOTATION_LINE_MARKER_SCALE_RANGE[0]}
+              max={ANNOTATION_LINE_MARKER_SCALE_RANGE[1]}
+              step={0.25}
+              onChange={markerScale => patchLineStyle({markerScale})}
+            />
+          ))
+        : null}
+      {row('arc', 'Arc', name => (
+        <StyledRulerSwitch
+          id={`annotation-${annotation.id}-arc`}
+          aria-label={name}
+          checked={Boolean(curvature)}
+          // Smoothing a path through waypoints takes precedence over its arcs.
+          disabled={isSmoothed}
+          onChange={event => setCurvature(event.target.checked ? DEFAULT_RULER_CURVATURE : 0)}
+        />
+      ))}
+      {curvature && !isSmoothed
+        ? row('curvature', 'Curvature', name => (
+            <CaptionMarginInput
+              label={name}
+              value={curvature.find(Boolean) ?? DEFAULT_RULER_CURVATURE}
+              min={-1}
+              max={1}
+              step={0.05}
+              precision={2}
+              onChange={setCurvature}
+            />
+          ))
+        : null}
+      {/* Only a path with a waypoint has a corner to round. */}
+      {annotation.waypoints?.length ? (
+        <>
+          {row('smoothCurve', 'Smooth curve', name => (
+            <StyledRulerSwitch
+              id={`annotation-${annotation.id}-smoothCurve`}
+              aria-label={name}
+              checked={Boolean(annotation.smoothing)}
+              onChange={event =>
+                onChange({smoothing: event.target.checked ? DEFAULT_RULER_SMOOTHING : undefined})
+              }
+            />
+          ))}
+          {annotation.smoothing
+            ? row('smoothing', 'Smoothness', name => (
+                <CaptionMarginInput
+                  label={name}
+                  value={annotation.smoothing ?? DEFAULT_RULER_SMOOTHING}
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  precision={2}
+                  onChange={smoothing => onChange({smoothing})}
+                />
+              ))
+            : null}
+        </>
+      ) : null}
       {row('styledDistance', 'Styled distance', name => (
         <StyledRulerSwitch
           id={`annotation-${annotation.id}-styledDistance`}
@@ -552,14 +781,17 @@ function RulerSettings({
               onChange={offset => patch({offset})}
             />
           ))}
-          {row('dimensionLine', 'Dimension line', name => (
-            <StyledRulerSwitch
-              id={`annotation-${annotation.id}-dimensionLine`}
-              aria-label={name}
-              checked={style.dimensionLine}
-              onChange={event => patch({dimensionLine: event.target.checked})}
-            />
-          ))}
+          {/* A dimension line offsets one straight measurement, not a multi-segment path. */}
+          {annotation.waypoints?.length
+            ? null
+            : row('dimensionLine', 'Dimension line', name => (
+                <StyledRulerSwitch
+                  id={`annotation-${annotation.id}-dimensionLine`}
+                  aria-label={name}
+                  checked={style.dimensionLine}
+                  onChange={event => patch({dimensionLine: event.target.checked})}
+                />
+              ))}
           {(['startLabel', 'endLabel'] as const).map(key =>
             row(key, key === 'startLabel' ? 'Start name' : 'End name', name => (
               <StyledCaptionInput
@@ -585,11 +817,13 @@ function AnnotationConfigGroup({
 }: {
   id: string;
   label: string;
-  checked: boolean;
-  onToggle: (enabled: boolean) => void;
+  /** Without onToggle the group only collapses and its settings stay enabled. */
+  checked?: boolean;
+  onToggle?: (enabled: boolean) => void;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
+  const enabled = checked ?? true;
   return (
     <StyledLayerConfigGroup className={classnames('layer-config-group', {collapsed: !open})}>
       <StyledConfigGroupHeader
@@ -612,39 +846,75 @@ function AnnotationConfigGroup({
         }}
       >
         <LayerConfigGroupLabel label={label} collapsed={!open} />
-        <StyledLayerConfigGroupAction className="layer-config-group__action">
-          <Switch
-            id={`${id}-enabled`}
-            label={
-              <span
-                style={{
-                  position: 'absolute',
-                  width: 1,
-                  height: 1,
-                  overflow: 'hidden',
-                  clipPath: 'inset(50%)'
-                }}
-              >
-                {label}
-              </span>
-            }
-            checked={checked}
-            onChange={event => onToggle(event.target.checked)}
-          />
-          <VertThreeDots height="18px" />
-        </StyledLayerConfigGroupAction>
+        {onToggle ? (
+          <StyledLayerConfigGroupAction className="layer-config-group__action">
+            <Switch
+              id={`${id}-enabled`}
+              label={
+                <span
+                  style={{
+                    position: 'absolute',
+                    width: 1,
+                    height: 1,
+                    overflow: 'hidden',
+                    clipPath: 'inset(50%)'
+                  }}
+                >
+                  {label}
+                </span>
+              }
+              checked={enabled}
+              onChange={event => onToggle(event.target.checked)}
+            />
+            <VertThreeDots height="18px" />
+          </StyledLayerConfigGroupAction>
+        ) : null}
       </StyledConfigGroupHeader>
       <ConfigGroupContent
         as="fieldset"
-        className={classnames('layer-config-group__content', {disabled: !checked})}
+        className={classnames('layer-config-group__content', {disabled: !enabled})}
         id={`${id}-content`}
-        disabled={!checked}
-        aria-disabled={!checked}
+        disabled={!enabled}
+        aria-disabled={!enabled}
         style={{border: 0, margin: 0, padding: 0, minWidth: 0}}
       >
         {open ? <ConfigGroupCollapsibleContent>{children}</ConfigGroupCollapsibleContent> : null}
       </ConfigGroupContent>
     </StyledLayerConfigGroup>
+  );
+}
+
+function TextColorSettings({
+  annotation,
+  intl,
+  onChange
+}: {
+  annotation: Annotation;
+  intl: IntlShape;
+  onChange: (changes: Partial<Annotation>) => void;
+}) {
+  const label = intl.formatMessage({
+    id: 'annotationManager.textColor',
+    defaultMessage: 'Text Color'
+  });
+  // Formatted text can hold any CSS color, such as rgba() from pasted content. The
+  // swatch shows it as is, while the palette needs an opaque hex color to start from.
+  const cssColor = getAnnotationTextColor(annotation) ?? DEFAULT_FONT_COLOR;
+  const hexColor = parseColor(cssColor)?.formatHex() ?? DEFAULT_FONT_COLOR;
+  return (
+    <StyledConfigRow>
+      <StyledConfigLabel>{label}</StyledConfigLabel>
+      <InlineColorPicker
+        label={label}
+        color={hexToRgb(hexColor)}
+        swatchColor={cssColor}
+        onSetColor={rgb =>
+          onChange({
+            editorState: buildAnnotationEditorState(annotation, {textColor: rgbToHex(rgb)})
+          })
+        }
+      />
+    </StyledConfigRow>
   );
 }
 
@@ -690,8 +960,9 @@ function AnnotationBackgroundSettings({
         })
       }
     >
-      {row('backgroundColor', 'Background color', () => (
+      {row('backgroundColor', 'Background color', name => (
         <InlineColorPicker
+          label={name}
           color={hexToRgb(background.color)}
           disabled={!enabled}
           onSetColor={rgb => patch({color: rgbToHex(rgb)})}
@@ -828,7 +1099,246 @@ function ElevationSettings({
   );
 }
 
+const StyledCoordinateError = styled.div`
+  color: ${props => props.theme.errorColor};
+  font-size: 10px;
+  margin: -4px 0 8px;
+  text-align: right;
+`;
+
+const StyledCoordinateInput = styled(StyledCaptionInput)<{$invalid: boolean}>`
+  ${props => (props.$invalid ? `border-color: ${props.theme.errorColor};` : '')}
+`;
+
+const StyledCoordinatePointLabel = styled(StyledConfigLabel)`
+  color: ${props => props.theme.effectPanelTextSecondary2};
+  margin-bottom: 4px;
+`;
+
+type LngLatPoint = Annotation['anchorPoint'];
+
+function CoordinateInput({
+  id,
+  label,
+  axis,
+  value,
+  intl,
+  onChange,
+  onChangePair
+}: {
+  id: string;
+  label: string;
+  axis: CoordinateAxis;
+  value: number;
+  intl: IntlShape;
+  onChange: (value: number) => void;
+  onChangePair: (lng: number, lat: number) => void;
+}) {
+  const shown = formatCoordinate(value, axis);
+  const [draft, setDraft] = React.useState(shown);
+  // `axis` is the coordinate the message is about; a pasted pair can fail on the other one.
+  const [error, setError] = React.useState<{
+    code: CoordinateParseError;
+    axis: CoordinateAxis;
+  } | null>(null);
+  // Dragging the annotation, or another input's edit, replaces what is shown here.
+  React.useEffect(() => {
+    setDraft(shown);
+    setError(null);
+  }, [shown]);
+  const commit = () => {
+    // An untouched field keeps the stored value, however many decimals it has.
+    if (draft.trim() === shown) {
+      setDraft(shown);
+      setError(null);
+      return;
+    }
+    const single = parseCoordinateValue(draft, axis);
+    if (single.error === undefined) {
+      setError(null);
+      setDraft(formatCoordinate(single.value, axis));
+      if (single.value !== value) onChange(single.value);
+      return;
+    }
+    // A pasted pair such as `40.7128, -74.0060` sets both fields at once.
+    const pair = parseCoordinatePair(draft);
+    if (pair.error === undefined) {
+      setError(null);
+      // The pair may change only the other field, so this one won't be reset by a new value.
+      setDraft(formatCoordinate(axis === 'lng' ? pair.lng : pair.lat, axis));
+      onChangePair(pair.lng, pair.lat);
+      return;
+    }
+    setError(
+      single.error === 'invalid'
+        ? {code: pair.error, axis: pair.axis ?? axis}
+        : {code: single.error, axis}
+    );
+  };
+  const errorId = `${id}-error`;
+  const errorText =
+    error?.code === 'outOfRange'
+      ? intl.formatMessage(
+          {
+            id: `annotationManager.coordinates.outOfRange.${error.axis}`,
+            defaultMessage:
+              error.axis === 'lng'
+                ? 'Longitude must be from -{limit} to {limit}'
+                : 'Latitude must be from -{limit} to {limit}'
+          },
+          {limit: COORDINATE_LIMITS[error.axis]}
+        )
+      : error?.code === 'wrongHemisphere'
+      ? intl.formatMessage({
+          id: `annotationManager.coordinates.wrongHemisphere.${error.axis}`,
+          defaultMessage:
+            error.axis === 'lng' ? 'Use E or W for longitude' : 'Use N or S for latitude'
+        })
+      : error
+      ? intl.formatMessage({
+          id: 'annotationManager.coordinates.invalid',
+          defaultMessage: 'Enter degrees, e.g. 40.7128 or 40°42\'46"N'
+        })
+      : null;
+  return (
+    <>
+      <StyledConfigRow>
+        <StyledConfigLabel as="label" htmlFor={id}>
+          {label}
+        </StyledConfigLabel>
+        <StyledCoordinateInput
+          id={id}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+          $invalid={Boolean(error)}
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          onChange={event => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={event => {
+            if (event.key === 'Enter') event.currentTarget.blur();
+            if (event.key === 'Escape') {
+              setDraft(shown);
+              setError(null);
+            }
+          }}
+        />
+      </StyledConfigRow>
+      {errorText ? (
+        <StyledCoordinateError id={errorId} role="alert">
+          {errorText}
+        </StyledCoordinateError>
+      ) : null}
+    </>
+  );
+}
+
+/** Replace a point's longitude and latitude and keep its altitude. */
+function withLngLat(point: LngLatPoint, lng: number, lat: number): LngLatPoint {
+  return point.length === 3 ? [lng, lat, point[2]] : [lng, lat];
+}
+
+function PositionSettings({
+  annotation,
+  intl,
+  onChange,
+  onMoved
+}: {
+  annotation: Annotation;
+  intl: IntlShape;
+  onChange: (changes: Partial<Annotation>) => void;
+  /** Called with the typed point after it is moved, e.g. to bring it into view. */
+  onMoved?: (point: LngLatPoint) => void;
+}) {
+  const label = (id: string, defaultMessage: string, values?: Record<string, number>) =>
+    intl.formatMessage({id: `annotationManager.coordinates.${id}`, defaultMessage}, values);
+  const moveAnchor = (anchorPoint: LngLatPoint): Partial<Annotation> =>
+    annotation.kind === AnnotationKind.POINT &&
+    annotation.elevation?.source !== 'map' &&
+    annotation.elevation?.field
+      ? // A value captured from a feature no longer describes the new place, as when dragged off it.
+        {anchorPoint, elevation: {...annotation.elevation, value: null}}
+      : {anchorPoint};
+  const points: {key: string; name?: string; point: LngLatPoint; move: (p: LngLatPoint) => void}[] =
+    annotation.kind === AnnotationKind.RULER
+      ? [
+          {
+            key: 'start',
+            name: label('start', 'Start'),
+            point: annotation.anchorPoint,
+            move: p => onChange(moveAnchor(p))
+          },
+          ...(annotation.waypoints ?? []).map((point, index) => ({
+            key: `waypoint-${index}`,
+            name: label('waypoint', 'Point {index}', {index: index + 2}),
+            point,
+            move: (p: LngLatPoint) => {
+              const waypoints = [...(annotation.waypoints ?? [])];
+              waypoints[index] = p;
+              onChange({waypoints});
+            }
+          })),
+          {
+            key: 'end',
+            name: label('end', 'End'),
+            point: annotation.endPoint,
+            move: p => onChange({endPoint: p})
+          }
+        ]
+      : [{key: 'anchor', point: annotation.anchorPoint, move: p => onChange(moveAnchor(p))}];
+  return (
+    <AnnotationConfigGroup
+      id={`annotation-${annotation.id}-position`}
+      label={label('position', 'Coordinates')}
+    >
+      {points.map(({key, name, point, move: apply}) => {
+        const move = (p: LngLatPoint) => {
+          apply(p);
+          onMoved?.(p);
+        };
+        return (
+          <div key={key} role={name ? 'group' : undefined} aria-label={name}>
+            {name ? <StyledCoordinatePointLabel>{name}</StyledCoordinatePointLabel> : null}
+            {(['lng', 'lat'] as const).map(axis => {
+              const axisName =
+                axis === 'lng' ? label('longitude', 'Longitude') : label('latitude', 'Latitude');
+              return (
+                <CoordinateInput
+                  key={axis}
+                  id={`annotation-${annotation.id}-${key}-${axis}`}
+                  label={axisName}
+                  axis={axis}
+                  value={point[axis === 'lng' ? 0 : 1]}
+                  intl={intl}
+                  onChange={next =>
+                    move(
+                      axis === 'lng'
+                        ? withLngLat(point, next, point[1])
+                        : withLngLat(point, point[0], next)
+                    )
+                  }
+                  onChangePair={(lng, lat) => {
+                    // Re-entering the same place is not a move, and keeps e.g. a captured elevation.
+                    if (wrapLongitude(lng) !== wrapLongitude(point[0]) || lat !== point[1]) {
+                      move(withLngLat(point, lng, lat));
+                    }
+                  }}
+                />
+              );
+            })}
+          </div>
+        );
+      })}
+    </AnnotationConfigGroup>
+  );
+}
+
 function CaptionSettings({
+  durationMs,
+  layers = [],
+  filters = [],
   annotation,
   datasets,
   intl,
@@ -836,6 +1346,9 @@ function CaptionSettings({
 }: {
   annotation: Annotation;
   datasets: VisState['datasets'];
+  layers?: VisState['layers'];
+  filters?: VisState['filters'];
+  durationMs: number;
   intl: IntlShape;
   onChange: (changes: Partial<Annotation>) => void;
 }) {
@@ -859,7 +1372,53 @@ function CaptionSettings({
     id: dataset.id,
     label: dataset.label
   }));
+  const numeric = Object.values(datasets ?? {}).flatMap(table =>
+    table.disableDataOperation
+      ? []
+      : (table.fields ?? [])
+          .filter(field => field.type === 'integer' || field.type === 'real')
+          .map(field => ({
+            id: JSON.stringify([table.id, field.name]),
+            label: `${table.label} / ${field.name}`,
+            field: field.name,
+            dataId: table.id
+          }))
+  );
+  const metrics = layers.flatMap(layer =>
+    (layer.getPresentationMetrics?.() ?? []).map(metric => ({
+      id: JSON.stringify([layer.id, metric.id]),
+      label: `${layer.config.label} / ${metric.label}`,
+      layerId: layer.id,
+      metric: metric.id
+    }))
+  );
+  const ranges = getDataTimeTargets({filters}).flatMap(({filter, label, properties}) =>
+    filter?.type === 'range'
+      ? properties.flatMap(({name, label: bound}) =>
+          name === 'rangeMin' || name === 'rangeMax'
+            ? [
+                {
+                  id: JSON.stringify([filter.id, name]),
+                  label: `${label} / ${bound}`,
+                  readout: {type: 'range', filterId: filter.id, property: name} as const
+                }
+              ]
+            : []
+        )
+      : []
+  );
+  const source = annotation.readout;
   const sources = [
+    ...(ranges.length || source?.type === 'range'
+      ? [{id: 'range', label: label('range', 'Filter bound')}]
+      : []),
+    ...(numeric.length || source?.type === 'aggregate'
+      ? [{id: 'aggregate', label: label('aggregate', 'Statistic')}]
+      : []),
+    ...(metrics.length || source?.type === 'layer'
+      ? [{id: 'layer', label: label('metric', 'Layer value')}]
+      : []),
+    {id: 'progress', label: label('progress', 'Progress')},
     {id: 'static', label: label('staticText', 'Static text')},
     {id: 'time', label: label('timelineDate', 'Timeline date')},
     ...(datasetOptions.length || annotation.readout?.type === 'count'
@@ -872,6 +1431,30 @@ function CaptionSettings({
     multiSelect: false,
     searchable: false
   };
+  function choose<T extends string>(
+    key: string,
+    title: string,
+    value: string,
+    options: readonly T[],
+    patch: (id: T) => void
+  ) {
+    const id = `${annotation.id}-readout-${key}`;
+    return (
+      <StyledConfigRow>
+        <StyledConfigLabel id={id}>{title}</StyledConfigLabel>
+        <StyledSelect
+          aria-labelledby={id}
+          {...selectProps}
+          options={options.map(id => ({id, label: id}))}
+          selectedItems={{id: value, label: value}}
+          onChange={id => {
+            const selected = options.find(item => item === id);
+            if (selected) patch(selected);
+          }}
+        />
+      </StyledConfigRow>
+    );
+  }
   const viewport = annotation.viewport;
   const countDataId = annotation.readout?.type === 'count' ? annotation.readout.dataId : undefined;
   return (
@@ -930,14 +1513,32 @@ function CaptionSettings({
       {annotation.kind !== AnnotationKind.RULER || annotation.showCustomText ? (
         <>
           <StyledConfigRow>
-            <StyledConfigLabel>{label('content', 'Content')}</StyledConfigLabel>
+            <StyledConfigLabel id={`${annotation.id}-readout-content`}>
+              {label('content', 'Content')}
+            </StyledConfigLabel>
             <StyledSelect
+              aria-labelledby={`${annotation.id}-readout-content`}
               {...selectProps}
               options={sources}
               selectedItems={sources.find(
                 option => option.id === (annotation.readout?.type || 'static')
               )}
               onChange={source => {
+                if (source === 'aggregate' && numeric.length)
+                  onChange({
+                    readout: {
+                      type: 'aggregate',
+                      dataId: numeric[0].dataId,
+                      field: numeric[0].field,
+                      operation: 'sum'
+                    }
+                  });
+                if (source === 'range' && ranges.length) onChange({readout: ranges[0].readout});
+                if (source === 'layer' && metrics.length)
+                  onChange({
+                    readout: {type: 'layer', layerId: metrics[0].layerId, metric: metrics[0].metric}
+                  });
+                if (source === 'progress') onChange({readout: {type: 'progress', durationMs}});
                 if (source === 'static') onChange({readout: undefined});
                 if (source === 'time') onChange({readout: {type: 'time', format: 'YYYY-MM-DD'}});
                 if (source === 'count' && datasetOptions.length) {
@@ -946,6 +1547,106 @@ function CaptionSettings({
               }}
             />
           </StyledConfigRow>
+          {source?.type === 'aggregate' ? (
+            <>
+              <StyledConfigRow>
+                <StyledConfigLabel id={`${annotation.id}-readout-field`}>
+                  {label('field', 'Field')}
+                </StyledConfigLabel>
+                <StyledSelect
+                  aria-labelledby={`${annotation.id}-readout-field`}
+                  {...selectProps}
+                  searchable
+                  options={numeric}
+                  selectedItems={numeric.find(
+                    o => o.field === source.field && o.dataId === source.dataId
+                  )}
+                  onChange={id => {
+                    const field = numeric.find(o => o.id === id);
+                    if (field)
+                      onChange({readout: {...source, dataId: field.dataId, field: field.field}});
+                  }}
+                />
+              </StyledConfigRow>
+              {choose(
+                'operation',
+                label('operation', 'Operation'),
+                source.operation,
+                ['sum', 'average', 'min', 'max'] as const,
+                operation => onChange({readout: {...source, operation}})
+              )}
+              {choose(
+                'scope',
+                label('scope', 'Scope'),
+                source.scope ?? 'filtered',
+                ['filtered', 'all'] as const,
+                scope => onChange({readout: {...source, scope}})
+              )}
+              {choose(
+                'format',
+                label('format', 'Format'),
+                source.format ?? 'number',
+                ['number', 'percent', 'usd'] as const,
+                format => onChange({readout: {...source, format}})
+              )}
+            </>
+          ) : source?.type === 'range' ? (
+            <StyledConfigRow>
+              <StyledConfigLabel id={`${annotation.id}-readout-range`}>
+                {label('range', 'Filter bound')}
+              </StyledConfigLabel>
+              <StyledSelect
+                aria-labelledby={`${annotation.id}-readout-range`}
+                {...selectProps}
+                searchable
+                options={ranges}
+                selectedItems={ranges.find(
+                  o =>
+                    o.readout.filterId === source.filterId && o.readout.property === source.property
+                )}
+                onChange={id => {
+                  const opt = ranges.find(o => o.id === id);
+                  if (opt) onChange({readout: {...source, ...opt.readout}});
+                }}
+              />
+            </StyledConfigRow>
+          ) : source?.type === 'layer' ? (
+            <StyledConfigRow>
+              <StyledConfigLabel id={`${annotation.id}-readout-metric`}>
+                {label('metric', 'Layer value')}
+              </StyledConfigLabel>
+              <StyledSelect
+                aria-labelledby={`${annotation.id}-readout-metric`}
+                {...selectProps}
+                searchable
+                options={metrics}
+                selectedItems={metrics.find(
+                  o => o.layerId === source.layerId && o.metric === source.metric
+                )}
+                onChange={id => {
+                  const opt = metrics.find(o => o.id === id);
+                  if (opt)
+                    onChange({readout: {type: 'layer', layerId: opt.layerId, metric: opt.metric}});
+                }}
+              />
+            </StyledConfigRow>
+          ) : source?.type === 'progress' ? (
+            <StyledConfigRow>
+              <StyledConfigLabel>{label('duration', 'Duration (s)')}</StyledConfigLabel>
+              <CaptionMarginInput
+                label={label('duration', 'Duration (s)')}
+                value={source.durationMs / 1000}
+                min={0.001}
+                step={0.1}
+                precision={3}
+                onChange={value =>
+                  onChange({
+                    readout: {type: 'progress', durationMs: Math.max(1, Math.round(value * 1000))}
+                  })
+                }
+              />
+            </StyledConfigRow>
+          ) : null}
           {annotation.readout?.type === 'time' ? (
             <StyledConfigRow>
               <StyledConfigLabel>{label('dateFormat', 'Date format (UTC)')}</StyledConfigLabel>
@@ -955,7 +1656,7 @@ function CaptionSettings({
                 onChange={format => onChange({readout: {type: 'time', format}})}
               />
             </StyledConfigRow>
-          ) : annotation.readout?.type === 'count' ? (
+          ) : source?.type === 'count' ? (
             <StyledConfigRow>
               <StyledConfigLabel>{label('dataset', 'Dataset')}</StyledConfigLabel>
               <StyledSelect
@@ -967,7 +1668,7 @@ function CaptionSettings({
                     typeof dataId === 'string' &&
                     datasetOptions.some(option => option.id === dataId)
                   ) {
-                    onChange({readout: {type: 'count', dataId}});
+                    onChange({readout: {...source, dataId}});
                   }
                 }}
               />
@@ -1032,6 +1733,10 @@ const StyledColorButtonWrapper = styled.div`
       color: ${props => props.theme.effectPanelTextMain};
       background-color: ${props => props.theme.inputBgdHover};
     }
+    &:focus-visible {
+      outline: 2px solid ${props => props.theme.textColorHl};
+      outline-offset: -2px;
+    }
     & > svg {
       margin-right: 0;
     }
@@ -1054,12 +1759,15 @@ const InlineColorPicker: React.FC<{
   color: [number, number, number];
   onSetColor: (value: [number, number, number]) => void;
   disabled?: boolean;
-}> = ({color, onSetColor, disabled = false}) => {
+  label?: string;
+  /** CSS color of the swatch, when it can differ from the palette's color. */
+  swatchColor?: string;
+}> = ({color, onSetColor, disabled = false, label, swatchColor}) => {
   const [isOpen, setIsOpen] = React.useState(false);
   const hexColor = React.useMemo(() => rgbToHex(color), [color]);
   const colorBlockStyle = React.useMemo(
-    () => ({width: 16, height: 16, backgroundColor: hexColor, borderRadius: 2}),
-    [hexColor]
+    () => ({width: 16, height: 16, backgroundColor: swatchColor ?? hexColor, borderRadius: 2}),
+    [hexColor, swatchColor]
   );
   const handleSelectColor = React.useCallback(
     (v: any) => {
@@ -1070,11 +1778,23 @@ const InlineColorPicker: React.FC<{
 
   return (
     <StyledColorButtonWrapper>
-      <Button disabled={disabled} onClick={() => setIsOpen(!isOpen)}>
+      <Button
+        disabled={disabled}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen && !disabled}
+        onClick={() => setIsOpen(!isOpen)}
+      >
         <div style={colorBlockStyle} />
         <ArrowDownSmall />
       </Button>
-      <Portaled top={0} left={0} isOpened={isOpen && !disabled} onClose={() => setIsOpen(false)}>
+      <Portaled
+        top={0}
+        left={0}
+        isOpened={isOpen && !disabled}
+        onClose={() => setIsOpen(false)}
+        modalProps={{contentLabel: label}}
+      >
         <StyledColorDropdown>
           <SingleColorPalette selectedColor={hexColor} onSelectColor={handleSelectColor} />
         </StyledColorDropdown>
@@ -1082,6 +1802,20 @@ const InlineColorPicker: React.FC<{
     </StyledColorButtonWrapper>
   );
 };
+
+/**
+ * Scroll `list` just enough to show `row`, unless the row's header is already fully visible.
+ * Sets the list's own scroll position because `scrollIntoView` also moves its ancestors.
+ */
+function scrollRowIntoList(list: HTMLElement, row: HTMLElement, header: HTMLElement) {
+  const listRect = list.getBoundingClientRect();
+  const headerRect = header.getBoundingClientRect();
+  if (headerRect.top >= listRect.top && headerRect.bottom <= listRect.bottom) return;
+  const rowRect = row.getBoundingClientRect();
+  const toTop = rowRect.top - listRect.top;
+  // Scrolling down stops once the whole row fits, or at its top if it is taller than the list.
+  list.scrollTop += toTop < 0 ? toTop : Math.min(toTop, rowRect.bottom - listRect.bottom);
+}
 
 // Types
 export type AnnotationManagerState = {
@@ -1093,6 +1827,9 @@ export type AnnotationManagerState = {
     updateAnnotation: ActionHandler<typeof updateAnnotation>;
     duplicateAnnotation: ActionHandler<typeof duplicateAnnotation>;
     setSelectedAnnotation: ActionHandler<typeof setSelectedAnnotation>;
+  };
+  mapStateActions: {
+    updateMap: ActionHandler<typeof updateMap>;
   };
 };
 
@@ -1107,19 +1844,76 @@ export default function AnnotationManagerFactory(): React.FC<any> {
     intl,
     visState,
     mapState,
-    visStateActions
+    visStateActions,
+    mapStateActions
   }) => {
     const {annotations, selectedAnnotationId} = visState;
+    const listRef = useRef<HTMLDivElement>(null);
+    const selectedRowRef = useRef<HTMLDivElement>(null);
+    const selectedHeaderRef = useRef<HTMLDivElement>(null);
+    // Depends on the id alone, so that editing the selected annotation does not scroll the list.
+    useLayoutEffect(() => {
+      if (listRef.current && selectedRowRef.current && selectedHeaderRef.current) {
+        scrollRowIntoList(listRef.current, selectedRowRef.current, selectedHeaderRef.current);
+      }
+    }, [selectedAnnotationId]);
     const {getInternalViewState} = useContext(MapViewStateContext);
+    const addPlacement = React.useMemo((): Pick<Annotation, 'anchorPoint' | 'mapIndex'> | null => {
+      const camera =
+        getCameraSnapshot(getInternalViewState(0)) ??
+        (mapState.isSplit && !mapState.isViewportSynced
+          ? {...mapState, ...mapState.splitMapViewports?.[0]}
+          : mapState);
+      if (mapState.isSplit && mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE) {
+        if (!(mapState.width > 0 && mapState.height > 0)) return null;
+        const viewport = getViewportFromMapState({...mapState, ...camera}) as MapViewport;
+        const percentage = mapState.swipeComparePercentage ?? 50;
+        for (const mapIndex of [0, 1]) {
+          const anchorPoint = getSwipeAnnotationAnchor(viewport, mapIndex, percentage);
+          if (anchorPoint) return {anchorPoint, mapIndex};
+        }
+        return null;
+      }
+      return {
+        anchorPoint: [camera.longitude, camera.latitude],
+        ...(mapState.isSplit && {mapIndex: 0})
+      };
+    }, [mapState, getInternalViewState]);
 
-    const handleAddAnnotation = useCallback(() => {
-      // Annotations default to map 0. Its live camera can be ahead of Redux
-      // while the debounced viewport update is still pending.
-      const camera = getCameraSnapshot(getInternalViewState(0)) ?? mapState;
-      visStateActions.addAnnotation({
-        anchorPoint: [camera.longitude, camera.latitude]
-      });
-    }, [visStateActions, getInternalViewState, mapState]);
+    const durationMs = getAnimationExportDuration(visState) || 20000;
+
+    // Fly to a typed position that is off screen or near the edge of its map pane.
+    const revealPoint = useCallback(
+      (annotation: Annotation, point: Annotation['anchorPoint']) => {
+        if (!mapStateActions?.updateMap || !(mapState.width > 0 && mapState.height > 0)) return;
+        const separatePanes = mapState.isSplit && !mapState.isViewportSynced;
+        const pane = separatePanes ? annotation.mapIndex ?? 0 : 0;
+        const paneState = separatePanes
+          ? {...mapState, ...mapState.splitMapViewports?.[pane]}
+          : mapState;
+        const camera =
+          getCameraSnapshot(getInternalViewState(pane)) ?? getCameraSnapshot(paneState);
+        if (!camera) return;
+        const viewport = getViewportFromMapState({...paneState, ...camera}) as MapViewport;
+        if (isPointNearViewCenter(point, viewport, Boolean(mapState.globe?.enabled))) return;
+        const reduceMotion =
+          typeof window !== 'undefined' &&
+          Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        mapStateActions.updateMap(
+          cameraTransition(
+            {...camera, longitude: point[0], latitude: point[1]},
+            mapState,
+            reduceMotion ? 0 : ANNOTATION_REVEAL_DURATION
+          ),
+          pane
+        );
+      },
+      [mapState, mapStateActions, getInternalViewState]
+    );
+
+    const handleAddAnnotation = () => {
+      if (addPlacement) visStateActions.addAnnotation(addPlacement);
+    };
 
     const handleSelectAnnotation = useCallback(
       (id: string) => {
@@ -1233,19 +2027,23 @@ export default function AnnotationManagerFactory(): React.FC<any> {
               <StyledPanelTitle>
                 {intl.formatMessage({id: 'annotationManager.title', defaultMessage: 'Annotations'})}
               </StyledPanelTitle>
-              <StyledAddButton onClick={handleAddAnnotation}>
+              <StyledAddButton type="button" disabled={!addPlacement} onClick={handleAddAnnotation}>
                 <StyledAddIcon />
                 {intl.formatMessage({id: 'annotationManager.addAnnotation', defaultMessage: 'Add'})}
               </StyledAddButton>
             </StyledPanelHeaderRow>
           </StyledAnnotationPanelHeader>
-          <StyledAnnotationPanelContent>
+          <StyledAnnotationPanelContent ref={listRef}>
             {annotations.map(annotation => {
               const isSelected = annotation.id === selectedAnnotationId;
               const textPlacement = getTextPlacement(annotation);
               return (
-                <StyledAnnotationItemWrapper key={annotation.id}>
+                <StyledAnnotationItemWrapper
+                  key={annotation.id}
+                  ref={isSelected ? selectedRowRef : undefined}
+                >
                   <StyledAnnotationItemHeader
+                    ref={isSelected ? selectedHeaderRef : undefined}
                     $active={isSelected}
                     onClick={() => handleSelectAnnotation(annotation.id)}
                   >
@@ -1374,8 +2172,29 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                           );
                         })}
                       </StyledAnnotationTypeGroup>
+                      {mapState.isSplit && (
+                        <MapPaneSelect
+                          intl={intl}
+                          value={
+                            annotation.showOnBothMaps
+                              ? 'both'
+                              : annotation.mapIndex === 1
+                              ? 'right'
+                              : 'left'
+                          }
+                          onChange={pane =>
+                            visStateActions.updateAnnotation(annotation.id, {
+                              mapIndex: pane === 'right' ? 1 : 0,
+                              ...(pane === 'both' && {showOnBothMaps: true})
+                            })
+                          }
+                        />
+                      )}
                       {annotation.kind === AnnotationKind.TEXT ? (
                         <CaptionSettings
+                          layers={visState.layers}
+                          filters={visState.filters}
+                          durationMs={durationMs}
                           annotation={annotation}
                           datasets={visState.datasets}
                           intl={intl}
@@ -1430,12 +2249,23 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                               })}
                             </StyledConfigLabel>
                             <InlineColorPicker
+                              label={intl.formatMessage({
+                                id: 'annotationManager.color',
+                                defaultMessage: 'Color'
+                              })}
                               color={hexToRgb(annotation.lineColor)}
                               onSetColor={rgb => handleChangeLineColor(annotation.id, rgb)}
                             />
                           </StyledConfigRow>
                         </>
                       ) : null}
+                      <TextColorSettings
+                        annotation={annotation}
+                        intl={intl}
+                        onChange={changes =>
+                          visStateActions.updateAnnotation(annotation.id, changes)
+                        }
+                      />
                       {annotation.kind === AnnotationKind.RULER ? (
                         <>
                           <StyledConfigRow>
@@ -1544,6 +2374,9 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                       )}
                       {annotation.kind !== AnnotationKind.TEXT ? (
                         <CaptionSettings
+                          layers={visState.layers}
+                          filters={visState.filters}
+                          durationMs={durationMs}
                           annotation={annotation}
                           datasets={visState.datasets}
                           intl={intl}
@@ -1552,6 +2385,17 @@ export default function AnnotationManagerFactory(): React.FC<any> {
                           }
                         />
                       ) : null}
+                      {/* A viewport-pinned caption has a screen position, not map coordinates. */}
+                      {annotation.kind === AnnotationKind.TEXT && annotation.viewport ? null : (
+                        <PositionSettings
+                          annotation={annotation}
+                          intl={intl}
+                          onMoved={point => revealPoint(annotation, point)}
+                          onChange={changes =>
+                            visStateActions.updateAnnotation(annotation.id, changes)
+                          }
+                        />
+                      )}
                       <AnnotationBackgroundSettings
                         annotation={annotation}
                         intl={intl}
@@ -1586,6 +2430,7 @@ export default function AnnotationManagerFactory(): React.FC<any> {
       updateAnnotation,
       duplicateAnnotation,
       setSelectedAnnotation
-    }
+    },
+    mapStateActions: {updateMap}
   })(injectIntl(AnnotationManager)) as React.FC<any>;
 }

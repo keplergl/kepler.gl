@@ -614,7 +614,7 @@ def _reproject_by_layout(geometry: gpd.GeoSeries, transformer, supports_m: bool)
             parts = members.reset_index(drop=True).explode(index_parts=True)
             projected_parts = _reproject_by_layout(parts, transformer, supports_m)
             for parent, children in projected_parts.groupby(level=0, sort=False):
-                result[positions[parent]] = GeometryCollection(children.to_numpy())
+                result[positions[parent]] = GeometryCollection(list(children))
         elif not has_m:
             result[positions] = members.to_crs(4326).to_numpy()
         else:

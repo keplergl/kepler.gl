@@ -3,7 +3,6 @@
 
 import {z} from 'zod';
 import {PMTilesSource} from '@loaders.gl/pmtiles';
-import {addDataToMap} from '@kepler.gl/actions';
 import {
   ALL_FIELD_TYPES,
   DatasetType,
@@ -11,7 +10,7 @@ import {
   REMOTE_TILE,
   RemoteTileFormat
 } from '@kepler.gl/constants';
-import {getApplicationConfig} from '@kepler.gl/utils';
+import {getApplicationConfig, getArcGISImageMetadata} from '@kepler.gl/utils';
 import {
   getMetaUrl,
   getMVTMetadata,
@@ -22,6 +21,7 @@ import {
   wmsCapabilitiesToDatasetMetadata,
   buildWmsGetCapabilitiesUrl
 } from '@kepler.gl/table';
+import {registerRemoteDataset} from './register-dataset';
 import type {KeplerContext, RoomCommand} from './types';
 
 function isGoogleTileset(url: string): boolean {
@@ -41,9 +41,9 @@ const httpUrl = z
   .refine(value => ['http:', 'https:'].includes(new URL(value).protocol), 'URL must use HTTP(S).');
 const inputSchema = z.object({
   datasetName: z.string().trim().min(1),
-  type: z.enum(['vectorTile', 'rasterTile', 'wms', 'tile3d', 'bitmap']),
+  type: z.enum(['vectorTile', 'rasterTile', 'wms', 'arcgisImage', 'tile3d', 'bitmap']),
   url: httpUrl.describe(
-    'MVT template or PMTiles archive, raster STAC/PMTiles URL, WMS service, 3D tileset JSON, or image URL.'
+    'MVT template or PMTiles archive, raster STAC/PMTiles URL, WMS service, public ArcGIS MapServer or ImageServer (optionally MapServer/<sublayer id>), 3D tileset JSON, or image URL.'
   ),
   credentialDatasetId: z
     .string()
@@ -81,7 +81,7 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
     name: 'Load remote tileset or image',
     group: 'Map',
     description:
-      'Import remote layer metadata without downloading the whole dataset. Then call map.add-layer using the returned datasetId and layerType. URLs must be accessible from the browser (CORS). Raster supports STAC items/collections and PMTiles; 3D tiles accepts a tileset JSON URL. Google 3D Tiles uses credentialDatasetId to reuse a configured credential.',
+      'Import remote layer metadata without downloading the whole dataset. Then call map.add-layer using the returned datasetId and layerType. URLs must be accessible from the browser (CORS). Raster supports STAC items/collections and PMTiles; 3D tiles accepts a tileset JSON URL. Google 3D Tiles uses credentialDatasetId to reuse a configured credential. For Zarr stores, use map.load-zarr.',
     metadata: {readOnly: false, riskLevel: 'medium'},
     inputSchema,
     execute: async (execution, input) => {
@@ -147,6 +147,8 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
             tilesetMetadataUrl: buildWmsGetCapabilitiesUrl(args.url)
           };
           if (!metadata.layers?.length) throw new Error('WMS service has no named layers.');
+        } else if (args.type === 'arcgisImage') {
+          metadata = await getArcGISImageMetadata(args.url);
         } else if (args.type === 'tile3d') {
           const response = await fetch(args.url, {
             signal: execution.signal,
@@ -239,62 +241,34 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
           vectorTile: DatasetType.VECTOR_TILE,
           rasterTile: DatasetType.RASTER_TILE,
           wms: DatasetType.WMS_TILE,
+          arcgisImage: DatasetType.ARCGIS_IMAGE,
           tile3d: DatasetType.TILE_3D,
           bitmap: DatasetType.BITMAP
         };
         const datasetId = `tileset_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        await new Promise<void>((resolve, reject) => {
-          const onAbort = () =>
-            reject(
-              new Error('Tileset import cancelled; pending table creation may still complete.')
-            );
-          const finish = () => {
-            try {
-              checkCancelled();
-              if (!ctx.getVisState().datasets[datasetId]) {
-                throw new Error(
-                  'Dataset registration failed. The host must return the task middleware completion promise from dispatch.'
-                );
-              }
-              resolve();
-            } catch (error) {
-              reject(error);
-            }
-          };
-          execution.signal?.addEventListener('abort', onAbort, {once: true});
-          // The task middleware resolves only after its reducer continuations commit.
-          // Check the dataset too: table-creation failures become error notifications.
-          Promise.resolve()
-            .then(() => {
-              checkCancelled();
-              return ctx.dispatch(
-                addDataToMap({
-                  datasets: [
-                    {
-                      info: {
-                        id: datasetId,
-                        label: args.datasetName,
-                        type: types[args.type],
-                        format: 'rows'
-                      },
-                      data: {fields: metadata.fields ?? [], rows: []},
-                      metadata,
-                      supportedFilterTypes: [
-                        ALL_FIELD_TYPES.real,
-                        ALL_FIELD_TYPES.integer,
-                        ALL_FIELD_TYPES.boolean,
-                        ...(args.type === 'vectorTile' ? [ALL_FIELD_TYPES.string] : [])
-                      ],
-                      disableDataOperation: true
-                    }
-                  ],
-                  options: {autoCreateLayers: false, centerMap: false}
-                })
-              );
-            })
-            .then(finish, reject)
-            .finally(() => execution.signal?.removeEventListener('abort', onAbort));
-        });
+        await registerRemoteDataset(
+          ctx,
+          {
+            info: {
+              id: datasetId,
+              label: args.datasetName,
+              type: types[args.type],
+              format: 'rows'
+            },
+            data: {fields: metadata.fields ?? [], rows: []},
+            metadata,
+            supportedFilterTypes: [
+              ALL_FIELD_TYPES.real,
+              ALL_FIELD_TYPES.integer,
+              ALL_FIELD_TYPES.boolean,
+              ...(args.type === 'vectorTile'
+                ? [ALL_FIELD_TYPES.string, ALL_FIELD_TYPES.timestamp]
+                : [])
+            ],
+            disableDataOperation: true
+          },
+          {signal: execution.signal, source: 'Tileset'}
+        );
         return {
           success: true,
           commandId: id,
@@ -302,7 +276,7 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
             datasetId,
             layerType: args.type,
             fields: metadata.fields ?? [],
-            ...(args.type === 'wms'
+            ...(args.type === 'wms' || args.type === 'arcgisImage'
               ? {layers: metadata.layers.map(layer => ({name: layer.name, title: layer.title}))}
               : {})
           }

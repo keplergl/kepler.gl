@@ -97,6 +97,7 @@ export {
   zarrVisConfigs
 } from './zarr-layer/zarr-layer';
 export {default as ZarrLayerIcon} from './zarr-layer/zarr-layer-icon';
+export {findVerticalDimension, getTimeWindow} from './zarr-layer/zarr-time-series';
 export {applyZarrColormap, estimateZarrDataRange} from './zarr-layer/zarr-colormap';
 export type {ZarrColormapOptions, ZarrTileImage} from './zarr-layer/zarr-colormap';
 export {
@@ -106,6 +107,7 @@ export {
   PRESET_OPTIONS
 } from './raster-tile/config';
 export {getCategoricalColormapDataUrl} from './raster-tile/image';
+export {getRasterElevationSource, isRasterElevationAvailable} from './raster-tile/dem-terrain';
 export {
   computeDerivedValue,
   computeRasterZonalStats,
@@ -128,6 +130,8 @@ export * from './raster-tile/types';
 export * from './raster-tile/raster-tile-utils';
 
 export {default as WMSLayerIcon} from './wms-layer/wms-layer-icon';
+export {getWMSChartValues} from './wms-layer/wms-layer';
+export {default as ArcGISImageLayerIcon} from './arcgis-image-layer/arcgis-image-layer-icon';
 
 import {LAYER_TYPES} from '@kepler.gl/constants';
 export {parseGeoJsonRawFeature} from './geojson-layer/geojson-utils';
@@ -166,6 +170,7 @@ export const KeplerGlLayers = {
   VectorTileLayer,
   RasterTileLayer,
   WMSLayer,
+  ArcGISImageLayer,
   Tile3DLayer,
   BitmapOverlayLayer,
   ZarrLayer
@@ -196,6 +201,7 @@ export const LayerClasses = {
   [LAYER_TYPES['vectorTile']]: VectorTileLayer,
   [LAYER_TYPES['rasterTile']]: RasterTileLayer,
   [LAYER_TYPES.wms]: WMSLayer,
+  [LAYER_TYPES.arcgisImage]: ArcGISImageLayer,
   [LAYER_TYPES.tile3d]: Tile3DLayer,
   [LAYER_TYPES.bitmap]: BitmapOverlayLayer,
   [LAYER_TYPES.zarr]: ZarrLayer
@@ -212,8 +218,16 @@ export {
   default as ScenegraphLayer,
   scenegraphVisConfigs,
   toCorsSafeGcsUrl,
-  migrateLegacyScenegraphVisConfig
+  migrateLegacyScenegraphVisConfig,
+  fetchGltf
 } from './scenegraph-layer/scenegraph-layer';
+export type {
+  ScenegraphFetchOptions,
+  ScenegraphLayerColumnsConfig,
+  ScenegraphLayerVisConfig,
+  ScenegraphLayerVisConfigSettings
+} from './scenegraph-layer/scenegraph-layer';
+export {MAX_SCENEGRAPH_MODELS} from './scenegraph-layer/scenegraph-model-utils';
 export {default as ScenegraphLayerIcon} from './scenegraph-layer/scenegraph-layer-icon';
 
 import {
@@ -224,6 +238,7 @@ import {
   getCursor
 } from './editor-layer/editor-layer-utils';
 import WMSLayer from './wms-layer/wms-layer';
+import ArcGISImageLayer from './arcgis-image-layer/arcgis-image-layer';
 export const EditorLayerUtils = {
   isDrawingActive,
   onClick,
@@ -239,6 +254,9 @@ export {
   isPointCountLabel,
   POINT_COUNT_FIELD_NAME
 } from './aggregation-count-label';
+export {getTextLabelFields, mapTextLabelField} from './layer-text-label';
 
 export * from './layer-update';
 export * from './layer-utils';
+export * from './layer-pattern-utils';
+export {getSymbolRadiusProps, usesMercatorSymbolSizing} from './symbol-radius';

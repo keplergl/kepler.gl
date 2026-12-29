@@ -3,13 +3,20 @@
 
 import type {RoomCommand} from './types';
 import {z} from 'zod';
-import {DatasetType, GEOJSON_FIELDS} from '@kepler.gl/constants';
-import {LayerClasses} from '@kepler.gl/layers';
+import {
+  ALL_FIELD_TYPES,
+  CHANNEL_SCALES,
+  DatasetType,
+  FIELD_OPTS,
+  GEOJSON_FIELDS
+} from '@kepler.gl/constants';
+import {KeplerGlLayers, LayerClasses} from '@kepler.gl/layers';
 import type KeplerTable from '@kepler.gl/table';
 import type {Datasets} from '@kepler.gl/table';
 import {findDefaultLayer, findMapBounds} from '@kepler.gl/reducers';
 import {addLayer as addLayerAction, fitBounds} from '@kepler.gl/actions';
 import type {KeplerContext} from './types';
+import {buildDonutComposition, donutOptions} from './donut-options';
 import {layerOptionsSchema, validateLayerOptions} from './layer-options-command';
 import {
   buildSurfaceLayer,
@@ -55,6 +62,16 @@ export function guessDefaultLayer(
       const layer = new LayerClasses.hexagon(props[0]);
       return layer;
     }
+  } else if (layerType === 'grid') {
+    // Like hexagon, grid never appears among the auto-detected default layers.
+    if (dataset.fieldPairs && dataset.fieldPairs.length > 0) {
+      const layer = new LayerClasses.grid({
+        isVisible: true,
+        label: 'Grid',
+        columns: dataset.fieldPairs[0].pair
+      });
+      return layer;
+    }
   } else if (layerType === 'cluster') {
     if (dataset.fieldPairs && dataset.fieldPairs.length > 0) {
       const props = dataset.fieldPairs.map(fieldPair => ({
@@ -92,11 +109,12 @@ export function guessDefaultLayer(
       lat1: pairs[1].pair.lat,
       lng1: pairs[1].pair.lng
     };
-    if (options?.countColumn && dataset.getColumnFieldIdx(options.countColumn) >= 0) {
-      columns.count = {
-        value: options.countColumn,
-        fieldIdx: dataset.getColumnFieldIdx(options.countColumn)
-      };
+    if (options?.countColumn !== undefined) {
+      const fieldIdx = dataset.getColumnFieldIdx(options.countColumn);
+      if (fieldIdx < 0) {
+        throw new Error(`Flow weight column "${options.countColumn}" not found.`);
+      }
+      columns.count = {value: options.countColumn, fieldIdx};
     }
     // LayerClasses' computed keys (keyMirror) aren't statically named, so
     // access flow like the trip branch accesses trip: through an `as any` cast.
@@ -108,7 +126,7 @@ export function guessDefaultLayer(
     return layer;
   }
   const defaultLayers = findDefaultLayer(dataset, LayerClasses as any);
-  const layer = defaultLayers.find(l => l.type === layerType);
+  const layer = defaultLayers.find(l => l.type === (layerType === 'h3' ? 'hexagonId' : layerType));
   // Return null (not a fallback to the first default layer) when the requested
   // type can't be created — silently substituting a different layer type (e.g.
   // requesting "h3" and getting a point layer) violates the command contract
@@ -116,15 +134,68 @@ export function guessDefaultLayer(
   return layer || null;
 }
 
+function buildPointLayer(dataset: KeplerTable, latitudeColumn?: string, longitudeColumn?: string) {
+  if (!latitudeColumn || !longitudeColumn) {
+    throw new Error('Provide both latitudeColumn and longitudeColumn.');
+  }
+  const lat = dataset.getColumnField(latitudeColumn);
+  const lng = dataset.getColumnField(longitudeColumn);
+  if (!lat || !lng) {
+    const missing = !lat ? latitudeColumn : longitudeColumn;
+    const available = dataset.fields.map(field => field.name).join(', ');
+    throw new Error(
+      `Column "${missing}" not found in dataset "${dataset.label}". Available columns: ${available}`
+    );
+  }
+
+  const {PointLayer} = KeplerGlLayers;
+  const match = PointLayer.findDefaultLayerProps(dataset).props.find(
+    ({columns}) => columns?.lat.value === latitudeColumn && columns?.lng.value === longitudeColumn
+  );
+  const layer = new PointLayer({
+    id: uniqueLayerId(),
+    dataId: dataset.id,
+    ...match,
+    columns: match?.columns ?? {
+      lat: {value: lat.name, fieldIdx: lat.fieldIdx},
+      lng: {value: lng.name, fieldIdx: lng.fieldIdx}
+    }
+  });
+  return layer.setInitialLayerConfig(dataset);
+}
+
+function buildGeojsonLayer(dataset: KeplerTable, geometryColumn: string) {
+  const field = dataset.getColumnField(geometryColumn);
+  if (!field) throw new Error(`Column "${geometryColumn}" not found.`);
+
+  const layer = new KeplerGlLayers.GeojsonLayer({
+    dataId: dataset.id,
+    columns: {geojson: {value: field.name, fieldIdx: field.fieldIdx}}
+  });
+  layer.setInitialLayerConfig(dataset);
+  // Arrow can expose encoded geometry as a plain field. Use the geometry types
+  // the native initializer found, so validation does not parse the cells again.
+  if (
+    field.type !== ALL_FIELD_TYPES.geojson &&
+    field.type !== ALL_FIELD_TYPES.geoarrow &&
+    !Object.values(layer.meta.featureTypes ?? {}).some(Boolean)
+  ) {
+    throw new Error(`Column "${geometryColumn}" does not contain supported geometry.`);
+  }
+  return layer;
+}
+
 const additionalLayerTypes = [
   'a5',
   'geohash',
   'icon',
   '3D',
+  'donut',
   'bitmap',
   'vectorTile',
   'rasterTile',
   'wms',
+  'arcgisImage',
   'tile3d'
 ] as const;
 const explicitColumns = z.record(z.string(), z.string().min(1));
@@ -144,6 +215,7 @@ function buildAdditionalLayer(
     vectorTile: DatasetType.VECTOR_TILE,
     rasterTile: DatasetType.RASTER_TILE,
     wms: DatasetType.WMS_TILE,
+    arcgisImage: DatasetType.ARCGIS_IMAGE,
     tile3d: DatasetType.TILE_3D
   };
   if (datasetTypes[type] && dataset.type !== datasetTypes[type]) {
@@ -158,28 +230,37 @@ function buildAdditionalLayer(
   }
   if (input.geometryColumn && input.latitudeColumn)
     throw new Error('Choose geometry or latitude/longitude columns.');
-  const isPositionLayer = ['icon', '3D'].includes(type);
+  const isPositionLayer = ['icon', '3D', 'donut'].includes(type);
   if (isPositionLayer) {
     if (input.latitudeColumn && input.longitudeColumn) {
       names.lat = input.latitudeColumn;
       names.lng = input.longitudeColumn;
     } else if (!input.geometryColumn && !names.geojson) {
-      const pair = dataset.fieldPairs?.[0]?.pair;
+      // Complete a single mapped coordinate from its own pair, never another one.
+      const pair = dataset.fieldPairs?.find(
+        ({pair: {lat, lng}}) =>
+          (!names.lat || names.lat === lat.value) && (!names.lng || names.lng === lng.value)
+      )?.pair;
       if (pair) {
         names.lat ??= pair.lat.value;
         names.lng ??= pair.lng.value;
       }
+      if (Boolean(names.lat) !== Boolean(names.lng)) {
+        throw new Error('Provide both columns.lat and columns.lng.');
+      }
     }
     if (input.geometryColumn) names.geojson = input.geometryColumn;
+    if (names.geojson && (names.lat || names.lng)) {
+      throw new Error('Choose geometry or latitude/longitude columns.');
+    }
   }
-  const columnMode =
-    type === '3D'
-      ? names.geojson
-        ? 'geojson'
-        : names.lat
-        ? 'points'
-        : props.columnMode
-      : props.columnMode;
+  const columnMode = isPositionLayer
+    ? names.geojson
+      ? 'geojson'
+      : names.lat
+      ? 'points'
+      : props.columnMode
+    : props.columnMode;
   const layer = new LayerClass({...props, dataId: dataset.id, ...(columnMode ? {columnMode} : {})});
   const allowed = Object.keys(layer.config.columns);
   for (const [key, name] of Object.entries(names)) {
@@ -441,18 +522,19 @@ function applyColorConfig(
       }
     }
 
-    // colorType is optional; when omitted, default to a continuous (breaks)
-    // scale so numeric fields colored via colorBy aren't mis-colored as
-    // categorical. Only an explicit 'unique' selects the categorical scale.
-    const colorScale = colorType === 'unique' ? 'customOrdinal' : 'custom';
+    const automaticScales = FIELD_OPTS[colorField.type]?.scale[CHANNEL_SCALES.color] ?? [];
+    const categoricalScale = automaticScales.find(
+      scale => scale === 'ordinal' || scale === 'customOrdinal'
+    );
+    const colorScale = providedColorMap?.length
+      ? colorType === 'unique'
+        ? 'customOrdinal'
+        : 'custom'
+      : colorType === 'unique' && categoricalScale
+      ? categoricalScale
+      : automaticScales[0];
 
-    // Only force a custom palette when the caller provided an explicit
-    // colorMap. A synthetic single-entry colorMap ({value: null, color:
-    // '#333333'}) would route through kepler's custom colorMap scale path and
-    // render everything as the no-value/unknown color; without an explicit
-    // colorMap, bind the color field and let kepler.gl's default color range
-    // apply.
-    const colorRange = providedColorMap
+    const colorRange = providedColorMap?.length
       ? ({
           name: 'color.customPalette',
           type: 'custom',
@@ -467,9 +549,11 @@ function applyColorConfig(
         newLayer.config.visConfig['colorRange'] = {...colorRange};
       }
     } else {
-      newLayer.config['colorScale'] = colorScale;
+      if (colorScale) {
+        newLayer.config['colorScale'] = colorScale;
+        newLayer.config['strokeColorScale'] = colorScale;
+      }
       newLayer.config['colorField'] = colorField;
-      newLayer.config['strokeColorScale'] = colorScale;
       newLayer.config['strokeColorField'] = colorField;
       newLayer.config.visConfig['filled'] = true;
       if (colorRange) {
@@ -494,7 +578,7 @@ LAYER TYPES:
 - point: Point markers (requires lat/lng columns)
 - flow: Origin->destination flow map (requires two point lat/lng pairs, auto-detected)
 - flowField: Animated streamlines over a vector field (u/v, speed/direction, or altitude)
-- h3: H3 hexagon cells (requires hexId column)
+- h3: H3 hexagon cells (requires hexId column). Use options.elevationOffsetField for the base and options.sizeField with enable3d for extrusion.
 - geojson: Polygon/geometry features (uses geometry column, usually auto-detected)
 - hexagon: Hexagonal binning of points
 - heatmap: Heat map visualization
@@ -504,9 +588,10 @@ LAYER TYPES:
 - trip: Animated trip (flights, deliveries, vessels)
 - s2: S2 geometry cells
 - a5/geohash: Indexed cells (columns.token)
-- icon: Markers with named icons (columns.lat/lng/icon)
+- icon: Markers with named icons at points or geometry centroids (columns.lat/lng/icon or geojson/icon)
+- donut: Clustered composition rings at points or geometry centroids; each segment sums a numeric field (columns.lat/lng or geojson; required donut.categories)
 - 3D: glTF models at points or geometry centroids (columns, options.scenegraph)
-- bitmap/vectorTile/rasterTile/wms/tile3d: Matching datasets imported with map.load-tileset
+- bitmap/vectorTile/rasterTile/wms/arcgisImage/tile3d: Matching datasets imported with map.load-tileset
 - contour: Density contours or a scalar surface (lat/lng or geometry; optional contour.weightColumn)
 - voronoi: Nearest-site mosaic (lat/lng or geometry centroids; voronoi.boundsPadding)
 - zarr: Raster variable from a Zarr dataset imported with map.load-zarr (zarr.variable, dimensionIndexes, axis, frame, rescale)
@@ -562,11 +647,14 @@ For geojson datasets:
         .describe('The name (label) or id of the dataset. Prefer the label when known.'),
       latitudeColumn: z.string().optional(),
       longitudeColumn: z.string().optional(),
-      geometryColumn: z.string().optional().describe('Geometry field for contour or voronoi.'),
+      geometryColumn: z
+        .string()
+        .optional()
+        .describe('Geometry field for GeoJSON, contour or Voronoi.'),
       columns: explicitColumns
         .optional()
         .describe(
-          'Explicit mappings for a5/geohash (token), icon (lat/lng/icon), or 3D (lat/lng/altitude or geojson).'
+          'Explicit mappings for a5/geohash (token), icon (lat/lng/icon or geojson/icon), donut (lat/lng or geojson), or 3D (lat/lng/altitude or geojson).'
         ),
       options: layerOptionsSchema
         .optional()
@@ -576,6 +664,9 @@ For geojson datasets:
       contour: contourOptions.optional(),
       voronoi: voronoiOptions.optional(),
       zarr: zarrOptions.optional(),
+      donut: donutOptions
+        .optional()
+        .describe('Required for layerType "donut": the numeric fields that form its segments.'),
       layerName: z
         .string()
         .optional()
@@ -657,12 +748,14 @@ For geojson datasets:
         contour?: z.infer<typeof contourOptions>;
         voronoi?: z.infer<typeof voronoiOptions>;
         zarr?: z.infer<typeof zarrOptions>;
+        donut?: z.infer<typeof donutOptions>;
       };
       const {
         datasetName,
         layerName,
         latitudeColumn,
         longitudeColumn,
+        geometryColumn,
         layerType,
         simpleColor,
         colorBy,
@@ -718,7 +811,7 @@ For geojson datasets:
         // one of three modes), so it does not go through guessDefaultLayer —
         // that path only auto-detects the u/v case and would ignore explicit
         // column names.
-        let layer = additionalLayerTypes.includes(layerType as any)
+        const layer = additionalLayerTypes.includes(layerType as any)
           ? buildAdditionalLayer(dataset, layerType, args)
           : layerType === 'contour' || layerType === 'voronoi'
           ? buildSurfaceLayer(dataset, layerType, args)
@@ -726,45 +819,34 @@ For geojson datasets:
           ? buildZarrLayer(dataset, args.zarr)
           : layerType === 'flowField'
           ? buildFlowFieldLayer(dataset, {latitudeColumn, longitudeColumn}, flowField)
+          : layerType === 'point' && (latitudeColumn !== undefined || longitudeColumn !== undefined)
+          ? buildPointLayer(dataset, latitudeColumn, longitudeColumn)
+          : layerType === 'geojson' && geometryColumn !== undefined
+          ? buildGeojsonLayer(dataset, geometryColumn)
           : guessDefaultLayer(dataset, layerType, {countColumn});
 
-        if (!layer) {
-          if (layerType === 'point' && latitudeColumn && longitudeColumn) {
-            // Validate both columns exist before building the config —
-            // getColumnFieldIdx returns -1 for a missing column, and an
-            // invalid fieldIdx would dispatch a broken layer config (empty
-            // render / confusing runtime errors).
-            const latIdx = dataset.getColumnFieldIdx(latitudeColumn);
-            const lngIdx = dataset.getColumnFieldIdx(longitudeColumn);
-            if (latIdx < 0 || lngIdx < 0) {
-              const missing = latIdx < 0 ? latitudeColumn : longitudeColumn;
-              const available = dataset.fields?.map((f: any) => f.name).join(', ') ?? '';
-              throw new Error(
-                `Column "${missing}" not found in dataset "${datasetName}". Available columns: ${available}`
-              );
-            }
-            layer = new LayerClasses.point({
-              id: uniqueLayerId(),
-              dataId: datasetId,
-              label: layerName || `${datasetName}-${layerType}`,
-              columns: {
-                lat: {value: latitudeColumn, fieldIdx: latIdx},
-                lng: {value: longitudeColumn, fieldIdx: lngIdx}
-              }
-            });
-          }
-        }
         if (!layer) {
           throw new Error(
             `Could not create ${layerType} layer. Check that the dataset has the required columns.`
           );
         }
 
-        if (args.options !== undefined) {
+        if (layerType === 'donut') {
+          if (simpleColor || colorBy || colorMap || colorType) {
+            throw new Error(
+              'donut colors its segments; use donut.categories[].color instead of ' +
+                'simpleColor/colorBy/colorMap/colorType.'
+            );
+          }
           layer.config.visConfig = {
             ...layer.config.visConfig,
-            ...validateLayerOptions(layer, dataset, args.options)
+            composition: buildDonutComposition(dataset, args.donut)
           };
+        }
+        if (args.options !== undefined) {
+          const {options, bindings} = validateLayerOptions(layer, dataset, args.options);
+          layer.config.visConfig = {...layer.config.visConfig, ...options};
+          for (const {key, field} of bindings) layer.config[key] = field;
         }
         const newLayer = buildLayerConfig(layer, datasetId, layerName, datasetName, layerType);
         if (['contour', 'zarr'].includes(layerType) && (colorBy || colorMap || colorType)) {
@@ -801,7 +883,7 @@ For geojson datasets:
             dateTimeHint: hasTemporalFields
               ? `DateTime columns detected: ${temporalFields.join(
                   ', '
-                )}. You can call addTimeFilter with one of these columns to enable time-range animation on the map.`
+                )}. Use a TIMESTAMP column with map.add-time-filter for time-range animation; convert date-only columns to TIMESTAMP first.`
               : undefined
           }
         };

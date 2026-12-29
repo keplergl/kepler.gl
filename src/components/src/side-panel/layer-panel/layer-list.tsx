@@ -51,6 +51,7 @@ const SPECIALIZED_DATASET_TYPES = new Set<string>([
   DatasetType.VECTOR_TILE,
   DatasetType.RASTER_TILE,
   DatasetType.WMS_TILE,
+  DatasetType.ARCGIS_IMAGE,
   DatasetType.ZARR,
   DatasetType.BITMAP,
   DatasetType.TILE_3D

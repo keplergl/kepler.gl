@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {DONUT_COLORS, h3DefaultElevation} from '@kepler.gl/layers';
+import {visStateSchema} from '@kepler.gl/schemas';
 import {getAddLayerCommand} from './layer-creation-command';
 import KeplerTable from '@kepler.gl/table';
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
+import {processArrowTable} from '@kepler.gl/processors';
+import {Table, Utf8, vectorFromArray} from 'apache-arrow';
 import {getLayerOptionsCommand, getSetLayerOptionsCommand} from './layer-options-command';
 
 /**
@@ -141,6 +145,50 @@ describe('map.add-layer (range options)', () => {
       }
     }
   );
+});
+
+describe('map.add-layer (aggregation layers)', () => {
+  it.each(['grid', 'hexagon', 'cluster', 'heatmap'])(
+    'creates %s from detected coordinates',
+    async layerType => {
+      const table = await makeTwoPairTable();
+      const {ctx, getDispatched} = makeCtx(table);
+      expect(
+        await getAddLayerCommand(ctx as any).execute({} as any, {
+          datasetName: table.id,
+          layerType,
+          layerName: 'Density'
+        })
+      ).toMatchObject({success: true});
+      const state = visStateReducer(
+        {...INITIAL_VIS_STATE, datasets: {[table.id]: table}},
+        getDispatched()
+      );
+      expect(state.layers).toHaveLength(1);
+      expect(state.layers[0]).toMatchObject({
+        type: layerType,
+        config: {
+          label: 'Density',
+          columns: {lat: {value: 'origin_lat'}, lng: {value: 'origin_lng'}}
+        }
+      });
+    }
+  );
+
+  it('rejects grid without coordinates', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {fields: [{name: 'count', type: ALL_FIELD_TYPES.integer}], rows: [[1]]} as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'grid'
+      })
+    ).toMatchObject({success: false, error: expect.stringContaining('required columns')});
+    expect(getDispatched()).toBeNull();
+  });
 });
 
 describe('map.add-layer (surface layers)', () => {
@@ -628,6 +676,108 @@ describe('map.add-layer (colorMap validation)', () => {
   });
 });
 
+describe('map.add-layer (donut)', () => {
+  async function donutContext() {
+    const table = new KeplerTable({info: {id: 'mix', label: 'Mix'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'lat', type: ALL_FIELD_TYPES.real},
+          {name: 'lng', type: ALL_FIELD_TYPES.real},
+          {name: 'solar', type: ALL_FIELD_TYPES.integer},
+          {name: 'wind', type: ALL_FIELD_TYPES.real},
+          {name: 'name', type: ALL_FIELD_TYPES.string},
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson}
+        ],
+        rows: [[37, -122, 3, 1.5, 'a', {type: 'Point', coordinates: [1, 2]}]]
+      } as any
+    });
+    let state: any = {...INITIAL_VIS_STATE, datasets: {mix: table}};
+    const dispatch = jest.fn(action => {
+      state = visStateReducer(state, action);
+    });
+    const ctx = {...makeCtx(table).ctx, getVisState: () => state, dispatch} as any;
+    const run = async (command, input) => (await command.execute({}, input)) as CommandResult;
+    return {
+      dispatch,
+      layers: () => state.layers,
+      add: input =>
+        run(getAddLayerCommand(ctx), {datasetName: 'mix', layerType: 'donut', ...input}),
+      set: input => run(getSetLayerOptionsCommand(ctx), input),
+      read: layerId => run(getLayerOptionsCommand(ctx), {layerId})
+    };
+  }
+  const donut = {categories: [{field: 'solar', color: [255, 200, 0]}, {field: 'wind'}]};
+
+  it.each([
+    [{}, 'points', {lat: {value: 'lat'}, lng: {value: 'lng'}}],
+    [{geometryColumn: 'shape'}, 'geojson', {geojson: {value: 'shape'}}]
+  ])('creates donuts positioned by %j', async (position, columnMode, columns) => {
+    const {add, layers} = await donutContext();
+    expect(await add({...position, donut, options: {radius: 40}})).toMatchObject({success: true});
+    expect(layers()).toHaveLength(1);
+    expect(layers()[0]).toMatchObject({type: 'donut', config: {columnMode, columns}});
+    expect(layers()[0].config.visConfig.radius).toBe(40);
+    expect(layers()[0].getCategories()).toMatchObject([
+      {field: 'solar', label: 'solar', color: [255, 200, 0]},
+      {field: 'wind', label: 'wind'}
+    ]);
+  });
+
+  it.each([
+    ['earlier', [{field: 'solar', color: DONUT_COLORS[1]}, {field: 'wind'}]],
+    ['later', [{field: 'solar'}, {field: 'wind', color: DONUT_COLORS[0]}]]
+  ])('does not default to a color used by the %s segment', async (_, categories) => {
+    const {add, set, read} = await donutContext();
+    const layerId = (await add({donut})).data?.layerId;
+    const added = (await add({donut: {categories}})).data?.layerId;
+    await set({layerId, donut: {categories}});
+    for (const id of [added, layerId]) {
+      const colors = ((await read(id)).data?.donut as any).categories.map(({color}) => color);
+      expect(colors).toHaveLength(2);
+      expect(colors[0]).not.toEqual(colors[1]);
+      categories.forEach(({color}: any, index) => {
+        if (color) expect(colors[index]).toEqual(color);
+      });
+    }
+  });
+
+  it('replaces the segments and reads them back', async () => {
+    const {add, set, read} = await donutContext();
+    const {data} = await add({donut});
+    const layerId = data?.layerId;
+    const categories = [{field: 'wind', label: 'Wind (MW)', color: [0, 120, 255]}];
+    expect(await set({layerId, donut: {categories}})).toMatchObject({success: true});
+    expect((await read(layerId)).data?.donut).toEqual({categories});
+  });
+
+  it.each([
+    [{}, 'requires donut.categories'],
+    [{donut: {categories: []}}, 'categories'],
+    [{donut: {categories: [{field: 'name'}]}}, 'numeric field'],
+    [{donut: {categories: [{field: 'missing'}]}}, 'numeric field'],
+    [{donut: {categories: [{field: 'solar'}, {field: 'solar'}]}}, 'different field'],
+    [{donut, colorBy: 'solar'}, 'donut.categories[].color']
+  ])('rejects %j without creating a layer', async (input, error) => {
+    const {add, dispatch} = await donutContext();
+    expect(await add(input)).toMatchObject({
+      success: false,
+      error: expect.stringContaining(error)
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid segment edits and keeps the current ones', async () => {
+    const {add, set, read} = await donutContext();
+    const layerId = (await add({donut})).data?.layerId;
+    const before = (await read(layerId)).data?.donut;
+    expect(await set({layerId, donut: {categories: [{field: 'name'}]}})).toMatchObject({
+      success: false
+    });
+    expect((await read(layerId)).data?.donut).toEqual(before);
+  });
+});
+
 describe('map.add-layer (additional layers)', () => {
   it.each(['a5', 'geohash', 'icon', '3D'])(
     'creates %s with explicit field mappings',
@@ -659,6 +809,100 @@ describe('map.add-layer (additional layers)', () => {
     }
   );
 
+  it.each(['icon', '3D'])('creates %s from a geometry column', async layerType => {
+    const table = new KeplerTable({info: {id: 'shapes', label: 'Shapes'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson},
+          {name: 'symbol', type: ALL_FIELD_TYPES.string}
+        ],
+        rows: [[{type: 'Point', coordinates: [1, 2]}, 'place']]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    const result = (await getAddLayerCommand(ctx as any).execute({} as any, {
+      datasetName: table.id,
+      layerType,
+      geometryColumn: 'shape',
+      ...(layerType === 'icon'
+        ? {columns: {icon: 'symbol'}}
+        : {options: {scenegraph: 'https://example.com/tree.glb'}})
+    })) as CommandResult;
+    expect(result).toMatchObject({success: true});
+    expect(getDispatched().config).toMatchObject({
+      type: layerType,
+      config: {columnMode: 'geojson', columns: {geojson: 'shape'}}
+    });
+  });
+
+  it.each([
+    {geometryColumn: 'shape', columns: {lat: 'y', lng: 'x', icon: 'symbol'}},
+    {latitudeColumn: 'y', longitudeColumn: 'x', columns: {geojson: 'shape', icon: 'symbol'}},
+    {columns: {geojson: 'shape', lat: 'y', lng: 'x', icon: 'symbol'}}
+  ])('rejects icons positioned by both geometry and coordinates: %j', async args => {
+    const table = new KeplerTable({info: {id: 'shapes', label: 'Shapes'}} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson},
+          {name: 'symbol', type: ALL_FIELD_TYPES.string},
+          {name: 'y', type: ALL_FIELD_TYPES.real},
+          {name: 'x', type: ALL_FIELD_TYPES.real}
+        ],
+        rows: [[{type: 'Point', coordinates: [1, 2]}, 'place', 2, 1]]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'icon',
+        ...args
+      })
+    ).toMatchObject({success: false, error: expect.stringContaining('Choose geometry or')});
+    expect(getDispatched()).toBeNull();
+  });
+
+  describe.each([
+    ['donut', {donut: {categories: [{field: 'count'}]}}],
+    ['icon', {columns: {icon: 'count'}}],
+    ['3D', {options: {scenegraph: 'https://example.com/tree.glb'}}]
+  ])('%s with one mapped coordinate', (layerType, args: any) => {
+    const add = async columns => {
+      const table = await makeTwoPairTable();
+      const {ctx, getDispatched} = makeCtx(table);
+      const result = await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType,
+        ...args,
+        columns: {...args.columns, ...columns}
+      });
+      return {result, layer: getDispatched()};
+    };
+
+    it.each([{lat: 'dest_lat'}, {lng: 'dest_lng'}])(
+      'completes %j from the same coordinate pair',
+      async columns => {
+        const {result, layer} = await add(columns);
+        expect(result).toMatchObject({success: true});
+        expect(layer.config.config.columns).toMatchObject({lat: 'dest_lat', lng: 'dest_lng'});
+      }
+    );
+
+    it.each([{lat: 'count'}, {lng: 'count'}])(
+      'rejects %j, which belongs to no coordinate pair',
+      async columns => {
+        const {result, layer} = await add(columns);
+        expect(result).toMatchObject({
+          success: false,
+          error: expect.stringContaining('Provide both columns.lat and columns.lng')
+        });
+        expect(layer).toBeNull();
+      }
+    );
+  });
+
   it.each([
     [
       'bitmap',
@@ -668,6 +912,7 @@ describe('map.add-layer (additional layers)', () => {
     ['vectorTile', DatasetType.VECTOR_TILE, {}],
     ['rasterTile', DatasetType.RASTER_TILE, {}],
     ['wms', DatasetType.WMS_TILE, {layers: [{name: 'roads'}]}],
+    ['arcgisImage', DatasetType.ARCGIS_IMAGE, {layers: [{name: '', title: 'Default view'}]}],
     ['tile3d', DatasetType.TILE_3D, {}]
   ])('creates %s from the matching remote dataset', async (layerType, type, metadata) => {
     const table = new KeplerTable({info: {id: 'remote', type}, metadata} as any);
@@ -765,4 +1010,360 @@ it('rejects date-only event pulse fields during layer creation', async () => {
     })
   ).toMatchObject({success: false, error: expect.stringContaining('timestamp field')});
   expect(getDispatched()).toBeNull();
+});
+
+describe('map.add-layer (explicit columns and native defaults)', () => {
+  async function createLayer(table: KeplerTable, input: Record<string, unknown>) {
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {datasetName: table.id, ...input})
+    ).toMatchObject({success: true});
+    return visStateReducer({...INITIAL_VIS_STATE, datasets: {[table.id]: table}}, getDispatched());
+  }
+
+  it('keeps the matching altitude and radius for an explicitly selected point pair', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: ['lat', 'lng', 'dest_lat', 'dest_lng', 'dest_altitude', 'dest_radius'].map(
+          name => ({name, type: ALL_FIELD_TYPES.real})
+        ),
+        rows: [
+          [0, 1, 2, 3, 200, 4],
+          [1, 2, 3, 4, 300, 8]
+        ]
+      } as any
+    });
+    const state = await createLayer(table, {
+      layerType: 'point',
+      latitudeColumn: 'dest_lat',
+      longitudeColumn: 'dest_lng'
+    });
+    expect(state.layers[0].config).toMatchObject({
+      columns: {
+        lat: {value: 'dest_lat'},
+        lng: {value: 'dest_lng'},
+        altitude: {value: 'dest_altitude'}
+      },
+      sizeField: {name: 'dest_radius'}
+    });
+  });
+
+  it('applies native polygon styling to the selected geometry before caller options', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}],
+        rows: [
+          [
+            {
+              type: 'Polygon',
+              coordinates: [
+                [
+                  [0, 0],
+                  [1, 0],
+                  [0, 1],
+                  [0, 0]
+                ]
+              ]
+            }
+          ]
+        ]
+      } as any
+    });
+    const input = {layerType: 'geojson', geometryColumn: '_geojson'};
+    const state = await createLayer(table, input);
+    expect(state.layers[0].config.visConfig.filled).toBe(true);
+    const outlined = await createLayer(table, {...input, options: {filled: false}});
+    expect(outlined.layers[0].config.visConfig.filled).toBe(false);
+  });
+
+  it('renders explicit geometry stored as UTF-8 in Arrow', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    const geometry = {type: 'Point', coordinates: [1, 2]};
+    const data = processArrowTable({
+      shape: 'arrow-table',
+      data: new Table({_geojson: vectorFromArray([JSON.stringify(geometry)], new Utf8())})
+    });
+    if (!data) throw new Error('Invalid Arrow fixture');
+    await table.importData({data});
+    const state = await createLayer(table, {layerType: 'geojson', geometryColumn: '_geojson'});
+    expect(state.layerData[0].data).toMatchObject([{geometry}]);
+  });
+
+  it.each(['category', 'missing'])(
+    'rejects an unusable geometry column %s',
+    async geometryColumn => {
+      const table = new KeplerTable({color: [255, 0, 0]} as any);
+      await table.importData({
+        data: {
+          fields: [{name: 'category', type: ALL_FIELD_TYPES.string}],
+          rows: [['north']]
+        } as any
+      });
+      const {ctx, getDispatched} = makeCtx(table);
+      expect(
+        await getAddLayerCommand(ctx as any).execute({} as any, {
+          datasetName: table.id,
+          layerType: 'geojson',
+          geometryColumn
+        })
+      ).toMatchObject({success: false, error: expect.stringContaining(geometryColumn)});
+      expect(getDispatched()).toBeNull();
+    }
+  );
+
+  it('keeps integer categories distinct without an explicit color map', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: ['lat', 'lng', 'category'].map(name => ({name, type: ALL_FIELD_TYPES.integer})),
+        rows: [
+          [0, 0, 1],
+          [1, 1, 2],
+          [2, 2, 100]
+        ]
+      } as any
+    });
+    const state = await createLayer(table, {
+      layerType: 'point',
+      colorBy: 'category',
+      colorType: 'unique'
+    });
+    const {colorDomain} = state.layers[0].config;
+    expect(colorDomain).toHaveLength(3);
+    expect(colorDomain).toEqual(expect.arrayContaining([1, 2, 100]));
+  });
+
+  it('honors both point columns when other coordinate pairs can be detected', async () => {
+    const table = await makeTwoPairTable();
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'point',
+        latitudeColumn: 'dest_lat',
+        longitudeColumn: 'origin_lng'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config.config.columns).toMatchObject({
+      lat: 'dest_lat',
+      lng: 'origin_lng'
+    });
+  });
+
+  it('honors the requested GeoJSON field rather than the reserved default', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    const feature = (x: number) => ({
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [x, 0]},
+      properties: {}
+    });
+    await table.importData({
+      data: {
+        fields: ['_geojson', 'alternate'].map(name => ({name, type: ALL_FIELD_TYPES.geojson})),
+        rows: [[feature(0), feature(20)]]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'geojson',
+        geometryColumn: 'alternate'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config.config.columns).toMatchObject({geojson: 'alternate'});
+  });
+
+  it('uses a native automatic numeric scale when no breaks are supplied', async () => {
+    const table = await makeTwoPairTable();
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'point',
+        colorBy: 'count'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config.config).toMatchObject({
+      colorScale: 'quantize',
+      colorField: {name: 'count'}
+    });
+    expect(getDispatched().config.config.visConfig.colorRange.colorMap).toBeUndefined();
+  });
+
+  it.each(['add', 'update'])('binds independent H3 base and height fields on %s', async step => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'hex_id', type: ALL_FIELD_TYPES.h3},
+          {name: 'elevation_m', type: ALL_FIELD_TYPES.integer},
+          {name: 'slope', type: ALL_FIELD_TYPES.real}
+        ],
+        rows: [
+          ['8928308280fffff', -5000, 0.5],
+          ['8928308280bffff', 4080, 2.5]
+        ]
+      } as any
+    });
+    let state = {...INITIAL_VIS_STATE, datasets: {[table.id]: table}};
+    const ctx = {
+      ...makeCtx(table).ctx,
+      getVisState: () => state,
+      dispatch: action => {
+        state = visStateReducer(state, action);
+      }
+    };
+    const options = {
+      sizeField: 'slope',
+      elevationOffsetField: 'elevation_m',
+      enable3d: false,
+      sizeRange: [0, 908],
+      elevationScale: 10,
+      fixedHeight: false,
+      enableElevationZoomFactor: false
+    };
+    const add = getAddLayerCommand(ctx as any);
+    const input = {datasetName: table.id, layerType: 'h3', colorBy: 'elevation_m'};
+    expect(
+      await add.execute({} as any, {...input, options: {elevationOffsetField: 'hex_id'}})
+    ).toMatchObject({
+      success: false
+    });
+    expect(state.layers).toHaveLength(0);
+    expect(
+      await add.execute({} as any, {
+        ...input,
+        options: step === 'add' ? options : {enable3d: false}
+      })
+    ).toMatchObject({success: true});
+    const layerId = state.layers[0].id;
+    const read = () => getLayerOptionsCommand(ctx as any).execute({} as any, {layerId});
+    const set = (options: Record<string, unknown>) =>
+      getSetLayerOptionsCommand(ctx as any).execute({} as any, {layerId, options});
+    if (step === 'update') {
+      expect(await read()).toMatchObject({
+        data: {settings: {sizeField: {value: null, options: ['elevation_m', 'slope']}}}
+      });
+
+      expect(await set(options)).toMatchObject({success: true, data: {options}});
+    }
+    expect(await read()).toMatchObject({
+      data: {
+        settings: {
+          sizeField: {value: 'slope'},
+          elevationOffsetField: {value: 'elevation_m'},
+          enable3d: {value: false}
+        }
+      }
+    });
+    expect(state.layers[0].config).toMatchObject({
+      sizeField: {name: 'slope'},
+      elevationOffsetField: {name: 'elevation_m'},
+      sizeScale: 'linear',
+      elevationOffsetDomain: [-5000, 4080],
+      visConfig: {sizeRange: [0, 908], elevationScale: 10}
+    });
+    expect(state.layers[0].config.visConfig).not.toHaveProperty('sizeField');
+
+    const saved = visStateSchema.v1.save(state).visState;
+    expect(visStateSchema.v1.load(saved).visState?.layers?.[0]?.config).toMatchObject({
+      elevationOffsetField: {name: 'elevation_m'},
+      sizeField: {name: 'slope'}
+    });
+    const render = (resolution: number) => {
+      const layer = state.layers[0];
+      const [deck] = layer.renderLayer({
+        data: layer.formatLayerData(state.datasets, {}),
+        dataset: table,
+        gpuFilter: table.gpuFilter,
+        idx: 0,
+        visible: true,
+        layerCallbacks: {},
+        interactionConfig: {brush: {enabled: false, config: {size: 1}}, tooltip: {enabled: false}},
+        mapState: {latitude: 20, longitude: -157, zoom: 7, width: 1280, height: 720}
+      } as any) as any;
+      deck.state = {resolution, vertices: [], hasPentagon: false, hasMultipleRes: false};
+      deck.context = {viewport: {}};
+      const row = deck.props.data[0];
+      const props = deck.renderLayers().props;
+      const z = resolution === 9 ? props.getPosition(row, {})[2] : props.getPolygon(row, {})[2];
+      return {z, props, row};
+    };
+    for (const resolution of [1, 9]) {
+      const {z, props} = render(resolution);
+      expect(props.extruded).toBe(false);
+      expect(z).toBe(-5000);
+    }
+    expect(
+      await set({enable3d: true, fixedElevation: false, elevationOffsetRange: [25, 125]})
+    ).toMatchObject({success: true});
+    for (const resolution of [1, 9]) {
+      const {z, props, row} = render(resolution);
+      expect(props.extruded).toBe(true);
+      expect(z).toBe(25);
+      expect(props.getElevation(row, {})).toBe(0);
+      expect(props.getElevation(props.data[1], {})).toBeCloseTo(908);
+    }
+
+    // A bad sibling option must not partially clear a valid binding.
+    expect(await set({sizeField: null, elevationOffsetField: 'hex_id'})).toMatchObject({
+      success: false
+    });
+    expect(state.layers[0].config.sizeField?.name).toBe('slope');
+    expect(await set({elevationOffsetField: null, elevationOffset: 15})).toMatchObject({
+      success: true,
+      data: {options: {elevationOffsetField: null, elevationOffset: 15}}
+    });
+    expect(render(9).z).toBe(15);
+    expect(await read()).toMatchObject({
+      data: {settings: {sizeField: {value: 'slope'}, elevationOffsetField: {value: null}}}
+    });
+    expect(await set({sizeField: null, elevationOffset: 0})).toMatchObject({
+      success: true,
+      data: {options: {sizeField: null, elevationOffset: 0}}
+    });
+    const reset = state.layers[0];
+    expect(reset.config).toMatchObject({sizeField: null, elevationOffsetField: null});
+    expect(reset.formatLayerData(state.datasets, {})).toMatchObject({
+      getElevationOffset: 0,
+      getElevation: h3DefaultElevation
+    });
+  });
+
+  it('creates a native H3 layer for the h3 command alias', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: [{name: 'hex_id', type: ALL_FIELD_TYPES.h3}],
+        rows: [['8928308280fffff']]
+      } as any
+    });
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'h3'
+      })
+    ).toMatchObject({success: true});
+    expect(getDispatched().config).toMatchObject({
+      type: 'hexagonId',
+      config: {columns: {hex_id: 'hex_id'}}
+    });
+  });
+
+  it('rejects an explicit misspelled flow weight without dispatching', async () => {
+    const table = await makeTwoPairTable();
+    const {ctx, getDispatched} = makeCtx(table);
+    expect(
+      await getAddLayerCommand(ctx as any).execute({} as any, {
+        datasetName: table.id,
+        layerType: 'flow',
+        countColumn: 'counts'
+      })
+    ).toMatchObject({success: false, error: expect.stringContaining('counts')});
+    expect(getDispatched()).toBeNull();
+  });
 });

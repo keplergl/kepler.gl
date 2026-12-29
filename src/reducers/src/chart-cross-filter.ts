@@ -14,6 +14,24 @@ export function chartFilterIds(chart: ChartConfig): string[] {
   return id ? [id, `${id}-x`, `${id}-y`] : [];
 }
 
+/** Compare numeric bar selections against the original values before GPU rounding or offsetting. */
+export function useCpuForBarRange(filter: Filter, charts: ChartConfig[] = []): Filter {
+  if (
+    filter.type !== 'range' ||
+    !filter.gpu ||
+    !charts.some(
+      chart =>
+        (chart.type === 'barChart' || chart.type === 'horizontalBar') &&
+        chart.crossFilter?.enabled &&
+        chart.crossFilter.filterId === filter.id
+    )
+  ) {
+    return filter;
+  }
+  const {gpuChannel: _gpuChannel, gpuEndChannel: _gpuEndChannel, ...rest} = filter;
+  return {...rest, gpu: false};
+}
+
 export function removeChartFilters<S extends VisState>(
   state: S,
   charts: ChartConfig[]

@@ -6,6 +6,12 @@ export const NATIVE_WEBM_FORMAT = {
   label: 'WebM Native (beta)'
 };
 
+/**
+ * How many pixels the GIF encoder skips between samples when it picks a frame's 256 colors.
+ * Hubble's export panel uses 1000, which misses the colors of small features on the map.
+ */
+export const GIF_SAMPLE_INTERVAL = 10;
+
 export const VIDEO_ENCODING_ERROR =
   'Video encoding failed. Try the original WebM Video format or a lower resolution.';
 

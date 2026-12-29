@@ -3,6 +3,7 @@
 
 // @ts-nocheck
 import {TileLayer, MVTLayer, _Tileset2D} from '@deck.gl/geo-layers';
+import {ScatterplotLayer} from '@deck.gl/layers';
 import {KeplerFilterKeyframes} from '@hubble.gl/core';
 import {
   FILTER_TYPES,
@@ -116,10 +117,10 @@ describe('hubble-utils', () => {
       });
 
       expect(result.keyframes).toEqual([
-        {value: [100, 200]},
-        {value: [200, 300]},
-        {value: [300, 400]},
-        {value: [300, 400]}
+        {value: [100, 199]},
+        {value: [200, 299]},
+        {value: [300, 399]},
+        {value: [300, 399]}
       ]);
       expect(result.timings).toEqual([0, 300, 600, 900]);
       // hold easing: returns 0 unless p === 1
@@ -150,12 +151,56 @@ describe('hubble-utils', () => {
         });
         bins.forEach((bin, index) => {
           frames.setTime(((index + 0.5) * 2000) / count);
-          expect(frames.getFrame()).toEqual([bin.x0, bin.x1]);
+          expect(frames.getFrame()).toEqual([bin.x0, bin.x1 - 1]);
         });
         frames.setTime(1999);
-        expect(frames.getFrame()).toEqual([bins[count - 1].x0, bins[count - 1].x1]);
+        expect(frames.getFrame()).toEqual([bins[count - 1].x0, bins[count - 1].x1 - 1]);
       }
     );
+
+    test('shows a value on a bin boundary only in the bin it starts', () => {
+      const HOUR = 3600000;
+      const hours = [0, 1, 2];
+      const {keyframes} = getTimeRangeFilterKeyframes({
+        filter: {
+          ...baseFilter,
+          domain: [0, 2 * HOUR],
+          animationWindow: 'interval',
+          plotType: {interval: '1-hour'},
+          timeBins: {
+            dataset1: {'1-hour': hours.map(hour => ({x0: hour * HOUR, x1: (hour + 1) * HOUR}))}
+          }
+        },
+        timings: [0, 900]
+      });
+
+      // Time filters include both endpoints. The last keyframe repeats the last bin.
+      const visible = keyframes.map(({value: [start, end]}) =>
+        hours.filter(hour => hour * HOUR >= start && hour * HOUR <= end)
+      );
+      expect(visible).toEqual([[0], [1], [2], [2]]);
+    });
+
+    test('never ends an interval keyframe before its start', () => {
+      const {keyframes} = getTimeRangeFilterKeyframes({
+        filter: {
+          ...baseFilter,
+          animationWindow: 'interval',
+          plotType: {interval: '1-millisecond'},
+          timeBins: {
+            dataset1: {
+              '1-millisecond': [
+                {x0: 100, x1: 101},
+                {x0: 101, x1: 101}
+              ]
+            }
+          }
+        },
+        timings: [0, 900]
+      });
+
+      expect(keyframes).toEqual([{value: [100, 100]}, {value: [101, 101]}, {value: [101, 101]}]);
+    });
 
     test('falls back to free keyframes when interval has no bins', () => {
       const filter = {
@@ -588,6 +633,8 @@ jest.mock('@kepler.gl/reducers', () => ({computeDeckLayers: jest.fn()}));
 jest.mock('@kepler.gl/deckgl-layers', () => ({
   KeplerGlobeView: jest.requireActual('../../../deckgl-layers/src/globe/globe-view')
     .KeplerGlobeView,
+  resolveGlobeBasemapProvider: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
+    .resolveGlobeBasemapProvider,
   getGlobeBaseLayers: jest.fn(),
   getGlobeTopLayers: jest.fn()
 }));
@@ -618,10 +665,37 @@ describe('globe export layer composition', () => {
     expect(getGlobeBaseLayers).toHaveBeenCalledWith({
       globe: state.mapState.globe,
       mapStyleType: 'dark',
+      basemapProvider: 'carto',
       mapboxApiAccessToken: 'export-token',
       latitude: 40,
       zoom: 2
     });
+  });
+
+  test.each([
+    ['MapLibre', {url: 'https://basemaps.test/style.json'}, 'token', 'carto', 'token'],
+    ['Mapbox', {url: 'mapbox://styles/dark'}, 'token', 'mapbox', 'token'],
+    ['MapLibre', {url: 'https://basemaps.test/style.json'}, undefined, 'carto', ''],
+    ['Mapbox', {url: 'mapbox://styles/dark'}, undefined, 'carto', ''],
+    ['Mapbox', {url: 'mapbox://styles/dark', accessToken: 'own'}, undefined, 'mapbox', 'own'],
+    ['Mapbox', {url: 'mapbox://styles/dark', accessToken: 'own'}, 'token', 'mapbox', 'own']
+  ])('draws %s style %j with token %s from %s tiles', (_library, style, token, provider, used) => {
+    const {getBaseMapLibrary} = require('@kepler.gl/utils');
+    const {getBaseMapLibrary: actual} = jest.requireActual(
+      '../../../utils/src/map-style-utils/mapbox-utils'
+    );
+    getBaseMapLibrary.mockImplementation(actual);
+    try {
+      const styled = {...state, mapStyle: {styleType: 'dark', mapStyles: {dark: style}}};
+      getHubbleDeckGlProps(styled, token);
+      getGlobeExportLayers(styled, {mapIndex: 1, mapboxApiAccessToken: token});
+    } finally {
+      getBaseMapLibrary.mockImplementation(() => 'maplibre');
+    }
+    expect(getGlobeBaseLayers).toHaveBeenCalledTimes(2);
+    getGlobeBaseLayers.mock.calls.forEach(([options]) =>
+      expect(options).toMatchObject({basemapProvider: provider, mapboxApiAccessToken: used})
+    );
   });
 
   test('seeds a valid interactive globe camera even when pitch and bearing are absent', () => {
@@ -723,6 +797,95 @@ describe('globe export layer composition', () => {
     expect(props.layers).toBeUndefined();
     expect(computeDeckLayers).not.toHaveBeenCalled();
     expect(getGlobeBaseLayers).not.toHaveBeenCalled();
+  });
+
+  describe('layer blending', () => {
+    const {getLayerBlendingParameters} = require('@kepler.gl/utils');
+    const {getLayerBlendingParameters: actual} = jest.requireActual('../../../utils/src/gl-utils');
+    const withBlending = (layerBlending, enabled = true) => ({
+      ...state,
+      visState: {layerBlending},
+      mapState: {...state.mapState, globe: {enabled}}
+    });
+    beforeEach(() => getLayerBlendingParameters.mockImplementation(actual));
+    afterEach(() => getLayerBlendingParameters.mockImplementation(() => ({blend: true})));
+
+    test.each(['additive', 'subtractive'])(
+      'applies %s blending to globe data layers but not to the globe itself',
+      layerBlending => {
+        const blended = withBlending(layerBlending);
+        expect(getHubbleDeckGlProps(blended, 'token').parameters).toEqual({cull: true});
+        getGlobeExportLayers(blended, {mapIndex: 0, viewState: {zoom: 3}});
+        getGlobeExportLayers(blended, {mapIndex: 1, viewState: {zoom: 3}});
+
+        const layerParameters = actual(layerBlending);
+        expect(layerParameters).toMatchObject({blend: true});
+        expect(computeDeckLayers.mock.calls.map(([{mapState}]) => mapState)).toEqual([
+          {...blended.mapState, layerParameters},
+          {...blended.mapState, zoom: 3, layerParameters},
+          {...blended.mapState, zoom: 3, layerParameters}
+        ]);
+        expect(blended.mapState).not.toHaveProperty('layerParameters');
+      }
+    );
+
+    test.each(['normal', undefined])(
+      'leaves globe data layer parameters alone for %s blending',
+      layerBlending => {
+        const blended = withBlending(layerBlending);
+        expect(getHubbleDeckGlProps(blended, 'token').parameters).toEqual({cull: true});
+        getGlobeExportLayers(blended, {mapIndex: 0});
+        expect(computeDeckLayers).toHaveBeenCalledTimes(2);
+        computeDeckLayers.mock.calls.forEach(([{mapState}]) =>
+          expect(mapState).not.toHaveProperty('layerParameters')
+        );
+      }
+    );
+
+    test.each(['normal', 'additive', 'subtractive'])(
+      'keeps %s blending deck-wide for flat maps',
+      layerBlending => {
+        expect(
+          getHubbleDeckGlProps(withBlending(layerBlending, false), 'token').parameters
+        ).toEqual(actual(layerBlending));
+      }
+    );
+  });
+
+  test('uses custom globe basemaps for the preview and each animated export pane', () => {
+    const getLayers = jest.fn(({mapIndex}) => [new ScatterplotLayer({id: `host-${mapIndex}`})]);
+    getGlobeBaseLayers.mockImplementation(({basemapLayers}) => basemapLayers ?? [{id: 'base'}]);
+    const customState = {
+      ...state,
+      mapState: {...state.mapState, globe: {...state.mapState.globe, config: {basemap: true}}},
+      customGlobeBasemap: {getLayers}
+    };
+    const preview = getHubbleDeckGlProps(customState, 'token');
+    expect(preview.layers.map(layer => layer.id)).toEqual(['host-0', 'data', 'top']);
+    const left = getGlobeExportLayers(customState, {
+      mapIndex: 0,
+      viewState: {longitude: 30, zoom: 3}
+    });
+    const right = getGlobeExportLayers(customState, {
+      mapIndex: 1,
+      viewState: {longitude: 60, zoom: 4}
+    });
+    expect(left.map(layer => layer.id)).toEqual(['host-0', 'data', 'top']);
+    expect(right.map(layer => layer.id)).toEqual(['host-1', 'data', 'top']);
+    expect(left[0]).not.toBe(preview.layers[0]);
+    expect(right[0]).not.toBe(left[0]);
+    expect(getLayers).toHaveBeenNthCalledWith(2, {
+      mapIndex: 0,
+      isExport: true,
+      mapState: {...customState.mapState, longitude: 30, zoom: 3},
+      mapStyle: state.mapStyle
+    });
+    expect(getLayers).toHaveBeenNthCalledWith(3, {
+      mapIndex: 1,
+      isExport: true,
+      mapState: {...customState.mapState, longitude: 60, zoom: 4},
+      mapStyle: state.mapStyle
+    });
   });
 
   test('builds separate layer instances and split visibility for each export deck', () => {
@@ -1139,16 +1302,23 @@ describe('flat export zoom fading', () => {
     expect(JSON.stringify(layer.config)).toBe(saved);
   });
 
-  test('excludes split-hidden layers and creates separate visible instances', () => {
-    const {state} = setup();
+  test.each([
+    ['Mercator', getFlatExportLayers],
+    ['Globe', getGlobeExportLayers]
+  ])('honors each pane’s layer visibility in %s export', (_mode, getLayers) => {
+    const {source, state} = setup();
     state.visState.splitMaps = [{layers: {a: true}}, {layers: {a: false}}];
-    const [left] = getFlatExportLayers(state, {mapIndex: 0});
-    const right = getFlatExportLayers(state, {mapIndex: 1});
-    const [nextLeft] = getFlatExportLayers(state, {mapIndex: 0});
+    const visibleDataLayer = (mapIndex: number) =>
+      getLayers(state, {mapIndex})
+        .flat(Infinity)
+        .find(layer => layer?.id === source.id && layer.props.visible);
+    const left = visibleDataLayer(0);
+    const right = visibleDataLayer(1);
+    const nextLeft = visibleDataLayer(0);
 
-    expect(left.props.visible).toBe(true);
-    expect(right).toEqual([]);
-    expect(nextLeft.props.visible).toBe(true);
+    expect(left).toBeDefined();
+    expect(right).toBeUndefined();
+    expect(nextLeft).toBeDefined();
     expect(nextLeft).not.toBe(left);
     expect(state.visState.splitMaps).toEqual([{layers: {a: true}}, {layers: {a: false}}]);
   });

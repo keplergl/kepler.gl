@@ -23,6 +23,24 @@ jest.mock('@kepler.gl/table', () => ({
 const {getZarrMetadata} = require('@kepler.gl/table');
 const LoadTilesetTab = LoadTilesetTabFactory();
 
+describe('ArcGIS tileset type', () => {
+  const previousFlag = getApplicationConfig().enableArcGISLayer;
+  afterEach(() => initApplicationConfig({enableArcGISLayer: previousFlag}));
+
+  it('is enabled by default', () => expect(previousFlag).toBe(true));
+
+  it.each([true, false])('respects enableArcGISLayer=%s in Add Data', enabled => {
+    initApplicationConfig({enableArcGISLayer: enabled});
+    const {queryByText, getByText} = renderWithTheme(
+      <IntlWrapper>
+        <LoadTilesetTab onTilesetAdded={jest.fn()} isAddingDatasets={false} />
+      </IntlWrapper>
+    );
+    expect(Boolean(queryByText('ArcGIS'))).toBe(enabled);
+    expect(getByText('WMS')).toBeTruthy();
+  });
+});
+
 describe('Zarr metadata preview', () => {
   let previousZarrFlag;
   beforeEach(() => {

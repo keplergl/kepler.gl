@@ -8,6 +8,7 @@ import {IntlProvider} from 'react-intl';
 import {ServerStyleSheet, StyleSheetManager, ThemeProvider} from 'styled-components';
 import {getDefaultFilter, getTimelineFromFilter, initApplicationConfig} from '@kepler.gl/utils';
 import {TimeRangeFilter} from '@kepler.gl/types';
+import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {messages} from '@kepler.gl/localization';
 import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
@@ -21,7 +22,7 @@ import {
 } from '../common/animation-control/animation-json-editor';
 import TimeWidgetFactory from './time-widget';
 import TimeWidgetTopFactory from './time-widget-top';
-import {TimeWidgetTopProps} from './types';
+import {TimeWidgetProps, TimeWidgetTopProps} from './types';
 
 // Exercise the real editor and apply flow while providing state at the Redux boundary.
 jest.mock('../injector', () => ({
@@ -81,6 +82,72 @@ async function expectTooltip(target: HTMLElement, text: string) {
   fireEvent.blur(target);
   await waitFor(() => expect(tooltip).not.toBeInTheDocument());
 }
+
+test('an injected timeline header can select a plot for the current filter and dataset', () => {
+  const first = new KeplerTable({info: {id: 'data', label: 'Events'}, color: [0, 0, 0]});
+  const second = new KeplerTable({info: {id: 'other', label: 'Other events'}, color: [0, 0, 0]});
+  const datasets = {data: first, other: second};
+  const setFilterPlot = jest.fn();
+  const newPlot = {plotType: {interval: '1-hour'}};
+  const Header = (props: TimeWidgetTopProps) => (
+    <>
+      <output aria-label="Filter dataset">{props.datasets?.[props.filter.dataId[0]]?.label}</output>
+      <output aria-label="Filter index">{props.index}</output>
+      <button onClick={() => props.setFilterPlot?.(newPlot, 1)}>Use hourly bins</button>
+      <TimeWidgetTop {...props} />
+    </>
+  );
+  const TimeWidget = TimeWidgetFactory(
+    React.memo(() => null),
+    FloatingTimeDisplayFactory(),
+    Header,
+    () => null
+  );
+  const timeFilter = {...filter, dataId: ['data', 'other']};
+  const props: TimeWidgetProps = {
+    datasets,
+    layers: [],
+    filter: timeFilter,
+    index: 2,
+    readOnly: false,
+    showTimeDisplay: true,
+    isAnimatable: true,
+    resetAnimation: jest.fn(),
+    onClose: jest.fn(),
+    onToggleMinify: jest.fn(),
+    setFilterAnimationTime: jest.fn(),
+    updateAnimationSpeed: jest.fn(),
+    toggleAnimation: jest.fn(),
+    setFilterPlot,
+    setFilterAnimationTimeConfig: jest.fn(),
+    setFilterAnimationWindow: jest.fn(),
+    setFilterSyncTimelineMode: jest.fn(),
+    timeline: getTimelineFromFilter(timeFilter),
+    animationConfig: DEFAULT_ANIMATION_CONFIG
+  };
+  const {rerender} = render(<TimeWidget {...props} />, {wrapper: HeaderWrapper});
+  expect(screen.getByLabelText('Filter dataset')).toHaveTextContent('Events');
+  expect(screen.getByLabelText('Filter index')).toHaveTextContent('2');
+  fireEvent.click(screen.getByRole('button', {name: 'Use hourly bins'}));
+  expect(setFilterPlot).toHaveBeenLastCalledWith(2, newPlot, 1);
+  fireEvent.click(screen.getByRole('button', {name: 'Play'}));
+  expect(props.toggleAnimation).toHaveBeenLastCalledWith(2);
+
+  const reorderedFilter = {...timeFilter, dataId: ['other', 'data']};
+  rerender(
+    <TimeWidget
+      {...props}
+      filter={reorderedFilter}
+      timeline={getTimelineFromFilter(reorderedFilter)}
+      index={4}
+    />
+  );
+  expect(screen.getByLabelText('Filter dataset')).toHaveTextContent('Other events');
+  expect(screen.getByLabelText('Filter index')).toHaveTextContent('4');
+  fireEvent.click(screen.getByRole('button', {name: 'Use hourly bins'}));
+  expect(setFilterPlot).toHaveBeenLastCalledWith(4, newPlot, 1);
+  expect(setFilterPlot).toHaveBeenCalledTimes(2);
+});
 
 test('uses kepler tooltips for the chart title and close action', async () => {
   const {container} = setup();

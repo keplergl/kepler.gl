@@ -5,6 +5,7 @@
 import test from 'tape-catch';
 import sinon from 'sinon';
 import {latLngToCell} from 'h3-js';
+import {lonLatToCell, u64ToHex} from 'a5-js';
 import * as arrow from 'apache-arrow';
 import {console as Console} from 'global/window';
 
@@ -141,6 +142,7 @@ import {
 } from 'test/helpers/comparison-utils';
 import {
   applyActions,
+  applyCreateTableTasks,
   applyExistingDatasetTasks,
   StateWTripGeojson,
   StateWSplitMaps,
@@ -1673,10 +1675,8 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     ])
   );
 
-  const expected5 = [
-    expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}
-  ];
+  const blue = {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}, alignment: 'bottom'};
+  const expected5 = [expectedTextLabel1, blue];
   t.deepEqual(nextState5.layers[0].config.textLabel, expected5, 'should add text label taro');
 
   // // add 1 more label
@@ -1689,8 +1689,8 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
   );
   const expected6 = [
     expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}},
-    {...DEFAULT_TEXT_LABEL, field: {name: 'cat', valueAccessor}}
+    blue,
+    {...DEFAULT_TEXT_LABEL, field: {name: 'cat', valueAccessor}, alignment: 'top'}
   ];
   t.deepEqual(nextState6.layers[0].config.textLabel, expected6, 'should add text label cat');
 
@@ -1699,10 +1699,7 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     nextState6,
     VisStateActions.layerTextLabelChange(nextState6.layers[0], 2, 'field', null)
   );
-  const expected7 = [
-    expectedTextLabel1,
-    {...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}
-  ];
+  const expected7 = [expectedTextLabel1, blue];
   t.deepEqual(nextState7.layers[0].config.textLabel, expected7, 'should remove text label cat');
 
   // remove label with all
@@ -1712,7 +1709,7 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
       {name: 'blue', valueAccessor}
     ])
   );
-  const expected8 = [{...DEFAULT_TEXT_LABEL, field: {name: 'blue', valueAccessor}}];
+  const expected8 = [blue];
   t.deepEqual(nextState8.layers[0].config.textLabel, expected8, 'should remove text label blue');
 
   // enable GPU collision filtering for all labels
@@ -1726,6 +1723,52 @@ test('#visStateReducer -> LAYER_TEXT_LABEL_CHANGE', t => {
     'should enable collision filtering on all text labels'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> only newly assigned labels take free positions', t => {
+  const initial = StateWFiles.visState;
+  const layer = new LayerClasses.point({id: 'label-positions'});
+  const fields = Array.from({length: 9}, (_, i) => ({name: `field${i}`, valueAccessor: () => i}));
+  const saved = {
+    ...DEFAULT_TEXT_LABEL,
+    field: fields[0],
+    anchor: 'end',
+    alignment: 'bottom',
+    offset: [4, -3]
+  };
+  layer.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [saved, {...saved, field: fields[1]}, {...DEFAULT_TEXT_LABEL, size: 30}]
+  });
+  let state = {...initial, layers: [layer], layerData: [initial.layerData[0]]};
+  const change = (idx, prop, value) => {
+    state = reducer(state, VisStateActions.layerTextLabelChange(layer, idx, prop, value));
+    return layer.config.textLabel;
+  };
+  const position = ({anchor, alignment}) => `${anchor}/${alignment}`;
+
+  let labels = change(2, 'field', fields[0]);
+  t.equal(position(labels[2]), 'start/center', 'a repeated field takes a free position');
+  t.equal(labels[2].size, 30, 'assigning an empty slot keeps its style');
+  labels = change('all', 'fields', fields);
+  t.deepEqual(
+    labels.slice(0, 2).map(position),
+    ['end/bottom', 'end/bottom'],
+    'keeps saved overlaps'
+  );
+  t.deepEqual(labels[0].offset, [4, -3], 'keeps saved offsets');
+  t.equal(new Set(labels.map(position)).size, 9, 'a bulk add fills every remaining position');
+
+  labels = change(labels.length, 'field', fields[0]);
+  t.notEqual(position(labels.at(-1)), 'end/bottom', 'overflow avoids the most occupied position');
+  labels = change(0, 'field', fields[1]);
+  t.equal(position(labels[0]), 'end/bottom', 'changing an assigned field keeps its position');
+
+  const freed = position(labels[3]);
+  labels = change(3, 'field', null);
+  labels = change(labels.length, 'field', fields[0]);
+  t.equal(position(labels.at(-1)), freed, 'a new label reuses a vacated position');
   t.end();
 });
 
@@ -1764,6 +1807,39 @@ test('#visStateReducer -> Point labels can select and clear rotation after a typ
   );
   t.equal(cleared.layers[0].config.textLabel[0].angleField, null, 'clears rotation');
   t.equal(cleared.layers[0].config.textLabel[0].field?.name, heading.name, 'keeps the label');
+  t.end();
+});
+
+test('#visStateReducer -> converting dataset labels to aggregate counts resets their fields and styling', t => {
+  const initial = StateWFiles.visState;
+  const point = new LayerClasses.point({dataId: testCsvDataId});
+  const [first, second] = initial.datasets[testCsvDataId].fields;
+  point.updateLayerConfig({
+    ...initial.layers[0].config,
+    textLabel: [
+      {...DEFAULT_TEXT_LABEL, field: first, size: 32, anchor: 'end'},
+      {...DEFAULT_TEXT_LABEL, field: second, background: true}
+    ]
+  });
+  const state = {...initial, layers: [point], layerData: [initial.layerData[0]]};
+
+  for (const type of ['cluster', 'grid', 'hexagon']) {
+    const converted = reducer(state, VisStateActions.layerTypeChange(point, type));
+    const [layer] = converted.layers;
+    const [expected] = new LayerClasses[type]({dataId: testCsvDataId}).config.textLabel;
+    const [count] = layer.config.textLabel;
+    t.deepEqual(
+      layer.config.textLabel.map(label => [label.field?.name, label.field?.fieldIdx]),
+      [['pointCount', -1]],
+      `${type} replaces all dataset labels with one synthetic count`
+    );
+    t.deepEqual(
+      {...count, field: null},
+      {...expected, field: null},
+      `${type} uses its count style`
+    );
+  }
+
   t.end();
 });
 
@@ -2658,14 +2734,14 @@ test('#visStateReducer -> UPDATE_VIS_DATA -> mergeFilters', t => {
   ];
 
   const expectedFilterProps = {
-    domain: [12.249990000000002, 12.290000000000001],
+    domain: [12.25, 12.29],
     step: 0.00001,
     fieldType: 'real',
     view: FILTER_VIEW_TYPES.side,
     type: mockFilter.type,
     gpu: true,
     typeOptions: ['range'],
-    value: [12.249990000000002, 12.290000000000001]
+    value: [12.25, 12.29]
   };
 
   const expectedFilter = {
@@ -2744,7 +2820,7 @@ test('#visStateReducer -> UPDATE_VIS_DATA -> mergeFilters', t => {
         filterValueUpdateTriggers: {
           gpuFilter_0: {
             name: mockFilter.name,
-            domain0: 12.249990000000002
+            domain0: 12.25
           },
           gpuFilter_1: null,
           gpuFilter_2: null,
@@ -3483,12 +3559,12 @@ test('#visStateReducer -> SET_FILTER.dataId rebinds vector ranges after category
       undefined,
       state.animationConfig
     );
-    const gpuFilter = state.datasets.a.gpuFilter;
-    const getFilterValue = layer.getGpuFilterValueAccessor({
-      gpuFilter,
-      animationConfig: state.animationConfig
-    });
     const passes = fieldValue => {
+      const gpuFilter = state.datasets.a.gpuFilter;
+      const getFilterValue = layer.getGpuFilterValueAccessor({
+        gpuFilter,
+        animationConfig: state.animationConfig
+      });
       const feature = {properties: {[name]: fieldValue}};
       return Boolean(
         getFilterCategory(feature) &&
@@ -3504,7 +3580,126 @@ test('#visStateReducer -> SET_FILTER.dataId rebinds vector ranges after category
       `${type}: excludes false or beds=0 after replacement`
     );
     t.equal(passes(boolean ? true : 75), true, `${type}: retains a matching feature`);
+
+    if (boolean) {
+      state = reducer(state, VisStateActions.setFilter(0, 'value', [0, 0]));
+      t.equal(passes(false), true, 'a zero range retains false');
+      t.equal(passes(true), false, 'a zero range excludes true');
+      t.equal(passes(undefined), false, 'a zero range excludes a missing value');
+    }
   }
+  t.end();
+});
+
+test('#visStateReducer -> SET_FILTER keeps the window when a synced dataset adds an end field', async t => {
+  const makeDataset = async (id, csv) =>
+    createNewDataEntryMock({info: {id, label: id}, data: processCsvData(csv)});
+  const first = await makeDataset(
+    'first',
+    'start,end\n2024-01-01T00:00:00Z,2024-01-05T00:00:00Z\n2024-01-08T00:00:00Z,2024-01-10T00:00:00Z'
+  );
+  // Starts fit the first dataset's domain, but one end is much later.
+  const second = await makeDataset(
+    'second',
+    'start,end\n2024-01-02T00:00:00Z,2024-01-03T00:00:00Z\n2024-01-04T00:00:00Z,2024-03-01T00:00:00Z'
+  );
+  const day = date => Date.parse(`${date}T00:00:00Z`);
+  const fullWindow = [day('2024-01-01'), day('2024-01-10')];
+  let state = [
+    VisStateActions.addFilter('first'),
+    VisStateActions.setFilter(0, 'name', 'start'),
+    VisStateActions.setFilter(0, 'endName', 'end')
+  ].reduce(reducer, {...INITIAL_VIS_STATE, datasets: {...first, ...second}});
+  t.deepEqual(state.filters[0].value, fullWindow, 'starts with a full window');
+
+  // The compound update that the filter panel dispatches.
+  state = reducer(
+    state,
+    VisStateActions.setFilter(
+      0,
+      ['dataId', 'name', 'endName', 'value'],
+      ['second', 'start', 'end', state.filters[0].value],
+      1
+    )
+  );
+  t.deepEqual(state.filters[0].endName, ['end', 'end'], 'binds the added end field');
+  t.deepEqual(
+    state.filters[0].domain,
+    [day('2024-01-01'), day('2024-03-01')],
+    'extends the timeline to the added ends'
+  );
+  t.deepEqual(state.filters[0].value, fullWindow, 'keeps the selected window');
+
+  t.end();
+});
+
+test('#visStateReducer -> SET_FILTER.endName keeps the synced layer timeline window', async t => {
+  const makeDataset = async (id, csv) =>
+    createNewDataEntryMock({info: {id, label: id}, data: processCsvData(csv)});
+  const events = await makeDataset(
+    'events',
+    'start,end\n2024-01-01T00:00:00Z,2024-01-10T00:00:00Z\n2024-01-08T00:00:00Z,2024-03-01T00:00:00Z'
+  );
+  const trips = await makeDataset(
+    'trips',
+    'id,lat,lng,ts\n1,37,-122,2024-01-01T00:00:00Z\n1,38,-122,2024-02-01T00:00:00Z'
+  );
+  const day = date => Date.parse(`${date}T00:00:00Z`);
+  const setWindow = value => VisStateActions.setFilter(0, 'value', value);
+  let state = [
+    VisStateActions.addLayer({
+      id: 'trip-layer',
+      type: 'trip',
+      config: {
+        dataId: 'trips',
+        isVisible: true,
+        columnMode: 'table',
+        columns: {id: 'id', lat: 'lat', lng: 'lng', timestamp: 'ts', altitude: null}
+      }
+    }),
+    VisStateActions.addFilter('events'),
+    VisStateActions.setFilter(0, 'name', 'start'),
+    VisStateActions.syncTimeFilterWithLayerTimeline(0, true)
+  ].reduce(reducer, {...INITIAL_VIS_STATE, datasets: {...events, ...trips}});
+  t.deepEqual(
+    state.filters[0].value,
+    [day('2024-01-01'), day('2024-02-01')],
+    'starts with the merged filter and layer time span'
+  );
+
+  const expanded = reducer(state, VisStateActions.setFilter(0, 'endName', 'end'));
+  t.deepEqual(
+    expanded.filters[0].value,
+    [day('2024-01-01'), day('2024-03-01')],
+    'a full window grows with the end field'
+  );
+  t.equal(
+    expanded.animationConfig.currentTime,
+    day('2024-03-01'),
+    'moves the layer time with the window'
+  );
+
+  const partial = [day('2024-01-20'), day('2024-01-25')];
+  state = [setWindow(partial), VisStateActions.setFilter(0, 'endName', 'end')].reduce(
+    reducer,
+    state
+  );
+  t.deepEqual(state.filters[0].value, partial, 'keeps a window outside the start field domain');
+  t.equal(state.animationConfig.currentTime, partial[1], 'keeps the layer at the window end');
+
+  const late = [day('2024-02-20'), day('2024-02-25')];
+  state = [setWindow(late), VisStateActions.setFilter(0, 'endName', null)].reduce(reducer, state);
+  t.deepEqual(
+    state.filters[0].value,
+    [day('2024-01-01'), day('2024-02-01')],
+    'clearing the end field fits the window to the remaining time span'
+  );
+  t.equal(
+    state.animationConfig.currentTime,
+    state.filters[0].value[1],
+    'keeps the layer time and the filter window together'
+  );
+
   t.end();
 });
 
@@ -4193,6 +4388,98 @@ test('#visStateReducer -> SET_FILTER_ANIMATION_WINDOW interval snaps to one hist
   const freed = backToFree.filters[0];
   t.equal(freed.animationWindow, ANIMATION_WINDOW.free, 'should leave interval mode');
   t.ok(freed.value[1] > freed.value[0], 'should widen back to a range of at least one bin');
+
+  t.end();
+});
+
+test('#visStateReducer -> SET_FILTER_ANIMATION_WINDOW refilters every dataset of a time filter', async t => {
+  const HOUR = 3600000;
+  const start = Date.UTC(2026, 0, 1);
+  const makeDataset = id => {
+    const rows = Array.from({length: 7}, (_, i) => new Date(start + i * HOUR).toISOString());
+    return createNewDataEntryMock({
+      info: {id, label: id},
+      data: processCsvData(['time', ...rows].join('\n'))
+    });
+  };
+
+  for (const inverted of [false, true]) {
+    const mode = inverted ? 'CPU' : 'GPU';
+    let state = {
+      ...INITIAL_VIS_STATE,
+      datasets: {...(await makeDataset('a')), ...(await makeDataset('b'))}
+    };
+    const update = action => {
+      state = reducer(state, action);
+    };
+    const checkFiltered = (hoursInWindow, message) => {
+      const {value, domain} = state.filters[0];
+      const expected = [0, 1, 2, 3, 4, 5, 6].filter(
+        hour => hoursInWindow.includes(hour) !== inverted
+      );
+      for (const dataId of ['a', 'b']) {
+        const {dataContainer, filteredIndex, gpuFilter} = state.datasets[dataId];
+        const getValue = gpuFilter.filterValueAccessor(dataContainer)();
+        const visible = filteredIndex.filter(index =>
+          getValue({index}).every(
+            (v, i) => v >= gpuFilter.filterRange[i][0] && v <= gpuFilter.filterRange[i][1]
+          )
+        );
+        t.deepEqual(visible, expected, `${mode}: ${message} filters dataset ${dataId}`);
+        if (!inverted) {
+          t.deepEqual(
+            gpuFilter.filterRange[
+              state.filters[0].gpuChannel[state.filters[0].dataId.indexOf(dataId)]
+            ],
+            // An interval's end is rounded down to a float32, so it stays below the next bin
+            value.map(v => (v === start + 6 * HOUR - 1 ? v - 1 : v) - domain[0]),
+            `${mode}: ${message} keeps the GPU range of ${dataId} equal to the filter value`
+          );
+        }
+      }
+    };
+
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(0, 'name', 'time'));
+    update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+    update(VisStateActions.setFilter(0, 'inverted', inverted));
+    update(VisStateActions.setFilterPlot(0, {plotType: {interval: '1-hour'}}));
+    update(VisStateActions.setFilter(0, 'value', [start + HOUR, start + 5 * HOUR]));
+    update(
+      VisStateActions.setTimeFilterSyncTimelineMode({
+        id: state.filters[0].id,
+        mode: SYNC_TIMELINE_MODES.start
+      })
+    );
+    const {id, speed} = state.filters[0];
+    t.equal(state.filters[0].gpu, !inverted, `${mode}: filter runs on the expected path`);
+    checkFiltered([1, 2, 3, 4, 5], 'the free window');
+
+    update(
+      VisStateActions.setFilterAnimationWindow({id, animationWindow: ANIMATION_WINDOW.interval})
+    );
+    t.deepEqual(
+      state.filters[0].value,
+      [start + 5 * HOUR, start + 6 * HOUR - 1],
+      `${mode}: entering interval mode selects one bin`
+    );
+    t.equal(
+      state.filters[0].syncTimelineMode,
+      SYNC_TIMELINE_MODES.end,
+      `${mode}: interval mode follows the end of the window`
+    );
+    t.equal(state.filters[0].plotType.interval, '1-hour', `${mode}: keeps the bin size`);
+    t.equal(state.filters[0].speed, speed, `${mode}: keeps the animation speed`);
+    checkFiltered([5], 'entering interval mode');
+
+    update(VisStateActions.setFilterAnimationWindow({id, animationWindow: ANIMATION_WINDOW.free}));
+    t.deepEqual(
+      state.filters[0].value,
+      [start + 5 * HOUR, start + 6 * HOUR],
+      `${mode}: leaving interval mode widens the window to the next bin`
+    );
+    checkFiltered([5, 6], 'leaving interval mode');
+  }
 
   t.end();
 });
@@ -5509,6 +5796,155 @@ test('#visStateReducer -> REMOVE_DATASET w synced filter', t => {
     }
   };
   cmpFilters(t, expectedFilter, resultState.filters[0]);
+
+  t.end();
+});
+
+test('#visStateReducer -> REMOVE_DATASET refilters datasets left in a synced filter', async t => {
+  const makeDataset = async (id, rows) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    await dataset.importData({
+      data: processCsvData(['lat,lng,time,updated', ...rows].join('\n'))
+    });
+    return dataset;
+  };
+
+  for (const inverted of [false, true]) {
+    const mode = inverted ? 'CPU' : 'GPU';
+    const datasets = {
+      a: await makeDataset('a', [
+        '1,1,2020-01-01 00:00:00,2020-02-01 00:00:00',
+        '2,2,2020-01-05 00:00:00,2020-02-05 00:00:00',
+        '3,3,2020-01-08 00:00:00,2020-02-08 00:00:00'
+      ]),
+      b: await makeDataset('b', [
+        '4,4,2020-01-11 00:00:00,2020-02-11 00:00:00',
+        '5,5,2020-01-25 00:00:00,2020-02-25 00:00:00'
+      ])
+    };
+    const point = new PointLayer({id: 'point-a', dataId: 'a'});
+    point.config.columns.lat = {value: 'lat', fieldIdx: 0};
+    point.config.columns.lng = {value: 'lng', fieldIdx: 1};
+
+    let state = {
+      ...INITIAL_VIS_STATE,
+      datasets,
+      layers: [point],
+      layerOrder: [point.id],
+      layerData: [point.formatLayerData(datasets)]
+    };
+    const update = action => {
+      state = reducer(state, action);
+    };
+    const visibleRows = () => {
+      const {dataContainer, filteredIndex, gpuFilter} = state.datasets.a;
+      const getValue = gpuFilter.filterValueAccessor(dataContainer)();
+      return filteredIndex.filter(index =>
+        getValue({index}).every(
+          (value, i) => value >= gpuFilter.filterRange[i][0] && value <= gpuFilter.filterRange[i][1]
+        )
+      );
+    };
+    const plottedCount = () =>
+      Object.values(state.filters[1].timeBins.a)[0].reduce((sum, bin) => sum + bin.count, 0);
+
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(0, 'name', 'time'));
+    update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+    update(VisStateActions.setFilter(0, 'inverted', inverted));
+    // A second filter whose plot counts the rows kept by the synced filter.
+    update(VisStateActions.addFilter('a'));
+    update(VisStateActions.setFilter(1, 'name', 'updated'));
+    // Filter in hides every row of A. Filter out keeps every row of A.
+    update(VisStateActions.setFilter(0, 'value', [Date.UTC(2020, 0, 16), Date.UTC(2020, 0, 23)]));
+
+    const before = inverted ? [0, 1, 2] : [];
+    t.equal(state.filters[0].gpu, !inverted, `${mode}: filter runs on the expected path`);
+    t.deepEqual(visibleRows(), before, `${mode}: window applies before the removal`);
+    t.equal(plottedCount(), before.length, `${mode}: plot matches before the removal`);
+
+    update(VisStateActions.removeDataset('b'));
+
+    const after = inverted ? [] : [0, 1, 2];
+    const fullDomain = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 8)];
+    t.deepEqual(state.filters[0].dataId, ['a'], `${mode}: detaches the removed dataset`);
+    t.deepEqual(state.filters[0].value, fullDomain, `${mode}: window resets to the domain of A`);
+    t.deepEqual(visibleRows(), after, `${mode}: applies the new window to A`);
+    t.equal(plottedCount(), after.length, `${mode}: refreshes plots that share A`);
+    t.deepEqual(
+      state.layerData[0].data.map(d => d.index),
+      after,
+      `${mode}: rebuilds layer data from the filtered rows`
+    );
+  }
+
+  t.end();
+});
+
+test('#visStateReducer -> REMOVE_DATASET w synced filter keeps valid state', async t => {
+  const makeDataset = async (id, rows) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    await dataset.importData({data: processCsvData(['lat,lng,time,value', ...rows].join('\n'))});
+    return dataset;
+  };
+  const datasets = {
+    a: await makeDataset('a', ['1,1,2020-01-01 00:00:00,5', '2,2,2020-01-08 00:00:00,25']),
+    b: await makeDataset('b', ['4,4,2020-01-11 00:00:00,1', '5,5,2020-01-25 00:00:00,2'])
+  };
+  const point = new PointLayer({id: 'point-a', dataId: 'a'});
+  point.config.columns.lat = {value: 'lat', fieldIdx: 0};
+  point.config.columns.lng = {value: 'lng', fieldIdx: 1};
+
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets,
+    layers: [point],
+    layerOrder: [point.id],
+    layerData: [point.formatLayerData(datasets)]
+  };
+  const update = action => {
+    state = reducer(state, action);
+  };
+
+  update(
+    VisStateActions.layerVisualChannelConfigChange(
+      state.layers[0],
+      {colorField: datasets.a.getColumnField('value')},
+      'color'
+    )
+  );
+  update(VisStateActions.layerConfigChange(state.layers[0], {colorDomain: [0, 999]}));
+
+  update(VisStateActions.addFilter('a'));
+  update(VisStateActions.setFilter(0, 'name', 'time'));
+  // The panel hides datasets that are already synced, but actions can add one twice.
+  update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 1));
+  update(VisStateActions.setFilter(0, ['dataId', 'name'], ['b', 'time'], 2));
+  // A filter that lists only the removed dataset.
+  update(VisStateActions.addFilter('b'));
+  update(VisStateActions.setFilter(1, 'name', 'time'));
+  update(VisStateActions.setFilter(1, ['dataId', 'name'], ['b', 'time'], 1));
+  t.deepEqual(
+    state.filters.map(f => f.dataId),
+    [
+      ['a', 'b', 'b'],
+      ['b', 'b']
+    ],
+    'filters list the dataset more than once'
+  );
+
+  update(VisStateActions.removeDataset('b'));
+
+  t.deepEqual(
+    state.filters.map(f => [f.dataId, f.name]),
+    [[['a'], ['time']]],
+    'removes every reference to the dataset'
+  );
+  t.deepEqual(state.layers[0].config.colorDomain, [0, 999], 'keeps a custom color domain');
+
+  const value = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 4)];
+  update(VisStateActions.setFilter(0, 'value', value));
+  t.deepEqual(state.filters[0].value, value, 'the filter can still be edited');
 
   t.end();
 });
@@ -8081,6 +8517,89 @@ test('#visStateReducer -> POLYGON: setPolygonFilterLayer: H3', t => {
   t.end();
 });
 
+testPolygonDomainModes('S2, A5 and Geohash polygon filters use cell centers', (t, enabled) => {
+  const dataId = 'cells';
+  const a5Inside = u64ToHex(lonLatToCell([-122.42, 37.77], 12));
+  const a5Outside = u64ToHex(lonLatToCell([-74, 40.71], 12));
+  const table = new KeplerTable({info: {id: dataId}, color: [0, 0, 0]});
+  table.importData({
+    data: {
+      fields: ['s2', 'a5', 'geohash', 'alternate'].map(name => ({name, type: 'string'})),
+      rows: [
+        [null, null, null, null],
+        ['invalid!', 'invalid!', 'invalid!', 'invalid!'],
+        ['80858004', a5Inside, '9q8yyk', '89c25a3'],
+        ['89c25a3', a5Outside, 'dr5reg', '80858004']
+      ]
+    }
+  });
+  let state = {...INITIAL_VIS_STATE, datasets: {[dataId]: table}};
+  const types = ['s2', 'a5', 'geohash'];
+  for (const type of types) {
+    state = reducer(
+      state,
+      VisStateActions.addLayer({id: type, type, config: {dataId, columns: {token: type}}})
+    );
+  }
+  const polygon = {
+    type: 'Feature',
+    id: 'san-francisco',
+    properties: {isClosed: true},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-123, 37],
+          [-122, 37],
+          [-122, 38],
+          [-123, 38],
+          [-123, 37]
+        ]
+      ]
+    }
+  };
+  state = reducer(state, VisStateActions.setFeatures([polygon]));
+
+  for (const type of types) {
+    t.ok(
+      EDITOR_AVAILABLE_LAYERS.includes(type),
+      `${type} is selectable in the polygon layer picker`
+    );
+    const layer = state.layers.find(candidate => candidate.id === type);
+    state = reducer(
+      state,
+      VisStateActions.setPolygonFilterLayer(layer, state.filters[0]?.value ?? polygon)
+    );
+    t.deepEqual(layerDataIndexes(state, layer), [2], `${type} selects the cell centered inside`);
+  }
+  state = reducer(state, VisStateActions.applyCPUFilter(dataId));
+  t.deepEqual(
+    state.datasets[dataId].filteredIdxCPU,
+    [2],
+    'filtered export uses the selected cells'
+  );
+
+  const s2 = state.layers.find(layer => layer.id === 's2');
+  state = reducer(
+    state,
+    VisStateActions.layerConfigChange(s2, {columns: {token: {value: 'alternate', fieldIdx: 3}}})
+  );
+  t.deepEqual(
+    state.datasets[dataId].filteredIndexByLayer.s2,
+    enabled ? [3] : [2],
+    'rebinding follows the shared polygon refresh setting'
+  );
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', false));
+  state = reducer(state, VisStateActions.setFilter(0, 'enabled', true));
+  t.deepEqual(
+    state.datasets[dataId].filteredIndexByLayer.s2,
+    [3],
+    'reapplying uses the new column'
+  );
+
+  t.end();
+});
+
 function loadDualLonLatPolygonState() {
   const datasets = [
     {
@@ -8213,6 +8732,20 @@ test('#visStateReducer -> POLYGON: incomplete Flow endpoints on an Arrow dataset
   t.end();
 });
 
+test('#visStateReducer -> POLYGON: duplicate layer inherits the original targets', t => {
+  let state = loadDualLonLatPolygonState();
+  const original = pointLayerByLat(state, 'start_point_lat');
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(original, mockStartRegionPolygon));
+
+  state = reducer(state, VisStateActions.duplicateLayer(original.id));
+  const copy = state.layers[state.layers.length - 1];
+  t.deepEqual(state.filters[0].layerId, [original.id, copy.id]);
+  t.deepEqual(layerDataIndexes(state, original), [0, 1]);
+  t.deepEqual(layerDataIndexes(state, copy), [0, 1]);
+  t.end();
+});
+
 test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
   let state = loadDualLonLatPolygonState();
   const startLayer = pointLayerByLat(state, 'start_point_lat');
@@ -8261,6 +8794,86 @@ test('#visStateReducer -> POLYGON: independent polygons on two layers', t => {
     'filtered export should be the union of independently visible rows'
   );
 
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: removing a layer reconciles filter targets', t => {
+  let state = loadDualLonLatPolygonState();
+  const startLayer = pointLayerByLat(state, 'start_point_lat');
+  const endLayer = pointLayerByLat(state, 'end_point_lat');
+  state = reducer(state, VisStateActions.setFeatures([mockStartRegionPolygon]));
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(mockStartRegionPolygon));
+
+  state = reducer(state, VisStateActions.removeLayer(endLayer.id));
+  t.deepEqual(state.filters[0].layerId, [startLayer.id], 'keeps the surviving filter target');
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(
+    state.datasets.trips.filteredIdxCPU,
+    [0, 1],
+    'only the surviving target filters rows'
+  );
+
+  // Keep a second layer on the same dataset, so the table remains usable.
+  state = reducer(
+    state,
+    VisStateActions.addLayer({
+      type: 'point',
+      id: 'unfiltered-points',
+      config: {dataId: 'trips', columns: {lat: 'end_point_lat', lng: 'end_point_lng'}}
+    })
+  );
+  state = reducer(state, VisStateActions.removeLayer(startLayer.id));
+  t.equal(state.filters.length, 0, 'does not leave a dangling saved filter');
+  state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+  t.deepEqual(state.datasets.trips.filteredIdxCPU, [0, 1, 2, 3], 'all rows are available again');
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: filtered rows expand after removing the last target', t => {
+  const data = processCsvData(
+    'id,start_point_lat,start_point_lng,end_point_lat,end_point_lng,weight\n' +
+      'a,10,10,10,30,1\nb,10,12,10,32,2\nc,10,14,10,34,3\nd,14,12,14,32,4'
+  );
+  let state = applyActions(reducer, INITIAL_VIS_STATE, [
+    {action: VisStateActions.updateVisData, payload: [[{info: {id: 'trips'}, data}]]},
+    {action: VisStateActions.addFilter, payload: ['trips']},
+    {action: VisStateActions.setFilter, payload: [0, 'name', 'weight']},
+    {action: VisStateActions.setFilter, payload: [0, 'value', [1, 3]]}
+  ]);
+  const start = pointLayerByLat(state, 'start_point_lat');
+  state = reducer(state, VisStateActions.setPolygonFilterLayer(start, mockStartRegionPolygon));
+
+  const filteredIds = () => {
+    state = reducer(state, VisStateActions.applyCPUFilter('trips'));
+    const table = state.datasets.trips;
+    return table.filteredIdxCPU.map(index => table.getValue('id', index));
+  };
+  t.deepEqual(filteredIds(), ['a', 'b'], 'both filters apply before layer removal');
+  state = reducer(state, VisStateActions.removeLayer(start.id));
+  t.deepEqual(filteredIds(), ['a', 'b', 'c'], 'the remaining range still excludes d');
+  t.end();
+});
+
+test('#visStateReducer -> POLYGON: deleting the last target saves polygons as sketches', t => {
+  let state = loadDualLonLatPolygonState();
+  const layer = pointLayerByLat(state, 'start_point_lat');
+  const polygons = [mockStartRegionPolygon, mockEastOverlapPolygon];
+  state = reducer(state, VisStateActions.setFeatures(polygons));
+  for (const polygon of polygons) {
+    state = reducer(state, VisStateActions.setPolygonFilterLayer(layer, polygon));
+  }
+
+  state = reducer(state, VisStateActions.removeLayer(layer.id));
+  const saved = state.schema.getConfigToSave({visState: state}).config.visState;
+  t.deepEqual(saved.filters, [], 'removes both filters from the saved map');
+  t.equal(saved.editor.features.length, 2, 'saves one sketch per polygon');
+  for (const polygon of polygons) {
+    const sketch = saved.editor.features.find(feature => feature.id === polygon.id);
+    t.deepEqual(sketch?.geometry, polygon.geometry, 'preserves the drawn geometry');
+    t.notOk(sketch?.properties.filterId, 'clears the filter binding');
+  }
+  t.equal(state.editor.selectedFeature?.id, mockEastOverlapPolygon.id, 'keeps the selected sketch');
+  t.notOk(state.editor.selectedFeature?.properties.filterId, 'selection points to the sketch');
   t.end();
 });
 
@@ -8614,6 +9227,39 @@ test('#uiStateReducer -> SET_FEATURES/SET_SELECTED_FEATURE/DELETE_FEATURE', t =>
   );
 
   t.equal(newState.editor.mode, EDITOR_MODES.EDIT, 'Editor mode should be set to edit_vertex');
+  t.end();
+});
+
+test('#visStateReducer -> SET_FEATURES lasso applies a filter and then returns to edit mode', t => {
+  const lasso = {
+    type: 'Feature',
+    id: 'lasso-1',
+    properties: {shape: 'Lasso', isClosed: true},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 0]
+        ]
+      ]
+    }
+  };
+  let state = reducer(INITIAL_VIS_STATE, VisStateActions.setEditorMode(EDITOR_MODES.DRAW_LASSO));
+  state = reducer(state, VisStateActions.setFeatures([lasso]));
+  t.equal(
+    state.editor.mode,
+    EDITOR_MODES.DRAW_LASSO,
+    'A lasso should not switch to edit mode before its filter is applied'
+  );
+
+  state = reducer(state, VisStateActions.setPolygonFilterAllLayers(lasso));
+  t.equal(state.filters.length, 1, 'The lasso should be added as a filter');
+  t.equal(state.filters[0].type, 'polygon', 'The lasso filter should be a polygon filter');
+  t.deepEqual(state.editor.features, [], 'The lasso should move from sketches to the filter');
+  t.equal(state.editor.mode, EDITOR_MODES.EDIT, 'Applying the filter should return to edit mode');
   t.end();
 });
 
@@ -8998,6 +9644,167 @@ test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE raster awaits clip download'
   );
   reducer(pendingFailState, failAction);
   drainTasksForTesting();
+  t.end();
+});
+
+test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE WMS downloads a clip with a terms warning', t => {
+  drainTasksForTesting();
+  const layer = {
+    id: 'wms-extract',
+    type: LAYER_TYPES.wms,
+    config: {dataId: 'wms-data', label: 'Roads'},
+    extractInsideFeature: () => ({
+      kind: 'geojson',
+      features: [{type: 'Feature', geometry: mockPolygonFeature.geometry, properties: {}}],
+      rowCount: 1
+    }),
+    downloadClip: sinon.stub().resolves({png: true, json: true})
+  };
+  const startState = {
+    ...INITIAL_VIS_STATE,
+    layers: [layer],
+    datasets: {
+      'wms-data': {
+        id: 'wms-data',
+        type: DatasetType.WMS_TILE,
+        fields: [],
+        dataContainer: createDataContainer([])
+      }
+    },
+    editor: {...INITIAL_VIS_STATE.editor, selectedFeature: mockPolygonFeature}
+  };
+
+  const pendingState = reducer(
+    startState,
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  t.equal(pendingState.datasets, startState.datasets, 'WMS extract does not create a dataset');
+  t.equal(layer.downloadClip.callCount, 1, 'downloads the GetMap clip');
+  t.equal(layer.downloadClip.firstCall.args[0], mockPolygonFeature, 'clips the selected drawing');
+  const tasks = drainTasksForTesting();
+  t.equal(tasks.length, 1, 'waits on the download before notifying');
+
+  const success = succeedTaskInTest(tasks[0], {png: true, json: true});
+  t.equal(success.payload.type, 'warning', 'a downloaded clip shows a warning');
+  t.ok(
+    success.payload.message.includes("Check the WMS provider's terms of use"),
+    'the warning asks the user to check the provider terms'
+  );
+
+  const failure = succeedTaskInTest(tasks[0], {png: false, json: false});
+  t.equal(failure.payload.type, 'error', 'a non-image response shows an error');
+  t.ok(failure.payload.message.includes('Failed to download WMS clip image'));
+
+  const rejected = errorTaskInTest(tasks[0], new Error('CORS blocked'));
+  t.ok(rejected.payload.message.includes('CORS blocked'), 'network errors are reported');
+
+  reducer(
+    {
+      ...startState,
+      layers: [
+        {
+          ...layer,
+          extractInsideFeature: () => ({kind: 'geojson', features: [], rowCount: 0})
+        }
+      ]
+    },
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  const [emptyTask] = drainTasksForTesting();
+  const empty = succeedTaskInTest(emptyTask, undefined);
+  t.ok(
+    empty.payload.message.includes('Select a WMS layer with a service URL'),
+    'explains why a WMS layer without an endpoint cannot be clipped'
+  );
+  t.end();
+});
+
+test('#visStateReducer -> EXTRACT_DATA_FROM_FEATURE 3D tile point cloud', t => {
+  drainTasksForTesting();
+  const extractInsideFeature = sinon.stub().returns({
+    kind: 'table',
+    fields: [
+      {name: 'longitude', type: 'real'},
+      {name: 'latitude', type: 'real'},
+      {name: 'altitude', type: 'real'}
+    ],
+    rows: [
+      [-122.4, 37.8, 10],
+      [-122.39, 37.79, 12]
+    ],
+    rowCount: 2,
+    truncated: false
+  });
+  const layer = {
+    id: 'tile3d-extract',
+    type: LAYER_TYPES.tile3d,
+    config: {dataId: 'tile3d-data', label: 'Point cloud', isVisible: true},
+    canExtractData: true,
+    extractInsideFeature
+  };
+  const tile3dDataset = url => ({
+    id: 'tile3d-data',
+    type: DatasetType.TILE_3D,
+    label: 'Point cloud',
+    metadata: {tile3dUrl: url},
+    fields: [],
+    dataContainer: createDataContainer([])
+  });
+  const startState = url => ({
+    ...INITIAL_VIS_STATE,
+    layers: [layer],
+    datasets: {'tile3d-data': tile3dDataset(url)},
+    editor: {...INITIAL_VIS_STATE.editor, selectedFeature: mockPolygonFeature}
+  });
+
+  const pendingState = reducer(
+    startState('https://example.com/pointcloud/tileset.json'),
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  const tasks = drainTasksForTesting();
+  const notificationTask = tasks.find(task =>
+    JSON.stringify(succeedTaskInTest(task, null)).includes('terms of use')
+  );
+  t.ok(notificationTask, 'Should warn the user to check the provider terms');
+  t.equal(
+    succeedTaskInTest(notificationTask, null).payload.type,
+    'warning',
+    'The data policy reminder is a warning'
+  );
+  const state = applyCreateTableTasks(tasks, reducer, pendingState);
+  const extractedIds = Object.keys(state.datasets).filter(id => id !== 'tile3d-data');
+  t.equal(extractedIds.length, 1, 'Should create one extracted dataset');
+  t.equal(
+    state.datasets[extractedIds[0]].dataContainer.numRows(),
+    2,
+    'Should copy the extracted points'
+  );
+  drainTasksForTesting();
+
+  extractInsideFeature.resetHistory();
+  const googleState = startState('https://tile.googleapis.com/v1/3dtiles/root.json');
+  const nextGoogleState = reducer(
+    googleState,
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  t.equal(extractInsideFeature.callCount, 0, 'Should never read Google 3D tiles');
+  t.deepEqual(
+    Object.keys(nextGoogleState.datasets),
+    ['tile3d-data'],
+    'Should not create a dataset from Google 3D tiles'
+  );
+  t.equal(drainTasksForTesting().length, 0, 'Should not queue any task for Google 3D tiles');
+
+  extractInsideFeature.returns({kind: 'table', fields: [], rows: [], rowCount: 0});
+  reducer(
+    startState('https://example.com/mesh/tileset.json'),
+    VisStateActions.extractDataFromFeature({layerId: layer.id})
+  );
+  const [emptyTask] = drainTasksForTesting();
+  t.ok(
+    succeedTaskInTest(emptyTask, null).payload.message.includes('Only point cloud 3D tiles'),
+    'Should explain that only point clouds can be extracted when nothing was found'
+  );
   t.end();
 });
 

@@ -2,14 +2,22 @@
 // Copyright contributors to the kepler.gl project
 
 import {MVTSource} from '@loaders.gl/mvt';
+import {PMTilesSource} from '@loaders.gl/pmtiles';
 import {DATA_TYPES} from 'type-analyzer';
 
-import {ALL_FIELD_TYPES, FILTER_TYPES, RemoteTileFormat} from '@kepler.gl/constants';
+import {
+  ALL_FIELD_TYPES,
+  DatasetType,
+  FILTER_TYPES,
+  PMTilesType,
+  RemoteTileFormat
+} from '@kepler.gl/constants';
 
 import {
   getTileUrl,
   getMetaUrl,
   getFieldsFromTile,
+  matchDatasetType,
   parseVectorMetadata as parseMetadata
 } from './vector-tile-utils';
 import {
@@ -303,6 +311,46 @@ test.each([
   }
 );
 
+test.each([
+  [{}, [-4, 0]],
+  [{min: -20}, [-20, 0]],
+  [{max: 15}, [-4, 15]]
+])('parseMetadata fills missing integer bounds from finite values (%j)', (bounds, domain) => {
+  const metadata = parseMetadata({
+    layers: [
+      {
+        name: 'roads',
+        fields: [{name: 'grade', type: 'int32', values: [null, '50', -4, Infinity, 0], ...bounds}]
+      }
+    ]
+  } as any);
+
+  expect(metadata?.fields[0].filterProps).toMatchObject({
+    domain,
+    value: domain,
+    type: FILTER_TYPES.range,
+    gpu: true
+  });
+});
+
+test('parseMetadata merges integer filter bounds and selection across source layers', () => {
+  const metadata = parseMetadata({
+    tilejson: {
+      layers: [
+        {name: 'roads', fields: [{name: 'grade', type: 'int32', min: 0, max: 10}]},
+        {name: 'trails', fields: [{name: 'grade', type: 'int32', min: -5, max: 200}]}
+      ]
+    }
+  } as any);
+
+  expect(metadata?.fields).toHaveLength(1);
+  expect(metadata?.fields[0].filterProps).toMatchObject({
+    domain: [-5, 200],
+    value: [-5, 200],
+    step: 1
+  });
+});
+
 test('parseMetadata, PMTiles with numeric type aliases (float64, int32, uint64, bool)', () => {
   const result = parseMetadata(PMTILES_METADATA_NUMERIC_TYPES, {
     tileUrl: 'https://example.com/numeric_types.pmtiles'
@@ -552,4 +600,334 @@ test('getFieldsFromTile samples an open local archive when its metadata has no f
   };
   await getFieldsFromTile({tileSource: {getTileData}, metadata});
   expect(metadata.fields).toMatchObject([{name: 'kind', type: ALL_FIELD_TYPES.string}]);
+});
+
+test('getFieldsFromTile samples the declared center when geographic bounds are absent', async () => {
+  const metadata = parseMetadata({
+    minZoom: 5,
+    center: [30, 20, 8],
+    layers: [{name: 'roads', fields: [{name: 'grade', type: 'int'}]}]
+  } as any);
+  const getTileData = jest.fn().mockResolvedValue([{properties: {grade: 42}}]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(getTileData).toHaveBeenCalledWith({index: {x: 18, y: 14, z: 5}});
+  expect(metadata?.fields[0].filterProps?.domain).toEqual([42, 42]);
+});
+
+test('getFieldsFromTile fills missing integer bounds from one import-time sample', async () => {
+  const metadata = parseMetadata({
+    minZoom: 0,
+    layers: [
+      {
+        name: 'roads',
+        fields: [
+          {name: 'grade', type: 'int32'},
+          {name: 'count|2020-01-01', type: 'int32', min: 0},
+          {name: 'count|2021-01-01', type: 'int32', min: 0},
+          {name: 'known', type: 'int32', min: 1, max: 9}
+        ]
+      }
+    ]
+  } as any);
+  const getTileData = jest.fn().mockResolvedValue({
+    features: [
+      {properties: {grade: -3, 'count|2020-01-01': 4}},
+      {properties: {grade: 12, 'count|2021-01-01': 7}},
+      {properties: {grade: '100', known: 99}}
+    ]
+  });
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(metadata?.fields.map(field => [field.name, field.filterProps?.domain])).toEqual([
+    ['grade', [-3, 12]],
+    ['known', [1, 9]],
+    ['count', [0, 7]]
+  ]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  expect(getTileData).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['int', false],
+  ['int', true],
+  ['float64', false],
+  ['float64', true]
+] as const)(
+  'a complete %s source and an unbounded integer source share one sampled range (reverse %s)',
+  async (type, reverse) => {
+    const layers = [
+      {name: 'roads', fields: [{name: 'grade', type, min: -5, max: 10}]},
+      {name: 'trails', fields: [{name: 'grade', type: 'int'}]}
+    ];
+    const metadata = parseMetadata({
+      minZoom: 0,
+      layers: reverse ? layers.reverse() : layers
+    } as any);
+    const getTileData = jest.fn().mockResolvedValue([{properties: {grade: 42}}]);
+    await getFieldsFromTile({metadata, tileSource: {getTileData}});
+    expect(metadata?.fields[0].filterProps).toMatchObject({domain: [-5, 42], value: [-5, 42]});
+  }
+);
+
+test.each([
+  ['ISO strings', '2024-01-01T00:00:00Z', '2024-01-03T00:00:00Z'],
+  ['Postgres strings', '2024-01-01 00:00:00+00', '2024-01-02 16:00:00-08'],
+  ['epoch seconds', 1704067200, 1704240000],
+  ['epoch seconds stored as strings', '1704067200', '1704240000'],
+  ['epoch milliseconds', 1704067200000, 1704240000000]
+])('getFieldsFromTile gives a sampled time field its real range: %s', async (_name, start, end) => {
+  const metadata = parseMetadata({minZoom: 0, layers: []} as any);
+  const getTileData = jest
+    .fn()
+    .mockResolvedValue([
+      {properties: {time: end}},
+      {properties: {time: start}},
+      {properties: {time: null}},
+      {properties: {}}
+    ]);
+  await getFieldsFromTile({metadata, tileSource: {getTileData}});
+  const domain = [Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 3)];
+  expect(metadata?.fields).toMatchObject([
+    {
+      name: 'time',
+      type: ALL_FIELD_TYPES.timestamp,
+      filterProps: {type: FILTER_TYPES.timeRange, domain, value: domain, gpu: true}
+    }
+  ]);
+  // Sampled features are not dataset rows.
+  expect(metadata?.fields[0].filterProps).not.toHaveProperty('mappedValue');
+});
+
+describe('parseMetadata, tile statistics', () => {
+  const metaJson = {
+    tilestats: {
+      layers: [
+        {
+          layer: 'places',
+          attributes: [
+            {attribute: 'population', type: 'number', min: 10, max: 500},
+            {attribute: 'open', type: 'boolean', values: [true, false]},
+            {type: 'string', values: ['no name']}
+          ]
+        },
+        {layer: 'empty'},
+        null
+      ]
+    }
+  };
+
+  it.each([
+    ['an object', metaJson],
+    ['a string', JSON.stringify(metaJson)]
+  ])('reads fields from statistics given as %s', (_format, value) => {
+    const metadata = parseMetadata({
+      metaJson: value,
+      layers: [{name: 'places', fields: [{name: 'ignored', type: 'string'}]}]
+    } as any);
+    expect(metadata?.metaJson).toEqual(metaJson);
+    expect(metadata?.fields.map(({name, type}) => [name, type])).toEqual([
+      ['population', ALL_FIELD_TYPES.real],
+      ['open', ALL_FIELD_TYPES.boolean]
+    ]);
+    expect(metadata?.fields[0].filterProps?.domain).toEqual([10, 500]);
+  });
+
+  it.each([
+    ['malformed JSON', '{'],
+    ['JSON that is not an object', '5'],
+    ['no statistics', {}],
+    ['statistics without layers', {tilestats: {}}]
+  ])('keeps the fields of the layers with %s', (_reason, value) => {
+    const metadata = parseMetadata({
+      metaJson: value,
+      layers: [{name: 'places', fields: [{name: 'kind', type: 'string'}]}]
+    } as any);
+    expect(metadata?.fields.map(field => field.name)).toEqual(['kind']);
+  });
+});
+
+test('parseMetadata reads the zoom range, attribution and image type of an archive', () => {
+  const metadata = parseMetadata({
+    minZoom: '2',
+    maxZoom: 'unknown',
+    htmlAttribution: 'OpenStreetMap',
+    tileMIMEType: 'image/png',
+    layers: [null, {name: 'no fields'}]
+  } as any);
+  expect(metadata).toMatchObject({
+    minZoom: 2,
+    maxZoom: null,
+    attributions: ['OpenStreetMap'],
+    pmtilesType: PMTilesType.RASTER,
+    fields: []
+  });
+});
+
+test('parseMetadata treats an unknown attribute type as a string', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const metadata = parseMetadata({
+      layers: [{name: 'places', fields: [{name: 'shape', type: 'geometry', values: ['a']}]}]
+    } as any);
+    expect(metadata?.fields[0]).toMatchObject({
+      type: ALL_FIELD_TYPES.string,
+      filterProps: {type: FILTER_TYPES.multiSelect, domain: ['a']}
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('geometry'));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test.each([
+  ['seconds', 1],
+  ['milliseconds', 1000]
+])('parseMetadata builds a timeline from fields dated in epoch %s', (_unit, scale) => {
+  const hours = [Date.UTC(2020, 0, 1, 3), Date.UTC(2020, 0, 1, 1), Date.UTC(2020, 0, 1, 2)];
+  const names = hours.map(time => `count|${(time / 1000) * scale}`);
+  const metadata = parseMetadata({
+    layers: [{name: 'stops', fields: names.map(name => ({name, type: 'int', min: 0, max: 1}))}]
+  } as any);
+  expect(metadata?.fields).toHaveLength(1);
+  expect(metadata?.fields[0]).toMatchObject({
+    name: 'count',
+    indexBy: {
+      type: ALL_FIELD_TYPES.timestamp,
+      mappedValue: {[hours[0]]: names[0], [hours[1]]: names[1], [hours[2]]: names[2]},
+      timeDomain: {
+        domain: [hours[1], hours[0]],
+        timeSteps: [hours[1], hours[2], hours[0]],
+        duration: 2000
+      }
+    }
+  });
+});
+
+describe('getFieldsFromTile, sampled tile', () => {
+  const integerField = (extra = {}) =>
+    parseMetadata({
+      minZoom: 0,
+      layers: [{name: 'roads', fields: [{name: 'grade', type: 'int'}]}],
+      ...extra
+    } as any);
+
+  test('opens a remote PMTiles archive', async () => {
+    const getTileData = jest.fn().mockResolvedValue([{properties: {grade: 3}}]);
+    const source = jest
+      .spyOn(PMTilesSource, 'createDataSource')
+      .mockReturnValue({getTileData} as any);
+    const metadata = integerField({tileMIMEType: 'application/vnd.mapbox-vector-tile'});
+    const tilesetUrl = 'https://www.example.com/roads.pmtiles';
+    try {
+      await getFieldsFromTile({
+        remoteTileFormat: RemoteTileFormat.PMTILES,
+        tilesetUrl,
+        metadataUrl: tilesetUrl,
+        metadata
+      });
+      expect(source).toHaveBeenCalledWith(tilesetUrl, {});
+    } finally {
+      source.mockRestore();
+    }
+    expect(metadata?.fields[0].filterProps?.domain).toEqual([3, 3]);
+  });
+
+  test('does not request a tile without metadata or an address', async () => {
+    const source = jest.spyOn(MVTSource, 'createDataSource');
+    const props = {remoteTileFormat: RemoteTileFormat.MVT, tilesetUrl: null, metadataUrl: null};
+    try {
+      await getFieldsFromTile({...props, metadata: null});
+      await getFieldsFromTile({...props, metadata: integerField()});
+      expect(source).not.toHaveBeenCalled();
+    } finally {
+      source.mockRestore();
+    }
+  });
+
+  test.each([
+    ['an archive of images', {tileMIMEType: 'image/png'}],
+    ['a location that is not on the web map', {center: [0, 89, 0]}],
+    ['a negative zoom', {minZoom: -1, center: [0, 0, 0]}],
+    ['an unknown location at a deeper zoom', {minZoom: 4}]
+  ])('uses a default range without requesting a tile for %s', async (_reason, extra) => {
+    const getTileData = jest.fn();
+    const metadata = integerField(extra);
+    await getFieldsFromTile({metadata, tileSource: {getTileData}});
+    expect(getTileData).not.toHaveBeenCalled();
+    expect(metadata?.fields[0]).toMatchObject({
+      filterProps: {domain: [0, 1]},
+      metadata: {emptyTileSample: true}
+    });
+  });
+
+  test.each([
+    ['fails to load', () => Promise.reject(new Error('404'))],
+    ['is empty', () => Promise.resolve(null)],
+    ['has features without properties', () => Promise.resolve([{properties: null}])]
+  ])('uses a default range when the tile %s', async (_reason, getTileData) => {
+    const metadata = integerField();
+    await getFieldsFromTile({metadata, tileSource: {getTileData}});
+    expect(metadata?.fields[0]).toMatchObject({
+      filterProps: {domain: [0, 1]},
+      metadata: {emptyTileSample: true}
+    });
+  });
+
+  test('finds no fields in an empty tile', async () => {
+    const metadata = parseMetadata({minZoom: 0, layers: []} as any);
+    await getFieldsFromTile({
+      metadata,
+      tileSource: {getTileData: () => Promise.resolve({features: []}) as any}
+    });
+    expect(metadata?.fields).toEqual([]);
+  });
+
+  test('keeps numbers stored as text as strings, and measures decimal numbers', async () => {
+    const metadata = parseMetadata({minZoom: 0, layers: []} as any);
+    const features = [
+      {properties: {zip: '94103', depth: '1.5', height: 2.5}},
+      {properties: {zip: '10001', depth: '3.25', height: 0.5}},
+      {properties: {zip: '60601', depth: ' ', height: null}}
+    ];
+    await getFieldsFromTile({
+      metadata,
+      tileSource: {getTileData: () => Promise.resolve({features}) as any}
+    });
+    expect(metadata?.fields).toMatchObject([
+      {name: 'zip', id: 'zip', type: ALL_FIELD_TYPES.string, analyzerType: DATA_TYPES.STRING},
+      {
+        name: 'depth',
+        type: ALL_FIELD_TYPES.real,
+        metadata: {tileVisualDomain: [1.5, 3.25]}
+      },
+      {name: 'height', type: ALL_FIELD_TYPES.real, metadata: {tileVisualDomain: [0.5, 2.5]}}
+    ]);
+  });
+});
+
+describe('matchDatasetType', () => {
+  const dataset = {id: 'roads', type: DatasetType.VECTOR_TILE} as any;
+  const layer = (props = {}) =>
+    ({
+      type: 'vectorTile',
+      config: {dataId: 'other'},
+      supportedDatasetTypes: [DatasetType.VECTOR_TILE],
+      ...props
+    } as any);
+  const rasterOnly = [DatasetType.RASTER_TILE];
+
+  test('matches the dataset types that the layer supports', () => {
+    expect(matchDatasetType(dataset, layer())).toBe(true);
+    expect(matchDatasetType(dataset, layer({supportedDatasetTypes: rasterOnly}))).toBe(false);
+    expect(matchDatasetType({id: 'table'} as any, layer())).toBe(false);
+  });
+
+  test.each([
+    ['has no type yet', {type: null}],
+    ['already uses the dataset', {config: {dataId: 'roads'}}],
+    ['does not limit its dataset types', {supportedDatasetTypes: null}]
+  ])('matches any dataset when the layer %s', (_reason, props) => {
+    expect(matchDatasetType(dataset, layer({supportedDatasetTypes: rasterOnly, ...props}))).toBe(
+      true
+    );
+  });
 });

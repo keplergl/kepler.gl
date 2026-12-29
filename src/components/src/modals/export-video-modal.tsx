@@ -41,9 +41,12 @@ import {
   getResolutionSetting,
   RESOLUTIONS,
   getVideoExportContainer,
+  isDualViewMode,
   scaleToVideoExport,
   scaleZoomOpacityForVideoExport
 } from './hubble-utils';
+import type {CustomGlobeBasemap} from '../map/globe-basemap';
+import type {MapContainerProps} from '../map-container';
 import {useEffectAnimation} from './effect-animation';
 import {getCameraTourDuration} from '@kepler.gl/utils';
 import {
@@ -236,6 +239,8 @@ export interface ExportVideoModalProps {
   mapboxApiUrl?: string;
   mapState: any;
   mapStyle: MapStyle;
+  customGlobeBasemap?: CustomGlobeBasemap;
+  transformRequest?: MapContainerProps['transformRequest'];
   visState: any;
   exportVideo: ExportVideo;
   cameraAnimationEnabled?: boolean;
@@ -258,6 +263,8 @@ const ExportVideoModalFactory = () => {
     mapboxApiUrl = DEFAULT_MAPBOX_API_URL,
     mapState,
     mapStyle,
+    customGlobeBasemap,
+    transformRequest,
     visState: savedVisState,
     exportVideo,
     cameraAnimationEnabled = true,
@@ -350,6 +357,15 @@ const ExportVideoModalFactory = () => {
       };
     }, [defaultFormatReady, videoConfiguration.resolution]);
 
+    const isDualView = isDualViewMode(mapState);
+    const isSwipeMode = mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE && mapState.isSplit;
+    const usesSplitRenderer = isDualView || isSwipeMode;
+    const splitViewports =
+      isDualView && !mapState.isViewportSynced && mapState.splitMapViewports?.length > 1
+        ? mapState.splitMapViewports
+        : null;
+    const sourceZoom = splitViewports?.[0].zoom ?? mapState.zoom;
+
     const keplerState = useMemo(() => {
       // Hubble (and our globe/swipe containers) run scaleToVideoExport on
       // mapData.mapState. Apply it here first so the preview camera already
@@ -360,16 +376,22 @@ const ExportVideoModalFactory = () => {
         exportVideoWidth,
         videoConfiguration.resolution || ''
       );
+      const paneSize = {...container, width: isDualView ? container.width / 2 : container.width};
+      const scaleCamera = (viewport?: Viewport) => {
+        const source = {...mapState, ...viewport};
+        const camera = scaleToVideoExport(source, paneSize);
+        // Keep zoom-scaled radii and elevations proportional to the live map.
+        return {...camera, zoomOffset: (source.zoomOffset || 0) + camera.zoom - source.zoom};
+      };
+      const camera = scaleCamera(splitViewports?.[0]);
       const exportMapState = {
         ...mapState,
-        ...scaleToVideoExport(mapState, container)
+        ...camera,
+        ...(splitViewports ? {splitMapViewports: [camera, scaleCamera(splitViewports[1])]} : {})
       };
-      // Match image export: keep zoom-scaled radii and elevations proportional
-      // to the map when fitting it into the smaller video preview.
-      exportMapState.zoomOffset = (mapState.zoomOffset || 0) + exportMapState.zoom - mapState.zoom;
       const interactionConfig = scaleZoomOpacityForVideoExport(
         visState.interactionConfig,
-        exportMapState.zoom - mapState.zoom
+        camera.zoom - sourceZoom
       );
       const exportVisState = visState.cameraTour
         ? {
@@ -380,7 +402,7 @@ const ExportVideoModalFactory = () => {
                 ...stop,
                 camera: {
                   ...stop.camera,
-                  zoom: scaleToVideoExport({...mapState, ...stop.camera}, container).zoom
+                  zoom: scaleCamera({...splitViewports?.[0], ...stop.camera}).zoom
                 }
               }))
             }
@@ -415,6 +437,7 @@ const ExportVideoModalFactory = () => {
           return {
             visState: exportVisStateWithFades,
             mapState: exportMapState,
+            customGlobeBasemap,
             mapStyle: {
               ...mapStyle,
               mapStyles: {
@@ -425,8 +448,23 @@ const ExportVideoModalFactory = () => {
           };
         }
       }
-      return {visState: exportVisStateWithFades, mapState: exportMapState, mapStyle};
-    }, [visState, mapState, mapStyle, exportVideoWidth, videoConfiguration.resolution]);
+      return {
+        visState: exportVisStateWithFades,
+        mapState: exportMapState,
+        mapStyle,
+        customGlobeBasemap
+      };
+    }, [
+      visState,
+      mapState,
+      mapStyle,
+      customGlobeBasemap,
+      exportVideoWidth,
+      videoConfiguration.resolution,
+      isDualView,
+      splitViewports,
+      sourceZoom
+    ]);
 
     const onUpdateMap = useCallback(
       (viewPort: Viewport) => {
@@ -474,7 +512,11 @@ const ExportVideoModalFactory = () => {
       return renderNativeVideo(hubbleContainerRef.current, programmaticExport);
     }, [hubble, defaultFormatReady, programmaticExport]);
 
-    const authoredDataTime = useMemo(() => getDataTimeTracks(visState).length > 0, [visState]);
+    // Numeric range tracks change filter bounds without supplying a playback clock.
+    const authoredDataTime = useMemo(
+      () => getDataTimeTracks(visState).some(track => track.property.name === 'dataTime'),
+      [visState]
+    );
     const dataTimeLighting =
       authoredDataTime &&
       visState.effects?.some(
@@ -574,7 +616,13 @@ const ExportVideoModalFactory = () => {
 
     const staticMapProps = useMemo(
       () => ({
-        ...getStaticMapProps(keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl),
+        ...getStaticMapProps(
+          keplerState,
+          onViewChange,
+          mapboxApiAccessToken,
+          mapboxApiUrl,
+          transformRequest
+        ),
         ...(framePreview
           ? {
               onRender: (event: any) =>
@@ -583,10 +631,15 @@ const ExportVideoModalFactory = () => {
             }
           : {})
       }),
-      [keplerState, onViewChange, mapboxApiAccessToken, mapboxApiUrl, framePreview]
+      [
+        keplerState,
+        onViewChange,
+        mapboxApiAccessToken,
+        mapboxApiUrl,
+        transformRequest,
+        framePreview
+      ]
     );
-
-    const isSwipeMode = mapState.mapSplitMode === MapSplitMode.SWIPE_COMPARE && mapState.isSplit;
 
     // In globe mode the deck.gl GlobeView renders the planet (and basemap tiles)
     // itself; the flat maplibre base map must be disabled so it doesn't render a
@@ -608,13 +661,13 @@ const ExportVideoModalFactory = () => {
       if (!panel) return;
       const {longitude, latitude, zoom, pitch, bearing, altitude, minZoom, maxZoom, width, height} =
         keplerState.mapState;
-      const zoomOffset = zoom - mapState.zoom;
+      const zoomOffset = zoom - sourceZoom;
       const previous = exportCameraScaleRef.current;
       exportCameraScaleRef.current = {panel, zoomOffset, width, height};
 
       if (!previous || previous.panel !== panel) {
         // Swipe and globe already use our scaler in their constructors.
-        if (isSwipeMode || isGlobeEnabled) return;
+        if (usesSplitRenderer || isGlobeEnabled) return;
         const viewState = {
           longitude,
           latitude,
@@ -656,10 +709,10 @@ const ExportVideoModalFactory = () => {
     }, [
       hubble,
       defaultFormatReady,
-      isSwipeMode,
+      usesSplitRenderer,
       isGlobeEnabled,
       keplerState.mapState,
-      mapState.zoom
+      sourceZoom
     ]);
 
     useLayoutEffect(() => {
@@ -682,7 +735,7 @@ const ExportVideoModalFactory = () => {
       // the preview, then sets it to 1 during animated preview, which desyncs
       // MapLibre from the Deck overlay. Pin to the *export* scale (not native DPR)
       // so preview stays aligned and recording still uses the selected quality.
-      if (isSwipeMode || isGlobeEnabled) return undefined;
+      if (usesSplitRenderer || isGlobeEnabled) return undefined;
 
       const descriptor = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
 
@@ -711,7 +764,7 @@ const ExportVideoModalFactory = () => {
           delete (window as {devicePixelRatio?: number}).devicePixelRatio;
         }
       };
-    }, [isSwipeMode, isGlobeEnabled, videoConfiguration.resolution, exportVideoWidth]);
+    }, [usesSplitRenderer, isGlobeEnabled, videoConfiguration.resolution, exportVideoWidth]);
 
     const onFilterFrameUpdate = useCallback(
       (filterIdx: number, name: string, value: any) => {
@@ -812,7 +865,7 @@ const ExportVideoModalFactory = () => {
     return (
       <KeplerUIContext.Provider value={keplerUI}>
         <StyledExportVideoModalContent className="export-video-modal">
-          {isSwipeMode && SwipeContainer ? (
+          {usesSplitRenderer && SwipeContainer ? (
             <SwipeContainer
               programmaticExport={programmaticExport}
               ref={hubbleContainerRef}
@@ -828,6 +881,7 @@ const ExportVideoModalFactory = () => {
               deckProps={deckPropsWithEffects}
               mapProps={staticMapProps}
               disableBaseMap={isGlobeEnabled}
+              isDualView={isDualView}
               mapboxLayerBeforeId={topLayer?.id}
               defaultFileName={DEFAULT_FILENAME}
               animatableFilters={animatableFilters}

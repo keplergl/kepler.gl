@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DatasetType} from '@kepler.gl/constants';
+import {DatasetType, LAYER_TYPES} from '@kepler.gl/constants';
+import {KeplerGlLayers} from '@kepler.gl/layers';
 import {processArrowTable, processKeplerglJSON} from '@kepler.gl/processors';
-import {INITIAL_VIS_STATE} from '@kepler.gl/reducers';
+import {INITIAL_VIS_STATE, validateLayerWithData} from '@kepler.gl/reducers';
 import {KeplerTable} from '@kepler.gl/table';
 import {Int64, Table, vectorFromArray} from 'apache-arrow';
 import {serializeProject} from './project-export';
@@ -72,6 +73,45 @@ describe('project serialization', () => {
     expect(remote.metadata).toEqual(originalMetadata);
     expect(state.visState.datasets.remote).toBe(remote);
     expect(state.mapStyle.mapStyles.custom.accessToken).toBe('private-style-token');
+  });
+
+  it.each([
+    [LAYER_TYPES.a5, KeplerGlLayers.A5GeometryLayer, '1ae2988000000000'],
+    [LAYER_TYPES.geohash, KeplerGlLayers.GeohashGeometryLayer, '9q8yy'],
+    [LAYER_TYPES.s2, KeplerGlLayers.S2GeometryLayer, '8085873c']
+  ])('restores the %s token column from an export without credentials', (type, Layer, cell) => {
+    const table = makeTable('indexed', DatasetType.LOCAL).updateSchema({
+      fields: [{name: 'cell', type: 'string', analyzerType: 'STRING', format: ''}],
+      rows: [[cell]]
+    });
+    table.metadata = {token: 'private-metadata-token'};
+    const layer = new Layer({id: 'cells', dataId: table.id});
+    layer.updateLayerConfig({columns: {token: {value: 'cell', fieldIdx: 0}}});
+    const state = stateFor(table);
+    state.visState.layers = [layer];
+    state.visState.layerOrder = [layer.id];
+
+    const {text} = serializeProject(state, {dataMode: 'embedded', includeCredentials: false});
+    const saved = JSON.parse(text);
+    expect(saved.datasets[0].data.metadata).not.toHaveProperty('token');
+    expect(saved.config.config.visState.layers[0]).toMatchObject({
+      type,
+      config: {columns: {token: 'cell'}}
+    });
+    const restored = processKeplerglJSON(saved);
+    const restoredData = restored?.datasets?.[0];
+    const restoredLayer = restored?.config?.visState?.layers?.[0];
+    if (!restoredData || !restoredLayer) throw new Error('Indexed layer failed to parse');
+    const restoredTable = new KeplerTable({
+      info: restoredData.info,
+      color: table.color
+    }).updateSchema(restoredData.data);
+    const rebuilt = validateLayerWithData(
+      restoredTable,
+      restoredLayer,
+      INITIAL_VIS_STATE.layerClasses
+    );
+    expect(rebuilt?.config.columns.token).toMatchObject({value: 'cell', fieldIdx: 0});
   });
 
   it('uses the schema Arrow normalization for embedded external tables', () => {

@@ -718,23 +718,37 @@ export function getCategoricalColorScale(
     ? colorRange.colorMap
     : getCategoricalColorMap(colorRange.colors, colorDomain);
 
-  const range: number[][] = [];
-  const domain: string[] = [];
-  cMap.forEach(cm => {
-    if (Array.isArray(cm[0])) {
-      cm[0].forEach(val => {
-        domain.push(val);
-        range.push(useRgb ? hexToRgb(cm[1]) : cm[1]);
-      });
-    } else {
-      domain.push(cm[0]);
-      range.push(useRgb ? hexToRgb(cm[1]) : cm[1]);
-    }
+  // d3 drops repeated domain values (e.g. the null of each empty row) but not their colors,
+  // so keep only the first color of each value to align domain and range
+  const colorByValue = new Map();
+  cMap.forEach(([values, color]) => {
+    (Array.isArray(values) ? values : [values]).forEach(value => {
+      if (!colorByValue.has(value)) {
+        colorByValue.set(value, useRgb ? hexToRgb(color) : color);
+      }
+    });
   });
 
-  const scale = getScaleFunction(SCALE_TYPES.customOrdinal, range, domain, false);
+  const scale = getScaleFunction(
+    SCALE_TYPES.customOrdinal,
+    colorByValue.values(),
+    colorByValue.keys(),
+    false
+  );
   scale.unknown(NO_VALUE_COLOR);
   return scale as any;
+}
+
+/**
+ * Whether a categorical colorMap has at least one value of the domain.
+ * Values are compared as strings, since the palette editor can stringify numbers.
+ */
+function colorMapMatchesDomain(colorMap: ColorMap, domain?: number[] | string[]): boolean {
+  if (!domain?.length) return true;
+  const domainValues = new Set([...domain].filter(notNullorUndefined).map(String));
+  return colorMap.some(([values]) =>
+    toArray(values).some(value => notNullorUndefined(value) && domainValues.has(String(value)))
+  );
 }
 
 /**
@@ -754,8 +768,16 @@ export function initCustomPaletteByCustomScale({
   colorBreaks: ColorBreakOrdinal[] | null;
 }): ColorUI['customPalette'] {
   const customPaletteName = `color.customPalette.${scale}.${field?.name || 'point-count'}`;
-  // reuse range.colorMap if the field and scale not changed
-  const reuseColorMap = range.colorMap && range.name === customPaletteName && range.type === scale;
+  // Generated names identify the field. Named palettes carry an explicit mapping, retained
+  // when editing the same scale unless none of its categories exist in the current field.
+  const generatedName = range.name?.startsWith('color.customPalette.');
+  const reuseColorMap =
+    range.colorMap &&
+    range.type === scale &&
+    (range.name === customPaletteName ||
+      (!generatedName &&
+        (scale !== SCALE_TYPES.customOrdinal ||
+          colorMapMatchesDomain(range.colorMap, ordinalDomain))));
   const colorMap = reuseColorMap
     ? range.colorMap
     : scale === SCALE_TYPES.customOrdinal && ordinalDomain
@@ -767,8 +789,10 @@ export function initCustomPaletteByCustomScale({
 
   // update custom breaks
   const customPalette: ColorUI['customPalette'] = {
+    ...(reuseColorMap ? range : {}),
+    // layers only treat palettes in this category as custom, e.g. when reversing colors
     category: 'Custom',
-    name: customPaletteName,
+    name: reuseColorMap ? range.name ?? customPaletteName : customPaletteName,
     type: scale,
     colorMap,
     colors: colors || []

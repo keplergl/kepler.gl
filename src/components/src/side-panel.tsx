@@ -120,6 +120,7 @@ export default function SidePanelFactory(
       filters,
       layers,
       annotations = [],
+      additionalAttributions,
       cameraBookmarks,
       cameraTour,
       layerBlending,
@@ -250,6 +251,7 @@ export default function SidePanelFactory(
                     filters={filters}
                     layers={layers}
                     annotations={annotations}
+                    additionalAttributions={additionalAttributions}
                     cameraBookmarks={cameraBookmarks}
                     cameraTour={cameraTour}
                     layerClasses={layerClasses}

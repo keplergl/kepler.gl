@@ -27,6 +27,8 @@ const mockPreview = {
   areLayersLoaded: jest.fn(),
   getCanvas: jest.fn(),
   getCompositeCanvas: jest.fn(),
+  onAfterRender: jest.fn(),
+  redrawCaptureFrame: jest.fn(),
   _compositeFrame: jest.fn()
 };
 jest.mock('downloadjs', () => ({__esModule: true, default: jest.fn()}));
@@ -99,6 +101,8 @@ jest.mock('../common', () => ({
 jest.mock('@kepler.gl/table', () => ({copyTable: jest.fn()}));
 jest.mock('@kepler.gl/utils', () => ({
   datetimeFormatter: jest.requireActual('../../../utils/src/data-utils').datetimeFormatter,
+  getBaseMapLibrary: jest.requireActual('../../../utils/src/map-style-utils/mapbox-utils')
+    .getBaseMapLibrary,
   getCameraTourDuration: () => 0,
   ...jest.requireActual('../../../utils/src/layer-visibility')
 }));
@@ -106,6 +110,10 @@ jest.mock('@kepler.gl/effects', () => jest.requireActual('../../../effects/src/a
 jest.mock('@kepler.gl/deckgl-layers', () => ({
   drawStarsBackground: jest.fn(),
   getGlobeClearColor: () => [12, 34, 56],
+  getGlobeBasemapAttributions: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
+    .getGlobeBasemapAttributions,
+  resolveGlobeBasemapProvider: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
+    .resolveGlobeBasemapProvider,
   getStarsBackgroundImage: () => 'stars'
 }));
 jest.mock('./hubble-utils', () => ({
@@ -124,6 +132,10 @@ let context: {
   fillRect: jest.Mock;
   drawImage: jest.Mock;
   getImageData: jest.Mock;
+  fillText: jest.Mock;
+  measureText: jest.Mock;
+  save: jest.Mock;
+  restore: jest.Mock;
   fillStyle: string;
 };
 let source: HTMLCanvasElement;
@@ -146,6 +158,10 @@ beforeEach(() => {
     fillRect: jest.fn(),
     drawImage: jest.fn(),
     getImageData: jest.fn(() => ({data: [1, 0, 0, 255]})),
+    fillText: jest.fn(),
+    measureText: jest.fn((text: string) => ({width: text.length * 5})),
+    save: jest.fn(),
+    restore: jest.fn(),
     fillStyle: ''
   };
   jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => context as any);
@@ -161,11 +177,12 @@ afterEach(() => {
 });
 
 function mount(
-  kind: 'globe' | 'swipe',
+  kind: 'globe' | 'swipe' | 'dual',
   durationMs = 1000 / 30,
   effects: Effect[] = [],
   annotations: Annotation[] = [],
-  programmaticExport?: ProgrammaticVideoExport
+  programmaticExport?: ProgrammaticVideoExport,
+  mapDataOverrides: Record<string, any> = {}
 ) {
   const ref = React.createRef<any>();
   const {result: animation} = renderHook(() => useEffectAnimation(effects, ref));
@@ -183,7 +200,8 @@ function mount(
         bearing: 0,
         globe: {enabled: true, config: {stars: true}}
       },
-      visState: {filters: [], layers: [], animationConfig: {}, annotations}
+      visState: {filters: [], layers: [], animationConfig: {}, annotations},
+      ...mapDataOverrides
     },
     mapProps: {},
     deckProps: {onBeforeRender: animation.current},
@@ -195,6 +213,7 @@ function mount(
     onSettingsChange: jest.fn(),
     initialState: {durationMs, resolution: '640x360'},
     disableBaseMap: true,
+    isDualView: kind === 'dual',
     swipeStartPct: 0,
     swipeEndPct: 100,
     swipeEasing: 'linear' as const
@@ -221,6 +240,77 @@ function start() {
   });
   return mockEncoders[mockEncoders.length - 1];
 }
+
+describe.each(['globe', 'swipe', 'dual'] as const)('%s basemap credits', kind => {
+  const globe = (config, enabled = true) => ({
+    mapState: {longitude: 10, latitude: 20, zoom: 3, globe: {enabled, config}}
+  });
+  const customGlobeBasemap = {
+    getLayers: () => [],
+    attributions: [{label: 'Host provider', href: 'https://example.com'}]
+  };
+  async function recordCredits(mapData) {
+    mockPreview.onAfterRender.mockImplementation(capture => capture());
+    mount(kind, 1000 / 30, [], [], undefined, mapData);
+    const encoder = start();
+    // Credits must already be on the canvas when the encoder receives it.
+    const drawn: string[][] = [];
+    encoder.addFrame.mockImplementation(async () => {
+      drawn.push(context.fillText.mock.calls.map(([text]) => text));
+      context.fillText.mockClear();
+    });
+    await flushFrames(12);
+    expect(drawn).toHaveLength(2);
+    return drawn;
+  }
+
+  it.each([
+    ['stock', globe({basemap: true}), '© CARTO | © OpenStreetMap'],
+    ['custom', {...globe({basemap: true}), customGlobeBasemap}, 'Host provider']
+  ])('draws %s credits once into every encoded frame', async (_name, mapData, credit) => {
+    expect(await recordCredits(mapData)).toEqual([[credit], [credit]]);
+    expect(context.fillText.mock.calls).toEqual([]);
+  });
+
+  it.each([
+    ['the globe basemap is off', {...globe({basemap: false}), customGlobeBasemap}],
+    ['the globe is off', globe({basemap: true}, false)],
+    [
+      'the host supplies no credits',
+      {...globe({basemap: true}), customGlobeBasemap: {getLayers: () => []}}
+    ]
+  ])('draws no credits when %s', async (_name, mapData) => {
+    expect(await recordCredits(mapData)).toEqual([[], []]);
+  });
+});
+
+test('encodes each Dual View frame only after its own composite is ready', async () => {
+  const readyFrames = new Set<number>();
+  mockPreview.onAfterRender.mockImplementation((capture, frame) => {
+    if (readyFrames.has(frame)) capture();
+  });
+  mount('dual');
+  const encoder = start();
+  await flushFrames(3);
+  expect(encoder.addFrame).not.toHaveBeenCalled();
+
+  const firstFrame = mockPreview.onAfterRender.mock.lastCall![1];
+  readyFrames.add(firstFrame);
+  await flushFrames(4);
+  expect(context.drawImage).toHaveBeenCalledWith(source, 0, 0, 640, 360);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(1);
+  expect(encoder.addFrame).toHaveBeenCalledWith(expect.objectContaining({width: 640, height: 360}));
+
+  await flushFrames(4);
+  const secondFrame = mockPreview.onAfterRender.mock.lastCall![1];
+  expect(secondFrame).not.toBe(firstFrame);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(1);
+
+  readyFrames.add(secondFrame);
+  await flushFrames(4);
+  expect(encoder.addFrame).toHaveBeenCalledTimes(2);
+  expect(mockPreview.redrawCaptureFrame).toHaveBeenCalledTimes(2);
+});
 
 describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind => {
   const framesPerCapture = kind === 'globe' ? 2 : 3;
@@ -417,7 +507,7 @@ describe.each(['globe', 'swipe'] as const)('%s recording orchestration', kind =>
       onError: jest.fn()
     };
     const {container} = mount(kind, 1000 / 30, [], [], request);
-    act(() => container.setState({resolution: '1920x1080'}));
+    act(() => container.setResolution('1920x1080'));
     act(() => container.onRenderVideo());
     const encoder = mockEncoders[mockEncoders.length - 1];
     const saved = deferred<Blob>();

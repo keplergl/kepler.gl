@@ -394,8 +394,11 @@ export default class AggregationLayer extends Layer {
       return null;
     }
     const measure = this.config.visConfig.colorAggregation;
-    // aggregate all fields for the hovered group
+    // Only aggregate fields that support the selected color measure.
     const aggregatedData = fields.reduce((accu, field) => {
+      if (!FIELD_OPTS[field.type]?.scale[CHANNEL_SCALES.colorAggr]?.[measure]) {
+        return accu;
+      }
       accu[field.name] = {
         measure,
         value: aggregate(points, measure, (d: {index: number}) => {
@@ -848,8 +851,8 @@ export default class AggregationLayer extends Layer {
       // updateTriggers
       updateTriggers,
 
-      // callbacks
-      onSetColorDomain: layerCallbacks.onSetLayerDomain
+      // Keep deck.gl's default callback when there is no legend to update.
+      ...(layerCallbacks.onSetLayerDomain && {onSetColorDomain: layerCallbacks.onSetLayerDomain})
     };
   }
 }

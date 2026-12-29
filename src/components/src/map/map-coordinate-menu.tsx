@@ -4,10 +4,30 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import copy from 'copy-to-clipboard';
+import {useIntl} from 'react-intl';
 import {FormattedMessage} from '@kepler.gl/localization';
 
 import {formatMapCoordinate} from './coordinate-info';
-import {AnnotationText, Checkmark, Copy, EyeSeen, EyeUnseen} from '../common/icons';
+import type {LocationInfo} from '../geocoder/reverse-geocode';
+import {
+  AnnotationText,
+  Base,
+  BaseProps,
+  Checkmark,
+  Copy,
+  EyeSeen,
+  EyeUnseen,
+  MapPin
+} from '../common/icons';
+
+const RulerIcon = (props: Partial<BaseProps>) => (
+  <Base viewBox="0 0 24 24" {...props}>
+    <g fill="none" stroke="currentColor" strokeWidth="1.5">
+      <rect x="2" y="7" width="20" height="10" rx="1" />
+      <path d="M6 7v5m4-5v3m4-3v5m4-5v3" />
+    </g>
+  </Base>
+);
 
 const RIGHT_DRAG_THRESHOLD_PX = 3;
 const MENU_OPEN_OFFSET_PX = 4;
@@ -32,14 +52,25 @@ export function annotationContextMenuItems({
   annotationCount: number;
   /** Annotations with their own visibility turned off. */
   hiddenAnnotationCount?: number;
-}): {showAddAnnotation: boolean; showAnnotationToggle: boolean; annotationsVisible: boolean} {
+}): {
+  showAddAnnotation: boolean;
+  showMeasureDistance: boolean;
+  showAnnotationToggle: boolean;
+  annotationsVisible: boolean;
+} {
   if (!annotationsEnabled) {
-    return {showAddAnnotation: false, showAnnotationToggle: false, annotationsVisible: true};
+    return {
+      showAddAnnotation: false,
+      showMeasureDistance: false,
+      showAnnotationToggle: false,
+      annotationsVisible: true
+    };
   }
   // Hide while any annotation is on the map. Show when every one is hidden.
   const annotationsVisible = annotationCount > 0 && hiddenAnnotationCount < annotationCount;
   return {
     showAddAnnotation: !readOnly,
+    showMeasureDistance: !readOnly,
     showAnnotationToggle: annotationCount > 0,
     annotationsVisible
   };
@@ -169,6 +200,32 @@ export function coordinateMenuFromClick(
   return {x, y, text, coordinate: [lngLat[0], lngLat[1]]};
 }
 
+const LocationLabel = styled.span`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 240px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+`;
+
+const LocationArea = styled.span`
+  color: ${props => props.theme.subtextColor};
+  font-size: 11px;
+`;
+
+type LocationLookup =
+  | {status: 'idle' | 'loading' | 'empty' | 'error'}
+  | {status: 'found'; info: LocationInfo};
+
+const LOCATION_MESSAGE_IDS = {
+  idle: 'interactions.locationInfo',
+  loading: 'interactions.locationInfoLoading',
+  empty: 'interactions.locationInfoEmpty',
+  error: 'interactions.locationInfoError'
+};
+
 const StyledMenu = styled.div`
   position: absolute;
   z-index: 99;
@@ -212,10 +269,15 @@ export type MapCoordinateMenuProps = {
   onClose: () => void;
   showCopy?: boolean;
   showAddAnnotation?: boolean;
+  /** Start drawing a ruler from the clicked point. */
+  showMeasureDistance?: boolean;
   showAnnotationToggle?: boolean;
   annotationsVisible?: boolean;
   onAddAnnotation?: () => void;
+  onMeasureDistance?: () => void;
   onToggleAnnotations?: () => void;
+  /** Find what is at the clicked point. The item is hidden without it. */
+  onLookupLocation?: (locale: string) => Promise<LocationInfo | null>;
 };
 
 const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
@@ -225,15 +287,29 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
   onClose,
   showCopy = true,
   showAddAnnotation = false,
+  showMeasureDistance = false,
   showAnnotationToggle = false,
   annotationsVisible = true,
   onAddAnnotation,
-  onToggleAnnotations
+  onMeasureDistance,
+  onToggleAnnotations,
+  onLookupLocation
 }) => {
+  const intl = useIntl();
   const menuRef = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState({x: MENU_OPEN_OFFSET_PX, y: MENU_OPEN_OFFSET_PX});
   const [interactive, setInteractive] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'coordinates' | 'location' | null>(null);
+  const [location, setLocation] = useState<LocationLookup>({status: 'idle'});
+  const mountedRef = useRef(true);
+  const canLookupLocation = Boolean(onLookupLocation);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const node = menuRef.current;
@@ -249,7 +325,19 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
       next.y = -node.offsetHeight - MENU_OPEN_OFFSET_PX;
     }
     setShift(next);
-  }, [x, y, text, copied, showCopy, showAddAnnotation, showAnnotationToggle, annotationsVisible]);
+  }, [
+    x,
+    y,
+    text,
+    copied,
+    location,
+    canLookupLocation,
+    showCopy,
+    showAddAnnotation,
+    showMeasureDistance,
+    showAnnotationToggle,
+    annotationsVisible
+  ]);
 
   useEffect(() => {
     setInteractive(false);
@@ -292,7 +380,32 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
       return;
     }
     if (copy(text)) {
-      setCopied(true);
+      setCopied('coordinates');
+    }
+  };
+
+  const onLocationClick = async () => {
+    if (location.status === 'found') {
+      const {name, area} = location.info;
+      if (!copied && copy(area ? `${name}, ${area}` : name)) {
+        setCopied('location');
+      }
+      return;
+    }
+    // Only a failed lookup is worth repeating for the same point.
+    if (!onLookupLocation || location.status === 'loading' || location.status === 'empty') {
+      return;
+    }
+    setLocation({status: 'loading'});
+    let next: LocationLookup;
+    try {
+      const info = await onLookupLocation(intl.locale);
+      next = info ? {status: 'found', info} : {status: 'empty'};
+    } catch {
+      next = {status: 'error'};
+    }
+    if (mountedRef.current) {
+      setLocation(next);
     }
   };
 
@@ -314,20 +427,63 @@ const MapCoordinateMenu: React.FC<MapCoordinateMenuProps> = ({
     >
       {showCopy && text ? (
         <button type="button" role="menuitem" onClick={onCopy}>
-          {copied ? (
+          {copied === 'coordinates' ? (
             <Checkmark height="14px" aria-hidden={true} />
           ) : (
             <Copy height="14px" aria-hidden={true} />
           )}
           <FormattedMessage
-            id={copied ? 'interactions.coordinateCopied' : 'interactions.copyCoordinate'}
+            id={
+              copied === 'coordinates'
+                ? 'interactions.coordinateCopied'
+                : 'interactions.copyCoordinate'
+            }
           />
+        </button>
+      ) : null}
+      {canLookupLocation ? (
+        <button
+          type="button"
+          role="menuitem"
+          aria-disabled={location.status === 'loading' || location.status === 'empty'}
+          title={
+            location.status === 'found'
+              ? intl.formatMessage({id: 'interactions.copyLocation'})
+              : undefined
+          }
+          onClick={onLocationClick}
+        >
+          {copied === 'location' ? (
+            <Checkmark height="14px" aria-hidden={true} />
+          ) : location.status === 'found' ? (
+            <Copy height="14px" aria-hidden={true} />
+          ) : (
+            <MapPin height="14px" aria-hidden={true} />
+          )}
+          <LocationLabel aria-live="polite">
+            {copied === 'location' ? (
+              <FormattedMessage id="interactions.coordinateCopied" />
+            ) : location.status === 'found' ? (
+              <>
+                <span>{location.info.name}</span>
+                {location.info.area ? <LocationArea>{location.info.area}</LocationArea> : null}
+              </>
+            ) : (
+              <FormattedMessage id={LOCATION_MESSAGE_IDS[location.status]} />
+            )}
+          </LocationLabel>
         </button>
       ) : null}
       {showAddAnnotation ? (
         <button type="button" role="menuitem" onClick={() => onAddAnnotation?.()}>
           <AnnotationText height="14px" aria-hidden={true} />
           <FormattedMessage id="interactions.addAnnotation" />
+        </button>
+      ) : null}
+      {showMeasureDistance ? (
+        <button type="button" role="menuitem" onClick={() => onMeasureDistance?.()}>
+          <RulerIcon height="14px" aria-hidden={true} />
+          <FormattedMessage id="interactions.measureDistance" />
         </button>
       ) : null}
       {showAnnotationToggle ? (

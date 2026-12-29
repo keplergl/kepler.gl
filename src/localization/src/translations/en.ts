@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'model',
     weight: 'weight',
     label: 'label',
     fillColor: 'fill color',
@@ -17,6 +18,7 @@ export default {
     density: 'density',
     height: 'height',
     elevationOffset: 'elevation offset',
+    fillPattern: 'pattern',
     sum: 'sum',
     pointCount: 'Point Count'
   },
@@ -69,16 +71,33 @@ export default {
   },
   panel: {
     text: {
-      label: 'label',
+      label: 'Labels',
       labelWithId: 'Label {labelId}',
       fontSize: 'Font size',
       angleField: 'Rotation field (degrees)',
-      fontWeight: 'Font weight',
-      fontColor: 'Font color',
+      fontWeight: 'Weight',
+      fontColor: 'Color',
       backgroundColor: 'Background color',
       textAnchor: 'Text anchor',
       alignment: 'Alignment',
-      addMoreLabel: 'Add More Label',
+      position: {
+        label: 'Position',
+        aboveLeft: 'Above left',
+        above: 'Above',
+        aboveRight: 'Above right',
+        left: 'Left',
+        center: 'Center',
+        right: 'Right',
+        belowLeft: 'Below left',
+        below: 'Below',
+        belowRight: 'Below right'
+      },
+      addMoreLabel: 'Add label',
+      showSettings: 'Show label settings',
+      hideSettings: 'Hide label settings',
+      removeLabel: 'Remove label for {field}',
+      changeField: 'Change field for {field}',
+      font: 'Font',
       outlineWidth: 'Outline width',
       outlineColor: 'Outline color',
       collisionEnabled: 'Hide overlapping labels'
@@ -118,7 +137,11 @@ export default {
     coverage: 'Coverage',
     stroke: 'Stroke',
     strokeWidth: 'Stroke Width',
+    hoverOutlineWidth: 'Hover Outline Width',
     strokeColor: 'Stroke Color',
+    polygonOutlineElevationOffsetHint: 'Polygon outlines are hidden while elevation offset is set.',
+    polygonOutlineHeightHint:
+      'Polygon outlines are hidden while height is enabled. Use Show Wireframe to outline extruded polygons.',
     basic: 'Basic',
     tooltipFields: 'Tooltip fields',
     customTooltipFields: 'Use layer-specific fields',
@@ -136,6 +159,13 @@ export default {
     '3DModelSourceFile': 'Local file',
     '3DModelFile': 'Choose file',
     '3DModelOptions': '3D Model Options',
+    '3DModelByValueDescription':
+      'Each value uses the model it names (a gallery model or an http(s) URL) or the one assigned below. Other values use the model above.',
+    '3DModelByValueLimit':
+      'The field asks for {count} models. The {limit} most used are shown; other points use the model above.',
+    '3DModelByValueAdd': 'Add model',
+    '3DModelByValueRemove': 'Remove model',
+    '3DModelByValueScale': 'Model size multiplier',
     service: 'Service',
     layer: 'Layer',
     appearance: 'Appearance',
@@ -153,6 +183,7 @@ export default {
     dimensions: 'Dimensions',
     imageSource: 'Image Source',
     alignment: 'Alignment',
+    placement: 'Placement',
     uniqueIdField: 'Unique ID Field',
     hideNulls: 'Hide Null Values',
     hideNullsDescription:
@@ -182,6 +213,7 @@ export default {
       vectortile: 'vector tile',
       rastertile: 'raster tile',
       wms: 'WMS',
+      arcgisimage: 'ArcGIS image',
       tile3d: '3D tile',
       bitmap: 'bitmap',
       zarr: 'Zarr'
@@ -201,6 +233,28 @@ export default {
     dashLengthDescription: 'Length of each dash, as a multiple of half the stroke width.',
     gapLength: 'Gap length',
     gapLengthDescription: 'Space between dashes, as a multiple of half the stroke width.',
+    fillPattern: 'Fill pattern',
+    fillPatternSpacing: 'Pattern spacing',
+    fillPatternSpacingDescription: 'Space between pattern lines or dots, in pixels.',
+    fillPatternThickness: 'Pattern thickness',
+    fillPatternThicknessDescription: 'Width of pattern lines or diameter of dots, in pixels.',
+    fillPatternAngle: 'Pattern rotation',
+    fillPatternBackground: 'Fill behind pattern',
+    fillPatternRange: 'Patterns',
+    modelRange: 'Models',
+    fillPatternOtherValues: 'Other values',
+    fillPatternAdd: 'Add pattern',
+    fillPatternRemove: 'Remove pattern',
+    fillPatternTypes: {
+      solid: 'Solid',
+      diagonal: 'Diagonal lines (/)',
+      backDiagonal: 'Diagonal lines (\\)',
+      crossHatch: 'Cross-hatch',
+      horizontal: 'Horizontal lines',
+      vertical: 'Vertical lines',
+      grid: 'Grid',
+      dots: 'Dots'
+    },
     donut: {
       composition: 'Composition',
       description:
@@ -251,23 +305,35 @@ export default {
     billboard: 'Billboard',
     billboardDescription: 'Orient geometry towards the camera',
     fadeTrail: 'Fade trail',
+    useShortestPath: 'Use shortest path',
+    useShortestPathDescription: 'Use the shorter longitude span between consecutive trip points.',
     opacity: 'Opacity',
     imageUrl: 'Image URL',
     showBounds: 'Show Bounds',
     editBounds: 'Move / resize image',
     alignMode: 'Align to map',
-    bitmapRotation: 'Rotation (°)',
+    bitmapRotation: 'Rotation',
     editWarp: 'Edit warp grid',
     bitmapWarpHelp:
       'Drag a grid point to match a landmark. Drag the blue handle above the grid to rotate the image.',
     refineBitmapGrid: 'Refine to 5 × 5',
     resetBitmapGrid: 'Reset warp',
+    bitmapEditMode: 'Edit on map',
+    bitmapEditOff: 'Off',
+    bitmapEditMove: 'Move',
+    bitmapEditAlign: 'Align',
+    bitmapEditWarp: 'Warp',
+    bitmapMoveHelp: 'Drag a yellow corner to resize the image, or the center handle to move it.',
+    bitmapFitToView: 'Fit to view',
+    bitmapFitToHalfView: 'Fit to half view',
     boundsWest: 'West',
     boundsSouth: 'South',
     boundsEast: 'East',
     boundsNorth: 'North',
     pointSize: 'Point Size',
     point: {
+      drawOrder: 'Draw order',
+      drawOrderField: 'Higher values on top',
       visual: 'Visual',
       glow: 'Glow',
       glowExtent: 'Extent',
@@ -500,9 +566,12 @@ export default {
   annotationManager: {
     title: 'Annotations',
     addAnnotation: 'Add',
+    mapPane: 'Map pane',
+    pane: {both: 'Both', left: 'Left', right: 'Right'},
     type: 'Type',
     lineWidth: 'Line Width',
     color: 'Color',
+    textColor: 'Text Color',
     customText: 'Custom Text',
     distance: 'Distance',
     textSide: 'Text Side',
@@ -701,6 +770,7 @@ export default {
     vectorTile: 'Vector tile',
     rasterTile: 'Raster tile',
     wmsTile: 'WMS tile',
+    arcgisImage: 'ArcGIS image',
     tile3d: '3D tile',
     bitmap: 'Bitmap image',
     zarr: 'Zarr',
@@ -754,6 +824,8 @@ export default {
     switchToLightTheme: 'Switch to light theme',
     switchToDarkTheme: 'Switch to dark theme',
     switchToSpaceTheme: 'Switch to space theme',
+    enterFullscreen: 'Enter full screen',
+    exitFullscreen: 'Exit full screen',
     showAiAssistantPanel: 'Show AI Assistant',
     hideAiAssistantPanel: 'Hide AI Assistant',
     hideLayerPanel: 'Hide layer panel',
@@ -826,6 +898,7 @@ export default {
     polygon: 'Polygon',
     rectangle: 'Rectangle',
     circle: 'Circle',
+    lasso: 'Lasso',
     copyAll: 'Copy all',
     convertToLayer: 'Convert to\nLayer',
     hide: 'Hide',
@@ -836,6 +909,10 @@ export default {
     filterLayer: 'Filter Layers',
     filterLayerDisabled: 'Non-polygon geometries cannot be used for filtering',
     copyGeometry: 'Copy Geometry',
+    bandMeans: 'Band means',
+    bandMeansOfLayer: 'Band means of {layerName}',
+    bandMeansCoverage: 'Mean of {count, number} loaded pixels inside the drawing.',
+    noBandMeans: 'No raster pixels are loaded inside the drawing.',
     extractData: 'Extract data',
     extractFromLayer: 'from {layerName} layer',
     editProperties: 'Edit Properties',
@@ -1017,6 +1094,7 @@ export default {
       formatHelpLabel: 'About HTML and JSON formats',
       formatHtmlHelp: 'A standalone interactive map you can open in a browser.',
       formatJsonHelp: 'Map data and configuration you can reopen in kepler.gl.',
+      destinationTitle: 'Destination',
       localPMTilesNotice:
         'Local PMTiles files stay on your device. After opening the exported map, use Add Data → Upload to re-add the files with their original names.',
       mapDetailsTitle: 'Map details',
@@ -1060,6 +1138,34 @@ export default {
         modeDescription: 'Allow users to {mode} the map',
         read: 'View only',
         edit: 'View and edit'
+      },
+      publish: {
+        title: 'Publish to the web',
+        subtitle: 'Create a public page on your own account.',
+        helpLabel: 'About publishing',
+        howTitle: 'How it works',
+        howHelp:
+          'Sign in to a hosting service, such as Hugging Face. Your browser sends the page straight to your account there, where anyone can open it; kepler.gl does not keep a copy.',
+        whatTitle: 'What is published',
+        whatHelp:
+          'The same interactive page as the HTML export: all loaded data, including rows hidden by filters, with the layers, map settings, name and description. Remote files that are linked to the map are published as links.',
+        keysTitle: 'Access keys',
+        keysHelp:
+          'The page also contains your own Mapbox token if you enter one, tokens of custom map styles, and any keys inside tileset, file or map style addresses. “Include layer API keys” only controls tokens entered separately for 3D tiles.',
+        afterTitle: 'After publishing',
+        afterHelp:
+          'You can find the page later in your hosting account (on Hugging Face, under your Spaces). Changes to the map do not appear on the page until you publish again. Replaced versions may stay in the history of the page. To remove the data completely, delete the page from your hosting account.',
+        warning:
+          'Anyone can open the published page and read all of its map data, including any Mapbox token or layer API keys in the export.',
+        tokenRequired:
+          'This map uses a Mapbox basemap. Enter your own Mapbox access token above to publish it.',
+        exposedKeys: 'These contain access keys that will be public: {names}.',
+        publish: 'Publish',
+        conflict:
+          'You already have a page with this name. Replace it, or change the file name to publish a separate page.',
+        replace: 'Replace page',
+        published: 'Your map is published',
+        manage: 'Manage page'
       },
       json: {
         configTitle: 'Map Config',
@@ -1115,9 +1221,9 @@ export default {
 ${'```json'}
 [longitude, latitude, altitude, timestamp]
 ${'```'}
-The 3rd element is a timestamp. Valid timestamp formats include unix in seconds such as \`1564184363\` or in milliseconds such as \`1564184363000\`.`,
+The 4th element is a timestamp. Valid timestamp formats include unix in seconds such as \`1564184363\` or in milliseconds such as \`1564184363000\`.`,
       descriptionTable1:
-        'Trips can be created by joining a list of points from latitude and longitude, sort by timestamps and group by uniq ids.',
+        'Trips can be created by joining a list of points from latitude and longitude, sort by timestamps and group by unique ids.',
       example: 'Example GeoJSON',
       exampleTable: 'Example Csv'
     },
@@ -1164,7 +1270,7 @@ ${'```json'}
 ${'```'}
 
 ### 2. Create polygon from a Geometry column in Csv table
-Geometries (Polygons, Points, LindStrings etc) can be embedded into CSV as a \`GeoJSON\` or \`WKT\` formatted string.
+Geometries (Polygons, Points, LineStrings etc) can be embedded into CSV as a \`GeoJSON\` or \`WKT\` formatted string.
 
 #### 2.1 \`GeoJSON\` string
 Example data.csv with \`GeoJSON\` string
@@ -1183,7 +1289,7 @@ id,_geojson
 1,"POLYGON((0 0,10 0,10 10,0 10,0 0),(5 5,7 5,7 7,5 7, 5 5))"
 ${'```'}
 `,
-      descriptionTable: `Paths can be created by joining a list of points from latitude and longitude, sort by an index field (e.g. timestamp) and group by uniq ids.
+      descriptionTable: `Paths can be created by joining a list of points from latitude and longitude, sort by an index field (e.g. timestamp) and group by unique ids.
 
   ### Layer columns:
   - **id**: - *required*&nbsp;- A \`id\` column is used to group by points. Points with the same id will be joined into a single path.
@@ -1234,12 +1340,24 @@ ${'```'}
     coordinate: 'Coordinates',
     annotation: 'Annotations',
     addAnnotation: 'Add Annotation',
+    measureDistance: 'Measure Distance',
     showAnnotations: 'Show Annotations',
     hideAnnotations: 'Hide Annotations',
     copyCoordinate: 'Copy coordinates',
     coordinateCopied: 'Copied',
+    locationInfo: 'Location info',
+    locationInfoLoading: 'Looking up location…',
+    locationInfoEmpty: 'No location found',
+    locationInfoError: 'Lookup failed. Try again',
+    copyLocation: 'Copy location',
     geocoder: 'Geocoder',
     mapInfo: 'Map info',
+    additionalAttributions: 'Additional attribution',
+    attributionLabel: 'Credit label',
+    attributionDetails: 'URL or extra info (optional)',
+    addAttribution: 'Add attribution',
+    editAttribution: 'Edit {title}',
+    removeAttribution: 'Remove {title}',
     mapInfoHint: 'Name and description are shown in a card on the right side of the map.',
     mapInfoName: 'Name',
     mapInfoDescription: 'Description',
@@ -1248,6 +1366,8 @@ ${'```'}
     legendHint: 'Choose which layers appear in the map legend. Layers stay on the map.',
     legendEmpty: 'Add a layer to choose what appears in the legend.',
     legendHiddenByGroup: 'Hidden because a group is excluded from the legend',
+    legendHighlightRanges: 'Highlight selected range',
+    legendFadeOtherLayers: 'Also fade other layers',
     legendHideInvisible: 'Hide hidden layers in legend',
     legendAllLayers: 'All Layers',
     fadeOnZoom: 'Fade on zoom',
@@ -1280,6 +1400,8 @@ ${'```'}
     endOfTour: 'End of tour',
     hold: 'Hold (s)',
     travel: 'Travel to next (s)',
+    travelToFirst: 'Travel to first (s)',
+    loop: 'Loop back to first stop',
     duplicate: 'Duplicate',
     goToStop: 'Go to stop',
     scrub: 'Camera tour time',
@@ -1398,6 +1520,7 @@ ${'```'}
     sizeScale: 'Size Scale',
     strokeScale: 'Stroke Scale',
     strokeColorScale: 'Stroke Color Scale',
+    fillPatternScale: 'Pattern Scale',
     scale: 'Scale'
   },
   fileUploader: {
@@ -1427,6 +1550,8 @@ ${'```'}
     loading: 'Loading...',
     unableToLoad: 'Unable to load file',
     unsupported: 'Unsupported file type or format',
+    addImageSeparately: 'Drop images one at a time to add them as a bitmap',
+    addFilesBeforeImage: 'Add the other files first, then drop this image on its own',
     urlPlaceholder: 'Enter your dataset URL',
     fetch: 'Fetch',
     addUrl: 'Add',
@@ -1442,6 +1567,7 @@ ${'```'}
   geocoder: {
     title: 'Enter an address or coordinates, ex 37.79,-122.40',
     limitSearch: 'Limit Search to Viewport',
+    showLocationInfo: 'Location Info in Map Menu',
     pinColor: 'Pin Color',
     focusMode: 'Result Focus',
     focusModes: {
@@ -1462,8 +1588,23 @@ ${'```'}
       relative: 'Relative'
     }
   },
+  mapAttribution: {
+    sourceCredits: 'Source credits'
+  },
   mapPopover: {
-    primary: 'Primary'
+    primary: 'Primary',
+    bandValues: 'Band values',
+    rgbaChannels: 'RGBA channels',
+    reportedValues: 'Reported values',
+    variableOverTime: '{variable} over time',
+    loadingSeries: 'Loading time series…',
+    partialSeries: 'Showing {count, number} of {total, number} time steps around the current time.',
+    emptySeries: 'No data at this location.',
+    failedSeries: 'Could not load the time series.',
+    variableByDimension: '{variable} by {dimension}',
+    partialProfile: 'Showing {count, number} of {total, number} levels around the current level.',
+    loadingProfile: 'Loading profile…',
+    failedProfile: 'Could not load the profile.'
   },
   density: 'density',
   'Bug Report': 'Bug Report',

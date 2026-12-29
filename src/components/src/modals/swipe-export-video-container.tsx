@@ -10,6 +10,7 @@ import {Button} from '../common';
 import {StyledModalInputFootnote} from '../common/styled-components';
 import {createNativeWebMEncoder} from './native-webm-encoder';
 import {
+  GIF_SAMPLE_INTERVAL,
   NATIVE_WEBM_FORMAT,
   NATIVE_WEBM_FALLBACK,
   VIDEO_ENCODING_ERROR
@@ -30,7 +31,8 @@ import {FILTER_VIEW_TYPES} from '@kepler.gl/constants';
 import {parseSetCameraType, scaleToVideoExport, getResolutionSetting} from './hubble-utils';
 import {getCameraTourDuration} from '@kepler.gl/utils';
 import {getAnnotationReadoutValues} from '../annotations/annotation-readout';
-import {createAnnotationVideoEncoder} from './video-annotation-encoder';
+import {drawExportAttribution, getVideoExportAttributions} from '../map/export-attribution';
+import {createAnnotationVideoEncoder, type VideoAnnotationFrame} from './video-annotation-encoder';
 import {
   CAMERA_TOUR_PRESET,
   getCameraTourExportKeyframes,
@@ -53,6 +55,7 @@ const ENCODERS = {
   jpeg: JPEGSequenceEncoder,
   png: PNGSequenceEncoder
 };
+const MAX_PANE_READY_RETRIES = 300;
 
 export type SwipeExportVideoSettings = {
   mediaType?: string;
@@ -77,6 +80,7 @@ type SwipeExportVideoPanelContainerProps = {
   deckProps?: DeckProps;
   mapProps: Record<string, any>;
   disableBaseMap: boolean;
+  isDualView?: boolean;
   mapboxLayerBeforeId?: string;
   defaultFileName: string;
   animatableFilters: any;
@@ -101,6 +105,7 @@ type SwipeExportVideoPanelContainerState = {
   previewing: boolean;
   saving: boolean;
   currentTimeMs: number;
+  captureFrame?: number;
   encodingError?: string;
   encodingNotice?: string;
   memo?: {viewState: MapViewState};
@@ -159,9 +164,7 @@ const StopIcon: React.FC<{style?: React.CSSProperties; onClick?: () => void}> = 
 );
 
 /**
- * Orchestrates swipe video export recording.
- * Manages a DeckAdapter but overrides the capture pipeline to
- * composite left/right canvases with an animated swipe divider.
+ * Records a composite of two map canvases for Swipe Compare or Dual View.
  */
 export class SwipeExportVideoPanelContainer extends Component<
   SwipeExportVideoPanelContainerProps,
@@ -170,6 +173,7 @@ export class SwipeExportVideoPanelContainer extends Component<
   previewRef = createRef<SwipeExportVideoPreview>();
   animationFrameId: number | null = null;
   activeEncoder: any | null = null;
+  private captureFrameSequence = 0;
 
   constructor(props: SwipeExportVideoPanelContainerProps) {
     super(props);
@@ -193,7 +197,10 @@ export class SwipeExportVideoPanelContainer extends Component<
       ...(initialState || {})
     };
 
-    const viewState = scaleToVideoExport(mapState, this._getContainer());
+    const container = this._getContainer();
+    const viewState = props.isDualView
+      ? scaleToVideoExport(mapState, {...container, width: container.width / 2})
+      : scaleToVideoExport(mapState, container);
     this.state = {
       ...this.state,
       viewState,
@@ -248,7 +255,7 @@ export class SwipeExportVideoPanelContainer extends Component<
       webm: {quality: 0.8},
       jpeg: {quality: 0.8},
       png: {},
-      gif: {sampleInterval: 1000, width, height}
+      gif: {sampleInterval: GIF_SAMPLE_INTERVAL, width, height}
     };
   }
 
@@ -258,6 +265,12 @@ export class SwipeExportVideoPanelContainer extends Component<
       {start: 0, end: durationMs, framerate: 30},
       this.props.programmaticExport
     );
+  }
+
+  /** Credits for the basemap in the preview and in every encoded frame. */
+  getAttributions() {
+    const {mapData, mapProps} = this.props;
+    return getVideoExportAttributions(mapData, mapProps?.mapboxApiAccessToken);
   }
 
   getEncoder() {
@@ -271,25 +284,7 @@ export class SwipeExportVideoPanelContainer extends Component<
     return withVideoExportErrors(
       createAnnotationVideoEncoder(
         Encoder,
-        () => ({
-          annotations: this.props.mapData.visState.annotations || [],
-          readoutValues: getAnnotationReadoutValues(
-            this.props.mapData.visState?.annotations || [],
-            this.props.mapData.visState,
-            this.state.currentTimeMs
-          ),
-          interactionConfig: this.props.mapData.visState.interactionConfig,
-          mapState: {...this.props.mapData.mapState, ...this.state.viewState},
-          animationTimeMs: this.state.currentTimeMs,
-          swipePercentage: getSwipePercentageAtTime(
-            this.state.currentTimeMs,
-            this.state.durationMs,
-            this.props.swipeStartPct,
-            this.props.swipeEndPct,
-            this.props.swipeEasing
-          ),
-          ...this._getContainer()
-        }),
+        () => this.getAnnotationFrame(this.state.currentTimeMs),
         encoder => this.activeEncoder === encoder,
         error => {
           console.error('Video annotation capture failed:', error);
@@ -300,17 +295,54 @@ export class SwipeExportVideoPanelContainer extends Component<
     );
   }
 
+  getRightViewState(): MapViewState | undefined {
+    if (!this.props.isDualView) return undefined;
+    const {mapState} = this.props.mapData;
+    const right = mapState.splitMapViewports?.[1];
+    if (mapState.isViewportSynced || !right) return this.state.viewState;
+    // Live dual view applies the camera tour to pane 0 and propagates zoom
+    // alone when zoom lock is enabled.
+    return mapState.isZoomLocked ? {...right, zoom: this.state.viewState!.zoom} : right;
+  }
+
+  getAnnotationFrame(animationTimeMs?: number): VideoAnnotationFrame {
+    const {mapData, isDualView, swipeStartPct, swipeEndPct, swipeEasing} = this.props;
+    const {visState, mapState} = mapData;
+    const {viewState, currentTimeMs, durationMs} = this.state;
+    const annotations = visState.annotations || [];
+    return {
+      annotations,
+      readoutValues: getAnnotationReadoutValues(annotations, visState, animationTimeMs),
+      interactionConfig: visState.interactionConfig,
+      mapState: {...mapState, ...viewState},
+      animationTimeMs,
+      ...this._getContainer(),
+      ...(isDualView
+        ? {rightMapState: {...mapState, ...this.getRightViewState()}}
+        : {
+            swipePercentage: getSwipePercentageAtTime(
+              currentTimeMs,
+              durationMs,
+              swipeStartPct,
+              swipeEndPct,
+              swipeEasing
+            )
+          })
+    };
+  }
+
   getCameraKeyframes() {
     const {viewState, cameraPreset, durationMs} = this.state;
+    const {width, height} = this.getCanvasSize();
+    const size = {width: this.props.isDualView ? width / 2 : width, height};
     const tourFrames = getCameraTourExportKeyframes(
       this.props.mapData.visState.cameraTour,
       cameraPreset,
       durationMs,
-      this.getCanvasSize()
+      size
     );
     if (tourFrames) return tourFrames;
     const {longitude, latitude, zoom, pitch, bearing} = viewState!;
-    const {width, height} = this.getCanvasSize();
     return {
       timings: [0, durationMs],
       keyframes: [
@@ -318,8 +350,7 @@ export class SwipeExportVideoPanelContainer extends Component<
         parseSetCameraType(cameraPreset, viewState!)
       ],
       easings: [easeInOut],
-      width,
-      height
+      ...size
     };
   }
 
@@ -475,6 +506,7 @@ export class SwipeExportVideoPanelContainer extends Component<
       encodingNotice: undefined,
       saving: false,
       currentTimeMs: 0,
+      captureFrame: undefined,
       memo: {viewState: {...this.state.viewState!}}
     });
 
@@ -496,11 +528,11 @@ export class SwipeExportVideoPanelContainer extends Component<
     const captureNextFrame = () => {
       if (!this.state.rendering || this.activeEncoder !== encoder) return;
 
+      const captureFrame = this.props.isDualView ? ++this.captureFrameSequence : undefined;
       adapter!.animationManager.timeline.setTime(timeMs);
       adapter!.animationManager.draw();
-      this.setState({currentTimeMs: timeMs});
 
-      // Allow 3 frames for state update → preview re-render → composite
+      // Give the preview time to draw before checking the capture canvas.
       const waitAndCapture = () => {
         requestAnimationFrame(() => {
           if (this.activeEncoder !== encoder) return;
@@ -511,6 +543,24 @@ export class SwipeExportVideoPanelContainer extends Component<
               const preview = this.previewRef.current;
               if (!preview) return;
 
+              if (captureFrame !== undefined) {
+                let ready = false;
+                preview.onAfterRender(() => {
+                  ready = true;
+                }, captureFrame);
+                if (!ready) {
+                  if (++retryCount < MAX_PANE_READY_RETRIES) {
+                    requestAnimationFrame(waitAndCapture);
+                  } else {
+                    this.onEncodingError(encoder);
+                    this.props.programmaticExport?.onError(
+                      new Error('Both map panes must finish loading to export the video.')
+                    );
+                  }
+                  return;
+                }
+              }
+
               // Use the composite canvas that the preview already updates
               const compositeCanvas = preview.getCompositeCanvas();
               if (!compositeCanvas) return;
@@ -520,11 +570,13 @@ export class SwipeExportVideoPanelContainer extends Component<
               if (!ctx) return;
 
               let hasContent = true;
-              try {
-                const pixel = ctx.getImageData(0, 0, 1, 1).data;
-                hasContent = pixel[0] !== 0 || pixel[1] !== 0 || pixel[2] !== 0 || pixel[3] !== 0;
-              } catch {
-                // Canvas may be tainted by cross-origin resources; assume content exists
+              if (!this.props.isDualView) {
+                try {
+                  const pixel = ctx.getImageData(0, 0, 1, 1).data;
+                  hasContent = pixel[0] !== 0 || pixel[1] !== 0 || pixel[2] !== 0 || pixel[3] !== 0;
+                } catch {
+                  // Canvas may be tainted by cross-origin resources; assume content exists
+                }
               }
 
               if (!hasContent && retryCount < MAX_RETRIES) {
@@ -543,6 +595,7 @@ export class SwipeExportVideoPanelContainer extends Component<
               const offCtx = offscreen.getContext('2d');
               if (offCtx) {
                 offCtx.drawImage(compositeCanvas, 0, 0, width, height);
+                drawExportAttribution(offCtx, this.getAttributions(), width, height);
               }
 
               encoder
@@ -564,6 +617,7 @@ export class SwipeExportVideoPanelContainer extends Component<
                           rendering: false,
                           saving: false,
                           currentTimeMs: 0,
+                          captureFrame: undefined,
                           viewState: {...this.state.memo!.viewState}
                         });
                         if (this.props.programmaticExport) {
@@ -587,7 +641,18 @@ export class SwipeExportVideoPanelContainer extends Component<
         });
       };
 
-      waitAndCapture();
+      if (captureFrame === undefined) {
+        this.setState({currentTimeMs: timeMs});
+        waitAndCapture();
+        return;
+      }
+
+      this.setState({currentTimeMs: timeMs, captureFrame}, () => {
+        if (this.activeEncoder !== encoder) return;
+        // Both panes now have the requested frame's camera and layer props.
+        this.previewRef.current?.redrawCaptureFrame();
+        waitAndCapture();
+      });
     };
 
     // Wait for maps to be ready before starting capture
@@ -612,6 +677,7 @@ export class SwipeExportVideoPanelContainer extends Component<
         rendering: false,
         previewing: false,
         currentTimeMs: 0,
+        captureFrame: undefined,
         viewState: this.state.memo?.viewState || this.state.viewState
       });
     }
@@ -624,6 +690,7 @@ export class SwipeExportVideoPanelContainer extends Component<
       deckProps,
       mapProps,
       disableBaseMap,
+      isDualView,
       mapboxLayerBeforeId,
       swipeStartPct,
       swipeEndPct,
@@ -646,7 +713,8 @@ export class SwipeExportVideoPanelContainer extends Component<
     } = this.state;
 
     const timecode = this.getTimecode();
-    let canvasSize = this.getCanvasSize();
+    const outputSize = this.getCanvasSize();
+    let canvasSize = outputSize;
     if (previewing) {
       canvasSize = this._getContainer();
     }
@@ -672,7 +740,11 @@ export class SwipeExportVideoPanelContainer extends Component<
             setViewState={this.setViewState}
             exportVideoWidth={exportVideoWidth}
             resolution={[canvasSize.width, canvasSize.height]}
+            outputSize={[outputSize.width, outputSize.height]}
+            attributions={this.getAttributions()}
             viewState={viewState!}
+            rightViewState={this.getRightViewState()}
+            isDualView={isDualView}
             rendering={rendering}
             saving={saving}
             durationMs={durationMs}
@@ -684,6 +756,7 @@ export class SwipeExportVideoPanelContainer extends Component<
             swipeEndPct={swipeEndPct}
             swipeEasing={swipeEasing}
             currentTimeMs={currentTimeMs}
+            captureFrame={this.state.captureFrame}
             animationTimeMs={
               this.props.framePreview
                 ? this.props.framePreview.animationTimeMs
@@ -711,6 +784,7 @@ export class SwipeExportVideoPanelContainer extends Component<
             swipeEndPct={swipeEndPct}
             swipeEasing={swipeEasing}
             disabled={isActive}
+            hideSwipe={isDualView}
             onChangeStartPct={(value: number) => onSettingsChange({swipeStartPct: value})}
             onChangeEndPct={(value: number) => onSettingsChange({swipeEndPct: value})}
             onChangeEasing={(value: SwipeEasing) => onSettingsChange({swipeEasing: value})}

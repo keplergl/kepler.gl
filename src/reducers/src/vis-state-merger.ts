@@ -7,6 +7,7 @@ import flattenDeep from 'es-toolkit/compat/flattenDeep';
 import deepmerge from 'deepmerge';
 import {
   arrayInsert,
+  normalizeAdditionalAttributions,
   normalizeCameraBookmarks,
   normalizeAnnotationViewport,
   normalizeAnnotationReadout,
@@ -15,6 +16,10 @@ import {
   normalizeAnnotationElevation,
   normalizeAnnotationVerticalScale,
   normalizeRulerStyle,
+  normalizeRulerWaypoints,
+  normalizeRulerSmoothing,
+  normalizeRulerSegmentCurvature,
+  normalizeAnnotationLineStyle,
   normalizeCameraTour,
   combineSplitMapsByIndex,
   getInitialMapLayersForSplitMap,
@@ -30,6 +35,7 @@ import {
   AGGREGATION_COUNT_LAYER_TYPES,
   Layer,
   createPointCountLabelField,
+  isPointCountLabel,
   migrateLegacyScenegraphVisConfig,
   POINT_COUNT_FIELD_NAME
 } from '@kepler.gl/layers';
@@ -48,6 +54,7 @@ import {
   COMPARE_TYPES
 } from '@kepler.gl/constants';
 import {CURRENT_VERSION, VisState, VisStateMergers, KeplerGLSchemaClass} from '@kepler.gl/schemas';
+import {updateFilterPlotsAfterFiltering} from './filter-plots';
 
 import {
   ParsedLayer,
@@ -56,11 +63,13 @@ import {
   TooltipInfo,
   SavedEditor,
   ParsedConfig,
+  Field,
   Filter,
   Effect as EffectType,
   ParsedEffect,
   LayerColumns,
   LayerColumn,
+  LayerTextLabel,
   ParsedFilter,
   NestedPartial,
   SavedAnimationConfig,
@@ -71,6 +80,7 @@ import {
 } from '@kepler.gl/types';
 import {KeplerTable, Datasets, assignGpuChannels, resetFilterGpuMode} from '@kepler.gl/table';
 
+import {useCpuForBarRange} from './chart-cross-filter';
 import {getLayerOrderFromLayers} from './layer-utils';
 import {combineZoomOpacityControllers} from './interaction-utils';
 
@@ -95,7 +105,7 @@ export function mergeFilters<S extends VisState>(
   const {validated, failed, updatedDatasets} = validateFiltersUpdateDatasets(state, filtersToMerge);
   let updatedFilters = insertItemBasedOnPreservedOrder(
     state.filters,
-    validated,
+    validated.map(filter => useCpuForBarRange(filter, state.charts)),
     preserveFilterOrder
   );
 
@@ -112,13 +122,16 @@ export function mergeFilters<S extends VisState>(
     state.layers
   );
 
-  return {
-    ...state,
-    filters: updatedFilters,
-    datasets: filtered,
-    preserveFilterOrder,
-    filterToBeMerged: [...state.filterToBeMerged, ...failed]
-  };
+  return updateFilterPlotsAfterFiltering(
+    {
+      ...state,
+      filters: updatedFilters,
+      datasets: filtered,
+      preserveFilterOrder,
+      filterToBeMerged: [...state.filterToBeMerged, ...failed]
+    },
+    datasetsToFilter
+  );
 }
 
 // replace dataId in saved Filter
@@ -569,7 +582,7 @@ export function mergeInteractions<S extends VisState>(
                 // These optional settings may be absent from legacy/default configs.
                 [
                   ...Object.keys(currentConfig),
-                  ...(key === 'geocoder' ? ['focusMode'] : []),
+                  ...(key === 'geocoder' ? ['focusMode', 'showLocationInfo'] : []),
                   ...(key === 'brush' ? ['endpoint', 'showBrush'] : [])
                 ]
               )
@@ -675,6 +688,9 @@ function combineInteractionConfigs(configs: SavedInteractionConfig[]): SavedInte
       if (focusMode) {
         combined[key].focusMode = focusMode;
       }
+      if (toBeCombinedProps.some(p => p?.showLocationInfo)) {
+        combined[key].showLocationInfo = true;
+      }
       const color = toBeCombinedProps.find(p => p?.color)?.color;
       if (color) {
         combined[key].color = color;
@@ -683,6 +699,11 @@ function combineInteractionConfigs(configs: SavedInteractionConfig[]): SavedInte
 
     if (key === 'legend') {
       combined[key].hideInvisibleLayers = toBeCombinedProps.some(p => p?.hideInvisibleLayers);
+      for (const setting of ['highlightRanges', 'fadeOtherLayers'] as const) {
+        if (toBeCombinedProps.some(p => p?.[setting] !== undefined)) {
+          combined[key][setting] = toBeCombinedProps.some(p => p?.[setting]);
+        }
+      }
     }
 
     if (key === 'zoomOpacity' && combined.zoomOpacity) {
@@ -890,15 +911,18 @@ function replaceAnnotationDatasetIds(
   dataIdToUse: string
 ): Annotation[] | null {
   const replaced = annotations?.flatMap(annotation => {
+    const {readout} = annotation;
     const replaceReadout =
-      annotation.readout?.type === 'count' && annotation.readout.dataId === dataId;
+      (readout?.type === 'count' || readout?.type === 'aggregate') && readout.dataId === dataId
+        ? {...readout, dataId: dataIdToUse}
+        : undefined;
     const elevation = annotation.kind === AnnotationKind.POINT ? annotation.elevation : undefined;
     const field = elevation?.field;
     if (!replaceReadout && field?.dataId !== dataId) return [];
     return [
       {
         ...annotation,
-        ...(replaceReadout ? {readout: {type: 'count' as const, dataId: dataIdToUse}} : {}),
+        ...(replaceReadout ? {readout: replaceReadout} : {}),
         ...(elevation && field?.dataId === dataId
           ? {elevation: {...elevation, field: {...field, dataId: dataIdToUse}}}
           : {})
@@ -967,6 +991,21 @@ export function mergeAnnotations<S extends VisState>(state: S, annotations: any[
       delete annotation.rulerStyle;
       const style = a.kind === AnnotationKind.RULER && normalizeRulerStyle(a.rulerStyle);
       if (style) annotation.rulerStyle = style;
+      delete annotation.lineStyle;
+      const lineStyle =
+        a.kind === AnnotationKind.RULER && normalizeAnnotationLineStyle(a.lineStyle);
+      if (lineStyle) annotation.lineStyle = lineStyle;
+      delete annotation.waypoints;
+      const waypoints = a.kind === AnnotationKind.RULER && normalizeRulerWaypoints(a.waypoints);
+      if (waypoints) annotation.waypoints = waypoints;
+      delete annotation.smoothing;
+      const smoothing = a.kind === AnnotationKind.RULER && normalizeRulerSmoothing(a.smoothing);
+      if (smoothing) annotation.smoothing = smoothing;
+      delete annotation.segmentCurvature;
+      const segmentCurvature =
+        a.kind === AnnotationKind.RULER &&
+        normalizeRulerSegmentCurvature(a.segmentCurvature, (waypoints || []).length + 1);
+      if (segmentCurvature) annotation.segmentCurvature = segmentCurvature;
       annotation.anchorPoint = a.anchorPoint ?? [0, 0];
       delete annotation.viewport;
       delete annotation.readout;
@@ -1199,6 +1238,31 @@ export function validateColumn(
 }
 
 /**
+ * Restore a label that shows several fields. Fields missing from the dataset are left out.
+ */
+function validateSavedTextLabelGroup(
+  fields: Field[],
+  savedEntries: any[],
+  {throwOnError}: {throwOnError?: boolean}
+): LayerTextLabel['field'] {
+  const entries = savedEntries.flatMap(entry => {
+    // Older maps can list the fields themselves, without a label format.
+    const {field: saved, format} = entry?.field ? entry : {field: entry};
+    const field =
+      saved?.name &&
+      fields.find(({name, type}) => name === saved.name && (!saved.type || type === saved.type));
+    if (!field && throwOnError) {
+      throw new Error(`Layer has invalid text label field: ${JSON.stringify(saved)}`);
+    }
+    return field ? [{field, format}] : [];
+  });
+
+  if (!entries.length) return null;
+  // One field without its own format is an ordinary label.
+  return entries.length === 1 && !entries[0].format ? entries[0].field : entries;
+}
+
+/**
  * Validate saved text label config with new data
  * refer to vis-state-schema.js TextLabelSchemaV1
  *
@@ -1220,9 +1284,11 @@ export function validateSavedTextLabel(
   );
 
   // validate field
-  return savedTextLabels.map(textLabel => {
-    let field = null;
-    if (textLabel.field) {
+  const labels = savedTextLabels.map(textLabel => {
+    let field: LayerTextLabel['field'] | undefined = null;
+    if (Array.isArray(textLabel.field)) {
+      field = validateSavedTextLabelGroup(fields, textLabel.field, options);
+    } else if (textLabel.field) {
       // Cluster, hexbin, and grid persist a synthetic point-count field that
       // is not one of the dataset columns.
       field =
@@ -1237,7 +1303,7 @@ export function validateSavedTextLabel(
       throw new Error(`Layer has invalid text label field: ${JSON.stringify(textLabel.field)}`);
     }
 
-    return Object.keys(layerTextLabel).reduce(
+    return Object.keys(layerTextLabel).reduce<Partial<LayerTextLabel>>(
       (accu, key) => ({
         ...accu,
         // Keep explicit false / 0. `||` would replace a saved collisionEnabled
@@ -1251,6 +1317,15 @@ export function validateSavedTextLabel(
         : {}
     );
   });
+
+  // Older conversions copied dataset labels and their empty slots into aggregate layers.
+  if (
+    countLabelLayer &&
+    savedTextLabels.some(({field}) => field && field.name !== POINT_COUNT_FIELD_NAME)
+  ) {
+    return labels.filter(isPointCountLabel);
+  }
+  return labels;
 }
 
 /**
@@ -1618,6 +1693,16 @@ function getValueWithHighestOccurrence<T>(arr: T[]): T | null {
 
 export const VIS_STATE_MERGERS: VisStateMergers<any> = [
   {
+    prop: 'additionalAttributions',
+    merge: (state, credits) => ({
+      ...state,
+      additionalAttributions: normalizeAdditionalAttributions([
+        ...(state.additionalAttributions || []),
+        ...normalizeAdditionalAttributions(credits)
+      ])
+    })
+  },
+  {
     prop: 'cameraTour',
     merge: (state, tour) =>
       state.cameraTour ? state : {...state, cameraTour: normalizeCameraTour(tour)}
@@ -1642,6 +1727,13 @@ export const VIS_STATE_MERGERS: VisStateMergers<any> = [
     merge: mergeLayerOrder,
     prop: 'layerOrder'
   },
+  // Chart ownership determines how a restored numeric bar range is evaluated.
+  {
+    merge: mergeCharts,
+    prop: 'charts',
+    toMergeProp: 'chartsToBeMerged',
+    replaceParentDatasetIds: replaceChartDatasetIds
+  },
   {
     merge: mergeFilters,
     prop: 'filters',
@@ -1652,12 +1744,6 @@ export const VIS_STATE_MERGERS: VisStateMergers<any> = [
   {
     merge: mergeEffects,
     prop: 'effects'
-  },
-  {
-    merge: mergeCharts,
-    prop: 'charts',
-    toMergeProp: 'chartsToBeMerged',
-    replaceParentDatasetIds: replaceChartDatasetIds
   },
   {
     merge: mergeAnnotations,

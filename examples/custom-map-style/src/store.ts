@@ -15,7 +15,7 @@ const mapStyles = {
     id: 'terrain',
     label: 'Outdoor',
     url: 'https://api.maptiler.com/maps/outdoor/style.json?key=ySQ0fIYn7eSl3ppOeEJd',
-    icon: 'https://openmaptiles.org/img/styles/terrain.jpg',
+    icon: 'https://api.maptiler.com/maps/outdoor/256/0/0/0.png?key=ySQ0fIYn7eSl3ppOeEJd',
     layerGroups: [
       {
         slug: 'label',

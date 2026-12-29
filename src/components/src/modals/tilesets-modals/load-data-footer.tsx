@@ -6,6 +6,7 @@ import {injectIntl, WrappedComponentProps} from 'react-intl';
 import styled, {withTheme} from 'styled-components';
 
 import {Button} from '../../common';
+import {WarningSign} from '../../common/icons';
 import LoadingSpinner from '../../common/loading-spinner';
 
 const AddDataButton = styled(Button)<{isLoading?: boolean}>`
@@ -42,6 +43,18 @@ const ErrorContainer = styled.div`
   display: inline-block;
 `;
 
+const WarningContainer = styled.div`
+  color: #9a5b00;
+  padding-left: 15px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  svg {
+    flex-shrink: 0;
+  }
+`;
+
 type LoadDataFooterProps = {
   disabled?: boolean;
   isLoading?: boolean;
@@ -49,6 +62,8 @@ type LoadDataFooterProps = {
   confirmText: string;
   prependText?: string;
   errorText?: string | null;
+  /** Shown when there is no error. */
+  warningText?: string | null;
 };
 
 type ThemeProps = {
@@ -68,6 +83,7 @@ const LoadDataFooter = ({
   confirmText,
   prependText = '',
   errorText = '',
+  warningText = '',
   theme
 }: LoadDataFooterProps & WrappedComponentProps & ThemeProps) => {
   return (
@@ -91,6 +107,12 @@ const LoadDataFooter = ({
               })}
         </AddDataButton>
         {errorText && <ErrorContainer>{errorText}</ErrorContainer>}
+        {!errorText && warningText ? (
+          <WarningContainer role="status">
+            <WarningSign aria-hidden height="14px" />
+            {warningText}
+          </WarningContainer>
+        ) : null}
       </ButtonRow>
     </LoadDataFooterContainer>
   );

@@ -20,7 +20,6 @@ import {
   suggestSpatialGeo
 } from '@kepler.gl/table';
 import {Datasets} from '@kepler.gl/table';
-import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {VisStateActions, ActionHandler} from '@kepler.gl/actions';
 import {Field} from '@kepler.gl/types';
 
@@ -83,18 +82,12 @@ type GeoOption = {id: string; label: string; geo: SpatialGeoSource};
 function geoOptionsForFields(fields: Field[]): GeoOption[] {
   const options: GeoOption[] = [];
   fields.forEach(field => {
-    if (field.type === ALL_FIELD_TYPES.geojson || field.type === ALL_FIELD_TYPES.point) {
+    const geo = suggestSpatialGeo([field]);
+    if (geo && geo.kind !== 'latlng') {
       options.push({
-        id: `geojson:${field.name}`,
+        id: `${geo.kind}:${field.name}`,
         label: field.displayName || field.name,
-        geo: {kind: 'geojson', fieldName: field.name}
-      });
-    }
-    if (field.type === ALL_FIELD_TYPES.h3) {
-      options.push({
-        id: `h3:${field.name}`,
-        label: field.displayName || field.name,
-        geo: {kind: 'h3', fieldName: field.name}
+        geo
       });
     }
   });

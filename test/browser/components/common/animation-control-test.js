@@ -476,7 +476,7 @@ test('Components -> FilterAnimationController -> numeric incremental bins stay i
   );
 
   const filter = visState.filters[0];
-  const domain = [29.987000000000005, 30.061420000000005];
+  const domain = [29.987, 30.06142];
   t.deepEqual(filter.domain, domain, 'fixture should use the gps_data.lat numeric domain');
 
   const wrapper = mountWithTheme(

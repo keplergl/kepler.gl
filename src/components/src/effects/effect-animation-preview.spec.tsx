@@ -5,7 +5,7 @@ import React, {useContext} from 'react';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {Provider, useSelector} from 'react-redux';
 import {createStore} from 'redux';
-import {IntlProvider, useIntl} from 'react-intl';
+import {IntlProvider} from 'react-intl';
 import {ThemeProvider} from 'styled-components';
 import {createEffect} from '@kepler.gl/effects';
 import {addEffect, receiveMapConfig} from '@kepler.gl/actions';
@@ -182,7 +182,6 @@ function setup(
     ) : null;
   }
   function Content({active, showManager}: {active: boolean; showManager: boolean}) {
-    const intl = useIntl();
     const saved = useSelector((state: typeof initialState) => state.visState.effects);
     return (
       <EffectAnimationPreviewProvider
@@ -201,7 +200,7 @@ function setup(
           updateMap={updateMap}
           enabled
         >
-          {showManager && <Manager intl={intl} />}
+          {showManager && <Manager />}
           <CameraControls />
           <MapPreview />
         </CameraTourPlaybackProvider>
@@ -891,6 +890,26 @@ describe('effects panel animation preview', () => {
     expect(view.playback().elapsed).toBe(0);
     expect(frames.size).toBe(0);
   });
+
+  test.each([
+    {edit: {startValue: 0.4}, expected: 0.55},
+    {edit: {endValue: 0.8}, expected: 0.2},
+    {edit: {easing: 'easeInOut' as const}, expected: 0.15625}
+  ])(
+    'editing an effect block at a paused frame redraws it in place ($edit)',
+    ({edit, expected}) => {
+      const effect = animatedBrightness();
+      const view = setup([effect], true, {managerOpen: false});
+      act(() => view.playback().seek(2500));
+      expect(view.parameters()[0].brightness).toBeCloseTo(0.25);
+      effect.setProps({animation: {brightness: [{...effect.animation!.brightness[0], ...edit}]}});
+      view.replaceEffects([effect]);
+      expect(view.playback().animationTimeMs).toBe(2500);
+      expect(view.playback().running).toBe(false);
+      expect(view.parameters()[0].brightness).toBeCloseTo(expected);
+      expect(effect.parameters.brightness).toBe(0);
+    }
+  );
 
   test('editing timing keeps the playhead and evaluates the edited frame while paused', () => {
     const effect = animatedBrightness();

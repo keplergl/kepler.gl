@@ -90,6 +90,17 @@ export function mergePolygonLayerIndexes(
 }
 
 /**
+ * d3-array assigns values to bins with `x0 <= x && x <= x1`, which coerces null to 0.
+ * Read null and undefined as NaN instead, so that they don't match any bin.
+ */
+function skipEmptyValues(valueAccessor?: (d: any) => unknown): (d: any) => any {
+  return d => {
+    const value = valueAccessor ? valueAccessor(d) : d;
+    return notNullorUndefined(value) ? value : NaN;
+  };
+}
+
+/**
  *
  * @param thresholds
  * @param values
@@ -103,11 +114,8 @@ export function histogramFromThreshold(
 ): Bin[] {
   const getBins = d3Histogram()
     .domain([thresholds[0], thresholds[thresholds.length - 1]])
-    .thresholds(thresholds);
-
-  if (valueAccessor) {
-    getBins.value(valueAccessor);
-  }
+    .thresholds(thresholds)
+    .value(skipEmptyValues(valueAccessor));
 
   // @ts-ignore
   const bins = getBins(values).map(bin => ({
@@ -138,11 +146,7 @@ export function histogramFromValues(
   numBins: number,
   valueAccessor?: (d: number) => number
 ): Bin[] {
-  const getBins = d3Histogram().thresholds(numBins);
-
-  if (valueAccessor) {
-    getBins.value(valueAccessor);
-  }
+  const getBins = d3Histogram().thresholds(numBins).value(skipEmptyValues(valueAccessor));
 
   // @ts-ignore d3-array types doesn't match
   return getBins(values)
@@ -164,11 +168,7 @@ export function histogramFromOrdinal(
   valueAccessor?: (d: unknown) => string
 ): Bin[] {
   // @ts-expect-error to typed to expect strings
-  const getBins = d3Histogram().thresholds(domain);
-  if (valueAccessor) {
-    // @ts-expect-error to typed to expect strings
-    getBins.value(valueAccessor);
-  }
+  const getBins = d3Histogram().thresholds(domain).value(skipEmptyValues(valueAccessor));
 
   // @ts-expect-error null values aren't expected
   const bins = getBins(values);
@@ -266,10 +266,10 @@ export function histogramFromDomain(
   numBins: number,
   valueAccessor?: (d: unknown) => number
 ): Bin[] {
-  const getBins = d3Histogram().thresholds(ticks(domain[0], domain[1], numBins)).domain(domain);
-  if (valueAccessor) {
-    getBins.value(valueAccessor);
-  }
+  const getBins = d3Histogram()
+    .thresholds(ticks(domain[0], domain[1], numBins))
+    .domain(domain)
+    .value(skipEmptyValues(valueAccessor));
 
   // @ts-ignore d3-array types doesn't match
   return getBins(values).map(bin => ({
@@ -329,10 +329,17 @@ export function getTimeBins(
 export function binByTime(indexes, dataset, interval, filter) {
   // gpuFilters need to be apply to filteredIndex
   const mappedValue = getFilterMappedValue(dataset, filter);
-  if (!mappedValue) {
+  if (!mappedValue && !dataset.disableDataOperation) {
     return null;
   }
   const intervalBins = getBinThresholds(interval, filter.domain);
+  if (!mappedValue) {
+    // Tile datasets have no rows to count, but the timeline still needs bins
+    // to draw its handles and to step by interval.
+    return intervalBins
+      .slice(0, -1)
+      .map((x0, i) => ({count: 0, indexes: [], x0, x1: intervalBins[i + 1]}));
+  }
   const endMapped = getEndMappedValue(dataset, filter);
   if (Array.isArray(endMapped)) {
     return histogramFromTimeIntervals(
@@ -1551,7 +1558,7 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
         return accu;
       }, init);
 
-  const yDomain = extent<{y: any}>(series, d => d.y);
+  const yDomain = extent<{y: any}, number>(series, d => d.y);
   const xDomain = bins?.length ? [bins[0].x0, bins[bins.length - 1].x1] : [];
 
   // treat missing data as another series
@@ -1559,13 +1566,10 @@ export function getLineChart(datasets: Datasets, filter: Filter): LineChart {
   const aggrName = AGGREGATION_NAME[aggregation];
 
   return {
-    // @ts-ignore
     yDomain,
-    // @ts-ignore
     xDomain,
     interval: binning,
     aggregation,
-    // @ts-ignore
     series: split,
     title: `${aggrName}${' of '}${yAxis ? yAxis.name : 'Count'}`,
     fieldType: yAxis ? yAxis.type : 'integer',

@@ -420,6 +420,46 @@ def _csv_records(text: str):
     return [_saved_field(name, "string") for name in header], body, None
 
 
+def _contains_arrow_map(dtype) -> bool:
+    dtype = getattr(dtype, "storage_type", dtype)
+    if pa.types.is_map(dtype):
+        return True
+    # Lists of every kind, and dictionary or run-end encoded values.
+    value_type = getattr(dtype, "value_type", None)
+    if value_type is not None:
+        return _contains_arrow_map(value_type)
+    # Structs and unions.
+    return any(_contains_arrow_map(dtype.field(index).type) for index in range(dtype.num_fields))
+
+
+def _arrow_value_with_dicts(scalar):
+    """Return ``scalar.as_py()`` with maps as dicts instead of lists of pairs.
+
+    Matches ``as_py(maps_as_pydicts="strict")``, which needs PyArrow 20.
+    """
+    if scalar is None or not scalar.is_valid:
+        return None
+    if isinstance(scalar, pa.MapScalar):
+        result = {}
+        for key, item in zip(scalar.values.field(0), scalar.values.field(1)):
+            key = key.as_py()
+            if key in result:
+                raise ValueError(f"an Arrow map has the key {key!r} more than once")
+            result[key] = _arrow_value_with_dicts(item)
+        return result
+    if isinstance(scalar, pa.StructScalar):
+        names = [scalar.type.field(index).name for index in range(scalar.type.num_fields)]
+        if len(set(names)) != len(names):
+            raise ValueError("an Arrow struct has the same field name more than once")
+        return {name: _arrow_value_with_dicts(scalar[index]) for index, name in enumerate(names)}
+    if isinstance(scalar, pa.ListScalar):
+        return [_arrow_value_with_dicts(value) for value in scalar.values]
+    if isinstance(scalar, (pa.DictionaryScalar, pa.ExtensionScalar,
+                           pa.RunEndEncodedScalar, pa.UnionScalar)):
+        return _arrow_value_with_dicts(scalar.value)
+    return scalar.as_py()
+
+
 def _scalar_arrow_records(table: pa.Table, json_encoder):
     specs = [_empty_arrow_field(field) for field in table.schema]
     kinds = [spec["type"] for spec in specs]
@@ -429,7 +469,10 @@ def _scalar_arrow_records(table: pa.Table, json_encoder):
         # retains them. Map cells should arrive in JS as objects, including nested maps.
         if pa.types.is_time(column.type):
             column = column.cast(pa.string())
-        columns.append(column.to_pylist(maps_as_pydicts="strict"))
+        if _contains_arrow_map(column.type):
+            columns.append([_arrow_value_with_dicts(cell) for cell in column])
+        else:
+            columns.append(column.to_pylist())
     raw_rows = zip(*columns)
     rows = []
     for raw in raw_rows:

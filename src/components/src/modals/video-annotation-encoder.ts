@@ -11,6 +11,8 @@ export type VideoAnnotationFrame = {
   readoutValues?: Record<string, string>;
   interactionConfig?: InteractionConfig;
   mapState: MapState & {zoomOffset?: number};
+  /** The second camera in a side-by-side frame. */
+  rightMapState?: MapState & {zoomOffset?: number};
   width: number;
   height: number;
   /** Frozen elapsed presentation time for this encoded or previewed frame. */
@@ -46,7 +48,8 @@ export function createAnnotationVideoEncoder(
           annotation =>
             getAnimatedVisibility(annotation, frame.animationTimeMs) &&
             ((annotation.mapIndex ?? 0) === 0 ||
-              (frame.swipePercentage !== undefined && annotation.mapIndex === 1))
+              ((frame.swipePercentage !== undefined || frame.rightMapState) &&
+                annotation.mapIndex === 1))
         )
       ) {
         return super.add(canvas);
@@ -57,6 +60,7 @@ export function createAnnotationVideoEncoder(
       const snapshot = {
         ...frame,
         mapState: {...frame.mapState},
+        rightMapState: frame.rightMapState && {...frame.rightMapState},
         readoutValues: frame.readoutValues && {...frame.readoutValues}
       };
       const output = this.annotationCanvas || document.createElement('canvas');

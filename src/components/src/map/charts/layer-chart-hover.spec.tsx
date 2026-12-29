@@ -3,6 +3,7 @@
 
 import React from 'react';
 import {render, screen} from '@testing-library/react';
+import {IntlProvider} from 'react-intl';
 import {createBigNumberChart, createLayerChart, LayerChartType} from '@kepler.gl/charts';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import LayerChartHover, {LayerChartHoverProps} from './layer-chart-hover';
@@ -115,5 +116,81 @@ describe('LayerChartHover', () => {
       />
     );
     expect(view().kind).toBe('empty');
+  });
+
+  describe('coordinate layer charts', () => {
+    const pointValues = createLayerChart('layer', LayerChartType.POINT_VALUES, {
+      id: 'values',
+      title: 'Pixel bands'
+    });
+    const history = createLayerChart('layer', LayerChartType.POINT_TIME_SERIES, {
+      id: 'history',
+      title: 'History'
+    });
+    function renderPoint(data: any, overrides: Partial<LayerChartHoverProps> = {}) {
+      return render(
+        <IntlProvider locale="en">
+          <LayerChartHover
+            {...props({
+              charts: [pointValues, history],
+              // Coordinate layers have no table rows to chart.
+              datasets: undefined,
+              layerHoverProp: {layer: {id: 'layer', config: {dataId: 'data'}}, data} as any,
+              frozen: true,
+              ...overrides
+            })}
+          />
+        </IntlProvider>
+      );
+    }
+    const bands = [
+      {name: 'red', value: -2},
+      {name: 'nir', value: 0}
+    ];
+
+    test('charts pinned raster bands under the configured title without a dataset', () => {
+      renderPoint({rasterBands: bands});
+      expect(screen.getByRole('group', {name: 'Pixel bands'})).toBeInTheDocument();
+      expect(view()).toMatchObject({
+        kind: 'bars',
+        bins: [
+          {key: 'red', value: -2},
+          {key: 'nir', value: 0}
+        ]
+      });
+      expect(screen.queryByRole('group', {name: 'History'})).not.toBeInTheDocument();
+    });
+
+    test('charts WMS readings with the same chart type', () => {
+      renderPoint({wmsValues: bands});
+      expect(screen.getByRole('group', {name: 'Pixel bands'})).toBeInTheDocument();
+    });
+
+    test('waits for the tooltip to be pinned', () => {
+      const {container} = renderPoint({rasterBands: bands}, {frozen: false});
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    test('renders nothing when the pick has no values for the configured chart', () => {
+      const {container} = renderPoint({rasterFeatureData: [{name: 'red', value: 'NoData'}]});
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    test('opens a Zarr time series only for the time series chart', async () => {
+      const read = jest.fn(() => new Promise(() => undefined));
+      renderPoint({
+        zarrTimeSeries: {
+          variable: 'temperature',
+          kind: 'time',
+          dimension: 'time',
+          fixedDimensions: [],
+          window: {count: 1, total: 1},
+          read
+        }
+      });
+      expect(screen.getByRole('group', {name: 'History'})).toBeInTheDocument();
+      expect(screen.queryByRole('group', {name: 'Pixel bands'})).not.toBeInTheDocument();
+      expect(read).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -49,6 +49,82 @@ def test_widget_with_config():
     assert widget.config == config
 
 
+def _map_config(zoom):
+    return {"version": "v1", "config": {"mapState": {"zoom": zoom}}}
+
+
+def _send_from_browser(widget, config, revision=0):
+    """Deliver a config the way the notebook front end sends it."""
+    content = {"type": "config", "id": "page-1", "config": config, "revision": revision}
+    widget._handle_msg({"content": {"data": {"method": "custom", "content": content}}, "buffers": []})
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Create a widget and collect the messages it sends to the browser."""
+    widget = KeplerGl()
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+    return widget, lambda: [call.kwargs["data"] for call in send.call_args_list]
+
+
+CONFIRMATION = {"method": "custom", "content": {"type": "config_received", "id": "page-1"}}
+
+
+def test_browser_config_is_stored_and_confirmed(sent):
+    widget, messages = sent
+    _send_from_browser(widget, _map_config(5))
+    assert widget.config == _map_config(5)
+    shared, confirmation = messages()
+    # `config` itself is not sent: that could undo a newer change in the browser.
+    assert shared["state"] == {
+        "_browser_config": {"id": "page-1", "config": _map_config(5), "revision": 0}
+    }
+    assert confirmation == CONFIRMATION
+
+
+def test_older_browser_config_does_not_replace_assigned_config(sent):
+    widget, messages = sent
+    widget.config = _map_config(10)
+    # Sent before the browser received the assignment, so it names the previous revision.
+    _send_from_browser(widget, _map_config(6), revision=0)
+    assert widget.config == _map_config(10)
+    assert messages()[1:] == [CONFIRMATION]
+
+
+def test_browser_config_after_assigned_config_is_stored(sent):
+    widget, messages = sent
+    widget.config = _map_config(10)
+    # One message, so the browser never knows a revision without its config.
+    (assigned,) = messages()
+    assert assigned["state"]["config"] == _map_config(10)
+
+    revision = assigned["state"]["_config_revision"]
+    for zoom in (11, 12):
+        _send_from_browser(widget, _map_config(zoom), revision)
+        assert widget.config == _map_config(zoom)
+        # A page that knows only the messages from Python can tell that this config is newer.
+        shared = messages()[-2]["state"]["_browser_config"]
+        assert (shared["config"], shared["revision"]) == (_map_config(zoom), revision)
+
+
+def test_config_assigned_while_storing_a_browser_config_is_kept(sent):
+    widget, messages = sent
+
+    def limit_zoom(change):
+        if change["new"]["config"]["mapState"]["zoom"] > 8:
+            widget.config = _map_config(8)
+
+    widget.observe(limit_zoom, names="config")
+    _send_from_browser(widget, _map_config(9))
+    assert widget.config == _map_config(8)
+    assert messages()[-1] == CONFIRMATION
+    assert widget._browser_config == {}
+    # The browser had not received the limited config when it sent this one.
+    _send_from_browser(widget, _map_config(7))
+    assert widget.config == _map_config(8)
+
+
 def test_widget_use_arrow_default():
     widget = KeplerGl()
     assert widget._use_arrow is False
@@ -1561,6 +1637,25 @@ def test_data_update_during_initialization_is_not_overwritten(widget_initial_dat
     )
     if result.returncode:
         raise AssertionError(result.stderr or result.stdout)
+
+
+def test_widget_loads_next_to_other_luma_and_deck_versions(tmp_path):
+    """A map from another keplergl version may still be on the page after an upgrade."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    binding = Path(__file__).resolve().parents[1]
+    if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
+        pytest.skip("Bundle test requires Node and the binding's npm dependencies")
+
+    result = subprocess.run(
+        ["node", "tests/check-page-globals.mjs", str(tmp_path / "page-globals.mjs")],
+        cwd=binding,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
 
 
 def test_geoarrow_empty_points_keep_their_widget_rows(load_widget_datasets):

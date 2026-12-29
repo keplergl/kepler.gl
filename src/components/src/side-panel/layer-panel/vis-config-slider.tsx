@@ -37,6 +37,7 @@ type VisConfigSliderProps = {
   property: string;
   onChange: (v: Record<string, number | string | number[] | string[]>) => void;
   label?: string | ((c: LayerBaseConfig) => string);
+  hideLabel?: boolean;
   description?: string;
   range: [number, number];
   step?: number;
@@ -355,6 +356,7 @@ export default function VisConfigSliderFactory(
               onChange={v => onChange({[property]: isRanged ? v : v[1]})}
               inputTheme={inputTheme}
               showInput={!allowCustomValue}
+              disabled={disabled}
               scaleConfig={scaleConfig}
             />
           )}
@@ -396,6 +398,7 @@ export default function VisConfigSliderFactory(
   const VisConfigSlider: React.FC<VisConfigSliderProps> = ({
     layer,
     label,
+    hideLabel,
     range,
     focusRange,
     ...props
@@ -415,7 +418,7 @@ export default function VisConfigSliderFactory(
         {...props}
         id={id}
         labelId={labelId}
-        showLabel={Boolean(label)}
+        showLabel={Boolean(label) && !hideLabel}
         hasSettingLabel={Boolean(settingLabel)}
         value0={props.isRanged ? value[0] : range[0]}
         value1={props.isRanged ? value[1] : value}

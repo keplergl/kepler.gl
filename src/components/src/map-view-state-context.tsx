@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useState, useEffect, useMemo, createContext} from 'react';
+import React, {useState, useMemo, createContext} from 'react';
 import isEqual from 'es-toolkit/compat/isEqual';
 import pick from 'es-toolkit/compat/pick';
 type MapViewState = {
@@ -19,8 +19,10 @@ type MapViewState = {
 import {pickViewportPropsFromMapState} from '@kepler.gl/reducers';
 
 import {MapState} from '@kepler.gl/types';
+import {useLegendHighlight} from './map/legend-highlight';
 
 export type MapViewStateContextType = {
+  legendHighlight?: ReturnType<typeof useLegendHighlight>;
   getInternalViewState: (index?: number) => MapViewState;
   setInternalViewState: (viewState?: MapViewState, index?: number) => void;
 };
@@ -31,6 +33,39 @@ export const MapViewStateContext: React.Context<MapViewStateContextType> = creat
     return;
   }
 });
+
+function hasIndependentViewports(mapState: MapState): boolean {
+  return Boolean(
+    mapState.isSplit && !mapState.isViewportSynced && mapState.splitMapViewports?.length
+  );
+}
+
+/** The Redux camera of each pane, with every key a controller echo wrote back. */
+function getExternalCameras(mapState: MapState): object[] {
+  return hasIndependentViewports(mapState) ? mapState.splitMapViewports : [mapState];
+}
+
+function getExternalViewStates(mapState: MapState): MapViewState[] {
+  if (hasIndependentViewports(mapState)) {
+    return mapState.splitMapViewports as MapViewState[];
+  }
+
+  // External navigation also carries transient deck.gl transition settings.
+  return [
+    {
+      ...pickViewportPropsFromMapState(mapState),
+      ...pick(mapState, ['transitionDuration', 'transitionInterpolator'])
+    } as MapViewState
+  ];
+}
+
+/** Whether deck.gl will animate to this view state instead of applying it at once. */
+function isAnimatedViewState(viewState?: MapViewState): boolean {
+  const duration = viewState?.transitionDuration as number | 'auto' | undefined;
+  return Boolean(
+    viewState?.transitionInterpolator && (duration === 'auto' || (duration ?? 0) > 0)
+  );
+}
 
 /**
  * This context provider is used to localize the map view state so
@@ -45,58 +80,72 @@ export const MapViewStateContextProvider = ({
   mapState: MapState;
   children: React.ReactNode;
 }) => {
-  const {isSplit, isViewportSynced} = mapState || {};
+  const {isSplit, isViewportSynced, isZoomLocked} = mapState;
+  const [cameraState, setCameraState] = useState(() => ({
+    externalState: mapState,
+    viewStates: getExternalViewStates(mapState),
+    revision: 0
+  }));
+  const {externalState, viewStates, revision} = cameraState;
 
-  // Store locally map view states by mapIndex
-  const [viewStates, setViewStates] = useState(
-    isSplit && !isViewportSynced && mapState.splitMapViewports?.length
-      ? (mapState.splitMapViewports as MapState[])
-      : [mapState]
-  );
+  if (externalState !== mapState) {
+    const externalCameras = getExternalCameras(mapState);
+    // Recognize a Redux echo of the live view. Compare the raw Redux camera, which keeps the
+    // controller-only keys deck.gl sends (altitude, position, ...). Ignore transition settings,
+    // and `maxBounds`: it limits the camera rather than placing it, and Redux may not store
+    // deck.gl's default form of it.
+    const isEcho = (camera: object, index: number) => {
+      const cameraKeys = Object.keys(viewStates[index] ?? {}).filter(
+        key => !key.startsWith('transition') && key !== 'maxBounds'
+      );
+      return isEqual(pick(camera, cameraKeys), pick(viewStates[index], cameraKeys));
+    };
+    const cameraChanged =
+      externalState.mapSplitMode !== mapState.mapSplitMode ||
+      externalState.isSplit !== isSplit ||
+      externalState.isViewportSynced !== isViewportSynced ||
+      externalCameras.length !== viewStates.length ||
+      !externalCameras.every(isEcho);
+    const nextViews = cameraChanged ? getExternalViewStates(mapState) : viewStates;
 
-  // Detect and apply outside viewport changes
-  // (e.g. from geocoder or when switching to 3d mode)
-  useEffect(() => {
-    if (!mapState) return;
-    const primaryState = viewStates[0];
-    if (primaryState === mapState) return;
-    const props = Object.keys(primaryState).filter(key => !key.startsWith('transition'));
-    const hasChanged = (a, b) => !isEqual(pick(a, props), pick(b, props));
-    if (isSplit && !isViewportSynced) {
-      if (mapState.splitMapViewports?.some((s, i) => hasChanged(s, viewStates[i]))) {
-        setViewStates(mapState.splitMapViewports as MapState[]);
-      }
-    } else if (viewStates.length !== 1 || hasChanged(primaryState, mapState)) {
-      // Leaving independent split mode must also discard a stale secondary camera.
-      // External navigation carries transient deck.gl options that the viewport picker omits.
-      // Keep them for rendering, but exclude them from equality above so live-view echoes
-      // do not restart an animation.
-      setViewStates([
-        {
-          ...pickViewportPropsFromMapState(mapState),
-          ...pick(mapState, ['transitionDuration', 'transitionInterpolator'])
-        }
-      ] as MapState[]);
-    }
-    // Only update internalViewState when viewState changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapState]);
+    // Synchronize during render so newly mounted panes receive the saved camera immediately.
+    setCameraState({
+      externalState: mapState,
+      viewStates: nextViews,
+      revision: cameraChanged ? revision + 1 : revision
+    });
+  }
 
+  const legendHighlight = useLegendHighlight();
   const value = useMemo<MapViewStateContextType>(
     () => ({
+      legendHighlight,
       getInternalViewState: (index = 0) => viewStates[index] ?? viewStates[0],
       setInternalViewState: (newViewState, index = 0) => {
-        setViewStates(prevViewStates => {
+        setCameraState(previous => {
+          // Controllers can deliver an update after a different saved camera has been installed.
+          if (previous.revision !== revision) return previous;
           if (isSplit && !isViewportSynced) {
-            const nextViewStates = [...prevViewStates];
-            nextViewStates[index] = newViewState as MapState;
-            return nextViewStates;
+            const zoom = newViewState?.zoom;
+            // Zoom lock is also applied by the debounced `updateMap` reducer; mirror it here so the
+            // other pane follows every frame instead of waiting for that Redux round trip.
+            // An animated request carries the final zoom before its frames; mirror only the frames
+            // so the other pane does not jump to the end and back.
+            const mirrorZoom =
+              isZoomLocked && zoom !== undefined && !isAnimatedViewState(newViewState);
+            const nextViews = previous.viewStates.map(view =>
+              mirrorZoom && view && view.zoom !== zoom
+                ? {...view, zoom}
+                : view
+            );
+            nextViews[index] = newViewState as MapViewState;
+            return {...previous, viewStates: nextViews};
           }
-          return [newViewState] as MapState[];
+          return {...previous, viewStates: [newViewState as MapViewState]};
         });
       }
     }),
-    [viewStates, isSplit, isViewportSynced]
+    [viewStates, revision, isSplit, isViewportSynced, isZoomLocked, legendHighlight]
   );
   return <MapViewStateContext.Provider value={value}>{children}</MapViewStateContext.Provider>;
 };

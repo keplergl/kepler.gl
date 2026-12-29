@@ -4,6 +4,7 @@
 import React, {useEffect, useState} from 'react';
 import styled from 'styled-components';
 import type {CameraTour, CameraTourStop} from '@kepler.gl/types';
+import {isClosedCameraTour} from '@kepler.gl/utils';
 import {Button} from '../common/styled-components';
 import AnimationBlock from './animation-block';
 
@@ -16,9 +17,13 @@ export type CameraSegment = {
   endTimeMs: number;
 };
 
-/** Holds and outgoing moves share boundaries; the last stop has only a hold. */
+/**
+ * Holds and outgoing moves share boundaries; the last stop has only a hold unless the
+ * tour is closed, when it also moves back to the first stop.
+ */
 export function getCameraSegments(tour: CameraTour): CameraSegment[] {
   let time = 0;
+  const closed = isClosedCameraTour(tour);
   return tour.stops.flatMap((stop, index) => {
     const hold: CameraSegment = {
       stop,
@@ -29,7 +34,7 @@ export function getCameraSegments(tour: CameraTour): CameraSegment[] {
       endTimeMs: time + stop.holdDurationMs
     };
     time = hold.endTimeMs;
-    const next = tour.stops[index + 1];
+    const next = tour.stops[index + 1] ?? (closed ? tour.stops[0] : undefined);
     if (!next) return [hold];
     const move: CameraSegment = {
       stop,
@@ -115,6 +120,7 @@ export default function CameraAnimationTrack({
   const total = source.at(-1)?.endTimeMs ?? 0;
   const displayed = draft
     ? getCameraSegments({
+        ...tour,
         stops: tour.stops.map(stop =>
           stop.id === draft.stopId ? {...stop, [draft.field]: draft.duration} : stop
         )
@@ -133,7 +139,11 @@ export default function CameraAnimationTrack({
         {displayed.map((segment, index) => (
           <AnimationBlock
             key={`${segment.stop.id}-${segment.field}`}
-            label={segment.field === 'holdDurationMs' ? 'Hold' : `Move → ${segment.index + 2}`}
+            label={
+              segment.field === 'holdDurationMs'
+                ? 'Hold'
+                : `Move → ${((segment.index + 1) % tour.stops.length) + 1}`
+            }
             ariaLabel={segment.label}
             kind={segment.field === 'holdDurationMs' ? 'camera-hold' : 'camera'}
             editMode="duration"

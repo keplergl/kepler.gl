@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+export const ANNOTATION_FONT_FAMILIES = [
+  'Arial',
+  'Courier New',
+  'Georgia',
+  'Inter',
+  'Times New Roman',
+  'Trebuchet MS',
+  'Verdana'
+] as const;
+
+export const DEFAULT_ANNOTATION_FONT_FAMILY = 'Inter';
+
 export enum AnnotationKind {
   TEXT = 'TEXT',
   ARROW = 'ARROW',

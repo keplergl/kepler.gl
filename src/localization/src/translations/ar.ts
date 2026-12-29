@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'النموذج',
     weight: 'الوزن',
     label: 'التسمية',
     fillColor: 'لون التعبئة',
@@ -17,6 +18,7 @@ export default {
     density: 'الكثافة',
     height: 'الارتفاع',
     elevationOffset: 'الإزاحة الرأسية',
+    fillPattern: 'النقش',
     sum: 'المجموع',
     pointCount: 'عدد النقاط'
   },
@@ -69,16 +71,33 @@ export default {
   },
   panel: {
     text: {
-      label: 'التسمية',
+      label: 'التسميات',
       labelWithId: 'التسمية {labelId}',
       fontSize: 'حجم الخط',
       angleField: 'حقل الدوران (بالدرجات)',
-      fontWeight: 'سماكة الخط',
-      fontColor: 'لون الخط',
+      fontWeight: 'السماكة',
+      fontColor: 'اللون',
       backgroundColor: 'لون الخلفية',
       textAnchor: 'نقطة تثبيت النص',
       alignment: 'المحاذاة',
-      addMoreLabel: 'إضافة تسمية أخرى',
+      position: {
+        label: 'الموضع',
+        aboveLeft: 'أعلى اليسار',
+        above: 'أعلى',
+        aboveRight: 'أعلى اليمين',
+        left: 'اليسار',
+        center: 'الوسط',
+        right: 'اليمين',
+        belowLeft: 'أسفل اليسار',
+        below: 'أسفل',
+        belowRight: 'أسفل اليمين'
+      },
+      addMoreLabel: 'إضافة تسمية',
+      showSettings: 'إظهار إعدادات التسميات',
+      hideSettings: 'إخفاء إعدادات التسميات',
+      removeLabel: 'إزالة تسمية الحقل {field}',
+      changeField: 'تغيير الحقل {field}',
+      font: 'الخط',
       outlineWidth: 'عرض الحد الخارجي',
       outlineColor: 'لون الحد الخارجي',
       collisionEnabled: 'إخفاء التسميات المتداخلة'
@@ -118,7 +137,12 @@ export default {
     coverage: 'التغطية',
     stroke: 'الحد',
     strokeWidth: 'عرض الحد',
+    hoverOutlineWidth: 'عرض الحد عند التمرير',
     strokeColor: 'لون الحد',
+    polygonOutlineElevationOffsetHint:
+      'تُخفى الحدود الخارجية للمضلعات ما دامت الإزاحة الرأسية معيّنة.',
+    polygonOutlineHeightHint:
+      'تُخفى الحدود الخارجية للمضلعات ما دام الارتفاع مفعّلًا. استخدم «إظهار الإطار السلكي» لإبراز حواف المضلعات المسحوبة رأسيًا.',
     basic: 'أساسي',
     tooltipFields: 'حقول التلميح',
     customTooltipFields: 'استخدام حقول خاصة بالطبقة',
@@ -136,6 +160,13 @@ export default {
     '3DModelSourceFile': 'ملف محلي',
     '3DModelFile': 'اختيار ملف',
     '3DModelOptions': 'خيارات النموذج ثلاثي الأبعاد',
+    '3DModelByValueDescription':
+      'تستخدم كل قيمة النموذج الذي تسميه (نموذج من المعرض أو رابط http(s)) أو النموذج المعيّن أدناه. تستخدم القيم الأخرى النموذج أعلاه.',
+    '3DModelByValueLimit':
+      'يطلب الحقل {count} من النماذج. تُعرض أكثر {limit} استخدامًا، وتستخدم النقاط الأخرى النموذج أعلاه.',
+    '3DModelByValueAdd': 'إضافة نموذج',
+    '3DModelByValueRemove': 'إزالة النموذج',
+    '3DModelByValueScale': 'مضاعف حجم النموذج',
     service: 'الخدمة',
     layer: 'الطبقة',
     appearance: 'المظهر',
@@ -153,6 +184,7 @@ export default {
     dimensions: 'الأبعاد',
     imageSource: 'مصدر الصورة',
     alignment: 'المحاذاة',
+    placement: 'الموضع',
     uniqueIdField: 'حقل المعرّف الفريد',
     hideNulls: 'إخفاء القيم الفارغة',
     hideNullsDescription:
@@ -182,6 +214,7 @@ export default {
       vectortile: 'بلاطات متجهة',
       rastertile: 'بلاطات نقطية',
       wms: 'WMS',
+      arcgisimage: 'صورة ArcGIS',
       tile3d: 'بلاطات ثلاثية الأبعاد',
       bitmap: 'صورة نقطية',
       zarr: 'Zarr'
@@ -201,6 +234,28 @@ export default {
     dashLengthDescription: 'طول كل شرطة، كمضاعف لنصف عرض الحد.',
     gapLength: 'طول الفراغ',
     gapLengthDescription: 'المسافة بين الشرطات، كمضاعف لنصف عرض الحد.',
+    fillPattern: 'نقش التعبئة',
+    fillPatternSpacing: 'تباعد النقش',
+    fillPatternSpacingDescription: 'المسافة بين خطوط النقش أو نقاطه بالبكسل.',
+    fillPatternThickness: 'سماكة النقش',
+    fillPatternThicknessDescription: 'عرض خطوط النقش أو قطر نقاطه بالبكسل.',
+    fillPatternAngle: 'دوران النقش',
+    fillPatternBackground: 'التعبئة خلف النقش',
+    fillPatternRange: 'النقوش',
+    modelRange: 'النماذج',
+    fillPatternOtherValues: 'القيم الأخرى',
+    fillPatternAdd: 'إضافة نقش',
+    fillPatternRemove: 'إزالة النقش',
+    fillPatternTypes: {
+      solid: 'مصمت',
+      diagonal: 'خطوط مائلة (/)',
+      backDiagonal: 'خطوط مائلة عكسية (\\)',
+      crossHatch: 'خطوط مائلة متقاطعة',
+      horizontal: 'خطوط أفقية',
+      vertical: 'خطوط رأسية',
+      grid: 'شبكة',
+      dots: 'نقاط'
+    },
     donut: {
       composition: 'التركيب',
       description:
@@ -250,23 +305,36 @@ export default {
     billboard: 'لافتة موجّهة',
     billboardDescription: 'توجيه الشكل الهندسي نحو الكاميرا',
     fadeTrail: 'تلاشي المسار',
+    useShortestPath: 'استخدام أقصر مسار',
+    useShortestPathDescription:
+      'استخدام المدى الأقصر لخطوط الطول بين كل نقطتين متتاليتين في الرحلة.',
     opacity: 'العتامة',
     imageUrl: 'رابط الصورة',
     showBounds: 'إظهار الحدود',
     editBounds: 'نقل الصورة / تغيير حجمها',
     alignMode: 'المحاذاة مع الخريطة',
-    bitmapRotation: 'الدوران (°)',
+    bitmapRotation: 'الدوران',
     editWarp: 'تعديل شبكة الالتواء',
     bitmapWarpHelp:
       'اسحب نقطة من الشبكة لمطابقتها مع معلم على الخريطة. اسحب المقبض الأزرق فوق الشبكة لتدوير الصورة.',
     refineBitmapGrid: 'تقسيم إلى 5 × 5',
     resetBitmapGrid: 'إعادة تعيين الالتواء',
+    bitmapEditMode: 'التعديل على الخريطة',
+    bitmapEditOff: 'إيقاف',
+    bitmapEditMove: 'نقل',
+    bitmapEditAlign: 'محاذاة',
+    bitmapEditWarp: 'التواء',
+    bitmapMoveHelp: 'اسحب زاوية صفراء لتغيير حجم الصورة، أو المقبض الأوسط لنقلها.',
+    bitmapFitToView: 'ملاءمة للعرض',
+    bitmapFitToHalfView: 'ملاءمة لنصف العرض',
     boundsWest: 'الغرب',
     boundsSouth: 'الجنوب',
     boundsEast: 'الشرق',
     boundsNorth: 'الشمال',
     pointSize: 'حجم النقطة',
     point: {
+      drawOrder: 'ترتيب الرسم',
+      drawOrderField: 'القيم الأعلى في المقدمة',
       visual: 'المظهر المرئي',
       glow: 'التوهج',
       glowExtent: 'المدى',
@@ -498,9 +566,16 @@ export default {
   annotationManager: {
     title: 'التعليقات التوضيحية',
     addAnnotation: 'إضافة',
+    mapPane: 'جزء الخريطة',
+    pane: {
+      both: 'كلاهما',
+      left: 'اليسار',
+      right: 'اليمين'
+    },
     type: 'النوع',
     lineWidth: 'عرض الخط',
     color: 'اللون',
+    textColor: 'لون النص',
     customText: 'نص مخصص',
     distance: 'المسافة',
     textSide: 'جانب النص',
@@ -579,6 +654,8 @@ export default {
     renameDataset: 'إعادة تسمية مجموعة البيانات',
     refreshDataset: 'تحديث مجموعة البيانات',
     refreshFailed: 'تعذّر التحديث',
+    missingLocalPMTiles:
+      'ملف PMTiles المحلي مفقود. ارفع الملف الأصلي بالاسم نفسه من «إضافة بيانات ← تحميل الملفات» لإظهار مجموعة البيانات هذه.',
     refreshSettings: 'إعدادات التحديث',
     refreshOff: 'إيقاف',
     refresh10s: '10 ث',
@@ -697,6 +774,7 @@ export default {
     vectorTile: 'بلاطات متجهة',
     rasterTile: 'بلاطات نقطية',
     wmsTile: 'بلاطات WMS',
+    arcgisImage: 'صورة ArcGIS',
     tile3d: 'بلاطات ثلاثية الأبعاد',
     bitmap: 'صورة نقطية',
     zarr: 'Zarr',
@@ -750,6 +828,8 @@ export default {
     switchToLightTheme: 'التبديل إلى السمة الفاتحة',
     switchToDarkTheme: 'التبديل إلى السمة الداكنة',
     switchToSpaceTheme: 'التبديل إلى سمة الفضاء',
+    enterFullscreen: 'دخول وضع ملء الشاشة',
+    exitFullscreen: 'الخروج من وضع ملء الشاشة',
     showAiAssistantPanel: 'إظهار المساعد الذكي',
     hideAiAssistantPanel: 'إخفاء المساعد الذكي',
     hideLayerPanel: 'إخفاء لوحة الطبقات',
@@ -822,6 +902,7 @@ export default {
     polygon: 'مضلع',
     rectangle: 'مستطيل',
     circle: 'دائرة',
+    lasso: 'لاسو',
     copyAll: 'نسخ الكل',
     convertToLayer: 'تحويل إلى\nطبقة',
     hide: 'إخفاء',
@@ -832,6 +913,10 @@ export default {
     filterLayer: 'تصفية الطبقات',
     filterLayerDisabled: 'لا يمكن استخدام الأشكال الهندسية غير المضلعة في التصفية',
     copyGeometry: 'نسخ الشكل الهندسي',
+    bandMeans: 'متوسطات الحزم',
+    bandMeansOfLayer: 'متوسطات حزم الطبقة {layerName}',
+    bandMeansCoverage: 'متوسط {count, number} من البكسلات المحمّلة داخل الرسم.',
+    noBandMeans: 'لا توجد بكسلات محمّلة من الطبقة النقطية داخل الرسم.',
     extractData: 'استخراج البيانات',
     extractFromLayer: 'من الطبقة {layerName}',
     editProperties: 'تعديل الخصائص',
@@ -1009,6 +1094,9 @@ export default {
       formatHelpLabel: 'حول تنسيقي HTML و JSON',
       formatHtmlHelp: 'خريطة تفاعلية مستقلة يمكنك فتحها في المتصفح.',
       formatJsonHelp: 'بيانات الخريطة وتهيئتها التي يمكنك إعادة فتحها في kepler.gl.',
+      destinationTitle: 'الوجهة',
+      localPMTilesNotice:
+        'تبقى ملفات PMTiles المحلية على جهازك. بعد فتح الخريطة المصدَّرة، استخدم «إضافة بيانات ← تحميل الملفات» لإعادة إضافة الملفات بأسمائها الأصلية.',
       mapDetailsTitle: 'تفاصيل الخريطة',
       nameTitle: 'الاسم',
       descriptionTitle: 'الوصف',
@@ -1027,6 +1115,7 @@ export default {
         'عند إلغاء التحديد، تُزال رموز الوصول المخزنة في الطبقات من الملف المصدَّر.',
       html: {
         selection: 'تصدير خريطتك إلى ملف html تفاعلي.',
+        localPMTilesEditMode: 'اختر «{mode}» قبل التصدير لتفعيل الرفع في خريطة HTML.',
         tokenTitle: 'رمز وصول Mapbox',
         tokenSubtitle: 'استخدم رمز وصول Mapbox الخاص بك في ملف html (اختياري)',
         tokenPlaceholder: 'الصق رمز وصول Mapbox الخاص بك',
@@ -1049,6 +1138,33 @@ export default {
         modeDescription: 'السماح للمستخدمين بالتحكم في الخريطة: {mode}',
         read: 'عرض فقط',
         edit: 'عرض وتحرير'
+      },
+      publish: {
+        title: 'النشر على الويب',
+        subtitle: 'أنشئ صفحة عامة في حسابك الخاص.',
+        helpLabel: 'حول النشر',
+        howTitle: 'كيف يعمل',
+        howHelp:
+          'سجّل الدخول إلى خدمة استضافة، مثل Hugging Face. يرسل متصفحك الصفحة مباشرةً إلى حسابك هناك، حيث يمكن لأي شخص فتحها، ولا يحتفظ kepler.gl بأي نسخة.',
+        whatTitle: 'ما الذي يُنشر',
+        whatHelp:
+          'الصفحة التفاعلية نفسها الناتجة عن تصدير HTML: جميع البيانات المحمّلة، بما فيها الصفوف التي تخفيها عوامل التصفية، مع الطبقات وإعدادات الخريطة واسمها ووصفها. أما الملفات البعيدة المرتبطة بالخريطة فتُنشر كروابط.',
+        keysTitle: 'مفاتيح الوصول',
+        keysHelp:
+          'تتضمن الصفحة أيضًا رمز Mapbox الخاص بك إذا أدخلته، ورموز أنماط الخريطة المخصصة وأي مفاتيح موجودة في عناوين مجموعات المربعات أو الملفات أو أنماط الخريطة. لا يتحكم خيار «تضمين مفاتيح API للطبقات» إلا في الرموز المُدخلة بشكل منفصل للمربعات ثلاثية الأبعاد.',
+        afterTitle: 'بعد النشر',
+        afterHelp:
+          'يمكنك العثور على الصفحة لاحقًا في حسابك في خدمة الاستضافة (في Hugging Face ضمن Spaces). لا تظهر التغييرات على الخريطة في الصفحة حتى تنشرها مرة أخرى. قد تبقى الإصدارات المستبدلة في سجل الصفحة. لإزالة البيانات نهائيًا، احذف الصفحة من حسابك في خدمة الاستضافة.',
+        warning:
+          'يمكن لأي شخص فتح الصفحة المنشورة وقراءة جميع بيانات الخريطة، بما في ذلك رمز Mapbox أو مفاتيح API للطبقات إن وُجدت في التصدير.',
+        tokenRequired:
+          'تستخدم هذه الخريطة خريطة أساس من Mapbox. أدخل رمز وصول Mapbox الخاص بك أعلاه لنشرها.',
+        exposedKeys: 'تحتوي هذه العناصر على مفاتيح وصول ستصبح عامة: {names}.',
+        publish: 'نشر',
+        conflict: 'لديك صفحة بهذا الاسم بالفعل. استبدلها، أو غيّر اسم الملف لنشر صفحة منفصلة.',
+        replace: 'استبدال الصفحة',
+        published: 'نُشرت خريطتك',
+        manage: 'إدارة الصفحة'
       },
       json: {
         configTitle: 'تهيئة الخريطة',
@@ -1100,7 +1216,7 @@ export default {
       title: 'إنشاء رحلات من GeoJson',
       titleTable: 'إنشاء رحلات من قائمة نقاط',
       description1:
-        'لتحريك المسار، يجب أن تحتوي بيانات GeoJSON على `LineString` في الشكل الهندسي للعنصر، ويجب أن تحتوي إحداثيات LineString على 4 عناصر بالصيغة التالية\n```json\n[longitude, latitude, altitude, timestamp]\n```\nالعنصر الثالث هو طابع زمني. تشمل صيغ الطابع الزمني الصالحة توقيت يونكس بالثواني مثل `1564184363` أو بالملّي ثانية مثل `1564184363000`.',
+        'لتحريك المسار، يجب أن تحتوي بيانات GeoJSON على `LineString` في الشكل الهندسي للعنصر، ويجب أن تحتوي إحداثيات LineString على 4 عناصر بالصيغة التالية\n```json\n[longitude, latitude, altitude, timestamp]\n```\nالعنصر الرابع هو طابع زمني. تشمل صيغ الطابع الزمني الصالحة توقيت يونكس بالثواني مثل `1564184363` أو بالملّي ثانية مثل `1564184363000`.',
       descriptionTable1:
         'يمكن إنشاء الرحلات بدمج قائمة نقاط من خطوط العرض والطول، وفرزها حسب الطوابع الزمنية، وتجميعها حسب المعرّفات الفريدة.',
       example: 'مثال GeoJSON',
@@ -1155,12 +1271,24 @@ export default {
     coordinate: 'الإحداثيات',
     annotation: 'التعليقات التوضيحية',
     addAnnotation: 'إضافة تعليق توضيحي',
+    measureDistance: 'قياس المسافة',
     showAnnotations: 'إظهار التعليقات التوضيحية',
     hideAnnotations: 'إخفاء التعليقات التوضيحية',
     copyCoordinate: 'نسخ الإحداثيات',
     coordinateCopied: 'تم النسخ',
+    locationInfo: 'معلومات الموقع',
+    locationInfoLoading: 'جارٍ البحث عن الموقع…',
+    locationInfoEmpty: 'لم يتم العثور على موقع',
+    locationInfoError: 'فشل البحث. حاول مرة أخرى',
+    copyLocation: 'نسخ الموقع',
     geocoder: 'الترميز الجغرافي',
     mapInfo: 'معلومات الخريطة',
+    additionalAttributions: 'الإسناد الإضافي',
+    attributionLabel: 'تسمية الإسناد',
+    attributionDetails: 'رابط أو معلومات إضافية (اختياري)',
+    addAttribution: 'إضافة إسناد',
+    editAttribution: 'تعديل {title}',
+    removeAttribution: 'إزالة {title}',
     mapInfoHint: 'يظهر الاسم والوصف في بطاقة على الجانب الأيمن من الخريطة.',
     mapInfoName: 'الاسم',
     mapInfoDescription: 'الوصف',
@@ -1169,6 +1297,8 @@ export default {
     legendHint: 'اختر الطبقات التي تظهر في مفتاح الخريطة. تبقى الطبقات على الخريطة.',
     legendEmpty: 'أضف طبقة لاختيار ما يظهر في مفتاح الخريطة.',
     legendHiddenByGroup: 'مخفية لأن المجموعة مستبعدة من مفتاح الخريطة',
+    legendHighlightRanges: 'إبراز النطاق المحدد',
+    legendFadeOtherLayers: 'تلاشي الطبقات الأخرى أيضًا',
     legendHideInvisible: 'إخفاء الطبقات المخفية في مفتاح الخريطة',
     legendAllLayers: 'كل الطبقات',
     fadeOnZoom: 'التلاشي عند التكبير',
@@ -1201,6 +1331,8 @@ export default {
     endOfTour: 'نهاية الجولة',
     hold: 'مدة التوقف (ث)',
     travel: 'مدة الانتقال إلى التالية (ث)',
+    travelToFirst: 'مدة الانتقال إلى الأولى (ث)',
+    loop: 'العودة إلى نقطة التوقف الأولى',
     duplicate: 'تكرار',
     goToStop: 'الانتقال إلى نقطة التوقف',
     scrub: 'وقت جولة الكاميرا',
@@ -1300,6 +1432,12 @@ export default {
   },
   color: {
     customPalette: 'لوحة ألوان مخصصة',
+    hexColors: 'ألوان سداسية عشرية (Hex)',
+    hexColorsInvalid: 'أدخل ألوانًا سداسية عشرية من ست خانات، مفصولة بفواصل أو مسافات.',
+    hexColorsCount: 'أدخل من 2 إلى {max} من الألوان.',
+    hexColorsMatch: 'عدد الألوان المطلوب ليطابق الشرائح اللونية الحالية: {count}',
+    hexColorsLabelConflict:
+      'أبقِ الشرائح التي لها تسميات مخصصة في مفتاح الخريطة، واستخدم لها ألوانًا مختلفة.',
     steps: 'الخطوات',
     type: 'النوع',
     colorBlindSafe: 'آمنة لعمى الألوان',
@@ -1314,6 +1452,7 @@ export default {
     sizeScale: 'مقياس الحجم',
     strokeScale: 'مقياس الحد',
     strokeColorScale: 'مقياس لون الحد',
+    fillPatternScale: 'مقياس النقش',
     scale: 'المقياس'
   },
   fileUploader: {
@@ -1342,6 +1481,8 @@ export default {
     loading: 'جارٍ التحميل...',
     unableToLoad: 'تعذّر تحميل الملف',
     unsupported: 'نوع الملف أو تنسيقه غير مدعوم',
+    addImageSeparately: 'أفلت الصور واحدة تلو الأخرى لإضافة كل منها صورةً نقطية',
+    addFilesBeforeImage: 'أضف الملفات الأخرى أولًا، ثم أفلت هذه الصورة بمفردها',
     urlPlaceholder: 'أدخل رابط مجموعة البيانات',
     fetch: 'جلب',
     addUrl: 'إضافة',
@@ -1357,6 +1498,7 @@ export default {
   geocoder: {
     title: 'أدخل عنوانًا أو إحداثيات، مثال 37.79,-122.40',
     limitSearch: 'حصر البحث في منفذ العرض',
+    showLocationInfo: 'معلومات الموقع في قائمة الخريطة',
     pinColor: 'لون الدبوس',
     focusMode: 'تركيز النتيجة',
     focusModes: {
@@ -1377,8 +1519,23 @@ export default {
       relative: 'نسبية'
     }
   },
+  mapAttribution: {
+    sourceCredits: 'إسناد المصادر'
+  },
   mapPopover: {
-    primary: 'الأساسي'
+    primary: 'الأساسي',
+    bandValues: 'قيم الحزم',
+    rgbaChannels: 'قنوات RGBA',
+    reportedValues: 'القيم الواردة',
+    variableOverTime: '{variable} عبر الزمن',
+    loadingSeries: 'جارٍ تحميل السلسلة الزمنية…',
+    partialSeries: 'الخطوات الزمنية المعروضة حول الوقت الحالي: {count, number} من {total, number}',
+    emptySeries: 'لا توجد بيانات في هذا الموقع.',
+    failedSeries: 'تعذّر تحميل السلسلة الزمنية.',
+    variableByDimension: '{variable} حسب {dimension}',
+    partialProfile: 'المستويات المعروضة حول المستوى الحالي: {count, number} من {total, number}',
+    loadingProfile: 'جارٍ تحميل المقطع…',
+    failedProfile: 'تعذّر تحميل المقطع.'
   },
   density: 'الكثافة',
   'Bug Report': 'الإبلاغ عن خطأ',

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import {MAP_LIB_OPTIONS} from '@kepler.gl/constants';
+import {getBaseMapLibrary} from '@kepler.gl/utils';
+
+// Query parameters such as `key`, `access_token`, `apiKey`, `sig` or `X-Amz-Signature`
+const KEY_PARAM =
+  /(?:^|[^a-z]|api|access|auth)(?:key|token|sig|signature|secret|password|credential|auth)$/;
+const KEY_FIELD = /(?:access_?token|api_?key)$/i;
+const URL_WITH_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/?#@:]*:[^/?#@]+@/i;
+
+/** Skips binary data and class instances, which the page does not contain. */
+const isPlainObject = (value: unknown): value is object =>
+  Object.prototype.toString.call(value) === '[object Object]' &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+
+const toSnakeCase = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+
+/** Reads the query itself: tile templates such as `https://{s}.tiles.com` are not valid URLs. */
+function hasKeyInUrl(text: string): boolean {
+  if (URL_WITH_PASSWORD.test(text)) {
+    return true;
+  }
+  const start = text.indexOf('?');
+  return (
+    start >= 0 &&
+    Array.from(new URLSearchParams(text.slice(start + 1).split('#')[0])).some(
+      // The value can be another URL, for example for raster tile servers
+      ([name, value]) => (value && KEY_PARAM.test(toSnakeCase(name))) || hasKeyInUrl(value)
+    )
+  );
+}
+
+function hasKey(value: unknown, includeLayerApiKeys: boolean): boolean {
+  if (typeof value === 'string') {
+    return hasKeyInUrl(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some(item => hasKey(item, includeLayerApiKeys));
+  }
+  return (
+    isPlainObject(value) &&
+    Object.entries(value).some(([field, item]) => {
+      if (field === 'tile3dAccessToken' && !includeLayerApiKeys) {
+        return false;
+      }
+      return (
+        (typeof item === 'string' && item !== '' && KEY_FIELD.test(field)) ||
+        hasKey(item, includeLayerApiKeys)
+      );
+    })
+  );
+}
+
+type ExposedKeysParams = {
+  datasets?: Record<string, {label?: string; metadata?: unknown}>;
+  /** Map config as saved in the exported page */
+  config?: any;
+  includeLayerApiKeys?: boolean;
+};
+
+/**
+ * Names of the datasets, layers and custom map styles that carry access keys into the exported
+ * page. Best effort: a key can also be a part of the URL path, which looks like any other path.
+ */
+export function getExposedKeySources({
+  datasets,
+  config,
+  includeLayerApiKeys = false
+}: ExposedKeysParams): string[] {
+  const {visState, mapStyle} = config?.config || {};
+  const sources: {label?: string; content: unknown}[] = [
+    ...Object.values(datasets || {}).map(({label, metadata}) => ({label, content: metadata})),
+    ...(visState?.layers || []).map(({config: layerConfig}) => ({
+      label: layerConfig?.label,
+      content: layerConfig
+    })),
+    ...Object.values(mapStyle?.mapStyles || {}).map((style: any) => ({
+      label: style.label,
+      // The export puts the token of the style or the page into previews of Mapbox styles
+      content:
+        getBaseMapLibrary(style) === MAP_LIB_OPTIONS.MAPBOX ? {...style, icon: undefined} : style
+    }))
+  ];
+
+  return Array.from(
+    new Set(
+      sources
+        .filter(({content}) => hasKey(content, includeLayerApiKeys))
+        .map(({label}) => label || '—')
+    )
+  );
+}

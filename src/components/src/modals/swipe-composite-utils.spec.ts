@@ -6,7 +6,11 @@ jest.mock('@kepler.gl/deckgl-layers', () => ({
 }));
 
 import {drawStarsBackground} from '@kepler.gl/deckgl-layers';
-import {compositeSwipeFrame, getSwipePercentageAtTime} from './swipe-composite-utils';
+import {
+  compositeDualViewFrame,
+  compositeSwipeFrame,
+  getSwipePercentageAtTime
+} from './swipe-composite-utils';
 
 function mockCanvas(width: number, height: number, ctx: CanvasRenderingContext2D | null) {
   return {
@@ -19,6 +23,7 @@ function mockCanvas(width: number, height: number, ctx: CanvasRenderingContext2D
 function mockCompositeCtx() {
   return {
     clearRect: jest.fn(),
+    translate: jest.fn(),
     fillRect: jest.fn(),
     drawImage: jest.fn(),
     save: jest.fn(),
@@ -39,6 +44,23 @@ function mockCompositeCtx() {
     closePath: jest.fn()
   };
 }
+
+test('composites both whole panes into one frame, including an odd output width', () => {
+  const ctx = mockCompositeCtx() as unknown as CanvasRenderingContext2D;
+  const output = mockCanvas(101, 50, ctx);
+  const left = mockCanvas(51, 50, null);
+  const right = mockCanvas(50, 50, null);
+
+  compositeDualViewFrame(left, right, output, '#112233', [{longitude: 10}, {longitude: 20}]);
+
+  expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 101, 50);
+  expect(drawStarsBackground).toHaveBeenCalledWith(ctx, 51, 50, {longitude: 10});
+  expect(ctx.translate).toHaveBeenCalledWith(51, 0);
+  expect(drawStarsBackground).toHaveBeenCalledWith(ctx, 50, 50, {longitude: 20});
+  expect(ctx.drawImage).toHaveBeenNthCalledWith(1, left, 0, 0, 51, 50);
+  expect(ctx.drawImage).toHaveBeenNthCalledWith(2, right, 51, 0, 50, 50);
+  jest.clearAllMocks();
+});
 
 describe('compositeSwipeFrame', () => {
   afterEach(() => {
@@ -112,7 +134,7 @@ describe('swipe export composition', () => {
     [33, 33],
     [50, 51],
     [100, 101]
-  ])('clips the left view at %i percent of the output width', (percentage, splitX) => {
+  ])('clips each view to its own side at %i percent of the output width', (percentage, splitX) => {
     const ctx = mockCompositeCtx();
     const left = mockCanvas(400, 200, null);
     const right = mockCanvas(800, 600, null);
@@ -126,21 +148,25 @@ describe('swipe export composition', () => {
       [right, 0, 0, 101, 60],
       [left, 0, 0, 101, 60]
     ]);
-    expect(ctx.rect).toHaveBeenCalledWith(0, 0, splitX, 60);
-    // The right view must remain unclipped; the left view replaces only its side.
-    const drawOrder = [
-      ctx.clearRect.mock.invocationCallOrder[0],
-      ctx.drawImage.mock.invocationCallOrder[0],
-      ctx.save.mock.invocationCallOrder[0],
-      ctx.beginPath.mock.invocationCallOrder[0],
-      ctx.rect.mock.invocationCallOrder[0],
-      ctx.clip.mock.invocationCallOrder[0],
-      ctx.drawImage.mock.invocationCallOrder[1],
-      ctx.restore.mock.invocationCallOrder[0]
-    ];
+    // Globe canvases are transparent around the planet, so neither view may
+    // reach the other side of the divider.
+    expect(ctx.rect.mock.calls).toEqual([
+      [splitX, 0, 101 - splitX, 60],
+      [0, 0, splitX, 60]
+    ]);
+    const orderOf = (name: 'save' | 'beginPath' | 'rect' | 'clip' | 'drawImage' | 'restore') =>
+      ctx[name].mock.invocationCallOrder;
+    const drawOrder = [0, 1].flatMap(view => [
+      orderOf('save')[view],
+      orderOf('beginPath')[view],
+      orderOf('rect')[view],
+      orderOf('clip')[view],
+      orderOf('drawImage')[view],
+      orderOf('restore')[view]
+    ]);
     expect(drawOrder).toEqual([...drawOrder].sort((a, b) => a - b));
-    expect(ctx.save).toHaveBeenCalledTimes(1);
-    expect(ctx.restore).toHaveBeenCalledTimes(1);
+    expect(ctx.save).toHaveBeenCalledTimes(2);
+    expect(ctx.restore).toHaveBeenCalledTimes(2);
     expect(ctx.stroke).not.toHaveBeenCalled();
     expect(ctx.arc).not.toHaveBeenCalled();
   });
@@ -154,14 +180,14 @@ describe('swipe export composition', () => {
     expect(ctx.moveTo).toHaveBeenNthCalledWith(1, 51, 0);
     expect(ctx.lineTo).toHaveBeenNthCalledWith(1, 51, 60);
     expect(ctx.arc.mock.calls[0].slice(0, 2)).toEqual([51, 30]);
-    expect(ctx.restore.mock.invocationCallOrder[0]).toBeGreaterThan(
+    expect(ctx.restore.mock.invocationCallOrder[1]).toBeGreaterThan(
       ctx.drawImage.mock.invocationCallOrder[1]
     );
     expect(ctx.stroke.mock.invocationCallOrder[0]).toBeGreaterThan(
-      ctx.restore.mock.invocationCallOrder[0]
+      ctx.restore.mock.invocationCallOrder[1]
     );
-    expect(ctx.save).toHaveBeenCalledTimes(2);
-    expect(ctx.restore).toHaveBeenCalledTimes(2);
+    expect(ctx.save).toHaveBeenCalledTimes(3);
+    expect(ctx.restore).toHaveBeenCalledTimes(3);
   });
 
   test('does nothing if the output has no 2D context', () => {

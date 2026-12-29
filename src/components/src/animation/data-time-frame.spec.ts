@@ -9,7 +9,7 @@ import {StateWSyncedTimeFilter, StateWTripGeojson} from 'test/helpers/mock-state
 import {getFlatExportLayers} from '../modals/hubble-utils';
 import {getAnimationExportDuration} from '../modals/camera-tour-export';
 import {projectDataTimeFrame} from './data-time-frame';
-import {filterWindowAt, getDataTimeTargets} from './data-time';
+import {filterWindowAt, getDataTimeTargets, getDataTimeSettings} from './data-time';
 import type {TimeRangeFilter} from '@kepler.gl/types';
 
 const blocks = (startValue: number, endValue: number) => ({
@@ -183,4 +183,85 @@ test('free windows keep their width at domain boundaries and interval windows se
   expect(filterWindowAt(interval, 300)).toEqual([200, 299]);
   expect(filterWindowAt(interval, 150)).toBeNull();
   expect(filterWindowAt({...interval, timeBins: undefined}, 150)).toEqual([150, 200]);
+});
+
+test.each([true, false])(
+  'numeric bounds drive native filtering in either seek direction (gpu=%s)',
+  gpu => {
+    const table = new KeplerTable({info: {id: 'depth'}, color: [0, 0, 0]});
+    table.updateSchema({
+      fields: [{name: 'z', type: 'real', analyzerType: 'FLOAT'}],
+      rows: [[-5], [-2.5], [0], [2]]
+    });
+    const filter = {
+      ...getDefaultFilter({id: 'depth-filter', dataId: table.id}),
+      ...table.getColumnFilterProps('z'),
+      type: 'range',
+      name: ['z'],
+      fieldIdx: [0],
+      domain: [-5, 2],
+      value: [0, 2],
+      gpu,
+      gpuChannel: [0],
+      fixedDomain: true,
+      enabled: true,
+      propertyTransitions: {rangeMin: blocks(0, -5).dataTime, rangeMax: blocks(2, 0).dataTime}
+    };
+    const source = {
+      ...StateWSyncedTimeFilter.visState,
+      filters: [filter],
+      datasets: {depth: table.filterTable([filter], [])},
+      layers: [],
+      layerData: []
+    };
+    expect(getAnimationExportDuration(source)).toBe(3000);
+    const saved = SchemaManager.getConfigToSave({...StateWSyncedTimeFilter, visState: source});
+    expect(
+      SchemaManager.parseSavedConfig(saved)?.visState?.filters?.[0]?.propertyTransitions
+    ).toEqual(filter.propertyTransitions);
+    for (const ms of [2000, 3000, 2000, 0]) {
+      const frame = projectDataTimeFrame(source, ms);
+      const value = ms === 0 ? [0, 2] : ms === 2000 ? [-2.5, 1] : [-5, 0];
+      expect(frame.filters[0].value).toEqual(value);
+      const result = frame.datasets.depth;
+      const {filterRange, filterValueAccessor} = result.gpuFilter;
+      const read = filterValueAccessor(result.dataContainer)();
+      const visible = gpu
+        ? result.filteredIndex.filter(index => {
+            const v = Number(read({index})[0]);
+            return v >= filterRange[0][0] && v <= filterRange[0][1];
+          })
+        : result.filteredIndex;
+      expect(visible).toEqual(ms === 0 ? [2, 3] : ms === 2000 ? [1, 2] : [0, 1, 2]);
+    }
+    expect(filter.value).toEqual([0, 2]);
+    expect(projectDataTimeFrame(source, null)).toBe(source);
+  }
+);
+
+test('range tracks preserve a fixed bound, clamp crossings and skip disabled or invalid input', () => {
+  const filter = {...getDefaultFilter({id: 'r'}), type: 'range', domain: [-10, 10], value: [-2, 2]};
+  const evaluate = (min?: number, max?: number, extra = {}) =>
+    getDataTimeSettings(
+      {
+        filters: [
+          {
+            ...filter,
+            propertyTransitions: {
+              rangeMin: min === undefined ? [] : blocks(0, min).dataTime,
+              rangeMax: max === undefined ? [] : blocks(0, max).dataTime
+            },
+            ...extra
+          }
+        ]
+      },
+      3000
+    ).changedFilters.get('r')?.value;
+  expect(evaluate(-4.125)).toEqual([-4.125, 2]);
+  expect(evaluate(undefined, -5)).toEqual([-2, -2]);
+  expect(evaluate(5)).toEqual([2, 2]);
+  expect(evaluate(6, 4)).toEqual([4, 4]);
+  expect(evaluate(12)).toBeUndefined();
+  expect(evaluate(1, 2, {enabled: false})).toBeUndefined();
+  expect(evaluate(1, 2, {domain: [0, NaN]})).toBeUndefined();
 });

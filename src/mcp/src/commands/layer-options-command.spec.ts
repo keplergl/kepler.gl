@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {layerConfigChange} from '@kepler.gl/actions';
 import {COLUMN_MODE_TABLE, LayerClasses} from '@kepler.gl/layers';
 import KeplerTable from '@kepler.gl/table';
 import {DatasetType} from '@kepler.gl/constants';
@@ -61,6 +62,27 @@ describe('field-bound layer labels', () => {
         )) as RoomCommandResult<any>
     };
   }
+
+  it('keeps and restyles a grouped label but does not create one', async () => {
+    const {write, read, state, dataset, dispatch, layer} = await labelsContext();
+    const [month, count] = dataset.fields;
+    const group = [{field: month}, {field: count, format: '.1f'}];
+    dispatch(
+      layerConfigChange(state().layers[0], {
+        textLabel: [{...layer.config.textLabel[0], field: group, size: 24}]
+      })
+    );
+    expect(await read()).toMatchObject({data: {labels: [{field: ['month', 'count'], size: 24}]}});
+
+    const labels = [{field: 'month'}, {field: ['month', 'count'], weight: 700}];
+    expect(await write({layerId: 'layer', labels})).toMatchObject({success: true, data: {labels}});
+    expect(state().layers[0].config.textLabel[1]).toMatchObject({field: group, size: 24});
+
+    expect(await write({layerId: 'layer', labels: [{field: ['count', 'month']}]})).toMatchObject({
+      success: false,
+      error: expect.stringContaining('already on the layer')
+    });
+  });
 
   it('binds actual fields, preserves omitted styles, orders labels and clears them', async () => {
     const {write, read, state, dataset, dispatch} = await labelsContext();
@@ -289,6 +311,54 @@ describe('layer visual options', () => {
     expect(state().layers[0].config.visConfig).toEqual(previous);
   });
 
+  describe.each(['point', 'icon', 'geojson'])('%s sizeUnits', type => {
+    const settings = async ctx =>
+      (
+        (await getLayerOptionsCommand(ctx).execute({} as any, {
+          layerId: 'layer'
+        })) as RoomCommandResult<any>
+      ).data.settings;
+
+    it('discovers the choices and widens radius limits for map units', async () => {
+      const {set, state, ctx} = setup(type);
+      expect(await settings(ctx)).toMatchObject({
+        sizeUnits: {
+          type: 'select',
+          value: 'auto',
+          options: ['auto', 'pixels', 'meters', 'common'],
+          description: expect.any(String)
+        },
+        radius: {range: [0, 100]}
+      });
+      expect(
+        await set({
+          layerId: 'layer',
+          options: {radius: 2000, radiusRange: [10, 5000], sizeUnits: 'meters'}
+        })
+      ).toMatchObject({success: true});
+      expect(state().layers[0].config.visConfig).toMatchObject({
+        radius: 2000,
+        radiusRange: [10, 5000],
+        sizeUnits: 'meters'
+      });
+      expect((await settings(ctx)).radius.range[1]).toBeGreaterThan(2000);
+      // Later edits use the units already set on the layer.
+      expect(await set({layerId: 'layer', options: {radius: 3000}})).toMatchObject({success: true});
+    });
+
+    it.each([
+      {radius: 2000},
+      {radius: 2000, sizeUnits: 'pixels'},
+      {radius: -1, sizeUnits: 'meters'},
+      {opacity: 0.2, sizeUnits: 'feet'},
+      {sizeUnits: null}
+    ])('rejects %j without changing any settings', async options => {
+      const {set, dispatch} = setup(type);
+      expect(await set({layerId: 'layer', options})).toMatchObject({success: false});
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
+
   it.each([
     ['point', 'opacity', [0.1, 0.9]],
     ['point', 'glowEnabled', [0, 1]],
@@ -360,7 +430,8 @@ describe('layer visual options', () => {
     {options: {glowEnabled: true, unsupported: 1}},
     {layerId: 'missing', options: {glowEnabled: true}},
     {zarr: {opacity: 0.2}},
-    {wmsLayer: 'missing'}
+    {wmsLayer: 'missing'},
+    {arcgisLayer: ''}
   ])('rejects invalid options atomically: %j', async args => {
     const {set, dispatch} = setup();
     expect((await set({layerId: 'layer', ...args})).success).toBe(false);
@@ -372,6 +443,29 @@ describe('layer visual options', () => {
     const {set, state} = setup('wms', {layers: [serviceLayer]});
     expect((await set({layerId: 'layer', wmsLayer: 'elevation'})).success).toBe(true);
     expect(state().layers[0].config.visConfig.wmsLayer).toEqual(serviceLayer);
+  });
+
+  it('lists and selects ArcGIS sublayers, including the unnamed default view', async () => {
+    const defaultView = {name: '', title: 'Default view'};
+    const states = {name: '2', title: 'States'};
+    const {ctx, set, state, dispatch} = setup('arcgisImage', {layers: [defaultView, states]});
+    const selected = () => state().layers[0].config.visConfig.arcgisLayer;
+
+    expect((await set({layerId: 'layer', arcgisLayer: '2'})).success).toBe(true);
+    expect(selected()).toEqual(states);
+    expect(await getLayerOptionsCommand(ctx).execute({} as any, {layerId: 'layer'})).toMatchObject({
+      data: {arcgisLayer: '2', arcgisLayers: [defaultView, states]}
+    });
+
+    dispatch.mockClear();
+    expect(await set({layerId: 'layer', arcgisLayer: '9'})).toMatchObject({
+      success: false,
+      error: 'ArcGIS layer "9" not found.'
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+
+    expect((await set({layerId: 'layer', arcgisLayer: ''})).success).toBe(true);
+    expect(selected()).toEqual(defaultView);
   });
 });
 
@@ -552,4 +646,34 @@ describe('feature age styling', () => {
       expect(dispatch).not.toHaveBeenCalled();
     }
   );
+});
+
+test('experimental H3 hillshade accepts only numeric fields and can be cleared', async () => {
+  const {ctx, dataset, layer, state, set, dispatch} = setup('hexagonId');
+  dataset.updateSchema({
+    fields: [
+      {name: 'hex_id', type: 'h3'},
+      {name: 'z', type: 'real'}
+    ],
+    rows: [['8928308280fffff', -3]]
+  });
+  layer.updateLayerConfig({columns: {hex_id: {value: 'hex_id', fieldIdx: 0}}});
+  const layerId = layer.id;
+  expect(await getLayerOptionsCommand(ctx).execute({} as any, {layerId})).toMatchObject({
+    data: {settings: {hillshadeField: {experimental: true, options: ['', 'z'], value: ''}}}
+  });
+  for (const options of [
+    {hillshadeField: 'hex_id'},
+    {hillshadeField: 'missing'},
+    {hillshadeIntensity: 3},
+    {hillshadeAzimuth: -1}
+  ])
+    expect(await set({layerId, options})).toMatchObject({success: false});
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(
+    await set({layerId, options: {hillshadeField: 'z', hillshadeIntensity: 1.1}})
+  ).toMatchObject({success: true});
+  expect(state().layers[0].config.visConfig).toMatchObject({hillshadeField: 'z', enable3d: false});
+  expect(await set({layerId, options: {hillshadeField: ''}})).toMatchObject({success: true});
+  expect(state().layers[0].config.visConfig.hillshadeField).toBe('');
 });

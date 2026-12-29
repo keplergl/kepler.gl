@@ -37,7 +37,7 @@ export function getViewModeCommand(ctx: KeplerContext): RoomCommand {
 - '2d': flat map, no tilt.
 - '3d': flat map tilted (pitch 50), for extruded/3D layers.
 - 'globe': the 3D globe — use it when the data spans the world and the user is looking at global patterns.
-Globe support: point, arc, line, trip, cluster, hexagon, grid, geojson and vector-tile layers render on the globe. The 'flow' and 'flowField' layers are NOT supported there yet (flow arrows collapse edge-on; flow field clipping is mercator-only), so keep those on the 2d/3d map.`,
+Globe support: point, arc, line, trip, flow, cluster, hexagon, grid, geojson and vector-tile layers render on the globe. The 'flowField', 'voronoi', 's2', 'tile3d' and 'zarr' layers are NOT supported there, so keep those on the 2d/3d map.`,
     metadata: {readOnly: false, riskLevel: 'low', idempotent: true},
     inputSchema: z.object({
       mode: z.enum(['2d', '3d', 'globe'])

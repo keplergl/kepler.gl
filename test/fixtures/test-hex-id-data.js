@@ -266,6 +266,9 @@ mergedH3Layer.config = {
   coverageField: null,
   coverageScale: 'linear',
   coverageDomain: [0, 1],
+  elevationOffsetField: null,
+  elevationOffsetDomain: [0, 1],
+  elevationOffsetScale: 'linear',
   strokeColorDomain: [0, 1],
   strokeColorField: null,
   strokeColorScale: 'quantile',
@@ -288,13 +291,19 @@ mergedH3Layer.config = {
     },
     strokeOpacity: 0.8,
     thickness: 2,
+    hillshadeField: '',
+    hillshadeIntensity: 1,
+    hillshadeAzimuth: 315,
     coverage: 1,
     sizeRange: [0, 500],
     coverageRange: [0, 1],
     enable3d: false,
     elevationScale: 5,
     enableElevationZoomFactor: true,
-    fixedHeight: false
+    fixedHeight: false,
+    elevationOffset: 0,
+    elevationOffsetRange: [0, 500],
+    fixedElevation: true
   },
   textLabel: [
     {

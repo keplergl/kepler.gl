@@ -115,6 +115,7 @@ jest.mock('@kepler.gl/effects', () => ({
 
 jest.mock('./hubble-utils', () => ({
   RESOLUTIONS: jest.requireActual('./hubble-utils').RESOLUTIONS,
+  isDualViewMode: jest.requireActual('./hubble-utils').isDualViewMode,
   getStaticMapProps: jest.fn((_state, _onChange, _token) => ({
     latitude: 37.7,
     longitude: -122.4,
@@ -228,6 +229,30 @@ describe('ExportVideoModal', () => {
     jest.clearAllMocks();
     mockComputeDeckEffects.mockReturnValue([]);
   });
+
+  test.each([false, true])(
+    'forwards a custom globe basemap to the video preview (split=%s)',
+    async isSplit => {
+      const customGlobeBasemap = {getLayers: jest.fn(() => [])};
+      const panel = isSplit
+        ? jest.requireMock('./swipe-export-video-container').SwipeExportVideoPanelContainer
+        : jest.requireMock('./globe-export-video-container').GlobeExportVideoPanelContainer;
+      renderWithThemeLocal(
+        <ExportVideoModal
+          {...DEFAULT_PROPS}
+          customGlobeBasemap={customGlobeBasemap}
+          mapState={{
+            ...DEFAULT_PROPS.mapState,
+            globe: {enabled: true},
+            isSplit,
+            mapSplitMode: isSplit ? MapSplitMode.SWIPE_COMPARE : MapSplitMode.SINGLE_MAP
+          }}
+        />
+      );
+      await waitFor(() => expect(panel).toHaveBeenCalled());
+      expect(panel.mock.lastCall[0].mapData.customGlobeBasemap).toBe(customGlobeBasemap);
+    }
+  );
 
   test('programmatic export honors explicit duration and camera settings and starts the renderer', async () => {
     const helpers = require('./programmatic-video-export');
@@ -523,6 +548,85 @@ describe('ExportVideoModal', () => {
     } finally {
       mounted?.unmount();
       utils.scaleToVideoExport.mockImplementation(originalScale);
+    }
+  });
+
+  test.each([
+    ['Mercator', false, 'getFlatExportLayers'],
+    ['Globe', true, 'getGlobeExportLayers']
+  ])('renders both Dual View panes in %s export', async (_mode, globe, getLayers) => {
+    const {SwipeExportVideoPanelContainer: SplitPanel} = jest.requireMock(
+      './swipe-export-video-container'
+    );
+    const {SwipeExportVideoPreview} = jest.requireActual('./swipe-export-video-preview');
+    const utils = require('./hubble-utils');
+    const scale = utils.scaleToVideoExport.getMockImplementation();
+    utils.scaleToVideoExport.mockImplementation(actualHubbleUtils.scaleToVideoExport);
+    const left = {longitude: -122, latitude: 37, zoom: 7, width: 500, height: 600};
+    const right = {longitude: 151, latitude: -33, zoom: 10, width: 500, height: 600};
+    const mapState = {
+      ...right,
+      isSplit: true,
+      mapSplitMode: MapSplitMode.DUAL_MAP,
+      isViewportSynced: false,
+      splitMapViewports: [left, right],
+      globe: {enabled: globe}
+    };
+    try {
+      renderWithThemeLocal(<ExportVideoModal {...DEFAULT_PROPS} mapState={mapState} />);
+      await waitFor(() => expect(SplitPanel).toHaveBeenCalled());
+      expect(mockExportVideoPanelContainer).not.toHaveBeenCalled();
+      const panelProps = SplitPanel.mock.lastCall[0];
+      expect(panelProps).toMatchObject({isDualView: true, disableBaseMap: globe});
+      const panel = new ActualSwipeContainer(panelProps);
+      const {width, height} = panel._getContainer();
+      const zoomDelta = Math.log2(Math.min(width / 2 / left.width, height / left.height));
+      const leftCamera = {...left, zoom: left.zoom + zoomDelta, width: width / 2, height};
+      const rightCamera = {...right, zoom: right.zoom + zoomDelta, width: width / 2, height};
+      expect(panel.state.viewState).toMatchObject(leftCamera);
+      expect(panel.getRightViewState()).toMatchObject(rightCamera);
+      const capture = jest.fn();
+      const onRender = () => preview.onAfterRender(capture);
+      const preview = new SwipeExportVideoPreview({
+        ...panelProps,
+        resolution: [1280, 720],
+        mapProps: {...panelProps.mapProps, onRender},
+        deckProps: {onAfterRender: onRender},
+        adapter: {getProps: ({extraProps}) => extraProps},
+        viewState: panel.state.viewState,
+        rightViewState: panel.getRightViewState()
+      });
+      preview.leftDeckRef.current = preview.rightDeckRef.current = {props: {layers: []}};
+      const frames = [];
+      const pane = mapIndex => preview._renderMapCanvas(mapIndex === 0 ? 'left' : 'right', mapIndex);
+      for (const [index, camera] of [leftCamera, rightCamera].entries()) {
+        const rendered = pane(index);
+        expect(rendered.props.$width).toBe(width / 2);
+        const map = rendered.props.children;
+        expect(globe ? map.props.viewState : map.props).toMatchObject(camera);
+        expect(utils[getLayers].mock.lastCall[1]).toMatchObject({
+          mapIndex: index,
+          viewState: camera
+        });
+        frames.push(globe ? map.props.onAfterRender : map.props.onRender);
+      }
+      frames[0]();
+      expect(capture).not.toHaveBeenCalled();
+      frames[1]();
+      expect(capture).toHaveBeenCalledTimes(1);
+      panel.state.viewState = {...panel.state.viewState, zoom: 3, longitude: 10};
+      expect(panel.getAnnotationFrame(500).rightMapState).toMatchObject(rightCamera);
+      panel.props = {
+        ...panel.props,
+        mapData: {
+          ...panelProps.mapData,
+          mapState: {...panelProps.mapData.mapState, isZoomLocked: true}
+        }
+      };
+      expect(panel.getRightViewState()).toMatchObject({...rightCamera, zoom: 3});
+      expect(mapState.splitMapViewports).toEqual([left, right]);
+    } finally {
+      utils.scaleToVideoExport.mockImplementation(scale);
     }
   });
 
@@ -916,6 +1020,23 @@ describe('ExportVideoModal', () => {
     expect(panelProps.mapProps.mapLib).toBeDefined();
   });
 
+  test('uses the host basemap request hook for the flat video preview', async () => {
+    const transformRequest = jest.fn(() => ({
+      url: 'https://example.com/host-tiles/0/0/0',
+      headers: {'x-map-source': 'preview'}
+    }));
+    const {getStaticMapProps} = jest.requireMock('./hubble-utils');
+    await getStaticMapProps.withImplementation(actualHubbleUtils.getStaticMapProps, async () => {
+      await renderAndWaitForPanel({...DEFAULT_PROPS, transformRequest});
+      const {mapProps} = mockExportVideoPanelContainer.mock.lastCall[0];
+      expect(mapProps.transformRequest('https://example.com/tiles/0/0/0', 'Tile')).toEqual({
+        url: 'https://example.com/host-tiles/0/0/0',
+        headers: {'x-map-source': 'preview'}
+      });
+      expect(transformRequest).toHaveBeenCalledWith('https://example.com/tiles/0/0/0', 'Tile');
+    });
+  });
+
   test('passes empty animatableFilters when no matching filters', async () => {
     await renderAndWaitForPanel();
 
@@ -949,6 +1070,58 @@ describe('ExportVideoModal', () => {
     panelProps.onTripFrameUpdate(42);
     expect(DEFAULT_PROPS.visStateActions.setLayerAnimationTime).toHaveBeenCalledWith(42);
   });
+
+  test.each(['rangeMin', 'rangeMax', 'dataTime'])(
+    'export only suppresses native time updates for a data clock (%s)',
+    async property => {
+      const domain = [0, 1000];
+      const block = {
+        id: 'move',
+        startTimeMs: 0,
+        endTimeMs: 1000,
+        startValue: 0,
+        endValue: 500,
+        easing: 'linear'
+      };
+      const tracks = {[property]: [block]};
+      const time = {
+        id: 'time',
+        type: 'timeRange',
+        domain,
+        value: [0, 100],
+        isAnimating: true,
+        ...(property === 'dataTime' && {propertyTransitions: tracks})
+      };
+      await renderAndWaitForPanel({
+        ...DEFAULT_PROPS,
+        visState: {
+          ...DEFAULT_PROPS.visState,
+          layers: [{type: 'trip', config: {isVisible: true}}],
+          filters: [
+            time,
+            {
+              id: 'depth',
+              type: 'range',
+              domain,
+              value: domain,
+              propertyTransitions: property === 'dataTime' ? {rangeMin: [block]} : tracks
+            }
+          ]
+        }
+      });
+      const panel = mockExportVideoPanelContainer.mock.lastCall[0];
+      panel.onFilterFrameUpdate(0, 'value', [100, 200]);
+      panel.onTripFrameUpdate(42);
+      const actions = DEFAULT_PROPS.visStateActions;
+      if (property === 'dataTime') {
+        expect(actions.setFilterAnimationTime).not.toHaveBeenCalled();
+        expect(actions.setLayerAnimationTime).not.toHaveBeenCalled();
+      } else {
+        expect(actions.setFilterAnimationTime).toHaveBeenCalledWith(0, 'value', [100, 200]);
+        expect(actions.setLayerAnimationTime).toHaveBeenCalledWith(42);
+      }
+    }
+  );
 
   describe('NO_MAP_ID handling', () => {
     const NO_MAP_PROPS = {
@@ -2009,6 +2182,22 @@ describe('Camera Animation video export', () => {
     }
   );
 
+  test('every GIF export samples enough pixels to keep the colors of small features', () => {
+    const {ExportVideoPanelContainer} = jest.requireActual('@hubble.gl/react');
+    const {GlobeExportVideoPanelContainer} = jest.requireActual('./globe-export-video-container');
+    const {SwipeExportVideoPanelContainer} = jest.requireActual('./swipe-export-video-container');
+    for (const Container of [
+      withCameraTourExport(ExportVideoPanelContainer),
+      GlobeExportVideoPanelContainer,
+      SwipeExportVideoPanelContainer
+    ]) {
+      const {gif} = Container.prototype.getFormatConfigs.call({
+        getCanvasSize: () => ({width: 960, height: 540})
+      });
+      expect(gif).toEqual({sampleInterval: 10, width: 960, height: 540});
+    }
+  });
+
   test('restores the camera and clears saving after a native encoding failure', () => {
     const encoders = require('./native-webm-encoder');
     let hooks;
@@ -2175,6 +2364,26 @@ describe('Camera Animation video export', () => {
       }
     ]
   };
+  test('a single held stop keeps the preview camera throughout the recording', () => {
+    const {preparePreviewFrame} = require('./render-preview-frame');
+    const shot = {stops: [tour.stops[0]]};
+    const live = {
+      mapState: {longitude: 1, latitude: 2, zoom: 20},
+      visState: {cameraTour: shot, datasets: {}, layers: [], filters: []}
+    };
+    const size = {width: 640, height: 480};
+    const keyframes = new CameraKeyframes(
+      getCameraTourExportKeyframes(shot, CAMERA_TOUR_PRESET, 1000, size)
+    );
+    for (const cameraTimeMs of [0, 500, 1000]) {
+      const preview = preparePreviewFrame(live, {...size, cameraTimeMs});
+      keyframes.setTime(cameraTimeMs);
+      const recorded = resolveCameraTourExportFrame(keyframes.getFrame(), shot, live.mapState);
+      expect(preview.mapState).toMatchObject(camera);
+      expect(recorded).toEqual(preview.mapState);
+    }
+    expect(live.mapState.zoom).toBe(20);
+  });
   test('export clock preserves authored seconds and holds the camera when recording continues', () => {
     const spec = getCameraTourExportKeyframes(tour, CAMERA_TOUR_PRESET, 8000, {
       width: 800,

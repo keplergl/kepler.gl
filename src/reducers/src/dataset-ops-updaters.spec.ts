@@ -116,6 +116,55 @@ describe('dataset ops vis-state', () => {
     expect(state.datasets[resultId].dataContainer.numRows()).toBe(2);
   });
 
+  test('running a group by into its earlier result updates that dataset and keeps its layers', () => {
+    const fields = [
+      {name: 'lat', type: ALL_FIELD_TYPES.real},
+      {name: 'lng', type: ALL_FIELD_TYPES.real},
+      {name: 'pop', type: ALL_FIELD_TYPES.integer}
+    ];
+    const cities = makeTable('cities', fields, [
+      [1, 5, 10],
+      [1, 5, 20],
+      [2, 6, 40]
+    ]);
+    const run = (state: VisState, resultLabel: string) => {
+      const added = reduceVisState(state, VisStateActions.addGroupBy('cities'));
+      const {id} = added.groupBys[0];
+      const config = {
+        fieldName: 'lat',
+        aggregations: {lng: 'average', pop: 'sum'},
+        resultId: 'by-lat',
+        resultLabel
+      };
+      const configured = reduceVisState(added, VisStateActions.setGroupByConfig(id, config as any));
+      return flushCreateTableTasks(reduceVisState(configured, VisStateActions.runGroupBy(id)));
+    };
+
+    let state = run({...INITIAL_VIS_STATE, datasets: {cities}} as VisState, 'First');
+    const first = state.datasets['by-lat'];
+    const [lat, lng] = first.fields.map(({name}) => name);
+    state = reduceVisState(
+      state,
+      VisStateActions.addLayer({
+        id: 'result',
+        type: 'point',
+        config: {dataId: 'by-lat', columns: {lat, lng}, isVisible: true}
+      })
+    );
+    state = reduceVisState(state, VisStateActions.addToDataset('cities', [3, 7, 80]));
+    const layerIds = state.layers.map(({id}) => id);
+    const next = run(state, 'Second');
+
+    expect(Object.keys(next.datasets)).toEqual(['cities', 'by-lat']);
+    expect(first.dataContainer.numRows()).toBe(2);
+    expect(next.datasets['by-lat'].dataContainer.numRows()).toBe(3);
+    expect(next.datasets['by-lat'].label).toBe('Second');
+    expect(next.datasets['by-lat'].metadata.derivedDataset.operationId).not.toBe(
+      first.metadata.derivedDataset.operationId
+    );
+    expect(next.layers.map(({id}) => id)).toEqual(layerIds);
+  });
+
   test.each([false, true])(
     'joined BigInts filter and save after source removal (mixed: %s)',
     mixed => {
@@ -351,6 +400,90 @@ describe('dataset ops vis-state', () => {
       expect(polys.dataContainer.valueAt(0, 0)).toBe(polygon);
       expect(pts.dataContainer.valueAt(0, 0)).toBe(point);
     }
+  });
+
+  test('Spatial Join returns the same GeoParquet matches after saving and reopening a map', () => {
+    const cropPolygon = (west: number) =>
+      new Uint8Array(
+        convertGeometryToWKB({
+          type: 'Polygon',
+          coordinates: [
+            [
+              [west, 0],
+              [west + 2, 0],
+              [west + 2, 2],
+              [west, 2],
+              [west, 0]
+            ]
+          ]
+        })
+      );
+    const table = new Table({
+      geometry: vectorFromArray(
+        [cropPolygon(0), cropPolygon(4), null, new Uint8Array([1, 3])],
+        new arrow.Binary()
+      ),
+      cropId: vectorFromArray([10, 20, 30, 40])
+    });
+    table.schema.metadata.set(
+      'geo',
+      JSON.stringify({
+        version: '1.1.0',
+        primary_column: 'geometry',
+        columns: {geometry: {encoding: 'WKB', geometry_types: ['Polygon']}}
+      })
+    );
+    const data = processArrowTable({shape: 'arrow-table', data: table});
+    if (!data) throw new Error('Could not import crop polygons');
+    const crops = makeTable('crops', [], []).updateSchema(data);
+    const samples = makeTable(
+      'samples',
+      [
+        {name: 'lng', type: 'real'},
+        {name: 'lat', type: 'real'}
+      ],
+      [
+        [1, 1],
+        [5, 1],
+        [3, 1]
+      ]
+    );
+    const datasets = {samples, crops};
+
+    function matches(sources: VisState['datasets']) {
+      let state = reduceVisState(
+        {...INITIAL_VIS_STATE, datasets: sources},
+        VisStateActions.addSpatialJoin('samples')
+      );
+      const op = state.joins[0];
+      state = reduceVisState(
+        state,
+        VisStateActions.setSpatialJoinConfig(op.id, {
+          rightDataId: 'crops',
+          rightGeo: {kind: 'geojson', fieldName: 'geometry'},
+          aggregations: {cropId: 'maximum'}
+        })
+      );
+      state = flushCreateTableTasks(reduceVisState(state, VisStateActions.runSpatialJoin(op.id)));
+      return state.datasets[op.resultId].dataContainer.flattenData();
+    }
+
+    const before = matches(datasets);
+    expect(before).toEqual([
+      [1, 1, 1, 10],
+      [5, 1, 1, 20],
+      [3, 1, 0, null]
+    ]);
+    const saved = SchemaManager.save({visState: {...INITIAL_VIS_STATE, datasets}});
+    const reopened = processKeplerglJSON(JSON.parse(exportToJsonString(saved)));
+    if (!reopened?.datasets) throw new Error('Could not reopen saved map');
+    const restored = Object.fromEntries(
+      reopened.datasets.map(({info, data}) => {
+        const dataset = new KeplerTable({info, color: [0, 0, 0]}).updateSchema(data);
+        return [dataset.id, dataset];
+      })
+    );
+    expect(matches(restored)).toEqual(before);
   });
 
   test('delete spatial join source keeps result snapshot', () => {

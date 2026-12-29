@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useId, useRef, useState} from 'react';
 import type {KeyboardEvent, PointerEvent as ReactPointerEvent} from 'react';
 import styled from 'styled-components';
 import {Button} from '../common/styled-components';
@@ -12,6 +12,7 @@ type Part = 'body' | 'start' | 'end';
 
 export type AnimationBlockProps = {
   label: string;
+  children?: React.ReactNode;
   ariaLabel?: string;
   startTimeMs: number;
   endTimeMs: number;
@@ -174,6 +175,7 @@ const seconds = (time: number) => `${Math.round(time / 10) / 100} s`;
 /** One time interval. Pointer edits stay local until the gesture is committed. */
 export default function AnimationBlock({
   label,
+  children,
   ariaLabel = label,
   startTimeMs,
   endTimeMs,
@@ -194,6 +196,7 @@ export default function AnimationBlock({
   getSnapTimes,
   stepMs = 100
 }: AnimationBlockProps) {
+  const descriptionId = useId();
   const root = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<{
@@ -421,6 +424,7 @@ export default function AnimationBlock({
         ref={body}
         type="button"
         aria-label={ariaLabel}
+        aria-describedby={children ? descriptionId : undefined}
         aria-pressed={selected}
         aria-haspopup={onOpen ? 'dialog' : undefined}
         $disabled={disabled || editMode === 'duration'}
@@ -429,8 +433,13 @@ export default function AnimationBlock({
         onClick={select}
         onKeyDown={event => keyDown('body', event)}
       >
-        {label}
+        {children ?? label}
       </Body>
+      {children && (
+        <span id={descriptionId} hidden>
+          {label}
+        </span>
+      )}
       {(editMode === 'point'
         ? []
         : editMode === 'duration'

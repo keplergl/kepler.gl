@@ -443,6 +443,67 @@ it('waits for asynchronous registration before an immediate add-layer call', asy
   });
 });
 
+describe('ArcGIS services', () => {
+  const service = {
+    capabilities: 'Map,Query',
+    layers: [
+      {id: 0, name: 'Cities'},
+      {id: 2, name: 'States'}
+    ]
+  };
+  const input = {
+    datasetName: 'USA',
+    type: 'arcgisImage',
+    url: 'https://example.com/arcgis/rest/services/USA/MapServer/2?token=secret'
+  };
+
+  it('imports the sublayer in the URL for map.add-layer without keeping its token', async () => {
+    const {ctx} = setupReducer();
+    (global.fetch as jest.Mock).mockResolvedValue({ok: true, json: async () => service});
+    const result = (await getLoadTilesetCommand(ctx).execute(
+      {} as any,
+      input
+    )) as RoomCommandResult<any>;
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        layerType: 'arcgisImage',
+        layers: [
+          {name: '', title: 'Default view'},
+          {name: '0', title: 'Cities'},
+          {name: '2', title: 'States'}
+        ]
+      }
+    });
+    expect(
+      await getAddLayerCommand(ctx).execute({} as any, {
+        datasetName: result.data.datasetId,
+        layerType: result.data.layerType
+      })
+    ).toMatchObject({success: true});
+    const {layers, datasets} = ctx.getVisState();
+    expect(layers[0].type).toBe('arcgisImage');
+    expect(layers[0].config.visConfig.arcgisLayer).toEqual({name: '2', title: 'States'});
+    expect(JSON.stringify([result, datasets[result.data.datasetId].metadata])).not.toContain(
+      'secret'
+    );
+  });
+
+  it.each([
+    ['a private service', input.url, {error: {code: 499, message: 'Token Required'}}, 'sign-in'],
+    ['a missing sublayer', input.url.replace('/2', '/9'), service, 'Layer 9 was not found'],
+    ['another service type', 'https://example.com/a/FeatureServer/0', service, 'MapServer']
+  ])('rejects %s without importing', async (_case, url, json, error) => {
+    const {execute, dispatch} = setup();
+    (global.fetch as jest.Mock).mockResolvedValue({ok: true, json: async () => json});
+    expect(await execute({...input, url})).toMatchObject({
+      success: false,
+      error: expect.stringContaining(error)
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+});
+
 it('reports table creation failures instead of successful imports', async () => {
   const {execute} = setupReducer();
   const importData = jest

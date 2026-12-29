@@ -3,7 +3,7 @@
 
 // @ts-nocheck
 import React from 'react';
-import {act, cleanup, render} from '@testing-library/react';
+import {act, cleanup, render, screen} from '@testing-library/react';
 import {SwipeExportVideoPreview} from './swipe-export-video-preview';
 import {GlobeExportVideoPreview} from './globe-export-video-preview';
 import {compositeSwipeFrame} from './swipe-composite-utils';
@@ -22,7 +22,7 @@ jest.mock('@deck.gl/react', () => {
     const record = React.useRef();
     if (!record.current) {
       const canvas = globalThis.document.createElement('canvas');
-      record.current = {deck: {getCanvas: () => canvas}, props};
+      record.current = {deck: {getCanvas: () => canvas, redraw: jest.fn()}, props};
       mockDecks.push(record.current);
     }
     record.current.props = props;
@@ -43,6 +43,7 @@ jest.mock('react-map-gl/maplibre', () => {
         const map = {
           getCanvas: () => canvas,
           areTilesLoaded: jest.fn(() => true),
+          triggerRepaint: jest.fn(),
           on: jest.fn((name, callback) => {
             handlers[name] = callback;
           })
@@ -80,7 +81,8 @@ jest.mock('./hubble-utils', () => ({
 }));
 jest.mock('./swipe-composite-utils', () => ({
   ...jest.requireActual('./swipe-composite-utils'),
-  compositeSwipeFrame: jest.fn()
+  compositeSwipeFrame: jest.fn(),
+  compositeDualViewFrame: jest.fn()
 }));
 jest.mock('@kepler.gl/deckgl-layers', () => ({getStarsBackgroundStyle: jest.fn(() => ({}))}));
 
@@ -125,6 +127,51 @@ afterEach(() => {
 });
 
 describe('swipe preview frame lifecycle', () => {
+  test.each([
+    ['Mercator', false],
+    ['Globe', true]
+  ])('waits for a delayed Dual View pane to draw the current %s frame', (_mode, disableBaseMap) => {
+    const input = props({
+      disableBaseMap,
+      isDualView: true,
+      rendering: true,
+      captureFrame: 1
+    });
+    const ref = React.createRef<SwipeExportVideoPreview>();
+    const {rerender} = render(<SwipeExportVideoPreview ref={ref} {...input} />);
+    const paneRender = (side: number) =>
+      disableBaseMap ? mockDecks[side].props.onAfterRender : mockMaps[side].props.onRender;
+    const oldRightRender = paneRender(1);
+    const capture = jest.fn();
+
+    act(() => {
+      paneRender(0)();
+      oldRightRender();
+    });
+    ref.current.onAfterRender(capture, 1);
+    expect(capture).toHaveBeenCalledTimes(1);
+    capture.mockClear();
+
+    rerender(<SwipeExportVideoPreview ref={ref} {...input} currentTimeMs={500} captureFrame={2} />);
+    ref.current.redrawCaptureFrame();
+    const redraws = disableBaseMap
+      ? mockDecks.map(({deck}) => deck.redraw)
+      : mockMaps.map(({map}) => map.triggerRepaint);
+    redraws.forEach(redraw => expect(redraw).toHaveBeenCalledTimes(1));
+
+    act(() => paneRender(0)());
+    ref.current.onAfterRender(capture, 2);
+    expect(capture).not.toHaveBeenCalled();
+
+    act(() => oldRightRender());
+    ref.current.onAfterRender(capture, 2);
+    expect(capture).not.toHaveBeenCalled();
+
+    act(() => paneRender(1)());
+    ref.current.onAfterRender(capture, 2);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
   test.each([false, true])(
     'keeps effects on the left and layers on both sides (disableBaseMap: %s)',
     disableBaseMap => {
@@ -272,6 +319,15 @@ describe('swipe preview frame lifecycle', () => {
     expect(window.devicePixelRatio).toBe(3);
   });
 
+  test('renders both deck canvases at the full output size when export resolution changes', () => {
+    const input = props();
+    const bufferWidths = () => mockDecks.map(({props: deck}) => deck.useDevicePixels * deck.width);
+    const {rerender} = render(<SwipeExportVideoPreview {...input} />);
+    expect(bufferWidths()).toEqual([1280, 1280]);
+    rerender(<SwipeExportVideoPreview {...input} resolution={[1920, 1080]} />);
+    expect(bufferWidths()).toEqual([1920, 1920]);
+  });
+
   test('creates independent globe layers per split side and passes star settings to composition', () => {
     const input = props({
       mapData: {mapState: {globe: {enabled: true, config: {stars: true}}}},
@@ -396,3 +452,24 @@ test.each(['globe', 'swipe'])(
     );
   }
 );
+
+test.each([
+  ['globe', GlobeExportVideoPreview, {}],
+  ['swipe', SwipeExportVideoPreview, {}],
+  ['dual', SwipeExportVideoPreview, {isDualView: true}]
+])('shows one set of basemap credits over the %s preview', (_mode, Preview, extra) => {
+  const attributions = [
+    {label: '© CARTO', href: 'https://carto.com'},
+    {label: '© OpenStreetMap', href: 'https://openstreetmap.org'}
+  ];
+  const input = props({...extra, attributions, outputSize: [1280, 720]});
+  const {rerender} = render(<Preview {...input} />);
+  const {fontSize, transform} = screen.getByText('© CARTO | © OpenStreetMap').style;
+
+  // Playback lowers the render resolution, which must not resize the credits.
+  rerender(<Preview {...input} resolution={[640, 360]} />);
+  expect(screen.getByText('© CARTO | © OpenStreetMap').style).toMatchObject({fontSize, transform});
+
+  rerender(<Preview {...input} attributions={[]} />);
+  expect(screen.queryByText(/CARTO/)).not.toBeInTheDocument();
+});

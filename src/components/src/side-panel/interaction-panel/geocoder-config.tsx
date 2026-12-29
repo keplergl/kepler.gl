@@ -25,6 +25,7 @@ type Config = {
   limitSearch: boolean;
   color?: RGBColor;
   focusMode?: GeocoderFocusMode;
+  showLocationInfo?: boolean;
 };
 
 const focusModes: GeocoderFocusMode[] = ['fitBounds', 'centerPin'];
@@ -49,6 +50,20 @@ function GeocoderConfigFactory(ColorSelector: ReturnType<typeof ColorSelectorFac
             onChange({
               ...config,
               limitSearch: !config?.limitSearch
+            });
+          }}
+          secondary
+        />
+      </LimitSwitchWrapper>
+      <LimitSwitchWrapper>
+        <FormattedMessage id="geocoder.showLocationInfo" />
+        <Switch
+          checked={config?.showLocationInfo ?? false}
+          id="location-info-toggle"
+          onChange={() => {
+            onChange({
+              ...config,
+              showLocationInfo: !config?.showLocationInfo
             });
           }}
           secondary

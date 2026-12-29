@@ -3,6 +3,7 @@
 ### Table of Contents
 
 -   [Provider][1]
+    -   [canPublishHtml][36]
     -   [downloadMap][4]
     -   [getAccessToken][7]
     -   [getMapUrl][8]
@@ -13,6 +14,7 @@
     -   [listMaps][15]
     -   [login][17]
     -   [logout][19]
+    -   [publishHtml][37]
     -   [uploadMap][21]
 -   [MapResponse][23]
 -   [Viz][25]
@@ -41,6 +43,12 @@ const myProvider = new Provider({
  thumbnail: {width: 300, height: 200}
 })
 ```
+
+### canPublishHtml
+
+Whether this provider can publish an exported HTML map as a public web page. If truthy, the provider is offered in the HTML section of the export map modal. Defaults to `false`.
+
+Returns **[boolean][31]**
 
 ### downloadMap
 
@@ -161,6 +169,34 @@ Upon login success, `onCloudLoginSuccess` has to be called to notify kepler.gl U
 
 -   `onCloudLogoutSuccess` **[function][34]** callbacks to be called after logout success
 
+### publishHtml
+
+Publish an exported HTML map to a public web page owned by the logged in user.
+Reject with `this.getFileConflictError()` when a page with that name already exists and `overwrite` is not set, so the user can confirm replacing it.
+
+**Parameters**
+
+-   `params` **[Object][27]**
+    -   `params.html` **[string][28]** Complete standalone HTML document
+    -   `params.name` **[string][28]** Human readable page name. Providers derive the page address from it, and should give different names different addresses.
+    -   `params.overwrite` **[boolean][31]** Replace a page previously published under the same name (optional, default `false`)
+
+**Examples**
+
+```javascript
+async publishHtml({html, name, overwrite}) {
+  const page = await myApi.upload({html, name, overwrite});
+  return {
+    // Public address of the page
+    url: page.url,
+    // Optional: where the user can edit or delete the page
+    managementUrl: page.settingsUrl
+  };
+}
+```
+
+Returns **[Promise][38]&lt;[Object][27]>** the `url` of the page, and optionally its `managementUrl`
+
 ### uploadMap
 
 This method will be called to upload map for saving and sharing. Kepler.gl will package map data, config, title, description and thumbnail for upload to storage.
@@ -275,3 +311,9 @@ Type: [Object][27]
 [34]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Statements/function
 
 [35]: https://developer.mozilla.org/docs/Web/API/Blob
+
+[36]: #canpublishhtml
+
+[37]: #publishhtml
+
+[38]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Promise

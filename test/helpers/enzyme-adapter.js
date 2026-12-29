@@ -1297,13 +1297,27 @@ export function mount(element) {
   // Add unmount cleanup
   const origUnmount = wrapper.unmount.bind(wrapper);
   wrapper.unmount = () => {
+    mountedWrappers.delete(wrapper);
     origUnmount();
     if (container.parentNode) {
       container.parentNode.removeChild(container);
     }
   };
+  mountedWrappers.add(wrapper);
 
   return wrapper;
+}
+
+// Wrappers whose tests did not unmount them. Tape has no afterEach, so
+// test/helpers/tape-dom-cleanup.js unmounts these after every test.
+const mountedWrappers = new Set();
+
+export function unmountAll() {
+  for (const wrapper of [...mountedWrappers]) {
+    act(() => {
+      wrapper.unmount();
+    });
+  }
 }
 
 export function configure() {}

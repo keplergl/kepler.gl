@@ -337,6 +337,21 @@ describe('createTargetArrowLayer', () => {
     expect(pannedHead?.props.updateTriggers.getFillColor).toBe(getTargetColor);
 
     layer.config.visConfig.sourceOpacity = 1;
+    const getRowClass = () => 0;
+    const drawRange = (classIndex: number) =>
+      layer.renderLayerWithLegend({
+        ...opts,
+        dataset: {dataContainer: {getTable: () => table, numRows: () => 1}},
+        legendHighlight: {layerId: layer.id, classIndex, getRowClass}
+      });
+    const [faded, fadedHead] = drawRange(1);
+    expect(faded.props[renderedSourceAccessor](row)).toEqual([100, 120, 140, 38]);
+    expect(faded.props.getTargetColor(row)).toEqual([10, 20, 30, 15]);
+    expect(fadedHead.props.getFillColor(row)).toEqual([10, 20, 30, 15]);
+    const [selected, selectedHead] = drawRange(0);
+    expect(selected.props[renderedSourceAccessor](row)).toEqual(sourceColor);
+    expect(selectedHead.props.getFillColor(row)).toEqual([10, 20, 30, 100]);
+
     layer.config.visConfig.targetOpacity = 1;
     const [reset, resetHead] = layer.renderLayer(opts);
     expect(reset?.props[renderedSourceAccessor]).toBe(sourceColor);

@@ -9,7 +9,7 @@ import {isBlob} from 'es-toolkit';
 
 import {Layer as DeckLayer} from '@deck.gl/core';
 import {_Tile2DHeader as Tile2DHeader} from '@deck.gl/geo-layers';
-import {GeoJsonLayer, PathLayer} from '@deck.gl/layers';
+import {GeoJsonLayer, type GeoJsonLayerProps, PathLayer} from '@deck.gl/layers';
 import {ClipExtension, DataFilterExtension} from '@deck.gl/extensions';
 import {MVTSource, MVTTileSource} from '@loaders.gl/mvt';
 import {PMTilesSource, PMTilesTileSource} from '@loaders.gl/pmtiles';
@@ -28,7 +28,8 @@ import {
   CULL_MODE,
   NO_VALUE_COLOR,
   MISSING_VALUE_COLOR,
-  FILTER_TYPES
+  FILTER_TYPES,
+  ALL_FIELD_TYPES
 } from '@kepler.gl/constants';
 import {
   getTileUrl,
@@ -36,7 +37,8 @@ import {
   Datasets as KeplerDatasets,
   GpuFilter,
   VectorTileMetadata,
-  getDatasetFieldIndexForFilter
+  getDatasetFieldIndexForFilter,
+  tileValueToUnixMilli
 } from '@kepler.gl/table';
 import {
   AnimationConfig,
@@ -77,6 +79,13 @@ import TileDataset from './common-tile/tile-dataset';
 import {isDomainStops, isDomainQuantiles, isIndexedField} from './common-tile/tile-utils';
 
 export {getNumVectorTilesBeingLoaded} from './loading-counter';
+
+/** Timestamps are read as unix milliseconds, like the value accessors of table datasets. */
+function readTileProperty(field: KeplerField | undefined, value: any): any {
+  return field?.type === ALL_FIELD_TYPES.timestamp
+    ? tileValueToUnixMilli(value, field.format)
+    : value;
+}
 
 const FILTER_CATEGORIES = [1];
 const NO_CATEGORY_FILTER = () => 1;
@@ -352,16 +361,18 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           return fetch(requestData.url, requestData.options);
         };
 
-        return tilesetDataUrl
-          ? MVTSource.createDataSource(decodeURIComponent(tilesetDataUrl), {
-              mvt: {
-                metadataUrl: tilesetMetadataUrl,
-                loadOptions: {
-                  core: {fetch: transformFetch}
-                }
-              }
-            })
-          : null;
+        if (!tilesetDataUrl) return null;
+        const source = MVTSource.createDataSource(decodeURIComponent(tilesetDataUrl), {
+          mvt: {
+            metadataUrl: tilesetMetadataUrl,
+            loadOptions: {
+              core: {fetch: transformFetch}
+            }
+          }
+        });
+        // Tiles load without the metadata, which can be missing or unreadable.
+        source.metadata.catch(() => null);
+        return source;
       }
       if (remoteTileFormat === RemoteTileFormat.PMTILES) {
         const archive = isBlob(localPMTilesFile) ? localPMTilesFile : tilesetDataUrl;
@@ -397,9 +408,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       ...filters: Filter[]
     ) => {
       const categoryPredicates = filters.flatMap(filter => {
-        if (filter.type !== FILTER_TYPES.multiSelect && filter.type !== FILTER_TYPES.select) {
-          return [];
-        }
         const field = fields[getDatasetFieldIndexForFilter(dataId, filter)];
         if (!field) return [];
         const valueAccessor = this.accessVSFieldValue(field, indexKey);
@@ -408,7 +416,15 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
         // with the same time-aware property accessor used by tile styling and numeric filters.
         return [
           getFilterFunction(
-            {...field, valueAccessor: (feature: any) => valueAccessor(field, feature)},
+            {
+              ...field,
+              // The accessor already returns timestamps in milliseconds, and there are no
+              // table rows to look up in mappedValue.
+              ...(field.type === ALL_FIELD_TYPES.timestamp
+                ? {format: '', filterProps: undefined}
+                : {}),
+              valueAccessor: (feature: any) => valueAccessor(field, feature)
+            },
             dataId,
             filter,
             [],
@@ -511,7 +527,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
   initTileDataset(): TileDataset<VectorTile, Feature[]> {
     return new TileDataset({
-      getTileId: (tile: VectorTile): string => tile.id,
       getIterable: (tile: VectorTile): Feature[] => {
         if (tile.content) {
           return tile.content.shape === 'geojson-table' ? tile.content.features : tile.content;
@@ -667,7 +682,11 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     dataContainer: DataContainerInterface,
     fields: KeplerField[]
   ): (Record<string, unknown> | null)[] {
-    return fields.map(f => object.properties?.[f.name] ?? null);
+    return fields.map(f => {
+      const value = object.properties?.[f.name] ?? null;
+      // Keep showing the original text of values that are not valid times.
+      return readTileProperty(f, value) ?? value;
+    });
   }
 
   getSelectionFeature(object: Feature | null) {
@@ -684,7 +703,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
   calculateLayerDomain(
     dataset: KeplerDataset,
     visualChannel: VisualChannel
-  ): DomainStops | number[] {
+  ): DomainStops | VisualChannelDomain {
     const defaultDomain = [0, 1];
 
     const field = this.config[visualChannel.field];
@@ -694,20 +713,15 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       return defaultDomain;
     }
 
-    // When dynamicColor is enabled, the domain is managed asynchronously by
-    // setDynamicColorDomain(). Preserve the current domain to avoid overwriting
-    // the async result with metadata-based [min, max] values.
-    if (this.config.visConfig.dynamicColor && visualChannel.key === 'color') {
-      if (scale === SCALE_TYPES.quantile) {
-        const current = this.config.colorDomain;
-        return Array.isArray(current) && current.length > 2 ? (current as number[]) : defaultDomain;
-      }
-      if (scale === SCALE_TYPES.quantize) {
-        const current = this.config.colorDomain;
-        return Array.isArray(current) && current.length === 2
-          ? (current as number[])
-          : defaultDomain;
-      }
+    if (
+      this.config.visConfig.dynamicColor &&
+      visualChannel.key === 'color' &&
+      Array.isArray(this.config.colorDomain) &&
+      (scale === SCALE_TYPES.quantile ||
+        scale === SCALE_TYPES.quantize ||
+        scale === SCALE_TYPES.ordinal)
+    ) {
+      return this.config.colorDomain;
     }
 
     if (scale === SCALE_TYPES.quantile && isDomainQuantiles(field?.filterProps?.domainQuantiles)) {
@@ -715,11 +729,10 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     }
     if (isDomainStops(field?.filterProps?.domainStops)) {
       return field.filterProps.domainStops;
-    } else if (Array.isArray(field?.filterProps?.domain)) {
-      return field.filterProps.domain;
     }
 
-    return defaultDomain;
+    const domain = field.metadata?.tileVisualDomain ?? field.filterProps?.domain;
+    return Array.isArray(domain) ? domain : defaultDomain;
   }
 
   getScaleOptions(channelKey: string): string[] {
@@ -731,13 +744,14 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     const channel = this.visualChannels[channelKey];
     const field = this.config[channel.field];
     if (
+      field &&
       !(
-        isDomainQuantiles(field?.filterProps?.domainQuantiles) ||
-        this.config.visConfig.dynamicColor ||
-        // If we've set the scale to quantile, we need to include it - there's a loading
-        // period in which the visConfig isn't set yet, but if we don't return the right
-        // scale type we lose it
-        this.config[channel.scale] === SCALE_TYPES.quantile
+        isDomainQuantiles(field.filterProps?.domainQuantiles) ||
+        (channelKey === 'color' && this.config.visConfig.dynamicColor) ||
+        // Preserve saved Quantile only while the field is waiting to bind to the table.
+        (!field.filterProps &&
+          (field.fieldIdx ?? -1) < 0 &&
+          this.config[channel.scale] === SCALE_TYPES.quantile)
       )
     ) {
       options = options.filter(scale => scale !== SCALE_TYPES.quantile);
@@ -756,7 +770,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       if (fieldName) {
         return (f, datum) => {
           if (datum.properties) {
-            return datum.properties[fieldName];
+            return readTileProperty(f, datum.properties[fieldName]);
           }
           // TODO debug this with indexed tiled dataset
           return datum[fieldName];
@@ -767,7 +781,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
     // default
     return (f, datum) => {
       if (f && datum.properties) {
-        return datum.properties[f.name];
+        return readTileProperty(f, datum.properties[f.name]);
       }
       // support picking & highlighting
       return f ? datum[f.fieldIdx] : null;
@@ -819,8 +833,28 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
 
     const indexKey = this.config.animation.enabled ? animationConfig.currentTime : null;
     const filters = (dataset.filterRecord?.cpu || []).filter(
-      filter => filter.type === FILTER_TYPES.multiSelect || filter.type === FILTER_TYPES.select
+      filter =>
+        filter.type === FILTER_TYPES.multiSelect ||
+        filter.type === FILTER_TYPES.select ||
+        filter.type === FILTER_TYPES.range ||
+        filter.type === FILTER_TYPES.timeRange
     );
+    // Large spans and shifting the origin of real values can collapse neighbors in float32.
+    for (const filter of dataset.filterRecord?.gpu || []) {
+      const field = dataset.fields[getDatasetFieldIndexForFilter(dataId, filter)];
+      const visualDomain = field?.metadata?.tileVisualDomain;
+      if (
+        filter.type === FILTER_TYPES.range &&
+        filter.domain &&
+        ((field?.type === 'real' && visualDomain && !isEqual(visualDomain, filter.domain)) ||
+          (field?.type === 'integer' &&
+            (filter.domain[1] - filter.domain[0] > 2 ** 24 ||
+              !Number.isInteger(filter.domain[0]) ||
+              !filter.value.every(Number.isInteger))))
+      ) {
+        filters.push(filter);
+      }
+    }
     const categoryIndexKey = filters.some(
       filter =>
         filter.enabled !== false &&
@@ -869,6 +903,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       ...props,
       data,
       getFillColor: props.getFillColorByZoom ? props.getFillColor(zoom) : props.getFillColor,
+      getLineColor: props.getLineColorByZoom ? props.getLineColor(zoom) : props.getLineColor,
       getElevation: props.getElevationByZoom ? props.getElevation(zoom) : props.getElevation,
       // radius for points
       pointRadiusScale: props.pointRadiusScale,
@@ -934,11 +969,29 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           : (hoveredObject as any).id;
       }
 
+      const pointRadiusProps = {
+        getPointRadius: data.getPointRadius,
+        pointRadiusUnits: visConfig.radiusUnits ? 'pixels' : 'meters',
+        pointRadiusScale: radiusField ? visConfig.radius : 1,
+        pointRadiusMinPixels: 1
+      } satisfies Partial<GeoJsonLayerProps>;
+      const pointRadiusTriggers = {
+        getPointRadius: {
+          radius: visConfig.radius,
+          radiusField: this.config.radiusField,
+          radiusScale: this.config.radiusScale,
+          radiusDomain: this.config.radiusDomain,
+          radiusRange: visConfig.radiusRange,
+          currentTime: isIndexedField(radiusField) ? animationConfig.currentTime : null
+        }
+      };
+
       // Build per-tile clipped overlay to draw only the outer stroke of highlighted feature per tile
       const perTileOverlays = this._getPerTileOverlays(hoveredObject, {
         defaultLayerProps,
         visConfig,
         uniqueIdProperty,
+        pointRadiusProps: {...pointRadiusProps, updateTriggers: pointRadiusTriggers},
         getFilterCategory,
         // In globe mode use the lng/lat-based GlobeClipExtension for the hover
         // outline (see mvt-layer.ts: the stock common-space clip slices diagonally
@@ -969,15 +1022,15 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           uniqueIdProperty,
           highlightedFeatureId,
           renderSubLayers: this.renderSubLayers,
-          pointRadiusUnits: visConfig.radiusUnits ? 'pixels' : 'meters',
-          pointRadiusScale: radiusField ? visConfig.radius : 1,
-
-          pointRadiusMinPixels: 1,
+          ...pointRadiusProps,
           autoHighlight: true,
           highlightColor: DEFAULT_HIGHLIGHT_FILL_COLOR,
           pickable: true,
           transitions,
           updateTriggers: {
+            ...pointRadiusTriggers,
+            // A new archive can keep the same URL and tile coordinates.
+            getTileData: [data.tileSource],
             getFilterCategory,
             getFilterValue: {
               ...gpuFilter.filterValueUpdateTriggers,
@@ -1024,14 +1077,6 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
               sizeScale: this.config.sizeScale,
               sizeDomain: this.config.sizeDomain,
               currentTime: isIndexedField(sizeField) ? animationConfig.currentTime : null
-            },
-            getPointRadius: {
-              radius: visConfig.radius,
-              radiusField: this.config.radiusField,
-              radiusScale: this.config.radiusScale,
-              radiusDomain: this.config.radiusDomain,
-              radiusRange: visConfig.radiusRange,
-              currentTime: isIndexedField(radiusField) ? animationConfig.currentTime : null
             }
           },
           _subLayerProps: this.subLayerPropsSelector(visConfig, mapState),
@@ -1046,6 +1091,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
                 // @ts-expect-error props not typed?
                 ...objectHovered.sourceLayer?.props,
                 ...(this.getDefaultHoverLayerProps() as any),
+                ...pointRadiusProps,
                 visible: defaultLayerProps.visible,
                 wrapLongitude: false,
                 data: [hoveredObject],
@@ -1086,6 +1132,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
       defaultLayerProps: any;
       visConfig: any;
       uniqueIdProperty?: string;
+      pointRadiusProps?: Partial<GeoJsonLayerProps>;
       isGlobeMode?: boolean;
       getFilterCategory: (feature: Feature) => number;
     }
@@ -1137,6 +1184,7 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
             : undefined;
           return new GeoJsonLayer({
             ...(this.getDefaultHoverLayerProps() as any),
+            ...options.pointRadiusProps,
             id: `${options.defaultLayerProps.id}-hover-outline-${tileId}`,
             visible: options.defaultLayerProps.visible,
             wrapLongitude: false,

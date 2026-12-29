@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import type {LayerAnimatableProp} from '@kepler.gl/types';
+import {lruMemoize} from 'reselect';
 import {ScenegraphLayer as DeckScenegraphLayer} from '@deck.gl/mesh-layers';
 import {load} from '@loaders.gl/core';
 import {GLTFLoader, postProcessGLTF} from '@loaders.gl/gltf';
@@ -11,6 +12,13 @@ import {getFilterDataFunc} from '../aggregation-layer';
 import ScenegraphLayerIcon from './scenegraph-layer-icon';
 import ScenegraphInfoModalFactory from './scenegraph-info-modal';
 import {
+  getScenegraphValueModels,
+  groupByScenegraphModel,
+  ScenegraphModelGroup,
+  ScenegraphValueModels
+} from './scenegraph-model-utils';
+import {
+  CHANNEL_SCALES,
   CUSTOM_SCENEGRAPH_MODEL_ID,
   DEFAULT_SCENEGRAPH_MODEL,
   DEFAULT_SCENEGRAPH_MODEL_ID,
@@ -18,18 +26,25 @@ import {
   GEOARROW_METADATA_KEY,
   GEOJSON_FIELDS,
   LAYER_VIS_CONFIGS,
+  SCALE_TYPES,
   SCENEGRAPH_LAYER_MODELS
 } from '@kepler.gl/constants';
 import type {ScenegraphModel} from '@kepler.gl/constants';
 import {
+  BindedLayerCallbacks,
   ColorRange,
+  Field,
   Merge,
   RGBColor,
+  ScenegraphModelMapEntry,
+  ScenegraphModelRange,
   VisConfigBoolean,
   VisConfigColorRange,
   VisConfigColorSelect,
   VisConfigInput,
   VisConfigNumber,
+  VisConfigObject,
+  VisualChannels,
   LayerColumn
 } from '@kepler.gl/types';
 import {default as KeplerTable} from '@kepler.gl/table';
@@ -54,6 +69,7 @@ export type ScenegraphLayerVisConfigSettings = {
   scenegraphColorEnabled: VisConfigBoolean;
   scenegraphColor: VisConfigColorSelect;
   scenegraphCustomModelUrl: VisConfigInput;
+  modelRange: VisConfigObject;
 };
 
 export type ScenegraphLayerColumnsConfig = {
@@ -74,11 +90,17 @@ export type ScenegraphLayerVisConfig = {
   scenegraphColorEnabled: boolean;
   scenegraphColor: RGBColor | null;
   scenegraphCustomModelUrl: string;
+  modelRange: ScenegraphModelRange;
 };
 
 export type ScenegraphLayerConfig = Merge<
   LayerBaseConfig,
-  {columns: ScenegraphLayerColumnsConfig; visConfig: ScenegraphLayerVisConfig}
+  {
+    columns: ScenegraphLayerColumnsConfig;
+    visConfig: ScenegraphLayerVisConfig;
+    /** Field that picks a model for each point. */
+    modelField?: Field | null;
+  }
 >;
 
 export type ScenegraphLayerData = {position: number[]; index: number};
@@ -159,9 +181,15 @@ function fetchModel(url: string, init?: RequestInit): Promise<Response> {
   return fetch(toCorsSafeGcsUrl(url), init);
 }
 
-export function fetchGltf(url, {propName, layer}: {propName?: string; layer?: any} = {}) {
+export type ScenegraphFetchOptions = {
+  propName?: string;
+  layer?: Pick<DeckScenegraphLayer, 'getLoadOptions'>;
+};
+
+/** Fetch a deck.gl ScenegraphLayer model or one of its JSON resources. */
+export function fetchGltf(url: string, {propName, layer}: ScenegraphFetchOptions = {}) {
   if (propName === 'scenegraph') {
-    const loadOptions = layer.getLoadOptions() || {};
+    const loadOptions = layer?.getLoadOptions() ?? {};
     return load(url, GLTFLoader, {...loadOptions, fetch: fetchModel}).then(gltfWithBuffers =>
       postProcessGLTF(gltfWithBuffers)
     );
@@ -197,6 +225,7 @@ export const scenegraphVisConfigs: {
   scenegraphColorEnabled: 'scenegraphColorEnabled';
   scenegraphColor: 'scenegraphColor';
   scenegraphCustomModelUrl: 'scenegraphCustomModelUrl';
+  modelRange: VisConfigObject;
 } = {
   opacity: 'opacity',
   colorRange: 'colorRange',
@@ -227,7 +256,14 @@ export const scenegraphVisConfigs: {
   },
   scenegraphColorEnabled: 'scenegraphColorEnabled',
   scenegraphColor: 'scenegraphColor',
-  scenegraphCustomModelUrl: 'scenegraphCustomModelUrl'
+  scenegraphCustomModelUrl: 'scenegraphCustomModelUrl',
+  modelRange: {
+    type: 'object',
+    defaultValue: {modelMap: []},
+    label: 'layerVisConfigs.modelRange',
+    group: 'display',
+    property: 'modelRange'
+  }
 };
 
 const DEFAULT_TRANSITION: [0, 0, 0] = [0, 0, 0];
@@ -275,6 +311,40 @@ export default class ScenegraphLayer extends Layer {
   private _geojsonDataContainer: DataContainerInterface | null = null;
   private _geojsonDataRevision: number | undefined;
   private _geojsonBounds: [number, number, number, number] | null = null;
+  private _onRedrawNeeded: BindedLayerCallbacks['onRedrawNeeded'];
+
+  // Models come from all rows, so filtering does not change which ones are loaded.
+  private _getModelValueCounts = lruMemoize(
+    (dataContainer: DataContainerInterface, fieldIdx: number, _dataRevision?: number) => {
+      const counts = new Map<unknown, number>();
+      for (let index = 0; index < dataContainer.numRows(); index++) {
+        const value = dataContainer.valueAt(index, fieldIdx);
+        counts.set(value, (counts.get(value) ?? 0) + 1);
+      }
+      return counts;
+    }
+  );
+
+  private _getValueModels = lruMemoize(
+    (
+      valueCounts: Map<unknown, number>,
+      modelMap: ScenegraphModelMapEntry[],
+      // The layer's own model depends on these two settings.
+      _scenegraph: string | null,
+      _customModelUrl: string
+    ) => getScenegraphValueModels(valueCounts, modelMap, this.getScenegraph())
+  );
+
+  // Keep the same arrays while nothing changed, so deck.gl does not rebuild attributes.
+  private _getModelGroups = lruMemoize(
+    (
+      data: ScenegraphLayerData[],
+      dataContainer: DataContainerInterface,
+      fieldIdx: number,
+      valueModels: ScenegraphValueModels
+    ) =>
+      groupByScenegraphModel(data, ({index}) => dataContainer.valueAt(index, fieldIdx), valueModels)
+  );
 
   constructor(props) {
     super(props);
@@ -325,7 +395,7 @@ export default class ScenegraphLayer extends Layer {
     );
   }
 
-  get type(): '3D' {
+  get type(): string {
     return '3D';
   }
 
@@ -339,6 +409,21 @@ export default class ScenegraphLayer extends Layer {
 
   get layerIcon() {
     return ScenegraphLayerIcon;
+  }
+
+  get visualChannels(): VisualChannels {
+    return {
+      ...super.visualChannels,
+      model: {
+        property: 'model',
+        field: 'modelField',
+        scale: 'modelScale',
+        domain: 'modelDomain',
+        range: 'modelRange',
+        key: 'model',
+        channelScaleType: CHANNEL_SCALES.model
+      }
+    };
   }
 
   // Mesh appearance comes from the GLTF, not layer fill/stroke encoding
@@ -363,7 +448,12 @@ export default class ScenegraphLayer extends Layer {
   getDefaultLayerConfig(props) {
     return {
       ...super.getDefaultLayerConfig(props),
-      columnMode: props?.columnMode ?? DEFAULT_COLUMN_MODE
+      columnMode: props?.columnMode ?? DEFAULT_COLUMN_MODE,
+
+      // add model visual channel
+      modelField: null,
+      modelDomain: [0, 1],
+      modelScale: SCALE_TYPES.ordinal
     };
   }
 
@@ -471,8 +561,8 @@ export default class ScenegraphLayer extends Layer {
     if (this.config.dataId === null) {
       return {};
     }
-    const {gpuFilter, dataContainer} = datasets[this.config.dataId];
-    const {data} = this.updateData(datasets, oldLayerData);
+    const {gpuFilter, dataContainer, dataRevision} = datasets[this.config.dataId];
+    const {data = []} = this.updateData(datasets, oldLayerData);
     const isGeojsonMode = this.config.columnMode === COLUMN_MODE_GEOJSON;
     const getPosition = isGeojsonMode
       ? (d: {position: number[]}) => d.position
@@ -480,7 +570,35 @@ export default class ScenegraphLayer extends Layer {
     return {
       data,
       getPosition,
-      getFilterValue: gpuFilter.filterValueAccessor(dataContainer)()
+      getFilterValue: gpuFilter.filterValueAccessor(dataContainer)(),
+      ...this._getModelData(data, dataContainer, dataRevision)
+    };
+  }
+
+  /** Layer data split by model, when a field picks the models. */
+  private _getModelData(
+    data: ScenegraphLayerData[],
+    dataContainer: DataContainerInterface,
+    dataRevision?: number
+  ): {
+    modelGroups?: ScenegraphModelGroup<ScenegraphLayerData>[];
+    valueModels?: ScenegraphValueModels;
+  } {
+    const {modelField, visConfig} = this.config;
+    const fieldIdx = modelField?.fieldIdx ?? -1;
+    if (fieldIdx < 0) {
+      return {};
+    }
+    const valueModels = this._getValueModels(
+      this._getModelValueCounts(dataContainer, fieldIdx, dataRevision),
+      visConfig.modelRange?.modelMap ?? [],
+      visConfig.scenegraph,
+      visConfig.scenegraphCustomModelUrl
+    );
+    this.updateMeta({modelCount: valueModels.modelCount});
+    return {
+      modelGroups: this._getModelGroups(data, dataContainer, fieldIdx, valueModels),
+      valueModels
     };
   }
 
@@ -594,13 +712,65 @@ export default class ScenegraphLayer extends Layer {
     return scenegraphColorEnabled && scenegraphColor ? scenegraphColor : DEFAULT_COLOR;
   }
 
+  isLayerHovered(objectInfo): boolean {
+    const id = objectInfo?.layer?.props?.id;
+    return (
+      super.isLayerHovered(objectInfo) ||
+      Boolean(objectInfo?.picked && id?.startsWith(this._getModelLayerId('')))
+    );
+  }
+
+  private _getModelLayerId(modelKey: string): string {
+    return `${this.id}-model-${modelKey}`;
+  }
+
   renderLayer(opts) {
-    const scenegraph = this.getScenegraph();
+    this._onRedrawNeeded = opts.layerCallbacks?.onRedrawNeeded;
+
+    const {modelGroups, valueModels, ...data} = opts.data;
+    const baseModel = this.getScenegraph();
+    if (!modelGroups) {
+      return this._renderModel(opts, baseModel, data);
+    }
+
+    // Return the models side by side instead of in a composite layer: the globe transition
+    // only installs its projection in top-level ScenegraphLayers.
+    return modelGroups.flatMap(({key, data: groupData}: ScenegraphModelGroup<any>) => {
+      const props = {...data, data: groupData};
+      if (key === null && modelGroups.length === 1) {
+        // The only model is the whole layer: an error in it disables the layer.
+        return this._renderModel(opts, baseModel, props);
+      }
+      const {failed, models} = valueModels;
+      // Points whose model cannot be loaded use the layer's own model.
+      const modelKey = failed.has(key) ? null : key;
+      if (failed.has(modelKey)) {
+        // Neither can be loaded. A layer left waiting for its model would count as loading.
+        return [];
+      }
+      return this._renderModel(opts, modelKey === null ? baseModel : models.get(modelKey), {
+        ...props,
+        // With an id of its own, an error in one model does not disable the others.
+        id: this._getModelLayerId(key ?? 'base'),
+        // A model with no points left after filtering stays loaded, but has nothing to draw.
+        ...(key === null || groupData.length ? {} : {visible: false}),
+        // Without a return value, the error is still reported to the user.
+        onError: () => {
+          if (!failed.has(modelKey)) {
+            failed.add(modelKey);
+            this._onRedrawNeeded?.();
+          }
+        }
+      });
+    });
+  }
+
+  private _renderModel(opts, scenegraph: ScenegraphModel, layerProps): DeckScenegraphLayer[] {
     if (!scenegraph.url) {
       return [];
     }
 
-    const {data, gpuFilter, mapState} = opts;
+    const {gpuFilter, mapState} = opts;
     const {sizeScale = 1} = this.config.visConfig;
     const globeMode = Boolean(mapState?.globe?.enabled);
     const orientation = this.getOrientation(scenegraph, globeMode);
@@ -611,7 +781,7 @@ export default class ScenegraphLayer extends Layer {
         ...this.getDefaultDeckLayerProps(opts),
         // gpu data filtering is not supported at the moment in scenegraphLayer https://github.com/visgl/deck.gl/issues/8099
         extensions: [],
-        ...data,
+        ...layerProps,
         fetch: fetchGltf,
         scenegraph: scenegraph.url,
         sizeScale: sizeScale * scenegraph.scale,

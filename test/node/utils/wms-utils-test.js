@@ -5,6 +5,7 @@ import test from 'tape';
 import {
   buildWmsGetCapabilitiesUrl,
   buildWmsGetLegendGraphicUrl,
+  buildWmsGetMapUrl,
   collectWmsLegendUrlsFromRawJson,
   wmsCapabilitiesToDatasetMetadata
 } from '../../../src/table/src/tileset/wms-utils';
@@ -36,6 +37,38 @@ test('WMS utils -> buildWmsRequestUrl replaces existing WMS params', t => {
   t.equal(parsed.searchParams.get('REQUEST'), 'GetLegendGraphic');
   t.equal(parsed.searchParams.get('map'), '/data/map.map', 'keeps vendor query params');
   t.equal(parsed.searchParams.get('LAYER'), 'roads');
+
+  t.end();
+});
+
+test('WMS utils -> buildWmsGetMapUrl requests a web mercator clip', t => {
+  const parsed = new URL(
+    buildWmsGetMapUrl('https://example.com/wms?request=GetCapabilities&map=roads', {
+      layerName: 'roads',
+      bbox: [-180, 0, 0, 10],
+      width: 2048,
+      height: 114,
+      version: '1.3.0',
+      transparent: false
+    })
+  );
+
+  t.equal(parsed.searchParams.get('REQUEST'), 'GetMap');
+  t.equal(parsed.searchParams.get('CRS'), 'EPSG:3857', 'WMS 1.3.0 names the CRS as CRS');
+  t.equal(parsed.searchParams.get('SRS'), null);
+  t.equal(parsed.searchParams.get('TRANSPARENT'), 'FALSE');
+  t.equal(parsed.searchParams.get('STYLES'), '');
+  t.equal(parsed.searchParams.get('map'), 'roads', 'keeps vendor query params');
+  const bbox = parsed.searchParams.get('BBOX').split(',').map(Number);
+  t.ok(Math.abs(bbox[0] + 20037508.34) < 0.01, 'x stays first for EPSG:3857 in WMS 1.3.0');
+  t.ok(Math.abs(bbox[1]) < 1e-6);
+  t.ok(Math.abs(bbox[2]) < 1e-6);
+  t.ok(Math.abs(bbox[3] - 1118889.97) < 0.01);
+  t.equal(
+    buildWmsGetMapUrl('', {layerName: 'roads', bbox: [0, 0, 1, 1], width: 1, height: 1}),
+    null,
+    'needs a service URL'
+  );
 
   t.end();
 });

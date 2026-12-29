@@ -26,10 +26,14 @@ export type MapState = {
   height: number;
   minZoom?: number;
   maxZoom?: number;
+  /** Zoom limits of the flat map, kept while globe mode uses its own. */
+  flatZoomLimits?: {minZoom?: number; maxZoom?: number};
   maxPitch?: number;
   maxBounds?: Bounds;
   initialState?: any;
   scale?: number;
+  /** Render-only override when the host supplies deck.gl views. */
+  useMercatorSymbolSizing?: boolean;
   /** Layer rendering parameters forwarded from visState for use during layer construction in globe mode. */
   layerParameters?: Record<string, string | boolean>;
 
@@ -47,9 +51,9 @@ export type MapState = {
     enabled: boolean;
     config: {
       atmosphere: boolean;
-      hugeHalo: boolean;
-      hugeHaloRadius: number;
-      hugeHaloOpacity: number;
+      hugeHalo?: boolean;
+      hugeHaloRadius?: number;
+      hugeHaloOpacity?: number;
       azimuth: boolean;
       azimuthAngle: number;
       terminator: boolean;
@@ -63,8 +67,8 @@ export type MapState = {
       waterColor: [number, number, number];
       surfaceColor: [number, number, number];
       surface: boolean;
-      backgroundColor: [number, number, number];
-      stars: boolean;
+      backgroundColor?: [number, number, number];
+      stars?: boolean;
     };
   };
   /** The current split map mode (single, dual, swipe) */
@@ -155,14 +159,17 @@ export type PlotGroupBy = {
 };
 
 export type LineChart = {
-  series: {x: number; y: number}[] | LineChartSeries;
-  yDomain: number[] | undefined[];
+  series: LineChartSeries;
+  yDomain: [number, number] | [undefined, undefined];
   xDomain: number[];
 
   // Is this a valid part of LineChart?
   aggregation: string;
   interval: string | number | null;
-  yAxis: string;
+  title: string;
+  fieldType: string;
+  yAxis: string | null;
+  allTime: {title: string; value: number | undefined};
   bins?: Bins | Bin[];
   /** Cache key for timeline series grouping. Null when the plot is a single series. */
   groupBy?: LineChartGroupBy | null;
@@ -257,10 +264,10 @@ export type TimeRangeFilter = FilterBase<LineChart> &
     plotType: {
       [key: string]: any;
     };
-    syncedWithLayerTimeline: boolean;
-    syncTimelineMode: SyncTimelineMode;
+    syncedWithLayerTimeline?: boolean;
+    syncTimelineMode?: SyncTimelineMode;
     animationWindow: string;
-    invertTrendColor: boolean;
+    invertTrendColor?: boolean;
     /**
      * When set, a feature is visible while the playback window overlaps
      * [startField, endField] rather than requiring a single timestamp in range.
@@ -438,6 +445,8 @@ export type Geocoder = BaseInteraction & {
     limitSearch: boolean;
     color: RGBColor;
     focusMode?: GeocoderFocusMode;
+    /** Offer Location info in the map context menu. Off when absent. */
+    showLocationInfo?: boolean;
   };
 };
 export type BrushEndpoint = 'source' | 'target' | 'source_target';
@@ -456,10 +465,19 @@ export type Coordinate = BaseInteraction & {
 export type AnnotationInteraction = BaseInteraction & {
   id: 'annotation';
 };
+/** A transient selection shared by the visible legend and the map renderers. */
+export type LegendRangeHighlight = {
+  layerId: string;
+  classIndex: number;
+  getRowClass: (row: {index: number}) => number;
+};
+
 export type LegendInfo = BaseInteraction & {
   id: 'legend';
   config: {
     hideInvisibleLayers: boolean;
+    highlightRanges?: boolean;
+    fadeOtherLayers?: boolean;
   };
 };
 /** Zoom stops for a fade envelope. Opacity is 0 outside [appear, gone]. */
@@ -550,10 +568,16 @@ export type BaseMapStyle = {
   complimentaryStyleId?: string;
 };
 
+export type ExportImageCamera = Partial<
+  Pick<MapState, 'latitude' | 'longitude' | 'zoom' | 'bearing' | 'pitch'>
+>;
+
 export declare type ExportImage = {
   ratio: EXPORT_IMG_RATIOS;
   resolution: ExportResolutionOption;
   customDimensions?: {width: number; height: number};
+  /** Optional camera for the exported image. Its fields override the live camera; `center` still sets the ones left out. */
+  customMapState?: ExportImageCamera;
   legend: boolean;
   /** When true, include the charts panel in the exported image. */
   charts: boolean;
@@ -812,25 +836,9 @@ export type TypedMultiSelectFilter = FilterBaseOmitRedudant &
     value: string[];
   };
 
-export type TypedTimeRangeFilter = FilterBaseOmitRedudant &
-  TimeRangeFieldDomain & {
-    type: 'timeRange';
-    fieldType: 'timestamp';
-    fixedDomain: true;
-    value: [number, number];
-    plotType: {
-      [key: string]: any;
-    };
-    animationWindow: string;
-    invertTrendColor: boolean;
-  };
+export type TypedTimeRangeFilter = TimeRangeFilter;
 
-export type TypedPolygonFilter = FilterBaseOmitRedudant & {
-  layerId: string[];
-  type: 'polygon';
-  fixedDomain: true;
-  value: Feature;
-};
+export type TypedPolygonFilter = PolygonFilter;
 
 export type TypedFilter =
   | TypedRangeFilter

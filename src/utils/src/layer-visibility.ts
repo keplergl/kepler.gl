@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import type {
+  Filter,
   LayerAnimatableProp,
   LayerOrder,
   LayerOrderGroup,
@@ -17,6 +18,26 @@ type AnimatableLayer = {
   config: PropertyTransitionConfig & {isVisible: boolean};
   animatableProps?: readonly LayerAnimatableProp[];
 };
+
+/** Shared descriptors keep numeric filter editing, MCP and playback on the same domain. */
+export function getRangeFilterProperties(
+  filter: Filter
+): Extract<LayerAnimatableProp, {type?: 'number'}>[] {
+  const validPair = (pair: unknown): pair is [number, number] =>
+    Array.isArray(pair) &&
+    pair.length === 2 &&
+    Number.isFinite(pair[0]) &&
+    Number.isFinite(pair[1]) &&
+    pair[0] <= pair[1];
+  if (filter.type !== 'range' || !validPair(filter.domain) || !validPair(filter.value)) return [];
+  const range = filter.domain;
+  const step =
+    'step' in filter && Number.isFinite(filter.step) && filter.step > 0 ? filter.step : 0.01;
+  return [
+    {name: 'rangeMin', label: 'Lower bound', range, step},
+    {name: 'rangeMax', label: 'Upper bound', range, step}
+  ];
+}
 
 export const DEFAULT_LAYER_ANIMATABLE_PROPS: readonly Extract<
   LayerAnimatableProp,

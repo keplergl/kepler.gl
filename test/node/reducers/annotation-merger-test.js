@@ -448,6 +448,160 @@ test('#mergeAnnotations -> normalizes ruler presentation without changing legacy
   t.end();
 });
 
+test('#mergeAnnotations -> normalizes ruler line styles', t => {
+  const lineStyle = {dash: 'dashDot', dashScale: 2, cap: 'butt'};
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({id: 'dashed', kind: AnnotationKind.RULER, endPoint: [1, 0], lineStyle}),
+    makeAnnotation({id: 'legacy', kind: AnnotationKind.RULER, endPoint: [1, 0]}),
+    makeAnnotation({
+      id: 'invalid',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: 'wavy', dashScale: 100, cap: 'square'}
+    }),
+    makeAnnotation({id: 'malformed', kind: AnnotationKind.RULER, endPoint: [1, 0], lineStyle: []}),
+    makeAnnotation({
+      id: 'inherited',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: 'constructor'}
+    }),
+    makeAnnotation({
+      id: 'unconvertible',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: {toString: null}}
+    }),
+    makeAnnotation({
+      id: 'array',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: ['dashed']}
+    }),
+    makeAnnotation({id: 'point', lineStyle})
+  ]).annotations;
+  t.deepEqual(result[0].lineStyle, lineStyle, 'valid line style survives import');
+  t.notEqual(result[0].lineStyle, lineStyle, 'import does not share mutable settings');
+  t.notOk('lineStyle' in result[1], 'legacy rulers stay solid');
+  t.deepEqual(
+    result[2].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round'},
+    'invalid settings use safe defaults'
+  );
+  t.notOk('lineStyle' in result[3], 'a malformed line style is discarded');
+  t.equal(result[4].lineStyle.dash, 'solid', 'inherited object keys are not dash patterns');
+  t.equal(result[5].lineStyle.dash, 'solid', 'a non-string dash falls back without throwing');
+  t.equal(result[6].lineStyle.dash, 'solid', 'an array is not a dash value');
+  t.notOk('lineStyle' in result[7], 'line style is ignored for other annotation kinds');
+  t.end();
+});
+
+test('#mergeAnnotations -> loads ruler end markers and drops invalid ones', t => {
+  const lineStyle = {
+    dash: 'dashed',
+    dashScale: 1,
+    cap: 'round',
+    endMarker: 'arrow',
+    markerScale: 2
+  };
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({id: 'arrow', kind: AnnotationKind.RULER, endPoint: [1, 0], lineStyle}),
+    makeAnnotation({
+      id: 'invalid',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {
+        dash: 'solid',
+        startMarker: 'chevron',
+        endMarker: ['arrow'],
+        markerScale: 2
+      }
+    }),
+    makeAnnotation({
+      id: 'defaults',
+      kind: AnnotationKind.RULER,
+      endPoint: [1, 0],
+      lineStyle: {dash: 'dashed', startMarker: 'none', endMarker: 'dot', markerScale: 99}
+    })
+  ]).annotations;
+  t.deepEqual(result[0].lineStyle, lineStyle, 'saved markers round-trip');
+  t.deepEqual(
+    result[1].lineStyle,
+    {dash: 'solid', dashScale: 1, cap: 'round'},
+    'unknown markers, and a size without markers, are dropped'
+  );
+  t.deepEqual(
+    result[2].lineStyle,
+    {dash: 'dashed', dashScale: 1, cap: 'round', endMarker: 'dot'},
+    'defaults and out-of-range sizes are omitted'
+  );
+  t.end();
+});
+
+test('#mergeAnnotations -> loads ruler waypoints and drops malformed points', t => {
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({
+      id: 'path',
+      kind: AnnotationKind.RULER,
+      endPoint: [3, 0],
+      waypoints: [[1, 0], [2, 'x'], [2, 0, 15], [4, 91], null, [5]]
+    }),
+    makeAnnotation({id: 'empty', kind: AnnotationKind.RULER, endPoint: [1, 0], waypoints: []}),
+    makeAnnotation({id: 'malformed', kind: AnnotationKind.RULER, endPoint: [1, 0], waypoints: {}}),
+    makeAnnotation({id: 'point', waypoints: [[1, 0]]})
+  ]).annotations;
+  t.deepEqual(
+    result[0].waypoints,
+    [
+      [1, 0],
+      [2, 0, 15]
+    ],
+    'valid points load in order; malformed ones are dropped without removing the ruler'
+  );
+  t.notOk('waypoints' in result[1], 'an empty list loads as a straight ruler');
+  t.notOk('waypoints' in result[2], 'a malformed list loads as a straight ruler');
+  t.notOk('waypoints' in result[3], 'waypoints are ignored for other annotation kinds');
+  t.end();
+});
+
+test('#mergeAnnotations -> loads ruler smoothing within 0 to 1 and drops invalid values', t => {
+  const ruler = {kind: AnnotationKind.RULER, endPoint: [2, 0], waypoints: [[1, 1]]};
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({...ruler, id: 'smooth', smoothing: 0.4}),
+    makeAnnotation({...ruler, id: 'over', smoothing: 3}),
+    makeAnnotation({...ruler, id: 'straight', smoothing: 0}),
+    makeAnnotation({...ruler, id: 'invalid', smoothing: 'round'}),
+    makeAnnotation({id: 'point', smoothing: 0.4})
+  ]).annotations;
+  t.equal(result[0].smoothing, 0.4, 'a valid amount loads unchanged');
+  t.equal(result[1].smoothing, 1, 'an amount above 1 loads as a full curve');
+  t.notOk('smoothing' in result[2], 'zero loads as straight segments');
+  t.notOk('smoothing' in result[3], 'an invalid amount loads as straight segments');
+  t.notOk('smoothing' in result[4], 'smoothing is ignored for other annotation kinds');
+  t.end();
+});
+
+test('#mergeAnnotations -> loads ruler arcs per segment and drops invalid values', t => {
+  const ruler = {kind: AnnotationKind.RULER, endPoint: [2, 0], waypoints: [[1, 1]]};
+  const result = mergeAnnotations(makeState(), [
+    makeAnnotation({...ruler, id: 'arcs', segmentCurvature: [0.25, -0.5]}),
+    makeAnnotation({...ruler, id: 'clamped', segmentCurvature: ['bend', 3, 0.5]}),
+    makeAnnotation({...ruler, id: 'straight', segmentCurvature: [0, 0]}),
+    makeAnnotation({...ruler, id: 'invalid', segmentCurvature: 0.5}),
+    makeAnnotation({id: 'point', segmentCurvature: [0.5]})
+  ]).annotations;
+  t.deepEqual(result[0].segmentCurvature, [0.25, -0.5], 'valid arcs load unchanged');
+  t.deepEqual(
+    result[1].segmentCurvature,
+    [0, 1],
+    'an invalid value loads straight, a large one clamps, and extra values are dropped'
+  );
+  t.notOk('segmentCurvature' in result[2], 'all-straight arcs load as none');
+  t.notOk('segmentCurvature' in result[3], 'a value that is not a list loads as straight');
+  t.notOk('segmentCurvature' in result[4], 'arcs are ignored for other annotation kinds');
+  t.end();
+});
+
 test('#mergeAnnotations -> elevation values remain captured and malformed settings do not remove the point', t => {
   const elevation = {
     ...DEFAULT_ANNOTATION_ELEVATION,

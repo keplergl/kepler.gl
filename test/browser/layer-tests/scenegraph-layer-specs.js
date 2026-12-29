@@ -502,7 +502,24 @@ test('#ScenegraphLayer -> geojson point altitude', t => {
   t.end();
 });
 
-test('#ScenegraphLayer -> reducer numeric filters without GPU extensions', t => {
+test('#ScenegraphLayer -> reducer filters without GPU extensions', t => {
+  const polygon = {
+    type: 'Feature',
+    id: 'model-placement-filter',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [31, 1.5],
+          [31.5, 1.5],
+          [31.5, 2.5],
+          [31, 2.5],
+          [31, 1.5]
+        ]
+      ]
+    }
+  };
   for (const columnMode of ['points', 'geojson']) {
     const table = new KeplerTable({info: {id: 'models'}, color: [1, 2, 3]});
     const rows = [0, 10, 20, 10].map((value, index) => [
@@ -587,6 +604,17 @@ test('#ScenegraphLayer -> reducer numeric filters without GPU extensions', t => 
       }
     };
     check('no filter skips invalid positions', [0, 1, 2]);
+    apply(VisStateActions.setPolygonFilterLayer(state.layers[0], polygon));
+    check('polygon keeps the model placed on the boundary', [1]);
+    apply(VisStateActions.addFilter('models'));
+    apply(VisStateActions.setFilter(1, 'name', 'value'));
+    apply(VisStateActions.setFilter(1, 'value', [0, 0]));
+    check('polygon intersects the numeric range', []);
+    apply(VisStateActions.removeFilter(1));
+    apply(VisStateActions.setFilter(0, 'inverted', true));
+    check('inverting the polygon keeps valid models outside', [0, 2]);
+    apply(VisStateActions.removeFilter(0));
+    check('clearing the polygon restores valid models', [0, 1, 2]);
     apply(VisStateActions.addFilter('models'));
     apply(VisStateActions.setFilter(0, 'name', 'value'));
     apply(VisStateActions.setFilter(0, 'value', [5, 15]));
@@ -725,5 +753,200 @@ test('#ScenegraphLayer -> saved map without a model', t => {
   );
   t.equal(duck.config.visConfig.angleZ, 90, 'saved angle Z is preserved');
   t.equal(trip.config.visConfig.scenegraph, null, 'trip layers keep an empty model');
+  t.end();
+});
+
+test('#ScenegraphLayer -> model by field', t => {
+  const TREE_URL = 'https://example.com/tree.glb';
+  const table = new KeplerTable({info: {id: 'models'}, color: [1, 2, 3]});
+  table.importData({
+    data: {
+      fields: [
+        {name: 'lat', type: 'real'},
+        {name: 'lng', type: 'real'},
+        {name: 'kind', type: 'string'},
+        {name: 'other', type: 'string'},
+        {name: 'value', type: 'integer'}
+      ],
+      rows: [
+        [1, 31, 'car', 'a', 0],
+        [2, 32, 'tree', 'b', 1],
+        [3, 33, null, 'c', 2],
+        [4, 34, 'Car', 'd', 3],
+        [5, 35, TREE_URL, 'e', 4]
+      ]
+    }
+  });
+  let state = {
+    ...INITIAL_VIS_STATE,
+    datasets: {models: table},
+    layers: [
+      validateLayerWithData(
+        table,
+        {id: 'layer', type: '3D', config: {dataId: 'models', columns}},
+        LayerClasses
+      )
+    ],
+    layerOrder: ['layer']
+  };
+  state = {...state, layerData: [state.layers[0].formatLayerData({models: table})]};
+  const apply = action => {
+    state = visStateReducer(state, action);
+  };
+  let redraws = 0;
+  const render = () =>
+    state.layers[0].renderLayer({
+      data: state.layerData[0],
+      gpuFilter: state.datasets.models.gpuFilter,
+      mapState: INITIAL_MAP_STATE,
+      idx: 0,
+      visible: true,
+      layerCallbacks: {
+        onRedrawNeeded: () => {
+          redraws++;
+        }
+      },
+      interactionConfig: INITIAL_VIS_STATE.interactionConfig
+    });
+  // deck.gl hides the URL of a model until it loads, but the layer id contains it.
+  const summarize = layers =>
+    layers.map(({id, props}) => [
+      ['layer', 'layer-model-base'].includes(id) ? 'layer model' : id.match(/\w+\.glb/)[0],
+      props.data.map(d => d.index),
+      props.visible
+    ]);
+  const setModelField = name =>
+    apply(
+      VisStateActions.layerVisualChannelConfigChange(
+        state.layers[0],
+        {modelField: table.fields.find(field => field.name === name) || null},
+        'model'
+      )
+    );
+
+  t.deepEqual(
+    summarize(render()),
+    [['layer model', [0, 1, 2, 3, 4], true]],
+    'one model draws every point without a field'
+  );
+
+  setModelField('kind');
+  t.deepEqual(
+    summarize(render()),
+    [
+      ['layer model', [1, 2], true],
+      ['Car.glb', [0, 3], true],
+      ['tree.glb', [4], true]
+    ],
+    'points are drawn with the model their value names'
+  );
+
+  apply(
+    VisStateActions.layerVisConfigChange(state.layers[0], {
+      modelRange: {modelMap: [{values: ['tree'], model: 'custom', url: TREE_URL}]}
+    })
+  );
+  let deckLayers = render();
+  t.deepEqual(
+    summarize(deckLayers),
+    [
+      ['layer model', [2], true],
+      ['Car.glb', [0, 3], true],
+      ['tree.glb', [1, 4], true]
+    ],
+    'an assigned value joins the points that use the same file'
+  );
+  t.deepEqual(
+    deckLayers[2].props.data.map(deckLayers[2].props.getPosition),
+    [
+      [32, 2, 0],
+      [35, 5, 0]
+    ],
+    'each point keeps its own position'
+  );
+  t.equal(new Set(deckLayers.map(({id}) => id)).size, 3, 'deck.gl layer ids are unique');
+  deckLayers.forEach(layer => {
+    t.equal(layer.props.keplerLayerId, 'layer', 'picks resolve to the Kepler layer');
+    t.notEqual(layer.id, 'layer', 'an error in one model is not an error of the whole layer');
+    t.ok(
+      state.layers[0].isLayerHovered({picked: true, layer}),
+      'every model counts as the hovered layer'
+    );
+  });
+
+  apply(VisStateActions.layerVisConfigChange(state.layers[0], {angleZ: 45}));
+  t.ok(
+    render().every(({props}, i) => props.data === deckLayers[i].props.data),
+    'unrelated settings do not regroup the points'
+  );
+
+  const saved = SchemaManager.getConfigToSave({visState: state});
+  const [savedLayer] = SchemaManager.parseSavedConfig(JSON.parse(JSON.stringify(saved))).visState
+    .layers;
+  const restored = validateLayerWithData(table, savedLayer, LayerClasses);
+  t.deepEqual(
+    restored.formatLayerData({models: table}).modelGroups,
+    state.layerData[0].modelGroups,
+    'a saved map restores the field and its assignments'
+  );
+
+  apply(VisStateActions.addFilter('models'));
+  apply(VisStateActions.setFilter(0, 'name', 'value'));
+  apply(VisStateActions.setFilter(0, 'value', [0, 0]));
+  const filtered = render();
+  t.deepEqual(
+    summarize(filtered),
+    [
+      ['layer model', [], true],
+      ['Car.glb', [0], true],
+      ['tree.glb', [], false]
+    ],
+    'filtered-out models stay loaded but are not drawn'
+  );
+  t.deepEqual(
+    filtered.map(({id}) => id),
+    deckLayers.map(({id}) => id),
+    'filtering does not replace the deck.gl layers'
+  );
+  apply(VisStateActions.removeFilter(0));
+
+  t.notOk(render()[2].props.onError(new Error('404')), 'a failed model is still reported');
+  t.equal(redraws, 1, 'a failed model redraws the map');
+  const [layerModel, car, failed] = render();
+  t.equal(failed.props.sizeScale, layerModel.props.sizeScale, 'a failed model is replaced');
+  t.deepEqual(
+    failed.props.getOrientation,
+    layerModel.props.getOrientation,
+    'the replacement is oriented like the model of the layer'
+  );
+  t.notEqual(car.props.sizeScale, layerModel.props.sizeScale, 'other models are kept');
+
+  t.notOk(layerModel.props.onError(new Error('404')), "a failure of the layer's model is reported");
+  t.equal(redraws, 2, "a failure of the layer's model redraws the map");
+  t.deepEqual(
+    summarize(render()),
+    [['Car.glb', [0, 3], true]],
+    'only the models that load are left, so the map does not wait for the others'
+  );
+  apply(VisStateActions.layerVisConfigChange(state.layers[0], {scenegraph: 'airplane'}));
+  t.equal(render().length, 3, "the points return with another model of the layer's own");
+
+  setModelField('other');
+  t.deepEqual(
+    state.layers[0].config.visConfig.modelRange,
+    {modelMap: []},
+    'another field starts without the assignments of the old one'
+  );
+  t.deepEqual(
+    render().map(({id}) => id),
+    ['layer'],
+    'a field that picks no models leaves one model that is the whole layer'
+  );
+  setModelField(null);
+  t.deepEqual(
+    render().map(({id}) => id),
+    ['layer'],
+    'clearing the field goes back to one model that is the whole layer'
+  );
   t.end();
 });

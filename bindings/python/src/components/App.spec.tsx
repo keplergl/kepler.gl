@@ -6,6 +6,7 @@ import {act, render, screen} from '@testing-library/react';
 import {injectComponents} from '@kepler.gl/components';
 import {registerEntry} from '@kepler.gl/actions';
 import * as widgetStore from '../store';
+import {ConfigSync} from '../utils/config-sync';
 import {KeplerGlWidget} from '../widget';
 import type {WidgetModel} from '../types';
 import {App} from './App';
@@ -134,9 +135,10 @@ describe('notebook widget map width', () => {
       on: jest.fn(),
       off: jest.fn(),
       set: jest.fn(),
-      save_changes: jest.fn()
+      save_changes: jest.fn(),
+      send: jest.fn()
     } as unknown as WidgetModel;
-    const widget = new KeplerGlWidget(model, document.createElement('div'));
+    const widget = new KeplerGlWidget(model, document.createElement('div'), new ConfigSync(model));
 
     try {
       act(() => widget.mount());

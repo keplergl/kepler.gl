@@ -42,6 +42,7 @@ export {
 export {default as BottomWidgetFactory} from './bottom-widget';
 export {default as FilterAnimationControllerFactory} from './filter-animation-controller';
 export {default as GeocoderPanelFactory, getUpdateVisDataPayload} from './geocoder-panel';
+export type {GeocoderPanelProps} from './geocoder-panel';
 export {testForCoordinates} from './geocoder/geocoder';
 export {
   DEFAULT_KEPLER_GL_PROPS,
@@ -65,12 +66,16 @@ export {default as MapsLayoutFactory} from './maps-layout';
 export {default as LayoutSplitter, LayoutSplitterMode} from './common/layout-splitter';
 export {default as ModalContainerFactory} from './modal-container';
 export {default as PlotContainerFactory} from './plot-container';
+export type {PlotContainerProps} from './plot-container';
 export {default as SidePanelFactory} from './side-panel';
 export {default as PanelTitleFactory} from './side-panel/panel-title';
+export type {PanelTitleProps} from './side-panel/panel-title';
+export type {SidePanelProps} from './types';
 
 // // side panel factories
 export {
   CloudStorageDropdownFactory,
+  FullscreenButtonFactory,
   PanelAction,
   PanelHeaderDropdownFactory,
   default as PanelHeaderFactory,
@@ -102,6 +107,7 @@ export {
   getLayerFields,
   getVisConfiguratorProps
 } from './side-panel/layer-panel/layer-configurator';
+export type {LayerConfiguratorProps} from './side-panel/layer-panel/layer-configurator';
 export {default as LayerPanelFactory} from './side-panel/layer-panel/layer-panel';
 export {default as LayerJsonEditorFactory} from './side-panel/layer-panel/layer-json-editor';
 export {default as SingleColorPalette} from './side-panel/layer-panel/single-color-palette';
@@ -109,6 +115,7 @@ export {default as TextLabelPanelFactory} from './side-panel/layer-panel/text-la
 export {default as ScenegraphModelSelectorFactory} from './side-panel/layer-panel/scenegraph-model-selector';
 
 export {default as AddLayerButtonFactory} from './side-panel/layer-panel/add-layer-button';
+export type {AddLayerButtonProps} from './side-panel/layer-panel/add-layer-button';
 export * from './side-panel/layer-panel/channel-by-value-selector';
 export * from './side-panel/layer-panel/color-breaks-panel';
 export * from './side-panel/layer-panel/color-range-selector';
@@ -179,6 +186,7 @@ export {default as MapScaleFactory} from './map/map-scale';
 export {default as MapControlPanelFactory} from './map/map-control-panel';
 export {default as MapControlToolbarFactory} from './map/map-control-toolbar';
 export {default as MapControlTooltipFactory} from './map/map-control-tooltip';
+export type {MapControlTooltipProps} from './map/map-control-tooltip';
 export {default as MapDrawPanelFactory} from './map/map-draw-panel';
 export {
   LayerColorLegendFactory,
@@ -197,7 +205,9 @@ export {default as MapLegendPanelFactory} from './map/map-legend-panel';
 export {default as MapInfoPanelFactory} from './map/map-info-panel';
 export type {MapInfoPanelProps} from './map/map-info-panel';
 export {default as MapPopoverFactory, getSelectedFeature} from './map/map-popover';
+export type {MapPopoverProps} from './map/map-popover';
 export {default as MapPopoverContentFactory} from './map/map-popover-content';
+export type {MapPopoverContentProps} from './map/map-popover-content';
 export {default as SplitMapButtonFactory} from './map/split-map-button';
 export {default as Toggle3dButtonFactory} from './map/toggle-3d-button';
 
@@ -211,6 +221,7 @@ export {
 export {default as DeleteDatasetModalFactory} from './modals/delete-data-modal';
 export {default as ExportDataModalFactory} from './modals/export-data-modal';
 export {default as ExportImageModalFactory} from './modals/export-image-modal';
+export type {ExportImageModalProps} from './modals/export-image-modal';
 export {default as ExportHtmlMapFactory} from './modals/export-map-modal/export-html-map';
 export {default as ExportJsonMapFactory} from './modals/export-map-modal/export-json-map';
 export {default as ExportMapModalFactory} from './modals/export-map-modal/export-map-modal';
@@ -320,6 +331,7 @@ export {
   default as DataTableConfigFactory,
   NumberFormatConfig
 } from './common/data-table/display-format';
+export type {DataTableProps, SortColumn} from './common/data-table';
 export {default as HeaderCellFactory} from './common/data-table/header-cell';
 export type {HeaderCellProps} from './common/data-table/header-cell';
 export {FormatterDropdown, default as OptionDropdown} from './common/data-table/option-dropdown';
@@ -330,6 +342,7 @@ export type {ColumnStatisticsTimeProps} from './common/data-table/column-statist
 export {STATS_WIDTH} from './common/data-table/column-statistics-components';
 export {default as DatasetLabel} from './common/dataset-label';
 export {default as FieldSelectorFactory} from './common/field-selector';
+export type {FieldSelectorProps} from './common/field-selector';
 export * from './common/field-token';
 export {default as FieldTokenFactory} from './common/field-token';
 export {default as FileDrop} from './common/file-uploader/file-drop';
@@ -369,12 +382,20 @@ export {default as TippyTooltip} from './common/tippy-tooltip';
 export {default as ToolbarItem} from './common/toolbar-item';
 export {default as VerticalToolbar} from './common/vertical-toolbar';
 export {MapViewStateContext, MapViewStateContextProvider} from './map-view-state-context';
+export type {MapViewStateContextType} from './map-view-state-context';
 export {default as EffectControlFactory} from './map/effects/effect-control';
 export {default as CloudTile} from './modals/cloud-tile';
 export {default as LoadingDialog} from './modals/loading-dialog';
 export {default as ShareMapUrlModalFactory, SharingUrl} from './modals/share-map-modal';
 export {default as ColorRangeSelectorFactory} from './side-panel/layer-panel/color-range-selector';
 export {default as CustomPaletteFactory} from './side-panel/layer-panel/custom-palette';
+export type {
+  CustomPaletteProps,
+  CustomPaletteSaveButtonProps,
+  RefreshAdditionalColorPaletteGroupsFunc,
+  SetColorUIFunc
+} from './side-panel/layer-panel/custom-palette';
+export type {ColorSelectorProps} from './side-panel/layer-panel/color-selector';
 
 // side pane components
 export {default as StyledDropdownSelect} from './common/item-selector/item-selector';
@@ -395,8 +416,10 @@ export {
 } from './side-panel/layer-panel/layer-panel-header';
 export {default as LayerTypeDropdownListFactory} from './side-panel/layer-panel/layer-type-dropdown-list';
 export {default as LayerTypeSelectorFactory} from './side-panel/layer-panel/layer-type-selector';
+export type {LayerTypeSelectorProps} from './side-panel/layer-panel/layer-type-selector';
 
 export {default as EffectConfiguratorFactory} from './effects/effect-configurator';
+export type {EffectConfiguratorProps} from './effects/effect-configurator';
 export {default as EffectJsonEditorFactory} from './effects/effect-json-editor';
 export {default as SurfaceFogElevationSectionFactory} from './effects/surface-fog-section';
 export {default as EffectListFactory} from './effects/effect-list';
@@ -447,8 +470,10 @@ export type {
 } from './common/data-table/option-dropdown';
 export type {DndContextComponent, DndContextProps} from './dnd-context';
 export type {FeatureActionPanelProps} from './editor/feature-action-panel';
+export type {TimeWidgetTopProps, TimeWidgetPlotUpdater} from './filters/types';
 export type {PlaybackControlsProps} from './common/animation-control/playback-controls';
-export type {MapContainerProps} from './map-container';
+export type {MapContainerProps, MapDeckRenderProps} from './map-container';
+export type {CustomGlobeBasemap, GlobeBasemapContext} from './map/globe-basemap';
 export type {MapControlProps} from './map/map-control';
 export type {MapNavigationControlProps} from './map/map-navigation-control';
 export type {MapDrawPanelProps} from './map/map-draw-panel';
@@ -483,7 +508,7 @@ export type {MapManagerProps} from './side-panel/map-manager';
 export type {LayerGroupColorPickerProps} from './side-panel/map-style-panel/map-layer-group-color-picker';
 export type {LayerGroupSelectorProps} from './side-panel/map-style-panel/map-layer-selector';
 export type {MapStyleSelectorProps} from './side-panel/map-style-panel/map-style-selector';
-export type {PanelHeaderProps} from './side-panel/panel-header';
+export type {PanelHeaderActionItem, PanelHeaderProps} from './side-panel/panel-header';
 export type {PanelTabProps} from './side-panel/panel-tab';
 export type {CollapseButtonProps, SideBarProps} from './side-panel/side-bar';
 
@@ -555,6 +580,7 @@ export {
   VisConfigSwitchFactory,
   appInjector
 };
+export type {InfoHelperProps} from './common/info-helper';
 export {
   DROPPABLE_MAP_CONTAINER_TYPE,
   SORTABLE_LAYER_TYPE,

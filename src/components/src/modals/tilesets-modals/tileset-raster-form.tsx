@@ -97,6 +97,9 @@ export function getDatasetAttributesFromRasterTile({
       // Persist raster server-related application config with the layer
       rasterServerUseLatestTitiler: appConfig.rasterServerUseLatestTitiler,
       rasterServerSupportsElevation: appConfig.rasterServerSupportsElevation,
+      ...(appConfig.rasterElevationSource
+        ? {rasterElevationSource: appConfig.rasterElevationSource}
+        : {}),
       rasterServerMaxRetries: appConfig.rasterServerMaxRetries,
       rasterServerRetryDelay: appConfig.rasterServerRetryDelay,
       rasterServerServerErrorsToRetry: appConfig.rasterServerServerErrorsToRetry,

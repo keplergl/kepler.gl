@@ -372,10 +372,11 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
   t.equal(confirmButton.text(), 'Confirm', 'should render confirm button');
   confirmButton.simulate('click');
 
-  // Confirm should result in at least a second update call
-  t.ok(
-    updateLayerVisualChannelConfig.args && updateLayerVisualChannelConfig.args.length >= 2,
-    'should call updateLayerVisualChannelConfig'
+  // Confirm should apply the custom scale without restoring the previous one first
+  t.equal(
+    updateLayerVisualChannelConfig.args.length,
+    3,
+    'confirm should call updateLayerVisualChannelConfig once'
   );
 
   const expectedArgs3 = [
@@ -384,7 +385,7 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
     {colorRange: ExpectedCustomPalette.customPalette}
   ];
   t.deepEqual(
-    updateLayerVisualChannelConfig.args[1],
+    updateLayerVisualChannelConfig.args[2],
     expectedArgs3,
     'should pass custom scale and custom colorRange'
   );
@@ -434,23 +435,14 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
   t.equal(quantileOption.text(), 'Quantile', '2nd scale option should be quantile');
   quantileOption.simulate('click');
 
-  const expectedArgs5 = [
-    {colorScale: 'quantize'},
-    'color',
-    {
-      colorRange: {
-        name: 'Uber Viz Sequential',
-        type: 'sequential',
-        category: 'Uber',
-        colors: ['#00939C', '#6BB5B9', '#AAD7D9', '#E6FAFA']
-      }
-    }
-  ];
+  // the custom colors stay, without the custom breaks
+  const {colorMap: _colorMap, ...paletteWithoutBreaks} = ExpectedCustomPalette.customPalette;
+  const expectedArgs5 = [{colorScale: 'quantile'}, 'color', {colorRange: paletteWithoutBreaks}];
 
   t.deepEqual(
-    updateLayerVisualChannelConfig.args[2],
+    updateLayerVisualChannelConfig.args[3],
     expectedArgs5,
-    'should pass custom scale and custom colorRange'
+    'should pass quantile scale and colorRange without colorMap'
   );
 
   t.deepEqual(setColorUI.args.length, 4, 'should not call setColorUI');

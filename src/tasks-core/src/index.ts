@@ -364,10 +364,11 @@ export const taskMiddleware =
     const dispatch = (nextAction: any) =>
       microtask.then(() => {
         // Follow-up actions belong to the same forwarded map instance unless
-        // the task explicitly chooses another destination.
+        // the task explicitly chooses another destination. Functions (redux
+        // thunks) are not actions, so they reach the store's middleware as is.
         const forwarded = action.meta?._forward_ === '@redux-forward/FORWARD';
         const scopedAction =
-          forwarded && nextAction && !nextAction.meta?._forward_
+          forwarded && nextAction && typeof nextAction !== 'function' && !nextAction.meta?._forward_
             ? {
                 type: nextAction.type,
                 payload: {
@@ -437,11 +438,11 @@ function runSync(task: TaskDescriptor, simulator: RunnerFn): any {
 }
 
 /** Simulate a task succeeding with a given value */
-export const succeedTaskInTest = (task: TaskDescriptor, value: any): any =>
+export const succeedTaskInTest = (task: TaskDescriptor, value?: any): any =>
   runSync(task, (_effect, resolve) => resolve(value));
 
 /** Simulate a task failing with a given reason */
-export const errorTaskInTest = (task: TaskDescriptor, reason: any): any =>
+export const errorTaskInTest = (task: TaskDescriptor, reason?: any): any =>
   runSync(task, (_effect, _resolve, reject) => reject(reason));
 
 /** Simulate a task with a custom runner (for complex scenarios) */
@@ -482,6 +483,8 @@ export const getGlobalTaskQueue = getQueue;
 // Default export — Task static API surface
 // ---------------------------------------------------------------------------
 
+/** Tasks created by the `Task` factories below. */
+type Task = TaskDescriptor;
 const Task = {all, allSettled, fromCallback, fromPromise, fromPromiseWithProgress};
 export {Task};
 export default Task;

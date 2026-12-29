@@ -95,6 +95,15 @@ describe('RadiusLegend', () => {
     }
   });
 
+  test('shows the maximum value when a visible radius range is too narrow for ticks', () => {
+    const {container} = renderWithTheme(
+      <RadiusLegend {...props} domain={[20, 80]} range={[6.3, 8.4]} />
+    );
+    expect(screen.getByText('80')).toBeInTheDocument();
+    expect(circles(container)).toHaveLength(1);
+    expect(Number(circles(container)[0].getAttribute('r'))).toBeGreaterThan(0);
+  });
+
   test('omits the legend when the radius range has no room for ticks', () => {
     const {container} = renderWithTheme(<RadiusLegend {...props} range={[0, 0]} />);
     expect(container).toBeEmptyDOMElement();

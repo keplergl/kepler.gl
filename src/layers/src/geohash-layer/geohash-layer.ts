@@ -4,7 +4,7 @@
 import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {GeohashLayer as DeckGeohashLayer} from '@deck.gl/geo-layers';
 import {GeoJsonLayer} from '@deck.gl/layers';
-import type {Feature} from 'geojson';
+import type {Feature, MultiPolygon, Polygon} from 'geojson';
 import {
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
@@ -38,7 +38,7 @@ import {
   normalizeGeohash,
   validGeohash
 } from './geohash-utils';
-import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {DataContainerInterface, createDataContainer, isInPolygon} from '@kepler.gl/utils';
 import {applyDefaultColorField} from '../layer-color-utils';
 
 export type GeohashLayerVisConfigSettings = {
@@ -304,6 +304,11 @@ export default class GeohashGeometryLayer extends Layer {
         columns
       }))
     };
+  }
+
+  isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon | MultiPolygon>) {
+    const center = getGeohashCenter(data.valueAt(index, this.config.columns.token.fieldIdx));
+    return Boolean(center && isInPolygon(center, polygon));
   }
 
   calculateDataAttribute({filteredIndex}: KeplerTable, getGeohashToken) {

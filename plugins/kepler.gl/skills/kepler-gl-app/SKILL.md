@@ -1,6 +1,6 @@
 ---
 name: kepler-gl-app
-description: Create and configure kepler.gl map layers (point, flow, flowField, arc, line, grid, hexagon, geojson, cluster, heatmap, h3, trip, s2) from datasets, animate them over time, compare them side by side, change the basemap, switch between the 2D, 3D and globe views, update layer colors, load data from a URL, add columns, manage bookmarks and camera tours, add and list annotations, and configure zoom fades.
+description: Inspect and edit layers only on an already attached native WebMCP map or separately configured map server (“在已连接的 WebMCP 地图中调整图层”). Reuse that page and its available tools without opening a tab. Use live-map for sessions started by the Live bridge or requests to open a new editable browser map.
 ---
 
 # Kepler map management
@@ -48,7 +48,7 @@ not this one.
 | `map.reorder-layers`     | Set `layerIds` to every current layer ID exactly once, topmost first; keep each group contiguous. |
 | `map.remove-layer`       | Remove `layerId` with native cleanup, keeping its dataset and other layers. |
 | `map.remove-dataset`     | Remove `dataId` and its layers with native cleanup; `dryRun:true` previews `affectedLayerIds`. |
-| `map.add-time-filter`    | Animate a NON-trip layer over a TIMESTAMP/DATE column.         |
+| `map.add-time-filter`    | Animate a NON-trip layer over a TIMESTAMP column.              |
 | `map.time-filter`        | Create, inspect and update shared timestamp/start-end filters. |
 | `map.data-playback`      | Inspect, play, pause, seek or reset a native data clock.        |
 | `map.toggle-time-filter` | Show/hide the enlarged time controller at the bottom of the map. |
@@ -71,7 +71,7 @@ not this one.
 | `map.create-table`       | Create a NEW dataset via SQL (original untouched — call `map.add-layer`). |
 | `map.get-dataset-context` | List all loaded datasets with their fields and layer configurations. |
 | `map.get-boundary`       | Read the current map view's bounding box.                      |
-| `map.load-tileset`       | Import vector/raster tiles, WMS, 3D tiles or a bitmap (then call `map.add-layer`). |
+| `map.load-tileset`       | Import vector/raster tiles, WMS, ArcGIS, 3D tiles or a bitmap (then call `map.add-layer`). |
 | `map.load-zarr`          | Import a remote Zarr store's metadata (then call `map.add-layer`). |
 | `map.camera-bookmarks`   | List, save, remove, or go to a saved camera view.               |
 | `map.camera-tour`        | Get/set location-animation stops, seek, play or pause. |
@@ -122,7 +122,7 @@ Once connected, the page supplies the actual catalog. The demo omits the DuckDB-
 `map.create-table`, `map.add-column`, and `map.save-data` in both browser WebMCP
 and the bridged demo session.
 
-`map.add-layer` also accepts `contour`, `voronoi`, and `zarr`, with their
+`map.add-layer` also accepts `contour`, `donut`, `voronoi`, and `zarr`, with their
 options described below. The stdio bridge replaces the namespace dot with
 an underscore: for example, `map.camera-bookmarks` becomes
 `map_camera-bookmarks`. Dispatchers use the dotted command IDs.
@@ -142,6 +142,7 @@ an underscore: for example, `map.camera-bookmarks` becomes
   geometryColumn `"_geojson"`.
 - Time-animated movement → `trip`.
 - Scalar levels or point-count contours → `contour` with optional `contour.weightColumn`.
+- Composition of several numeric fields per location → `donut` with `donut.categories`.
 - Nearest-site cells → `voronoi` with optional `voronoi.boundsPadding`.
 - Multidimensional raster slices → `map.load-zarr`, then a `zarr` layer.
 
@@ -255,7 +256,7 @@ H3 layer:
 ```
 
 `map.add-layer` returns `dateTimeColumns` when the dataset has TIMESTAMP/DATE
-fields — see "Time animation" below for the follow-up.
+fields. Only TIMESTAMP fields can animate; convert date-only fields first.
 
 ### Layer Range Options
 
@@ -268,6 +269,23 @@ controls the output sizes when the corresponding size field is selected.
 Other supported ranges, such as GeoJSON `sizeRange`/`heightRange`, grid
 `percentile`, and H3 `coverageRange`, are discovered from the layer's own settings.
 Invalid options reject the whole update and preserve the previous values.
+
+### Point Size Units
+
+Point, Icon and GeoJSON point layers accept `sizeUnits` in `map.set-layer-options`
+or `map.add-layer.options`. The layer panel has no control for it.
+
+- `auto` (default): the layer's own zoom scaling.
+- `pixels`: constant screen size at every zoom.
+- `meters`: ground size, for example a 2 km radius.
+- `common`: meters at the equator. Sizes stay constant relative to the flat map at
+  every latitude. On a globe this is the same as `meters`.
+
+Set the radius in the same call, for example `{"sizeUnits": "meters", "radius": 2000}`.
+The units also apply to `radiusRange` when a size field is set. `meters` and
+`common` accept radii up to 10,000,000. Set a radius in the normal range again when
+returning to `auto` or `pixels`. Prefer `sizeUnits` over `fixedRadius`, which needs a
+size field. Stroke widths are not affected.
 
 ### Point Glow and Pulse / Ripple
 
@@ -331,7 +349,7 @@ separate from the Contour layer.
 ### 2. Time animation (NON-trip layers)
 
 When the user asks how something changed/evolved/trended over time and the
-source dataset has a TIMESTAMP/DATE column, build a SINGLE layer and animate
+source dataset has a TIMESTAMP column, build a SINGLE layer and animate
 it with `map.add-time-filter` — do NOT create a separate static layer per
 time step. A stack of snapshot layers does not convey motion and clutters the
 map; the animated layer is the deliverable.
@@ -339,8 +357,11 @@ map; the animated layer is the deliverable.
 - BEFORE creating any layer for a temporal request, DECLARE the expected
   layer count: a change-over-time request ⇒ exactly **1** layer. If you find
   yourself about to issue a 2nd `map.add-layer`, STOP — you have erred.
-- `map.add-layer` returns `dateTimeColumns` when timestamp/date fields are
-  detected. Pass the first one to `map.add-time-filter`.
+- `map.add-layer` lists both DATE and TIMESTAMP field names in `dateTimeColumns`.
+  Use the dataset's field types from `map.get-dataset-context` to choose the
+  TIMESTAMP field for the requested animation. If the relevant field is a DATE,
+  convert it to a TIMESTAMP column first. Pass the timestamp column's name to
+  `map.add-time-filter`.
 - If the column is an integer/string epoch, build a real TIMESTAMP column
   first (Kepler.gl cannot handle negative epochs) — NEVER pass an
   integer/string column directly.
@@ -520,6 +541,22 @@ axis rather than a table time filter. To revise a layer, use
 The store must allow browser access
 (CORS); exports retain its URL and settings, not the remote raster data.
 
+### Donut layer (`layerType: "donut"`)
+
+Each ring shows how 1 to 6 nonnegative numeric fields add up at a location. Nearby
+rings merge as you zoom out, and their values are summed. Position columns are
+detected, or pass `latitudeColumn`/`longitudeColumn` or `geometryColumn`:
+
+```json
+{"datasetName": "plants", "layerType": "donut", "donut": {"categories": [
+  {"field": "solar", "label": "Solar", "color": [246, 201, 62]}, {"field": "wind"}]}}
+```
+
+`label` defaults to the field name and `color` (RGB 0–255) to a built-in palette.
+`simpleColor`, `colorBy` and `colorMap` do not apply. Set `radius`, `clusterRadius`
+and `showTotal` through `options`. To change the segments later, pass the complete
+list as `donut` to `map.set-layer-options`; `map.get-layer-options` returns it.
+
 ### Voronoi Mosaic layer (`layerType: "voronoi"`)
 
 Call `map.add-layer` with `layerType: "voronoi"`, optional
@@ -538,10 +575,11 @@ and `icon` column mappings. Models use `"3D"` with `lat`/`lng` (optional
 For remote layers, call `map.load-tileset` with `datasetName`, `type`, and
 `url`, then `map.add-layer` with the returned `datasetId` and `layerType`.
 Types are `vectorTile` (MVT/PMTiles), `rasterTile` (STAC/PMTiles), `wms`,
-`tile3d` (tileset JSON), and `bitmap` (also requires `[west,south,east,north]`
+`arcgisImage` (public ArcGIS MapServer or ImageServer), `tile3d` (tileset JSON), and `bitmap` (also requires `[west,south,east,north]`
 `bounds`). Vector tiles optionally take `metadataUrl`; STAC rasters require
 `rasterTileServerUrls` unless the host configures a TiTiler server. For WMS, select a returned service-layer name using
-`map.set-layer-options.wmsLayer`. Preserve source URLs when exporting.
+`map.set-layer-options.wmsLayer`. For ArcGIS, pass a returned `name` (a sublayer id or raster function) as
+`map.set-layer-options.arcgisLayer`; an empty string restores the default view. Preserve source URLs when exporting.
 
 For Google Photorealistic 3D Tiles, first configure a Google dataset and its
 access token through the native 3D Tiles importer. Use that dataset's ID as
@@ -707,18 +745,17 @@ change to land in the existing dataset.
 - `3d` — the flat map tilted (pitch 50). For extruded buildings, 3D layers and a
   more dramatic camera; it is **not** a globe.
 - `globe` — the 3D globe with atmosphere. Use it when the data spans the world
-  (global trips, arcs, lines, points, clusters, hexagons, grids, GeoJSON), so
-  the user sees the whole planet instead of a distorted flat world.
+  (global trips, arcs, flows, lines, points, clusters, hexagons, grids,
+  GeoJSON), so the user sees the whole planet instead of a distorted flat world.
 
 Switching to `globe` clamps zoom into the globe's range; switching back to
 `2d`/`3d` restores the normal range. The camera mode is independent of the
 basemap, so set both when the user asks for a "dark globe" and the like.
 
-- **Keep `flow` and `flowField` layers off the globe.** Neither is supported
-  there yet — flow arrows collapse when seen edge-on, and the flow field's
-  clipping is mercator-only. Create a global flow field on the 2d map; if the
-  user wants a globe view of global movement, use `arc`, `line` or `trip`
-  instead, or tell them the field layer needs the flat map.
+- **Keep `flowField`, `voronoi`, `s2`, `tile3d` and `zarr` layers off the
+  globe.** They are not supported there. Create a global flow field on the 2d
+  map; if the user wants a globe view of global movement, use `flow`, `arc`,
+  `line` or `trip` instead, or tell them the field layer needs the flat map.
 - Do not switch modes unless the user asks for it or the data's global extent
   makes it clearly better; a map that suddenly becomes a globe is surprising.
 
@@ -879,7 +916,11 @@ or `bottom`. Leader settings apply to point, arrow and circle annotations.
 
 For a distance ruler, use `kind: "ruler"` and provide both `anchorPoint` and
 `endPoint`. The distance is shown by default; an optional `label` adds a
-caption. Specify `mapIndex` (0 or 1) only to pin the annotation to a split-map
+caption. For a dashed or dotted line, set `lineStyle`, e.g.
+`{"dash":"dashed"}`; it does not change the distance format. To show movement
+from `anchorPoint` to `endPoint`, use `{"dash":"arrows"}`: arrowheads along the
+path replace the line. `arrowScale`, `arrowWidth` and `arrowSpacing` adjust them,
+and `lineColor` colors them. Specify `mapIndex` (0 or 1) only to pin the annotation to a split-map
 pane. `isVisible` controls visibility.
 
 Use `map.get-annotations` with `{}` to find existing ids and inspect effective
@@ -1052,9 +1093,9 @@ require a host export workflow.
 - If you loaded data, confirm the dataset was loaded and a layer was created.
 - If you read the map boundary, report the northwest and southeast
   coordinates.
-- If `map.add-layer` returned `dateTimeColumns` and the user asked about
-  change over time, you MUST follow up with `map.add-time-filter` on the first
-  returned column — do not leave the temporal hint unactioned.
+- For change over time on a non-trip layer, confirm that `map.add-time-filter`
+  succeeded on the selected TIMESTAMP field. If the source field was a DATE,
+  use its converted TIMESTAMP column.
 
 ## Cross-surface reference
 

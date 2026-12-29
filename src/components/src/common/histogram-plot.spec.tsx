@@ -148,6 +148,20 @@ describe('HistogramPlot categorical bins', () => {
     expect(brushIndex).toBeGreaterThan(svgChildren.indexOf(clip));
   });
 
+  test('draws the brush for bins without counts and gives their space to other datasets', () => {
+    const tiles = bins.map(({x0, x1}) => ({x0, x1, count: 0, indexes: []}));
+    const alone = setup({histogramsByGroup: {tiles}});
+    expect(alone.container.querySelector('.test-brush')).toBeInTheDocument();
+    alone.unmount();
+
+    const barsOf = view =>
+      Array.from<Element>(view.container.querySelectorAll('.histogram-segment')).map(geometry);
+    const table = setup({histogramsByGroup: {data: bins}});
+    const expected = barsOf(table);
+    table.unmount();
+    expect(barsOf(setup({histogramsByGroup: {tiles, data: bins}}))).toEqual(expected);
+  });
+
   test('keeps ungrouped and masked histograms unchanged and renders no empty plot', () => {
     const ungrouped = bins.map(({segments, ...bin}) => bin);
     const view = setup({histogramsByGroup: {data: ungrouped}});

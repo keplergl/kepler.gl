@@ -147,9 +147,10 @@ interface TypeaheadProps {
   onKeyUp?: KeyboardEventHandler<HTMLDivElement>;
   onFocus?: (event: React.FocusEvent<HTMLDivElement>) => void;
   onBlur?: (event: React.FocusEvent<HTMLInputElement>) => void;
-  filterOption?: string | ((o: Option, s: string) => boolean);
-  searchOptions?: (o: Option, s: string) => boolean;
-  displayOption?: string | ((o: Option) => string);
+  filterOption?: string | ((query: string, option: Option) => boolean);
+  searchOptions?: (query: string, options: ReadonlyArray<Option>) => ReadonlyArray<Option>;
+  /** Renders a dropdown option. Input and search accessors continue to use text. */
+  displayOption?: string | ((o: any) => React.ReactNode);
   inputDisplayOption?: string | ((o: Option) => string);
   formInputOption?: string | ((o: Option) => string);
   defaultClassNames?: boolean;
@@ -364,7 +365,12 @@ class Typeahead extends Component<TypeaheadProps, TypeaheadState> {
   };
 
   _onEnter = event => {
-    const selection = this.getSelection() ?? this._getCustomValue();
+    // With nothing highlighted, a typed filter picks its first result, like Tab does
+    const hasTypedFilter = this.props.searchable && Boolean(this.state.entryValue?.trim());
+    const selection =
+      this.getSelection() ??
+      this._getCustomValue() ??
+      (hasTypedFilter ? this.state.searchResults[0] : null);
     if (!selection) {
       this.props.onKeyDown?.(event);
     }

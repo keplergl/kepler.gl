@@ -1,7 +1,7 @@
 {
   "name": "@kepler.gl/charts",
   "author": "Shan He <shan@uber.com>",
-  "version": "3.3.0-alpha.37",
+  "version": "3.3.0-alpha.49",
   "description": "kepler.gl chart panel types, builders and renderers",
   "license": "MIT",
   "main": "dist/cjs/index.js",
@@ -27,13 +27,14 @@
     "dist"
   ],
   "dependencies": {
-    "@kepler.gl/types": "3.3.0-alpha.37",
+    "@kepler.gl/types": "3.3.0-alpha.49",
     "@types/d3-array": "^2.8.0",
     "@types/d3-time": "^2",
     "@types/react": "^19.0.0",
     "@types/styled-components": "^5.1.32",
     "d3-array": "^2.8.0",
     "d3-time": "^2.1.1",
+    "fast-json-stable-stringify": "^2.1.0",
     "styled-components": "6.4.3"
   },
   "peerDependencies": {

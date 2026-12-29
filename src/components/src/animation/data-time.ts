@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import type {AnimationConfig, Filter, LayerAnimatableProp, TimeRangeFilter} from '@kepler.gl/types';
-import {getAnimatedNumber, getLayerPropertyTransitions} from '@kepler.gl/utils';
+import type {
+  AnimationConfig,
+  Filter,
+  LayerAnimatableProp,
+  RangeFilter,
+  TimeRangeFilter
+} from '@kepler.gl/types';
+import {
+  getAnimatedNumber,
+  getLayerPropertyTransitions,
+  getRangeFilterProperties
+} from '@kepler.gl/utils';
 
 export type DataTimeSource = {
   animationConfig?: Partial<AnimationConfig>;
@@ -12,9 +22,9 @@ export type DataTimeSource = {
 export type DataTimeTarget = {
   id: string;
   label: string;
-  timezone: string;
-  filter?: TimeRangeFilter;
-  property: Extract<LayerAnimatableProp, {type?: 'number'}>;
+  timezone?: string;
+  filter?: TimeRangeFilter | RangeFilter;
+  properties: Extract<LayerAnimatableProp, {type?: 'number'}>[];
   config: Pick<AnimationConfig, 'propertyTransitions'>;
 };
 
@@ -30,7 +40,7 @@ export function getDataTimeTargets({
   layers
 }: DataTimeSource): DataTimeTarget[] {
   const targets: DataTimeTarget[] = [];
-  const descriptor = (range: [number, number]): DataTimeTarget['property'] => ({
+  const descriptor = (range: [number, number]): DataTimeTarget['properties'][number] => ({
     name: 'dataTime',
     label: 'Data time',
     range,
@@ -42,21 +52,31 @@ export function getDataTimeTargets({
       label: 'Shared trip time',
       timezone: animationConfig.timezone || 'UTC',
       config: animationConfig,
-      property: descriptor(animationConfig.domain)
+      properties: [descriptor(animationConfig.domain)]
     });
   }
   for (const entry of filters ?? []) {
-    if (entry.type !== 'timeRange' || !validDomain(entry.domain) || !validDomain(entry.value))
-      continue;
-    const filter = entry as TimeRangeFilter;
-    targets.push({
-      id: 'filter:' + filter.id,
-      label: [...new Set(filter.name?.filter(Boolean))].join(', ') || filter.id,
-      timezone: filter.timezone || 'UTC',
-      config: filter,
-      filter,
-      property: descriptor(entry.domain)
-    });
+    const id = 'filter:' + entry.id;
+    const label = [...new Set(entry.name?.filter(Boolean))].join(', ') || entry.id;
+    if (entry.type === 'range') {
+      const properties = getRangeFilterProperties(entry);
+      if (properties.length)
+        targets.push({id, label, config: entry, filter: entry as RangeFilter, properties});
+    } else if (
+      entry.type === 'timeRange' &&
+      validDomain(entry.domain) &&
+      validDomain(entry.value)
+    ) {
+      const filter = entry as TimeRangeFilter;
+      targets.push({
+        id,
+        label,
+        timezone: filter.timezone || 'UTC',
+        config: filter,
+        filter,
+        properties: [descriptor(entry.domain)]
+      });
+    }
   }
   const counts = new Map<string, number>();
   for (const {label} of targets) counts.set(label, (counts.get(label) ?? 0) + 1);
@@ -70,15 +90,18 @@ export function getDataTimeTargets({
 export function getDataTimeTracks(source: DataTimeSource) {
   if (
     !source.animationConfig?.propertyTransitions?.dataTime?.length &&
-    !source.filters?.some(filter => filter.propertyTransitions?.dataTime?.length)
+    !source.filters?.some(filter => filter.propertyTransitions)
   )
     return [];
   return getDataTimeTargets(source)
     .filter(target => target.filter?.enabled !== false)
-    .map(target => ({
-      ...target,
-      transitions: getLayerPropertyTransitions(target.config, 'dataTime', target.property)
-    }))
+    .flatMap(target =>
+      target.properties.map(property => ({
+        ...target,
+        property,
+        transitions: getLayerPropertyTransitions(target.config, property.name, property)
+      }))
+    )
     .filter(track => track.transitions.length);
 }
 
@@ -106,12 +129,20 @@ export function filterWindowAt(filter: TimeRangeFilter, time: number): [number, 
 }
 
 export function getDataTimeSettings(source: DataTimeSource, elapsed?: number | null) {
-  const changedFilters = new Map<string, TimeRangeFilter>();
+  const changedFilters = new Map<string, TimeRangeFilter | RangeFilter>();
   let tripTime: number | null = null;
   if (typeof elapsed === 'number' && Number.isFinite(elapsed)) {
+    const ranges = new Map<RangeFilter, {min?: number; max?: number}>();
     for (const track of getDataTimeTracks(source)) {
       const valueAtTime = getAnimatedNumber(track.transitions, elapsed);
       if (valueAtTime === null) continue;
+      if (track.filter?.type === 'range') {
+        const bounds = ranges.get(track.filter) ?? {};
+        if (track.property.name === 'rangeMin') bounds.min = valueAtTime;
+        else bounds.max = valueAtTime;
+        ranges.set(track.filter, bounds);
+        continue;
+      }
       const time = Math.round(valueAtTime);
       if (!track.filter) {
         tripTime = time;
@@ -121,6 +152,16 @@ export function getDataTimeSettings(source: DataTimeSource, elapsed?: number | n
       if (value && (value[0] !== track.filter.value[0] || value[1] !== track.filter.value[1])) {
         changedFilters.set(track.filter.id, {...track.filter, value});
       }
+    }
+    // Evaluate both tracks before clamping. A moving bound stops at its fixed
+    // counterpart. When both move, collapse a crossed interval at the upper bound.
+    for (const [filter, {min, max}] of ranges) {
+      const [start, end] = filter.value;
+      const value: [number, number] = [
+        min === undefined ? start : Math.min(min, max ?? end),
+        min === undefined ? Math.max(start, max ?? end) : max ?? end
+      ];
+      if (value[0] !== start || value[1] !== end) changedFilters.set(filter.id, {...filter, value});
     }
   }
   return {tripTime, changedFilters};

@@ -25,6 +25,15 @@ const TEST_CASES = [
     expected: {geocoder: {enabled: true, limitSearch: false, focusMode: 'centerPin'}}
   },
   {
+    testMessage: 'interactionConfig keeps location info on when any map turned it on',
+    propName: 'interactionConfig',
+    configsToMerge: [
+      {geocoder: {enabled: true, showLocationInfo: false}},
+      {geocoder: {enabled: true, showLocationInfo: true}}
+    ],
+    expected: {geocoder: {enabled: true, limitSearch: false, showLocationInfo: true}}
+  },
+  {
     testMessage:
       "interactionConfig (with input configs' tooltips.fieldsToShow with no repeated fields)",
     propName: 'interactionConfig',
@@ -233,7 +242,12 @@ const TEST_CASES = [
         tooltip: {enabled: false, fieldsToShow: {}, compareMode: false, compareType: 'absolute'},
         brush: {enabled: false, size: 0.5},
         coordinate: {enabled: false},
-        legend: {enabled: true, hideInvisibleLayers: true}
+        legend: {
+          enabled: true,
+          hideInvisibleLayers: true,
+          highlightRanges: true,
+          fadeOtherLayers: true
+        }
       }
     ],
     expected: {
@@ -245,7 +259,12 @@ const TEST_CASES = [
       },
       brush: {enabled: false, size: 0.5},
       coordinate: {enabled: false},
-      legend: {enabled: true, hideInvisibleLayers: true}
+      legend: {
+        enabled: true,
+        hideInvisibleLayers: true,
+        highlightRanges: true,
+        fadeOtherLayers: true
+      }
     }
   },
   {

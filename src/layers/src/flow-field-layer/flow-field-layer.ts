@@ -31,6 +31,7 @@ import {
 } from '@kepler.gl/constants';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {Field, LayerBaseConfig, LayerColorConfig, LayerSizeConfig} from '@kepler.gl/types';
+import type {DataContainerInterface} from '@kepler.gl/utils';
 import {DATA_TYPES} from 'type-analyzer';
 import Layer, {LayerBaseConfigPartial} from '../base-layer';
 import {getFilterDataFunc} from '../aggregation-layer';
@@ -275,7 +276,7 @@ function geojsonFieldNames(fields: Field[]): string[] {
     .map(f => f.name);
 }
 
-function getGeoArrowEncoding(field: Field | undefined): string | undefined {
+function getGeoArrowEncoding(field: Pick<Field, 'metadata'> | undefined): string | undefined {
   if (!field?.metadata) {
     return undefined;
   }
@@ -1740,6 +1741,27 @@ export default class FlowFieldLayer extends Layer {
     return {props, altProps, foundLayers};
   }
 
+  getPositionAccessor(dataContainer: DataContainerInterface, dataset?: KeplerTable) {
+    const {lat, lng, geojson} = this.config.columns;
+    // Prefer lat/lng when both are set; GeoJSON is the fallback position source.
+    if (hasLatLngPosition(this.config.columns)) {
+      return ({index}: {index: number}, container = dataContainer): [number, number] | null => {
+        const latitude = container.valueAt(index, lat.fieldIdx);
+        const longitude = container.valueAt(index, lng.fieldIdx);
+        return Number.isFinite(latitude) && Number.isFinite(longitude) ? [longitude, latitude] : null;
+      };
+    }
+    if (hasGeojsonPosition(this.config.columns)) {
+      const fieldIndex = geojson.fieldIdx;
+      const encoding = getGeoArrowEncoding(
+        dataset?.fields?.[fieldIndex] ?? dataContainer.getField?.(fieldIndex)
+      );
+      return ({index}: {index: number}, container = dataContainer) =>
+        centroidFromRawFeature(container.valueAt(index, fieldIndex), encoding);
+    }
+    return () => null;
+  }
+
   formatLayerData(datasets: any) {
     this.updateMeta({bounds: null});
     // Streamline colors use the grid speed, not a copied color-by-field channel.
@@ -1756,7 +1778,7 @@ export default class FlowFieldLayer extends Layer {
     if (!dataset) {
       return {};
     }
-    const {dataContainer, fields, gpuFilter} = dataset;
+    const {dataContainer, gpuFilter, filteredIndexByLayer} = dataset;
     // Numeric GPU filters are not included in the CPU index, but the grid is built on CPU.
     const hasFilter = Object.values(gpuFilter.filterValueUpdateTriggers).some(
       trigger => trigger !== null
@@ -1764,54 +1786,23 @@ export default class FlowFieldLayer extends Layer {
     const filterData = hasFilter
       ? getFilterDataFunc(gpuFilter.filterRange, gpuFilter.filterValueAccessor(dataContainer)())
       : null;
-    const filteredIndex = filterData
-      ? dataset.filteredIndex.filter(index => filterData({index}))
-      : dataset.filteredIndex;
-    const {lat, lng, geojson, u, v, speed, direction, altitude} = this.config.columns;
+    const selected = filteredIndexByLayer?.[this.id] ?? dataset.filteredIndex;
+    const filteredIndex = filterData ? selected.filter(index => filterData({index})) : selected;
+    const {u, v, speed, direction, altitude} = this.config.columns;
     const mode = normalizeColumnMode(this.config.columnMode);
-    // Prefer lat/lng when both are set; GeoJSON is the fallback position source.
-    const useGeojson =
-      hasGeojsonPosition(this.config.columns) && !hasLatLngPosition(this.config.columns);
     const altitudeMode = isElevationMode(mode);
     const speedMode = isSpeedDirMode(mode);
 
-    if (useGeojson) {
-      if (!geojson || geojson.fieldIdx < 0) {
-        return {};
-      }
-    } else if (!lat || lat.fieldIdx < 0 || !lng || lng.fieldIdx < 0) {
+    if (!hasLatLngPosition(this.config.columns) && !hasGeojsonPosition(this.config.columns)) {
       return {};
     }
 
-    const geoEncoding = useGeojson ? getGeoArrowEncoding(fields?.[geojson.fieldIdx]) : undefined;
-
-    const readLatLng = (
-      idx: number,
-      container = dataContainer
-    ): {lat: number; lng: number} | null => {
-      if (useGeojson) {
-        const centroid = centroidFromRawFeature(
-          container.valueAt(idx, geojson.fieldIdx),
-          geoEncoding
-        );
-        if (!centroid) {
-          return null;
-        }
-        return {lng: centroid[0], lat: centroid[1]};
-      }
-      const latVal = container.valueAt(idx, lat.fieldIdx);
-      const lngVal = container.valueAt(idx, lng.fieldIdx);
-      if (!Number.isFinite(latVal) || !Number.isFinite(lngVal)) {
-        return null;
-      }
-      return {lat: latVal, lng: lngVal};
-    };
-
+    const getPosition = this.getPositionAccessor(dataContainer, dataset);
     // Zoom to layer uses the dataset's positions, independently of flow values and filters.
-    const bounds = this.getPointsBounds(dataContainer, ({index}, container) => {
-      const position = readLatLng(index, container);
-      return position ? [position.lng, position.lat] : [];
-    });
+    const bounds = this.getPointsBounds(
+      dataContainer,
+      (row, container) => getPosition(row, container) ?? []
+    );
     this.updateMeta({bounds});
 
     if (altitudeMode) {
@@ -1821,12 +1812,12 @@ export default class FlowFieldLayer extends Layer {
       const altPoints: AltitudePoint[] = [];
       for (let i = 0; i < filteredIndex.length; i++) {
         const idx = filteredIndex[i];
-        const pos = readLatLng(idx);
+        const pos = getPosition({index: idx});
         const altVal = dataContainer.valueAt(idx, altitude.fieldIdx);
         if (!pos || !Number.isFinite(altVal)) {
           continue;
         }
-        altPoints.push({lat: pos.lat, lng: pos.lng, alt: altVal});
+        altPoints.push({lat: pos[1], lng: pos[0], alt: altVal});
       }
       this._resetViewportStates();
       const grid = buildGridFromAltitude(
@@ -1850,7 +1841,7 @@ export default class FlowFieldLayer extends Layer {
     const points: FlowPoint[] = [];
     for (let i = 0; i < filteredIndex.length; i++) {
       const idx = filteredIndex[i];
-      const pos = readLatLng(idx);
+      const pos = getPosition({index: idx});
       if (!pos) continue;
       let uu;
       let vv;
@@ -1869,8 +1860,8 @@ export default class FlowFieldLayer extends Layer {
       const altVal =
         altitude?.fieldIdx > -1 ? dataContainer.valueAt(idx, altitude.fieldIdx) : undefined;
       points.push({
-        lat: pos.lat,
-        lng: pos.lng,
+        lat: pos[1],
+        lng: pos[0],
         u: uu,
         v: vv,
         ...(Number.isFinite(altVal) ? {alt: altVal} : {})

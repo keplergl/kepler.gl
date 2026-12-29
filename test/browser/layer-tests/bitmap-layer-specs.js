@@ -4,6 +4,7 @@
 import test from 'tape-catch';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {DatasetType} from '@kepler.gl/constants';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {validateLayerWithData} from '@kepler.gl/reducers';
 import {visStateSchema, CURRENT_VERSION} from '@kepler.gl/schemas';
 import {LayerManager, WebMercatorViewport, _GlobeViewport as GlobeViewport} from '@deck.gl/core';
@@ -597,6 +598,131 @@ test('#BitmapOverlayLayer -> dragging the center handle translates the rectangle
   t.end();
 });
 
+test('#BitmapOverlayLayer -> the image follows a large rectangle while it is dragged', t => {
+  const layer = createBitmapLayer({
+    visConfig: {editBounds: true, boundsWest: -125, boundsSouth: 25, boundsEast: -65, boundsNorth: 50}
+  });
+  let redraws = 0;
+  const render = () =>
+    layer.renderLayer({
+      data: layer.formatLayerData(MOCK_DATASETS),
+      mapState: {globe: {enabled: false}},
+      visible: true,
+      layerCallbacks: {onRedrawNeeded: () => redraws++}
+    });
+  const editor = render().find(l => l.id === `${layer.id}-edit`);
+  const props = {
+    data: editor.props.data,
+    selectedIndexes: editor.props.selectedFeatureIndexes,
+    modeConfig: editor.props.modeConfig,
+    onEdit: editor.props.onEdit,
+    onUpdateCursor: () => {}
+  };
+  const mode = editor.props.mode;
+  const handle = mode
+    .getGuides(props)
+    .features.find(f => f.properties.editHandleType === BITMAP_MOVE_HANDLE_TYPE);
+  const picks = [{isGuide: true, object: handle}];
+  const start = handle.geometry.coordinates;
+  const drag = mapCoords => ({
+    picks,
+    pointerDownPicks: picks,
+    mapCoords,
+    pointerDownMapCoords: start,
+    cancelPan: () => {}
+  });
+
+  mode.handleStartDragging(drag(start), props);
+  mode.handleDragging(drag([start[0] + 10, start[1] + 20]), props);
+
+  const rendered = render();
+  const bitmap = rendered[0];
+  const editing = rendered.find(l => l.id === `${layer.id}-edit`);
+  const corners = editing.props.data.features[0].geometry.coordinates[0].slice(0, -1);
+  t.deepEqual(
+    corners,
+    [
+      [-115, 70],
+      [-55, 70],
+      [-55, 45],
+      [-115, 45]
+    ],
+    'every corner moves by the same longitude and latitude'
+  );
+  t.deepEqual(bitmap.props.bounds, [-115, 45, -55, 70], 'the image follows the outline mid-drag');
+  t.deepEqual(
+    [layer.config.visConfig.boundsWest, layer.config.visConfig.boundsNorth],
+    [-125, 50],
+    'saved bounds wait for the drag to end'
+  );
+
+  mode.handleDragging(drag([start[0], start[1] + 80]), props);
+  const lats = render()
+    .find(l => l.id === `${layer.id}-edit`)
+    .props.data.features[0].geometry.coordinates[0].map(c => c[1]);
+  t.equal(Math.max(...lats), 90, 'the image stops at the pole');
+  t.equal(Math.max(...lats) - Math.min(...lats), 25, 'and keeps its height');
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> dragging the center handle across the dateline does not jump a world', t => {
+  const mode = new BitmapBoundsEditMode();
+  let lastEdit = null;
+  const props = {
+    data: {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {shape: 'Rectangle'},
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [170, 10],
+                [178, 10],
+                [178, 0],
+                [170, 0],
+                [170, 10]
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    selectedIndexes: [0],
+    modeConfig: {lockRectangles: true},
+    onEdit: action => {
+      lastEdit = action;
+    },
+    onUpdateCursor: () => {}
+  };
+  const handle = mode
+    .getGuides(props)
+    .features.find(f => f.properties.editHandleType === BITMAP_MOVE_HANDLE_TYPE);
+  const picks = [{isGuide: true, object: handle}];
+  const start = handle.geometry.coordinates;
+  const drag = mapCoords => ({
+    picks,
+    pointerDownPicks: picks,
+    mapCoords,
+    pointerDownMapCoords: start,
+    cancelPan: () => {}
+  });
+  mode.handleStartDragging(drag(start), props);
+  mode.handleDragging(drag([179, 5]), props);
+  // Globe picking reports the next step east as -179.
+  mode.handleDragging(drag([-179, 5]), props);
+  mode.handleStopDragging(drag([-178, 5]), props);
+  t.equal(lastEdit.editType, 'translated', 'the drag finishes as a translation');
+  t.deepEqual(
+    lastEdit.updatedData.features[0].geometry.coordinates[0][0],
+    [178, 10],
+    'the rectangle keeps moving east past 180'
+  );
+  t.end();
+});
+
 test('#BitmapOverlayLayer -> resizing across the dateline keeps the corner in the same world', t => {
   const cases = [
     {west: -190, east: -179.5, corner: 1, target: 179.5, expected: [-190, -180.5]},
@@ -1179,7 +1305,9 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
   layer.updateLayerVisConfig({alignMode: true});
   layer.onAlignImageClick([1, 0.5]);
   const originalBounds = {...layer.config.visConfig};
-  let previousBitmap;
+  const manager = new LayerManager(device);
+  manager.setProps({onError: error => t.error(error, 'bitmap changes projection')});
+  let previousState;
   for (const globe of [false, true, false]) {
     const viewport = new (globe ? GlobeViewport : WebMercatorViewport)({
       width: 800,
@@ -1196,26 +1324,19 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
       layerCallbacks: {}
     });
     const bitmap = renderedLayers[0];
-    if (previousBitmap) {
-      // deck transfers state by id; viewport changes alone do not update BitmapLayer.
-      bitmap.internalState = {
-        changeFlags: {
-          dataChanged: false,
-          propsChanged: false,
-          updateTriggersChanged: false,
-          viewportChanged: true,
-          stateChanged: false,
-          extensionsChanged: false
-        }
-      };
-      bitmap._diffProps(bitmap.props, previousBitmap.props);
-      t.ok(
-        bitmap.id !== previousBitmap.id ||
-          bitmap.shouldUpdateState({changeFlags: bitmap.internalState.changeFlags}),
-        'projection switch creates a new bitmap or invalidates its cached mesh and uniforms'
-      );
+    manager.setLayers([bitmap]);
+    manager.activateViewport(viewport);
+    bitmap.activateViewport(viewport);
+    if (previousState) {
+      t.equal(bitmap.internalState, previousState, 'keeps the layer that owns the image texture');
     }
-    previousBitmap = bitmap;
+    previousState = bitmap.internalState;
+    t.equal(
+      bitmap.state.coordinateConversion,
+      globe ? 1 : 0,
+      'uses the current texture coordinates'
+    );
+    t.equal(bitmap.state.mesh.vertexCount > 6, globe, 'tessellates only the globe mesh');
     const pending = renderedLayers.find(l => l.id === `${layer.id}-align-pending`);
     const position = pending.props.getPosition(pending.props.data[0]);
     t.ok(
@@ -1234,6 +1355,47 @@ test('#BitmapOverlayLayer -> aligned texture points stay fixed when switching fl
       );
     }
     t.deepEqual(layer.config.visConfig, originalBounds, 'projection changes preserve saved bounds');
+  }
+  manager.finalize();
+  t.end();
+});
+
+test('#BitmapOverlayLayer -> disabled transitions preserve native flat and globe bitmaps', t => {
+  const {enableViewTransitions} = getApplicationConfig();
+  initApplicationConfig({enableViewTransitions: false});
+  try {
+    for (const rotation of [0, 20]) {
+      const layer = createBitmapLayer({
+        visConfig: {rotation, boundsWest: -60, boundsSouth: -40, boundsEast: 60, boundsNorth: 40}
+      });
+      const flat = new WebMercatorViewport({width: 800, height: 600});
+      const globe = new GlobeViewport({width: 800, height: 600, resolution: 5});
+      const manager = new LayerManager(device, {viewport: flat});
+      const counts = [];
+      try {
+        for (const view of [flat, globe, flat]) {
+          const [bitmap] = layer.renderLayer({
+            data: layer.formatLayerData(MOCK_DATASETS),
+            mapState: {globe: {enabled: view === globe}},
+            visible: true,
+            layerCallbacks: {}
+          });
+          t.equal(
+            bitmap.id,
+            `${layer.id}${rotation ? '-warped' : ''}${view === globe ? '-globe' : ''}`
+          );
+          manager.activateViewport(view);
+          manager.setLayers([bitmap]);
+          counts.push(bitmap.state.mesh.vertexCount);
+        }
+        t.ok(counts[1] > counts[0], 'the globe has its own tessellated mesh');
+        t.equal(counts[2], counts[0], 'the flat mesh is restored');
+      } finally {
+        manager.finalize();
+      }
+    }
+  } finally {
+    initApplicationConfig({enableViewTransitions});
   }
   t.end();
 });

@@ -74,15 +74,16 @@ export type LayerPanelHeaderProps = {
   isDragNDropEnabled?: boolean;
   warning?: React.ReactNode;
   labelRCGColorValues?: RGBColor | null;
+  /** Merged over the default icons. */
   actionIcons?: {
-    remove: ComponentType<Partial<BaseProps>>;
-    visible: ComponentType<Partial<BaseProps>>;
-    hidden: ComponentType<Partial<BaseProps>>;
-    enableConfig: ComponentType<Partial<BaseProps>>;
+    remove?: ComponentType<Partial<BaseProps>>;
+    visible?: ComponentType<Partial<BaseProps>>;
+    hidden?: ComponentType<Partial<BaseProps>>;
+    enableConfig?: ComponentType<Partial<BaseProps>>;
     disableConfig?: ComponentType<Partial<BaseProps>>;
-    resetIsValid: ComponentType<Partial<BaseProps>>;
-    duplicate: ComponentType<Partial<BaseProps>>;
-    crosshairs: ComponentType<Partial<BaseProps>>;
+    resetIsValid?: ComponentType<Partial<BaseProps>>;
+    duplicate?: ComponentType<Partial<BaseProps>>;
+    crosshairs?: ComponentType<Partial<BaseProps>>;
     json?: ComponentType<Partial<BaseProps>>;
     more?: ComponentType<Partial<BaseProps>>;
   };

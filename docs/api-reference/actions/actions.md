@@ -718,7 +718,7 @@ Returns **{type: ActionTypes.MAP_CLICK}**
 
 Trigger map mouse move event, payload would be
 React-map-gl MapLayerMouseEvent
-[https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent][202]
+[https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent][202]
 
 - **ActionTypes**: [`ActionTypes.MOUSE_MOVE`][12]
 - **Updaters**: [`visStateUpdaters.mouseMoveUpdater`][203]
@@ -1533,7 +1533,7 @@ Set the export map format (html, json)
 [199]: ../reducers/vis-state.md#visstateupdaterslayerclickupdater
 [200]: ../reducers/vis-state.md#visstateupdaterslayerhoverupdater
 [201]: ../reducers/vis-state.md#visstateupdatersmapclickupdater
-[202]: https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent
+[202]: https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
 [203]: ../reducers/vis-state.md#visstateupdatersmousemoveupdater
 [204]: ../reducers/vis-state.md#visstateupdatersremovedatasetupdater
 [205]: ../reducers/vis-state.md#visstateupdatersremovefilterupdater

@@ -65,7 +65,36 @@ export enum ChartType {
 
 export enum LayerChartType {
   TIME_SERIES = 'TIME_SERIES',
-  BREAKDOWN_BY_CATEGORY = 'BREAKDOWN_BY_CATEGORY'
+  BREAKDOWN_BY_CATEGORY = 'BREAKDOWN_BY_CATEGORY',
+  /** Raster band or WMS values at a pinned location. */
+  POINT_VALUES = 'POINT_VALUES',
+  /** Zarr values through time at a pinned grid cell. */
+  POINT_TIME_SERIES = 'POINT_TIME_SERIES',
+  /** Zarr values across vertical levels at a pinned grid cell. */
+  VERTICAL_PROFILE = 'VERTICAL_PROFILE'
+}
+
+/**
+ * Layer chart types read from a pinned map location rather than table rows,
+ * with the layer types that can supply them.
+ */
+export const COORDINATE_LAYER_CHART_LAYERS: Partial<Record<LayerChartType, string[]>> = {
+  [LayerChartType.POINT_VALUES]: ['rasterTile', 'wms'],
+  [LayerChartType.POINT_TIME_SERIES]: ['zarr'],
+  [LayerChartType.VERTICAL_PROFILE]: ['zarr']
+};
+
+export function isCoordinateLayerChartType(type: string | undefined): boolean {
+  return Boolean(type && COORDINATE_LAYER_CHART_LAYERS[type as LayerChartType]);
+}
+
+/** Layers a layer chart type can be attached to. Row-based types accept any layer. */
+export function supportsLayerChartType(
+  layerType: string | null | undefined,
+  type: string
+): boolean {
+  const layerTypes = COORDINATE_LAYER_CHART_LAYERS[type as LayerChartType];
+  return layerTypes ? layerTypes.includes(layerType ?? '') : true;
 }
 
 export enum BinType {
@@ -203,5 +232,8 @@ export const DEFAULT_CHART_TYPE_OPTIONS: {id: ChartType | LayerChartType; label:
   {id: ChartType.heatmapChart, label: 'Heatmap'},
   {id: ChartType.pivotTable, label: 'Pivot Table'},
   {id: LayerChartType.BREAKDOWN_BY_CATEGORY, label: 'Tooltip: Category'},
-  {id: LayerChartType.TIME_SERIES, label: 'Tooltip: Time Series'}
+  {id: LayerChartType.TIME_SERIES, label: 'Tooltip: Time Series'},
+  {id: LayerChartType.POINT_VALUES, label: 'Tooltip: Point Values'},
+  {id: LayerChartType.POINT_TIME_SERIES, label: 'Tooltip: Point Time Series'},
+  {id: LayerChartType.VERTICAL_PROFILE, label: 'Tooltip: Vertical Profile'}
 ];

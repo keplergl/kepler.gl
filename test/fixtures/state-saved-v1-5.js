@@ -307,6 +307,7 @@ mergedLayer0.config = {
     },
     trailLength: 180,
     fadeTrail: true,
+    useShortestPath: false,
     billboard: false,
     sizeRange: [0, 10],
     sizeScale: 1,

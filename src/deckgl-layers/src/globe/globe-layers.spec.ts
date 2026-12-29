@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {TileLayer, MVTLayer} from '@deck.gl/geo-layers';
+import {ScatterplotLayer} from '@deck.gl/layers';
 import {DEFAULT_GLOBE_CONFIG} from '@kepler.gl/constants';
 import {
   DEFAULT_BASEMAP_COLOR,
@@ -12,6 +13,7 @@ import {
   getGlobeClearColor,
   resolveGlobeBasemapProvider
 } from './globe-layers';
+import {KeplerGlobeView} from './globe-view';
 
 const globe = {enabled: true, config: {...DEFAULT_GLOBE_CONFIG, atmosphere: false}};
 const base = {globe, mapboxApiAccessToken: '', mapStyleType: 'dark'};
@@ -19,6 +21,51 @@ const vectorLayer = (options = {}): any =>
   getGlobeBaseLayers({...base, ...options}).find(layer => layer instanceof MVTLayer);
 
 describe('globe basemap adapter', () => {
+  test('renders the far face of the scattering shell with the broad halo disabled', () => {
+    const globe = {enabled: true, config: {...DEFAULT_GLOBE_CONFIG, hugeHalo: false}};
+    const layers = getGlobeBaseLayers({...base, globe});
+    const sky = layers.find(layer => layer.id === 'atmosphere-sky');
+    expect(sky).toBeDefined();
+    const parameters = {...new KeplerGlobeView().props.parameters, ...sky!.props.parameters};
+    expect(parameters.cullMode).toBe('front');
+  });
+
+  test('replaces the default tiles while keeping the globe surface and atmosphere', () => {
+    const custom = new ScatterplotLayer({id: 'custom-basemap'});
+    const globe = {enabled: true, config: {...DEFAULT_GLOBE_CONFIG, atmosphere: true}};
+    const layers = getGlobeBaseLayers({...base, globe, basemapLayers: [custom]});
+    expect(layers[layers.length - 1]).toBe(custom);
+    expect(layers.some(layer => layer.id === 'globe-background')).toBe(true);
+    expect(layers.some(layer => layer.id === 'atmosphere-sky')).toBe(true);
+    expect(layers.some(layer => layer instanceof TileLayer)).toBe(false);
+    expect(layers.some(layer => layer.id === 'globe-background-north-pole')).toBe(false);
+
+    const empty = getGlobeBaseLayers({...base, globe, basemapLayers: []});
+    expect(empty.some(layer => layer instanceof TileLayer)).toBe(false);
+    const disabled = getGlobeBaseLayers({
+      ...base,
+      globe: {...globe, config: {...globe.config, basemap: false}},
+      basemapLayers: [custom]
+    });
+    expect(disabled).not.toContain(custom);
+    expect(disabled.some(layer => layer.id === 'globe-background')).toBe(true);
+    expect(getGlobeBaseLayers({...base, globe}).some(layer => layer instanceof TileLayer)).toBe(
+      true
+    );
+  });
+
+  test('uses custom basemap attribution only while the globe basemap is visible', () => {
+    const customAttributions = [{label: 'Custom provider', href: 'https://example.com'}];
+    expect(getGlobeBasemapAttributions({globe, customAttributions})).toEqual(customAttributions);
+    expect(getGlobeBasemapAttributions({globe, customAttributions: []})).toEqual([]);
+    expect(
+      getGlobeBasemapAttributions({
+        globe: {...globe, config: {...globe.config, basemap: false}},
+        customAttributions
+      })
+    ).toEqual([]);
+  });
+
   test('respects selected library and falls back to token-free tiles', () => {
     expect(resolveGlobeBasemapProvider('maplibre', 'token')).toBe('carto');
     expect(resolveGlobeBasemapProvider('mapbox', 'token')).toBe('mapbox');
@@ -58,6 +105,15 @@ describe('globe basemap adapter', () => {
     expect(vectorLayer({latitude: 90}).props.zoomOffset).toBe(
       vectorLayer({latitude: 85}).props.zoomOffset
     );
+  });
+
+  test('stops raising tile detail past 75° so polar views do not multiply tile requests', () => {
+    const atCap = vectorLayer({latitude: 75}).props.zoomOffset;
+    expect(atCap).toBeGreaterThan(vectorLayer({latitude: 70}).props.zoomOffset);
+    for (const latitude of [80, 85, 90]) {
+      expect(vectorLayer({latitude}).props.zoomOffset).toBe(atCap);
+      expect(vectorLayer({latitude: -latitude}).props.zoomOffset).toBe(atCap);
+    }
   });
 
   test('satellite mode uses raster tiles and hybrid adds labels without vector water', () => {
