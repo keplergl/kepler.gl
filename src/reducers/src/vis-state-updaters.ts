@@ -1091,6 +1091,32 @@ function validateExistingLayerWithData(dataset, layerClasses, layer, schema) {
 }
 
 /**
+ * A layer that is not valid to save (e.g. missing columns) cannot be validated with data, but its
+ * visual channel fields still need to be remapped to the new dataset to avoid stale field
+ * references that point to rows beyond the new dataset's length
+ */
+function remapVisualChannelFields(layer: Layer, fields: Field[]): Layer {
+  let newLayer = layer;
+  const remappedFields: Record<string, any> = {};
+  Object.values(newLayer.visualChannels).forEach(({field: fieldKey}) => {
+    const currentField = newLayer.config[fieldKey];
+    if (currentField) {
+      const matched = fields.find(f => f.name === currentField.name);
+      remappedFields[fieldKey] = matched || null;
+    }
+  });
+  if (Object.keys(remappedFields).length) {
+    newLayer = newLayer.updateLayerConfig(remappedFields);
+  }
+  // Validate field type compatibility — clears fields whose type is incompatible
+  // with the channel's supported field types (e.g. string field for a numeric scale)
+  Object.values(newLayer.visualChannels).forEach(({key}) => {
+    newLayer.validateVisualChannel(key);
+  });
+  return newLayer;
+}
+
+/**
  * Update layer config dataId
  * @memberof visStateUpdaters
  * @returns nextState
@@ -1133,26 +1159,7 @@ export function layerDataIdChangeUpdater(
       newLayer = validated;
     }
   } else {
-    // Layer is not valid to save (e.g. missing columns), but we still need to
-    // remap visual channel fields to the new dataset to avoid stale field references
-    // that point to rows beyond the new dataset's length
-    const newDatasetFields = state.datasets[dataId].fields;
-    const remappedFields: Record<string, any> = {};
-    Object.values(newLayer.visualChannels).forEach(({field: fieldKey}) => {
-      const currentField = newLayer.config[fieldKey];
-      if (currentField) {
-        const matched = newDatasetFields.find(f => f.name === currentField.name);
-        remappedFields[fieldKey] = matched || null;
-      }
-    });
-    if (Object.keys(remappedFields).length) {
-      newLayer = newLayer.updateLayerConfig(remappedFields);
-    }
-    // Validate field type compatibility — clears fields whose type is incompatible
-    // with the channel's supported field types (e.g. string field for a numeric scale)
-    Object.values(newLayer.visualChannels).forEach(({key}) => {
-      newLayer.validateVisualChannel(key);
-    });
+    newLayer = remapVisualChannelFields(newLayer, state.datasets[dataId].fields);
   }
 
   newLayer = newLayer.updateLayerConfig({
@@ -5018,6 +5025,22 @@ export const createNewDatasetSuccessUpdater = (
           if (column && mode && dataset.fields.some(field => field.name === column)) {
             sortDatasetByColumn(dataset, column, mode);
           }
+          // The target's own layers hold fields that read the rows of the replaced table.
+          state = {
+            ...state,
+            layers: state.layers.map(layer =>
+              layer.config.dataId === dataset.id
+                ? (
+                    validateExistingLayerWithData(
+                      dataset,
+                      state.layerClasses,
+                      layer,
+                      state.schema
+                    ) ?? remapVisualChannelFields(layer, dataset.fields)
+                  ).updateLayerConfig({isConfigActive: layer.config.isConfigActive})
+                : layer
+            )
+          };
         }
         if (result === replacementResult) {
           state = prepareStateForDatasetReplace(state, replacement.datasetToReplaceId, dataset.id, {
