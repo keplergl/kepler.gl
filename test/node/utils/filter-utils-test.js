@@ -24,6 +24,7 @@ import {
   mergeFilterWithTimeline,
   createDataContainer,
   shouldApplyFilter,
+  applyFilterFieldName,
   isTimeIntervalFilter,
   timeWindowOverlapsInterval,
   applyTimeFilterEndFieldName,
@@ -33,7 +34,14 @@ import {
   getPlotBaseIndexByDataId,
   areFilterFieldTypesCompatible,
   mergeFilterDomainStep,
-  formatNumberByStep
+  formatNumberByStep,
+  filterDatasetCPU,
+  getAnimatableVisibleLayersByType,
+  getFilterScaledTimeline,
+  getTimeWidgetHintFormatter,
+  getTimeWidgetTitleFormatter,
+  isInRange,
+  mergeFilterDomain
 } from '@kepler.gl/utils';
 
 import {ALL_FIELD_TYPES, FILTER_TYPES} from '@kepler.gl/constants';
@@ -1719,6 +1727,411 @@ test('filterUtils -> absent categories survive empty data and match when data re
     adjustValueToFilterDomain([], {type: FILTER_TYPES.multiSelect, domain: ['B']}),
     [],
     'explicitly clearing the selection stays empty'
+  );
+  t.end();
+});
+
+const unitSquare = {
+  type: 'Feature',
+  properties: {},
+  geometry: {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+        [-1, -1]
+      ]
+    ]
+  }
+};
+
+test('filterUtils -> getPolygonFilterFunctor -> neighbor links are kept by their source', t => {
+  const layer = {
+    type: 'arc',
+    config: {columnMode: 'neighbors'},
+    getPositionAccessor: () => d => d.position
+  };
+  const keep = getPolygonFilterFunctor(layer, {value: unitSquare}, null);
+
+  t.equal(keep({position: [0.5, 0.5, 0]}), true, 'source inside, without a second endpoint');
+  t.equal(keep({position: [10, 10, 0]}), false, 'source outside');
+  t.equal(keep({position: null}), false, 'missing source');
+
+  const pairs = getPolygonFilterFunctor({...layer, config: {}}, {value: unitSquare}, null);
+  t.equal(pairs({position: [0.5, 0.5, 0]}), false, 'ordinary arcs still need both endpoints');
+  t.end();
+});
+
+test('filterUtils -> getPolygonFilterFunctor -> H3 cells use their centroid', t => {
+  // H3 cell in San Francisco
+  const cell = '89283082837ffff';
+  const around = (lng, lat) => ({
+    ...unitSquare,
+    geometry: {
+      type: 'Polygon',
+      coordinates: [unitSquare.geometry.coordinates[0].map(([x, y]) => [lng + x, lat + y])]
+    }
+  });
+  const layer = {type: 'hexagonId', config: {}, getPositionAccessor: () => d => d.id};
+
+  const keep = getPolygonFilterFunctor(layer, {value: around(-122.4, 37.7)}, null);
+  t.equal(keep({id: cell}), true, 'cell inside the polygon');
+  t.equal(keep({id: 'not-a-cell'}), false, 'invalid cell id');
+  t.equal(keep({id: null}), false, 'missing cell id');
+  t.equal(
+    getPolygonFilterFunctor(layer, {value: around(0, 0)}, null)({id: cell}),
+    false,
+    'cell outside the polygon'
+  );
+
+  const cached = getPolygonFilterFunctor(
+    {...layer, dataToFeature: {centroids: [[0.5, 0.5], [10, 10], null]}},
+    {value: unitSquare},
+    null
+  );
+  t.deepEqual(
+    [0, 1, 2].map(index => Boolean(cached({index}))),
+    [true, false, false],
+    'computed centroids are used when the layer has them'
+  );
+  t.end();
+});
+
+test('filterUtils -> getPolygonFilterFunctor -> density layers use centroids or positions', t => {
+  ['flowField', 'heatmap', 'contour'].forEach(type => {
+    const layer = {type, config: {}, getPositionAccessor: () => d => d.position};
+    const byPosition = getPolygonFilterFunctor(layer, {value: unitSquare}, null);
+    t.equal(byPosition({position: [0.5, 0.5]}), true, `${type}: point inside`);
+    t.equal(byPosition({position: [10, 10]}), false, `${type}: point outside`);
+    t.equal(byPosition({position: [null, 0.5]}), false, `${type}: missing longitude`);
+
+    const byCentroid = getPolygonFilterFunctor(
+      {...layer, centroids: [[0.5, 0.5], [10, 10], null]},
+      {value: unitSquare},
+      null
+    );
+    t.deepEqual(
+      [0, 1, 2].map(index => Boolean(byCentroid({index}))),
+      [true, false, false],
+      `${type}: parsed geometry centroids`
+    );
+  });
+  t.end();
+});
+
+test('filterUtils -> getPolygonFilterFunctor -> geometry layers test their own shapes', t => {
+  const calls = [];
+  const layer = {
+    getPositionAccessor: () => () => null,
+    isInPolygon: (data, index, polygon) => {
+      calls.push([data, index, polygon]);
+      return index === 1;
+    }
+  };
+  const row = {index: 1};
+  t.equal(
+    getPolygonFilterFunctor({...layer, type: 'geojson'}, {value: unitSquare}, 'dc')(row),
+    true,
+    'geojson result comes from the layer'
+  );
+  t.deepEqual(calls.pop(), [row, 1, unitSquare], 'geojson receives the row and polygon');
+
+  t.equal(
+    getPolygonFilterFunctor({...layer, type: 's2'}, {value: unitSquare}, 'dc')({index: 0}),
+    false,
+    's2 result comes from the layer'
+  );
+  t.deepEqual(calls.pop(), ['dc', 0, unitSquare], 's2 receives the data container and polygon');
+
+  const incomplete = {...layer, hasAllColumns: () => false};
+  ['s2', 'a5', 'geohash', '3D'].forEach(type => {
+    t.equal(
+      getPolygonFilterFunctor({...incomplete, type}, {value: unitSquare}, 'dc')(row),
+      false,
+      `${type} without its columns keeps no rows`
+    );
+  });
+  t.equal(calls.length, 0, 'incomplete layers are not asked');
+
+  t.equal(
+    getPolygonFilterFunctor({...layer, type: 'vectorTile'}, {value: unitSquare}, 'dc')(row),
+    true,
+    'layers without polygon filtering keep every row'
+  );
+  t.end();
+});
+
+function timeDataset(id, fields) {
+  return {
+    id,
+    fields,
+    getColumnFieldIdx(name) {
+      return this.fields.findIndex(f => f.name === name);
+    },
+    getColumnFilterProps(name) {
+      return this.fields.find(f => f.name === name)?.filterProps || null;
+    }
+  };
+}
+
+function timeField(name, mappedValue) {
+  return {
+    name,
+    type: 'timestamp',
+    filterProps: {
+      type: FILTER_TYPES.timeRange,
+      fieldType: 'timestamp',
+      mappedValue,
+      domain: [Math.min(...mappedValue), Math.max(...mappedValue)],
+      value: [Math.min(...mappedValue), Math.max(...mappedValue)],
+      view: 'enlarged',
+      step: 1
+    }
+  };
+}
+
+test('filterUtils -> validateFilterWithData restores a saved end time field', t => {
+  const speed = {name: 'speed', type: 'real', displayName: 'Speed'};
+  const ds = timeDataset('ds', [timeField('start', [0, 10]), timeField('end', [20, 50]), speed]);
+  const saved = {
+    dataId: ['ds'],
+    name: ['start'],
+    type: FILTER_TYPES.timeRange,
+    value: [0, 10],
+    endName: ['end'],
+    yAxis: {name: 'speed', type: 'real'},
+    view: 'side'
+  };
+
+  const {filter} = validateFilterWithData({ds}, 'ds', saved, []);
+  t.deepEqual(filter.endName, ['end'], 'keeps an end field that still exists');
+  t.deepEqual(filter.domain, [0, 50], 'the domain covers start and end');
+  t.equal(filter.view, 'side', 'keeps the saved view');
+  t.equal(filter.yAxis, speed, 'the saved y axis is replaced by the dataset field');
+
+  const missingEnd = validateFilterWithData({ds}, 'ds', {...saved, endName: ['gone']}, []).filter;
+  t.deepEqual(missingEnd.name, ['start'], 'a missing end field does not reject the filter');
+  t.notOk(missingEnd.endName?.some(Boolean), 'the missing end field is cleared');
+  t.deepEqual(missingEnd.domain, [0, 10], 'the domain covers the start field only');
+
+  const missingAxis = {name: 'gone', type: 'real'};
+  t.deepEqual(
+    validateFilterWithData({ds}, 'ds', {...saved, yAxis: missingAxis}, []).filter.yAxis,
+    missingAxis,
+    'a y axis that is not in this dataset is left as saved'
+  );
+
+  [
+    [{...saved, name: []}, 'without a field name'],
+    [{...saved, name: ['gone']}, 'whose field is missing'],
+    [{...saved, dataId: ['other']}, 'for another dataset']
+  ].forEach(([filterToValidate, label]) => {
+    t.equal(
+      validateFilterWithData({ds}, 'ds', filterToValidate, []).filter,
+      null,
+      `rejects a filter ${label}`
+    );
+  });
+  t.end();
+});
+
+test('filterUtils -> choosing the end field as the start clears the end', t => {
+  const ds = timeDataset('ds', [timeField('start', [0, 10]), timeField('end', [20, 50])]);
+  const filter = {
+    type: FILTER_TYPES.timeRange,
+    dataId: ['ds'],
+    name: ['start'],
+    fieldIdx: [0],
+    endName: ['end'],
+    endFieldIdx: [1],
+    endMappedValue: [[20, 50]],
+    domain: [0, 50],
+    value: [0, 50]
+  };
+  const {filter: next} = applyFilterFieldName(filter, {ds}, 'ds', 'end', 0, {mergeDomain: true});
+  t.deepEqual(next.name, ['end'], 'the start field changes');
+  t.notOk(next.endName?.some(Boolean), 'one field cannot be both start and end');
+  t.deepEqual(next.domain, [20, 50], 'the domain covers the new start field');
+  t.end();
+});
+
+test('filterUtils -> applyTimeFilterEndFieldName rejects unusable end fields', t => {
+  const ds = timeDataset('ds', [
+    timeField('start', [0, 10]),
+    {name: 'unparsed', type: 'timestamp', filterProps: {fieldType: 'timestamp', domain: [0, 1]}}
+  ]);
+  const filter = {type: FILTER_TYPES.timeRange, dataId: ['ds'], name: ['start'], domain: [0, 10]};
+
+  t.equal(
+    applyTimeFilterEndFieldName(filter, {ds}, 'ds', 'unparsed').filter,
+    null,
+    'a field without parsed times'
+  );
+  t.equal(applyTimeFilterEndFieldName(filter, {ds}, 'ds', 'gone').filter, null, 'a missing field');
+  t.equal(
+    applyTimeFilterEndFieldName({...filter, type: FILTER_TYPES.range}, {ds}, 'ds', 'start').filter,
+    null,
+    'a filter that is not a time filter'
+  );
+  t.equal(applyTimeFilterEndFieldName(filter, {}, 'ds', 'start').filter, null, 'a missing dataset');
+  t.end();
+});
+
+test('filterUtils -> validateFiltersUpdateDatasets fails a synced filter if one dataset cannot use it', t => {
+  const makeDataset = (id, fieldName) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    dataset.importData({data: processCsvData(`${fieldName},name\n1,a\n5,b\n9,c`)});
+    return dataset;
+  };
+  const saved = {
+    ...getDefaultFilter({dataId: ['a', 'b']}),
+    name: ['value', 'value'],
+    type: FILTER_TYPES.range,
+    value: [2, 6]
+  };
+  const validate = datasets =>
+    validateFiltersUpdateDatasets({datasets, layers: [], isMergingDatasets: {}}, [saved]);
+
+  const ok = validate({a: makeDataset('a', 'value'), b: makeDataset('b', 'value')});
+  t.equal(ok.failed.length, 0, 'both datasets have the field');
+  t.deepEqual(ok.validated[0].value, [2, 6], 'the saved range is restored');
+
+  const partial = validate({a: makeDataset('a', 'value'), b: makeDataset('b', 'other')});
+  t.equal(partial.validated.length, 0, 'the filter is not applied to only one dataset');
+  t.deepEqual(partial.failed, [saved], 'the filter is reported as failed');
+  t.end();
+});
+
+test('filterUtils -> validateFiltersUpdateDatasets keeps a value inside the synced layer timeline', t => {
+  const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]});
+  dataset.importData({
+    data: processCsvData('time,name\n2020-01-02 00:00:00,a\n2020-01-03 00:00:00,b')
+  });
+  const layerDomain = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 10)];
+  const layers = [
+    {
+      id: 'trip',
+      config: {dataId: 'ds', isVisible: true, animation: {enabled: true, domain: layerDomain}}
+    }
+  ];
+  const saved = {
+    ...getDefaultFilter({dataId: ['ds']}),
+    name: ['time'],
+    type: FILTER_TYPES.timeRange,
+    value: [Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 8)]
+  };
+  const restore = filter =>
+    validateFiltersUpdateDatasets({datasets: {ds: dataset}, layers, isMergingDatasets: {}}, [
+      filter
+    ]).validated[0].value;
+
+  t.deepEqual(
+    restore({...saved, syncedWithLayerTimeline: true}),
+    saved.value,
+    'a synced filter may extend past its own rows'
+  );
+  t.deepEqual(
+    restore(saved),
+    [Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 3)],
+    'an ordinary filter is limited to its rows'
+  );
+  t.end();
+});
+
+test('filterUtils -> filters without enough information do not filter', t => {
+  const field = {valueAccessor: d => d.value};
+  [
+    [null, FILTER_TYPES.timeRange, 'a time filter without a field'],
+    [field, 'unknown', 'an unknown filter type']
+  ].forEach(([filterField, type, label]) => {
+    const filter = {type, dataId: ['ds'], value: [0, 1]};
+    const keep = getFilterFunction(filterField, 'ds', filter, [], null);
+    t.equal(keep({index: 0, value: 5}), true, `${label} keeps every row`);
+  });
+  t.equal(adjustValueToFilterDomain([0, 1], {domain: [0, 1]}), false, 'no filter type');
+  t.equal(adjustValueToFilterDomain([0, 1], {type: FILTER_TYPES.range}), false, 'no domain');
+  t.equal(adjustValueToFilterDomain(1, {type: 'unknown', domain: [0, 1]}), null, 'unknown type');
+  t.deepEqual(
+    adjustValueToFilterDomain('a', {type: FILTER_TYPES.multiSelect, domain: ['a']}),
+    [],
+    'a multi-select value that is not a list'
+  );
+  t.equal(isValidFilterValue(null, [0, 1]), false, 'a value without a filter type');
+  t.equal(isValidFilterValue(FILTER_TYPES.input, ''), false, 'empty text');
+  t.equal(isValidFilterValue(FILTER_TYPES.input, 'a'), true, 'entered text');
+  t.equal(areFilterFieldTypesCompatible(null, 'real'), false, 'an unknown field type');
+  t.equal(mergeFilterDomainStep(null, {domain: [0, 1]}), null, 'no filter to merge into');
+
+  const unbound = {type: FILTER_TYPES.range, dataId: []};
+  t.equal(mergeFilterDomain(unbound, {}), unbound, 'a filter without datasets is unchanged');
+
+  const state = {layers: [], filters: [], datasets: {}};
+  t.equal(filterDatasetCPU(state, 'gone'), state, 'a missing dataset leaves the state unchanged');
+  t.end();
+});
+
+test('filterUtils -> isInRange', t => {
+  t.equal(isInRange(1, [1, 2]), true, 'includes the lower bound');
+  t.equal(isInRange(2, [1, 2]), true, 'includes the upper bound');
+  t.equal(isInRange(2.1, [1, 2]), false, 'outside');
+  t.equal(isInRange(null, [-1, 1]), false, 'null is not zero');
+  t.equal(isInRange(1, null), false, 'no range');
+  t.equal(isInRange([1, 2], [0, 3]), true, 'an interval inside');
+  t.equal(isInRange([1, 4], [0, 3]), false, 'an interval that ends outside');
+  t.equal(isInRange([1], [0, 3]), false, 'an incomplete interval');
+  t.end();
+});
+
+test('filterUtils -> time widget formats follow the length of the domain', t => {
+  const minute = 60 * 1000;
+  const day = 24 * 60 * minute;
+  [
+    [minute, 'L LTS', 'LTS'],
+    [2 * 60 * minute, 'L LTS', 'LT'],
+    [2 * day, 'L LT', 'L LT'],
+    [30 * day, 'L LT', 'L'],
+    [800 * day, 'L', 'L']
+  ].forEach(([span, title, hint]) => {
+    t.equal(getTimeWidgetTitleFormatter([0, span]), title, `title for ${span} ms`);
+    t.equal(getTimeWidgetHintFormatter([0, span]), hint, `hint for ${span} ms`);
+  });
+  t.equal(getTimeWidgetTitleFormatter([null, 1]), null, 'no title format for an invalid domain');
+  t.equal(getTimeWidgetHintFormatter(undefined), undefined, 'no hint format without a domain');
+  t.end();
+});
+
+test('filterUtils -> layer timeline helpers', t => {
+  const layer = (id, type, config) => ({
+    id,
+    type,
+    config: {isVisible: true, animation: {enabled: true, domain: [0, 1]}, ...config}
+  });
+  const layers = [
+    layer('shown', 'trip', {}),
+    layer('hidden', 'trip', {isVisible: false}),
+    layer('static', 'trip', {animation: {enabled: false}}),
+    layer('other', 'hexagonId', {})
+  ];
+  t.deepEqual(
+    getAnimatableVisibleLayersByType(layers, 'trip').map(l => l.id),
+    ['shown'],
+    'only visible animated layers of the type'
+  );
+
+  const filter = {syncedWithLayerTimeline: true, domain: [100, 300]};
+  t.deepEqual(
+    getFilterScaledTimeline(filter, {domain: [120, 160]}),
+    [10, 30],
+    'start and end of the layer timeline as percentages of the filter domain'
+  );
+  t.deepEqual(getFilterScaledTimeline(filter, {domain: null}), [], 'no layer timeline');
+  t.deepEqual(
+    getFilterScaledTimeline({...filter, syncedWithLayerTimeline: false}, {domain: [120, 160]}),
+    [],
+    'timelines are not synced'
   );
   t.end();
 });

@@ -11,6 +11,7 @@ import {
   getBinThresholds,
   getTimeBins,
   histogramFromThreshold,
+  histogramFromDomain,
   histogramFromValues,
   histogramFromTimeIntervals,
   getNumericBinThresholds,
@@ -19,6 +20,8 @@ import {
   intervalBinFromMarks,
   nextDown,
   nextUp,
+  snapToMarks,
+  getFilterBinThresholds,
   mergePolygonLayerIndexes,
   runGpuFilterForPlot,
   getLineChart,
@@ -1792,5 +1795,236 @@ test('Utils -> numeric interval selection matches histogram row membership', t =
     );
   });
 
+  t.end();
+});
+
+test('Utils -> numeric bin helpers handle domains without a span', t => {
+  [undefined, [], [1], [null, 1], [0, NaN]].forEach(domain => {
+    t.deepEqual(getNumericBinThresholds(domain, 1), [], `${JSON.stringify(domain)} has no bins`);
+    t.equal(getNumericRangeMinimum(domain), 0, `${JSON.stringify(domain)} has no minimum range`);
+  });
+  t.deepEqual(getNumericBinThresholds([5, 5], 1), [5, 5], 'a constant domain is one bin');
+  t.equal(getNumericRangeMinimum([5, 5]), 0, 'a constant domain cannot be narrowed');
+
+  const automatic = getNumericBinThresholds([0, 1000]);
+  t.deepEqual(
+    getNumericBinThresholds([0, 1000], 0.001),
+    automatic,
+    'a bin size that needs too many bins falls back to automatic bins'
+  );
+  t.end();
+});
+
+test('Utils -> nextUp and nextDown step over float boundaries', t => {
+  t.equal(nextUp(Infinity), Infinity, 'nothing above Infinity');
+  t.equal(nextDown(-Infinity), -Infinity, 'nothing below -Infinity');
+  t.ok(Number.isNaN(nextUp(NaN)), 'NaN stays NaN');
+  t.equal(nextDown(Infinity), Number.MAX_VALUE, 'the largest number is below Infinity');
+  t.equal(nextUp(0), Number.MIN_VALUE, 'the smallest number is above zero');
+
+  // The low 32 bits of these values are all ones, so the step carries into the high bits.
+  const carry = 1 + (2 ** 32 - 1) * Number.EPSILON;
+  t.equal(nextUp(carry), 1 + 2 ** 32 * Number.EPSILON, 'steps up with a carry');
+  t.equal(nextDown(1 + 2 ** 32 * Number.EPSILON), carry, 'steps down with a borrow');
+  t.equal(nextUp(-1 - Number.EPSILON), -1, 'negative numbers step towards zero');
+  t.end();
+});
+
+test('Utils -> getNumericPlotInterval estimates a bin width without bins', t => {
+  const filter = {domain: [0, 300], step: 0.5, plotType: {}};
+  const width = getNumericPlotInterval(filter);
+  t.ok(width > 0 && width < 300, 'a part of the domain');
+  t.equal(
+    getNumericPlotInterval({...filter, domain: [0, 600]}),
+    width * 2,
+    'the width follows the domain'
+  );
+  t.equal(
+    getNumericPlotInterval({...filter, domain: [3, 3]}),
+    0.5,
+    'a domain without a span uses the filter step'
+  );
+  t.end();
+});
+
+test('Utils -> getFilterBinThresholds', t => {
+  const numeric = {type: 'range', domain: [0, 4], plotType: {numericInterval: 2}};
+  t.deepEqual(getFilterBinThresholds(numeric), [0, 2, 4], 'computed from the bin size');
+  t.deepEqual(
+    getFilterBinThresholds({
+      ...numeric,
+      bins: {
+        ds: [
+          {x0: 0, x1: 1},
+          {x0: 1, x1: 4}
+        ]
+      }
+    }),
+    [0, 1, 4],
+    'taken from the plotted bins when there are any'
+  );
+  const hour = 3600000;
+  t.deepEqual(
+    getFilterBinThresholds({
+      type: 'timeRange',
+      domain: [0, 2 * hour],
+      plotType: {interval: '1-hour'}
+    }),
+    getBinThresholds('1-hour', [0, 2 * hour]),
+    'time filters use their interval'
+  );
+  t.end();
+});
+
+test('Utils -> snapToMarks', t => {
+  t.equal(snapToMarks(5, []), null, 'no marks');
+  t.equal(snapToMarks(-5, [0, 10, 20]), 0, 'before the first mark');
+  t.equal(snapToMarks(50, [0, 10, 20]), 20, 'after the last mark');
+  t.equal(snapToMarks(14, [0, 10, 20]), 10, 'closer to the lower mark');
+  t.equal(snapToMarks(16, [0, 10, 20]), 20, 'closer to the upper mark');
+  t.equal(snapToMarks(15, [0, 10, 20]), 10, 'halfway uses the lower mark');
+  t.end();
+});
+
+test('Utils -> histogramFromDomain', t => {
+  const rows = [{v: 0}, {v: 1}, {v: 6}, {v: 10}, {v: 11}];
+  const bins = histogramFromDomain([0, 10], rows, 2, d => d.v);
+  t.equal(bins[0].x0, 0, 'starts at the domain');
+  t.equal(bins[bins.length - 1].x1, 10, 'ends at the domain');
+  t.deepEqual(
+    bins.flatMap(bin => bin.indexes.map(row => row.v)),
+    [0, 1, 6, 10],
+    'leaves out values outside the domain'
+  );
+  t.deepEqual(
+    histogramFromDomain([0, 10], [0, 1, 6, 10], 2).map(bin => bin.count),
+    bins.map(bin => bin.count),
+    'plain numbers need no accessor'
+  );
+  t.end();
+});
+
+test('Utils -> getTimeBins reads end times from the dataset field', t => {
+  const hour = 3600000;
+  const first = Date.UTC(2020, 0, 1);
+  const [second, third] = [first + hour, first + 2 * hour];
+  const times = {start: [first, second, second + 2, null], end: [third, null, second + 1, second]};
+  const dataset = {
+    ...mockGpuPlotDataset([[], [], [], []], []),
+    getColumnField: name => ({filterProps: {mappedValue: times[name]}})
+  };
+  const filter = {
+    type: 'timeRange',
+    dataId: ['dsA'],
+    name: ['start'],
+    endName: ['end'],
+    domain: [first, third],
+    plotType: {interval: '1-hour'}
+  };
+  const rowsByHour = f =>
+    getTimeBins(f, {dsA: dataset}, '1-hour').dsA['1-hour'].map(bin => [bin.x0, [...bin.indexes]]);
+
+  t.deepEqual(
+    rowsByHour(filter),
+    [
+      [first, [0]],
+      [second, [0, 1]],
+      [third, [0, 1]]
+    ],
+    'rows count in every hour they span; an open end lasts and an end before the start is ignored'
+  );
+  t.deepEqual(
+    rowsByHour({...filter, endName: undefined}),
+    [
+      [first, [0]],
+      [second, [1, 2]]
+    ],
+    'without an end field rows count once'
+  );
+  t.end();
+});
+
+test('Utils -> getLineChart weights a percent field by its denominator', t => {
+  const rows = [
+    {hits: 1, total: 10},
+    {hits: 9, total: 10},
+    {hits: 10, total: 80},
+    {hits: 0, total: 0}
+  ];
+  const column = (name, metadata) => ({
+    name,
+    type: 'real',
+    metadata,
+    valueAccessor: ({index}) => rows[index][name]
+  });
+  const rate = {
+    ...column('rate', {numerator: 'hits', denominator: 'total'}),
+    valueAccessor: ({index}) => rows[index].hits / rows[index].total
+  };
+  const chart = getLineChart(
+    {ds: {fields: [column('hits'), column('total'), rate]}},
+    {
+      dataId: ['ds'],
+      yAxis: {name: 'rate', type: 'real'},
+      plotType: {aggregation: 'average', interval: '1-day', type: 'lineChart'},
+      timeBins: {
+        ds: {
+          '1-day': [
+            {count: 3, indexes: [0, 1, 2], x0: 0, x1: 1},
+            {count: 1, indexes: [3], x0: 1, x1: 2}
+          ]
+        }
+      }
+    }
+  );
+  t.deepEqual(
+    chart.series.lines[0].map(point => point.y),
+    [0.2, 0],
+    '20 of 100, not the mean of the row rates; an empty total is 0'
+  );
+  t.end();
+});
+
+test('Utils -> getLineChart groupBy resolves colors and unusable groups', t => {
+  const datasets = {ds: groupedDataset()};
+  const summary = groupBy => seriesSummary(getLineChart(datasets, groupedFilter(groupBy)));
+
+  t.deepEqual(
+    summary({
+      fieldName: 'g',
+      numGroups: 3,
+      colorRange: {
+        colors: ['#111111', '#222222', '#333333'],
+        colorMap: [
+          [['b', 'x'], '#bbbbbb'],
+          ['c', '#cccccc'],
+          ['a', null]
+        ]
+      }
+    }).colors,
+    ['#111111', '#bbbbbb', '#cccccc'],
+    'mapped colors win, for one category or a list; the rest use the palette'
+  );
+  t.equal(
+    new Set(summary({fieldName: 'g', numGroups: 3, colorRange: {colors: []}}).colors).size,
+    3,
+    'groups stay distinct without a palette'
+  );
+  t.deepEqual(
+    summary({fieldName: 'g', numGroups: -1}).names,
+    ['a', 'b', 'c'],
+    'an invalid group count uses the default'
+  );
+
+  const ungrouped = summary(null).ys;
+  t.deepEqual(summary({fieldName: 'gone', numGroups: 2}).ys, ungrouped, 'a missing group field');
+
+  const blank = groupedDataset();
+  blank.fields[1].valueAccessor = ({index}) => [null, undefined, ''][index % 3];
+  t.deepEqual(
+    seriesSummary(getLineChart({ds: blank}, groupedFilter({fieldName: 'g', numGroups: 2}))).ys,
+    ungrouped,
+    'a group field without values'
+  );
   t.end();
 });
