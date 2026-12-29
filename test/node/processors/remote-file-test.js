@@ -8,9 +8,14 @@ import {
   getExtensionFromUrl,
   getFileNameForRemoteUrl,
   getMimeTypeForFormat,
+  hydrateExternallyHostedDataset,
   isRemoteDatasetUrl,
-  loadExternallyHostedDataset
+  loadExternallyHostedDataset,
+  needsExternallyHostedHydrate
 } from '@kepler.gl/processors';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+
+import {KeplerGlDuckDbTable} from '../../../src/duckdb/src/table/duckdb-table';
 
 test('#remote-file -> recognizes only the established CSV header', async t => {
   const originalFetch = global.fetch;
@@ -421,6 +426,78 @@ test('#remote-file -> fetchRemoteFile returns notModified on same-origin 304', a
     } else {
       global.location = origLocation;
     }
+  }
+  t.end();
+});
+
+test('#remote-file -> loads remote GeoJSON when the table class parses features itself', async t => {
+  const originalFetch = global.fetch;
+  const originalTable = getApplicationConfig().table;
+  const source = 'https://example.com/zones.geojson';
+  const feature = {
+    type: 'Feature',
+    properties: {zone: 'West'},
+    geometry: {type: 'Point', coordinates: [-122.4, 37.8]}
+  };
+  const dataset = {
+    info: {id: 'zones', label: 'Zones', type: 'externally-hosted'},
+    data: {fields: [], rows: []},
+    metadata: {source, format: 'geojson'}
+  };
+  initApplicationConfig({table: KeplerGlDuckDbTable});
+  try {
+    global.fetch = async () =>
+      new Response(JSON.stringify({type: 'FeatureCollection', features: [feature]}));
+    const {data} = await loadExternallyHostedDataset({source});
+    t.equal(data.rows.type, 'FeatureCollection', 'passes the feature collection to the table');
+    t.deepEqual(
+      data.rows.features.map(f => f.properties.zone),
+      ['West'],
+      'keeps the features'
+    );
+
+    t.ok(needsExternallyHostedHydrate(dataset), 'a saved reference needs its data');
+    const hydrated = await hydrateExternallyHostedDataset(dataset);
+    t.notOk(
+      needsExternallyHostedHydrate({...hydrated, data: {...hydrated.data}}),
+      'loaded features are not downloaded again'
+    );
+  } finally {
+    global.fetch = originalFetch;
+    initApplicationConfig({table: originalTable});
+  }
+  t.end();
+});
+
+test('#remote-file -> loadExternallyHostedDataset rejects a saved map', async t => {
+  const originalFetch = global.fetch;
+  try {
+    global.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          datasets: [
+            {
+              version: 'v1',
+              data: {
+                id: 'saved',
+                label: 'Saved',
+                fields: [{name: 'value', type: 'integer', format: ''}],
+                allData: [[1]]
+              }
+            }
+          ],
+          config: {version: 'v1', config: {}},
+          info: {app: 'kepler.gl'}
+        })
+      );
+    try {
+      await loadExternallyHostedDataset({source: 'https://example.com/map.json'});
+      t.fail('a saved map is not a dataset');
+    } catch (error) {
+      t.ok(/not a dataset/.test(error.message), 'still rejects a saved map');
+    }
+  } finally {
+    global.fetch = originalFetch;
   }
   t.end();
 });
