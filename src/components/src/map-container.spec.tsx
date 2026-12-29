@@ -4902,6 +4902,26 @@ describe('connecting the map to its state', () => {
       expect(setLoadingIndicator).toHaveBeenCalledTimes(2);
     });
 
+    test('stops waiting for a layer that failed to load once it is disabled', () => {
+      jest.useFakeTimers();
+      // deck.gl keeps a hidden layer, and never reports it as loaded after a failed request.
+      const model = {id: 'model', internalState: {}, isLoaded: false, props: {visible: true}};
+      const pane = renderPane({generateDeckGLLayers: () => [model]});
+      const {setLoadingIndicator} = pane.visStateActions;
+      const renderFrame = () =>
+        act(() => {
+          pane.seen.deck.onAfterRender();
+          jest.advanceTimersByTime(200);
+        });
+      renderFrame();
+      expect(setLoadingIndicator).toHaveBeenCalledTimes(1);
+      expect(pane.pane.current.anyActiveLayerLoading).toBe(true);
+      model.props.visible = false;
+      renderFrame();
+      expect(setLoadingIndicator).toHaveBeenCalledTimes(2);
+      expect(pane.pane.current.anyActiveLayerLoading).toBe(false);
+    });
+
     test.each([
       {x: -1, y: 20},
       {x: 20, y: -1},
