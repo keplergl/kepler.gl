@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'modelo',
     weight: 'Peso',
     label: 'Rótulo',
     fillColor: 'Cor do preenchimento',
@@ -156,6 +157,13 @@ export default {
     '3DModelSourceFile': 'Arquivo local',
     '3DModelFile': 'Escolher arquivo',
     '3DModelOptions': 'Opções do Modelo 3D',
+    '3DModelByValueDescription':
+      'Cada valor usa o modelo que nomeia (um modelo da galeria ou uma URL http(s)) ou o atribuído abaixo. Os outros valores usam o modelo acima.',
+    '3DModelByValueLimit':
+      'O campo pede {count} modelos. Os {limit} mais usados são exibidos; os outros pontos usam o modelo acima.',
+    '3DModelByValueAdd': 'Adicionar modelo',
+    '3DModelByValueRemove': 'Remover modelo',
+    '3DModelByValueScale': 'Multiplicador do tamanho do modelo',
     service: 'Serviço',
     layer: 'Camada',
     appearance: 'Aparência',
@@ -235,6 +243,7 @@ export default {
     fillPatternAngle: 'Rotação do padrão',
     fillPatternBackground: 'Preencher atrás do padrão',
     fillPatternRange: 'Padrões',
+    modelRange: 'Modelos',
     fillPatternOtherValues: 'Outros valores',
     fillPatternAdd: 'Adicionar padrão',
     fillPatternRemove: 'Remover padrão',

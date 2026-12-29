@@ -57,17 +57,15 @@
     "@babel/preset-typescript": "^7.16.7",
     "@sqlrooms/duckdb-core": "0.29.0",
     "@sqlrooms/room-shell": "0.29.0",
-    "@sqlrooms/s3-browser": "0.29.0",
     "@sqlrooms/ui": "0.29.0",
     "@types/redux-logger": "^3.0.13",
     "typescript": "5.6.3",
     "zustand": "^5.0.8"
   },
   "peerDependencies": {
-    "@sqlrooms/duckdb-core": "^0.29.0",
-    "@sqlrooms/room-shell": "^0.29.0",
-    "@sqlrooms/s3-browser": "^0.29.0",
-    "@sqlrooms/ui": "^0.29.0",
+    "@sqlrooms/duckdb-core": "^0.29.0 || ^0.30.0-rc.0",
+    "@sqlrooms/room-shell": "^0.29.0 || ^0.30.0-rc.0",
+    "@sqlrooms/ui": "^0.29.0 || ^0.30.0-rc.0",
     "react": ">=18",
     "react-dom": ">=18"
   },

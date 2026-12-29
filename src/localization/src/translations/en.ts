@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'model',
     weight: 'weight',
     label: 'label',
     fillColor: 'fill color',
@@ -158,6 +159,13 @@ export default {
     '3DModelSourceFile': 'Local file',
     '3DModelFile': 'Choose file',
     '3DModelOptions': '3D Model Options',
+    '3DModelByValueDescription':
+      'Each value uses the model it names (a gallery model or an http(s) URL) or the one assigned below. Other values use the model above.',
+    '3DModelByValueLimit':
+      'The field asks for {count} models. The {limit} most used are shown; other points use the model above.',
+    '3DModelByValueAdd': 'Add model',
+    '3DModelByValueRemove': 'Remove model',
+    '3DModelByValueScale': 'Model size multiplier',
     service: 'Service',
     layer: 'Layer',
     appearance: 'Appearance',
@@ -233,6 +241,7 @@ export default {
     fillPatternAngle: 'Pattern rotation',
     fillPatternBackground: 'Fill behind pattern',
     fillPatternRange: 'Patterns',
+    modelRange: 'Models',
     fillPatternOtherValues: 'Other values',
     fillPatternAdd: 'Add pattern',
     fillPatternRemove: 'Remove pattern',

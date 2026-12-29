@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'malli',
     weight: 'painotus',
     label: 'nimiö',
     fillColor: 'täyttöväri',
@@ -155,6 +156,13 @@ export default {
     '3DModelSourceFile': 'Paikallinen tiedosto',
     '3DModelFile': 'Valitse tiedosto',
     '3DModelOptions': '3D-mallin asetukset',
+    '3DModelByValueDescription':
+      'Kukin arvo käyttää nimeämäänsä mallia (gallerian malli tai http(s)-URL) tai alla määritettyä mallia. Muut arvot käyttävät yllä olevaa mallia.',
+    '3DModelByValueLimit':
+      'Kenttä pyytää {count} mallia. Näytetään {limit} käytetyintä; muut pisteet käyttävät yllä olevaa mallia.',
+    '3DModelByValueAdd': 'Lisää malli',
+    '3DModelByValueRemove': 'Poista malli',
+    '3DModelByValueScale': 'Mallin koon kerroin',
     service: 'Palvelu',
     layer: 'Taso',
     appearance: 'Ulkoasu',
@@ -231,6 +239,7 @@ export default {
     fillPatternAngle: 'Kuvion kierto',
     fillPatternBackground: 'Täyttö kuvion takana',
     fillPatternRange: 'Kuviot',
+    modelRange: 'Mallit',
     fillPatternOtherValues: 'Muut arvot',
     fillPatternAdd: 'Lisää kuvio',
     fillPatternRemove: 'Poista kuvio',

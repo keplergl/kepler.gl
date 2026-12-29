@@ -2444,6 +2444,122 @@ test('3D model color is editable only after the custom color is enabled', async 
   expect(group.querySelector('.color-selector')).not.toBeNull();
 });
 
+describe('3D models by field', () => {
+  async function renderModelByField(modelCount = 0, fieldName = 'kind') {
+    const dataset = new KeplerTable({info: {id: 'points', label: 'Points'}, color: [0, 0, 0]});
+    await dataset.importData({
+      data: {
+        fields: [
+          {name: 'kind', type: 'string'},
+          {name: 'height', type: 'real'},
+          {name: 'parked', type: 'boolean'}
+        ],
+        rows: [
+          ['bus', 1.5, true],
+          ['tree', 2.5, false]
+        ]
+      }
+    });
+    const layer = new KeplerGlLayers.ScenegraphLayer({dataId: dataset.id});
+    layer.updateLayerConfig({
+      modelField: dataset.fields.find(({name}) => name === fieldName)
+    } as any);
+    layer.updateLayerVisualChannel(dataset, 'model');
+    layer.updateMeta({modelCount});
+    const result = renderLiveConfigurator(layer, dataset);
+    const rows = () =>
+      Array.from(result.container.querySelectorAll<HTMLElement>('.model-by-value__row'));
+    const modelMap = () => layer.config.visConfig.modelRange.modelMap;
+    return {...result, layer, rows, modelMap};
+  }
+
+  /** Add a value to a row through its value picker. */
+  function addValue(row: HTMLElement, value: string) {
+    fireEvent.click(within(row).getByText('Add Value'));
+    // The picker opened last is on top.
+    const option = Array.from(document.querySelectorAll('.list__item'))
+      .filter(item => item.textContent === value)
+      .pop();
+    fireEvent.click(option as HTMLElement);
+  }
+
+  test('rows assign a model to values', async () => {
+    const {rows, modelMap} = await renderModelByField();
+    expect(screen.getByText('model based on')).toBeInTheDocument();
+    expect(rows()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', {name: 'Add model'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Add model'}));
+    expect(modelMap()).toEqual([
+      {values: [], model: 'airplane'},
+      {values: [], model: 'boeing777'}
+    ]);
+
+    addValue(rows()[0], 'bus');
+    expect(modelMap()[0].values).toEqual(['bus']);
+    // A value has one model, so assigning it again moves it.
+    addValue(rows()[1], 'bus');
+    expect(modelMap().map(({values}) => values)).toEqual([[], ['bus']]);
+
+    fireEvent.click(within(rows()[0]).getByRole('button', {name: 'Remove model'}));
+    expect(modelMap()).toEqual([{values: ['bus'], model: 'boeing777'}]);
+  });
+
+  test('rows show the boolean values they are assigned to', async () => {
+    const {rows, modelMap} = await renderModelByField(0, 'parked');
+    fireEvent.click(screen.getByRole('button', {name: 'Add model'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Add model'}));
+    addValue(rows()[0], 'true');
+    addValue(rows()[1], 'false');
+    expect(modelMap().map(({values}) => values)).toEqual([[true], [false]]);
+    expect(within(rows()[0]).getByText('true')).toBeInTheDocument();
+    expect(within(rows()[1]).getByText('false')).toBeInTheDocument();
+  });
+
+  test('a gallery model can be resized for its values', async () => {
+    const {rows, modelMap} = await renderModelByField();
+    fireEvent.click(screen.getByRole('button', {name: 'Add model'}));
+    const size = within(rows()[0]).getByLabelText('Model size multiplier');
+    fireEvent.change(size, {target: {value: '0.5'}});
+    fireEvent.blur(size);
+    expect(modelMap()).toEqual([{values: [], model: 'airplane', scale: 0.5}]);
+  });
+
+  test('a custom model saves its URL and size once editing ends', async () => {
+    const {rows, modelMap, updateLayerVisConfig} = await renderModelByField();
+    fireEvent.click(screen.getByRole('button', {name: 'Add model'}));
+    expect(within(rows()[0]).queryByLabelText('Custom 3D Model URL')).toBeNull();
+    fireEvent.click(within(rows()[0]).getByText('Airplane'));
+    fireEvent.click(
+      within(document.querySelector('.list-selector') as HTMLElement).getByTitle('Custom')
+    );
+
+    const url = within(rows()[0]).getByLabelText('Custom 3D Model URL');
+    updateLayerVisConfig.mockClear();
+    fireEvent.change(url, {target: {value: 'https://example.com/tree.glb'}});
+    expect(updateLayerVisConfig).not.toHaveBeenCalled();
+    fireEvent.blur(url);
+    const size = () => within(rows()[0]).getByLabelText('Model size multiplier');
+    fireEvent.change(size(), {target: {value: '2.5'}});
+    fireEvent.blur(size());
+    const expected = [
+      {values: [], model: 'custom', url: 'https://example.com/tree.glb', scale: 2.5}
+    ];
+    expect(modelMap()).toEqual(expected);
+
+    // A size of zero would hide the model.
+    fireEvent.change(size(), {target: {value: '0'}});
+    fireEvent.blur(size());
+    expect(size()).toHaveValue(2.5);
+    expect(modelMap()).toEqual(expected);
+  });
+
+  test('warns when the field asks for more models than one layer draws', async () => {
+    await renderModelByField(120);
+    expect(screen.getByRole('status')).toHaveTextContent('120');
+  });
+});
+
 test('arc arrows can change shape', async () => {
   const dataset = await makeTripDataset();
   const layer = new KeplerGlLayers.ArcLayer({dataId: dataset.id});

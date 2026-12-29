@@ -3026,90 +3026,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@hookform/resolvers@npm:^5.0.0":
-  version: 5.9.1
-  resolution: "@hookform/resolvers@npm:5.9.1"
-  dependencies:
-    "@standard-schema/utils": "npm:^0.3.0"
-  peerDependencies:
-    "@sinclair/typebox": ">=0.25.24"
-    "@standard-schema/spec": ^1.0.0
-    "@typeschema/main": ">=0.13.7"
-    "@vinejs/vine": ^2.0.0 || ^3.0.0 || ^4.0.0
-    ajv: ^8.12.0
-    ajv-errors: ^3.0.0
-    ajv-formats: ^2.1.1
-    arktype: ^2.0.0
-    ata-validator: ^1.2.0
-    class-transformer: ">=0.4.0"
-    class-validator: ">=0.12.0"
-    computed-types: ^1.0.0
-    effect: ^3.10.3
-    fluentvalidation-ts: ^3.0.0
-    fp-ts: ^2.7.0
-    io-ts: ^2.0.0
-    joi: ^17.0.0 || ^18.0.0
-    nope-validator: ">=0.12.0"
-    react-hook-form: ^7.55.0
-    superstruct: ">=0.12.0"
-    typanion: ^3.3.2
-    valibot: ">=0.31.0 || ^1.0.0-beta.4 || ^1.0.0-rc"
-    vest: ">=6.0.0"
-    yup: ^1.0.0
-    zod: ^3.25.0 || ^4.0.0
-  peerDependenciesMeta:
-    "@sinclair/typebox":
-      optional: true
-    "@standard-schema/spec":
-      optional: true
-    "@typeschema/main":
-      optional: true
-    "@vinejs/vine":
-      optional: true
-    ajv:
-      optional: true
-    ajv-errors:
-      optional: true
-    ajv-formats:
-      optional: true
-    arktype:
-      optional: true
-    ata-validator:
-      optional: true
-    class-transformer:
-      optional: true
-    class-validator:
-      optional: true
-    computed-types:
-      optional: true
-    effect:
-      optional: true
-    fluentvalidation-ts:
-      optional: true
-    fp-ts:
-      optional: true
-    io-ts:
-      optional: true
-    joi:
-      optional: true
-    nope-validator:
-      optional: true
-    superstruct:
-      optional: true
-    typanion:
-      optional: true
-    valibot:
-      optional: true
-    vest:
-      optional: true
-    yup:
-      optional: true
-    zod:
-      optional: true
-  checksum: 10c0/08d4e1455a072bea182468d878527e2e99c6d079fe56ffc5297e03a8219fe7544db092afcdf7a950e5421390d4dae3a21398c8ccd0b2c8639d0e0ff9e21410c2
-  languageName: node
-  linkType: hard
-
 "@hubble.gl/core@npm:2.0.0-alpha.4":
   version: 2.0.0-alpha.4
   resolution: "@hubble.gl/core@npm:2.0.0-alpha.4"
@@ -4377,7 +4293,6 @@ __metadata:
     "@paralleldrive/cuid2": "npm:^3.0.0"
     "@sqlrooms/duckdb-core": "npm:0.29.0"
     "@sqlrooms/room-shell": "npm:0.29.0"
-    "@sqlrooms/s3-browser": "npm:0.29.0"
     "@sqlrooms/ui": "npm:0.29.0"
     "@types/redux-logger": "npm:^3.0.13"
     apache-arrow: "npm:17.0.0"
@@ -4392,10 +4307,9 @@ __metadata:
     zod: "npm:^4.1.8"
     zustand: "npm:^5.0.8"
   peerDependencies:
-    "@sqlrooms/duckdb-core": ^0.29.0
-    "@sqlrooms/room-shell": ^0.29.0
-    "@sqlrooms/s3-browser": ^0.29.0
-    "@sqlrooms/ui": ^0.29.0
+    "@sqlrooms/duckdb-core": ^0.29.0 || ^0.30.0-rc.0
+    "@sqlrooms/room-shell": ^0.29.0 || ^0.30.0-rc.0
+    "@sqlrooms/ui": ^0.29.0 || ^0.30.0-rc.0
     react: ">=18"
     react-dom: ">=18"
   languageName: unknown
@@ -8455,36 +8369,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@sqlrooms/s3-browser-config@npm:0.29.0":
-  version: 0.29.0
-  resolution: "@sqlrooms/s3-browser-config@npm:0.29.0"
-  dependencies:
-    zod: "npm:^4.1.8"
-  checksum: 10c0/48fecec4a88f45e881f96d4456fd10429c278462fbc2cf59a3c736f7f3b57d075e8790ca6fefb710dacc01e9692941915ef4175af9e1ad7bb985e030be43f754
-  languageName: node
-  linkType: hard
-
-"@sqlrooms/s3-browser@npm:0.29.0":
-  version: 0.29.0
-  resolution: "@sqlrooms/s3-browser@npm:0.29.0"
-  dependencies:
-    "@hookform/resolvers": "npm:^5.0.0"
-    "@sqlrooms/room-shell": "npm:0.29.0"
-    "@sqlrooms/s3-browser-config": "npm:0.29.0"
-    "@sqlrooms/ui": "npm:0.29.0"
-    "@sqlrooms/utils": "npm:0.29.0"
-    immer: "npm:^11.0.1"
-    lucide-react: "npm:^0.556.0"
-    react-hook-form: "npm:^7.63.0"
-    zod: "npm:^4.1.8"
-    zustand: "npm:^5.0.8"
-  peerDependencies:
-    react: ">=18"
-    react-dom: ">=18"
-  checksum: 10c0/d72782269c71673c97092ef72f07a9b3f4ceab7785c729a9bf6092c5a57ceb82e88f2d8c99bb5cbccdc84040a3f47ec2e94b5872ec6f34b6498fda0dc697a42f
-  languageName: node
-  linkType: hard
-
 "@sqlrooms/ui@npm:0.29.0":
   version: 0.29.0
   resolution: "@sqlrooms/ui@npm:0.29.0"
@@ -8547,13 +8431,6 @@ __metadata:
     react: ">=18"
     react-dom: ">=18"
   checksum: 10c0/1b7e0d4ac9a183c3cb19641d48934deac0633cedc1e2f17b2591d9697fd6b1b0091c06a5871c444bb46120415d603cd096773fa4041d5501f650f23d74b8c76d
-  languageName: node
-  linkType: hard
-
-"@standard-schema/utils@npm:^0.3.0":
-  version: 0.3.0
-  resolution: "@standard-schema/utils@npm:0.3.0"
-  checksum: 10c0/6eb74cd13e52d5fc74054df51e37d947ef53f3ab9e02c085665dcca3c38c60ece8d735cebbdf18fbb13c775fbcb9becb3f53109b0e092a63f0f7389ce0993fd0
   languageName: node
   linkType: hard
 

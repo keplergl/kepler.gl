@@ -6,17 +6,22 @@ import {ConfigSync} from './config-sync';
 
 const configAt = (zoom: number): KeplerGlConfig => ({version: 'v1', config: {mapState: {zoom}}});
 
-function setup() {
-  const state: Record<string, unknown> = {config: configAt(1), _config_revision: 0};
-  let listener: ((message: unknown) => void) | undefined;
+function setup(initialState: Record<string, unknown> = {}) {
+  const state: Record<string, unknown> = {
+    config: configAt(1),
+    _config_revision: 0,
+    _browser_config: {},
+    ...initialState
+  };
+  const listeners: Record<string, (message?: unknown) => void> = {};
   const send = jest.fn();
   const model = {
     get: (key: string) => state[key],
     set: (key: string, value: unknown) => {
       state[key] = value;
     },
-    on: (_event: string, callback: typeof listener) => {
-      listener = callback;
+    on: (event: string, callback: (message?: unknown) => void) => {
+      listeners[event] = callback;
     },
     off: jest.fn(),
     send
@@ -28,9 +33,12 @@ function setup() {
     state,
     sent,
     sentZooms: () => sent().map(({config}) => config.config.mapState.zoom),
-    confirmLast: () => listener?.({type: 'config_received', id: sent()[sent().length - 1].id}),
-    changeOnAnotherPage: (config: KeplerGlConfig) =>
-      listener?.({type: 'config_received', id: 'another-page-1', config})
+    confirmLast: () =>
+      listeners['msg:custom']({type: 'config_received', id: sent()[sent().length - 1].id}),
+    changeOnAnotherPage: (config: KeplerGlConfig, revision = 0) => {
+      state._browser_config = {id: 'another-page-1', config, revision};
+      listeners['change:_browser_config']();
+    }
   };
 }
 
@@ -74,6 +82,25 @@ describe('config sync', () => {
     const {state, sent, changeOnAnotherPage} = setup();
     changeOnAnotherPage(configAt(9));
     expect(state.config).toEqual(configAt(9));
+    expect(sent()).toEqual([]);
+  });
+
+  test('ignores a change from another page that is older than the assigned config', () => {
+    const {state, changeOnAnotherPage} = setup({_config_revision: 1});
+    changeOnAnotherPage(configAt(9), 0);
+    expect(state.config).toEqual(configAt(1));
+  });
+
+  test.each([
+    ['the last change made on the map', 1, configAt(9)],
+    ['a config that Python assigned after that change', 2, configAt(1)]
+  ])('starts a new page from %s', (_description, assigned, expected) => {
+    // Colab starts each output from the config that Python assigned last.
+    const {state, sent} = setup({
+      _config_revision: assigned,
+      _browser_config: {id: 'another-page-1', config: configAt(9), revision: 1}
+    });
+    expect(state.config).toEqual(expected);
     expect(sent()).toEqual([]);
   });
 

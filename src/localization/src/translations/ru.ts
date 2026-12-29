@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'модель',
     weight: 'вес',
     label: 'подпись',
     fillColor: 'цвет заливки',
@@ -155,6 +156,13 @@ export default {
     '3DModelSourceFile': 'Локальный файл',
     '3DModelFile': 'Выбрать файл',
     '3DModelOptions': 'Настройки 3D-модели',
+    '3DModelByValueDescription':
+      'Каждое значение использует модель, которую оно называет (модель из галереи или URL http(s)), или назначенную ниже. Остальные значения используют модель выше.',
+    '3DModelByValueLimit':
+      'Поле запрашивает моделей: {count}. Показаны самые частые ({limit}); остальные точки используют модель выше.',
+    '3DModelByValueAdd': 'Добавить модель',
+    '3DModelByValueRemove': 'Удалить модель',
+    '3DModelByValueScale': 'Множитель размера модели',
     service: 'Сервис',
     layer: 'Слой',
     appearance: 'Внешний вид',
@@ -232,6 +240,7 @@ export default {
     fillPatternAngle: 'Поворот узора',
     fillPatternBackground: 'Заливка под узором',
     fillPatternRange: 'Узоры',
+    modelRange: 'Модели',
     fillPatternOtherValues: 'Другие значения',
     fillPatternAdd: 'Добавить узор',
     fillPatternRemove: 'Удалить узор',

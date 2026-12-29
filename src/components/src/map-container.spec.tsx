@@ -3767,6 +3767,16 @@ describe('layer-render error notifications', () => {
       })
     );
   });
+
+  test('an error in one of several deck.gl layers does not disable the Kepler layer', () => {
+    const {props, layer, ref} = setup();
+    const id = `${layer.id}-model-1`;
+    ref.current._onDeckError(new Error('404'), {id, props: {id, keplerLayerId: layer.id}});
+    expect(props.visStateActions.layerSetIsValid).not.toHaveBeenCalled();
+    const {message} = props.uiStateActions.addNotification.mock.calls[0][0];
+    expect(message).toContain('404');
+    expect(message).not.toContain('disabled');
+  });
 });
 
 test('publishes a response only for the current selection and originating layer', () => {
@@ -4900,6 +4910,26 @@ describe('connecting the map to its state', () => {
       renderFrame();
       renderFrame();
       expect(setLoadingIndicator).toHaveBeenCalledTimes(2);
+    });
+
+    test('stops waiting for a layer that failed to load once it is disabled', () => {
+      jest.useFakeTimers();
+      // deck.gl keeps a hidden layer, and never reports it as loaded after a failed request.
+      const model = {id: 'model', internalState: {}, isLoaded: false, props: {visible: true}};
+      const pane = renderPane({generateDeckGLLayers: () => [model]});
+      const {setLoadingIndicator} = pane.visStateActions;
+      const renderFrame = () =>
+        act(() => {
+          pane.seen.deck.onAfterRender();
+          jest.advanceTimersByTime(200);
+        });
+      renderFrame();
+      expect(setLoadingIndicator).toHaveBeenCalledTimes(1);
+      expect(pane.pane.current.anyActiveLayerLoading).toBe(true);
+      model.props.visible = false;
+      renderFrame();
+      expect(setLoadingIndicator).toHaveBeenCalledTimes(2);
+      expect(pane.pane.current.anyActiveLayerLoading).toBe(false);
     });
 
     test.each([

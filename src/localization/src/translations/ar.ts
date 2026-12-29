@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'النموذج',
     weight: 'الوزن',
     label: 'التسمية',
     fillColor: 'لون التعبئة',
@@ -159,6 +160,13 @@ export default {
     '3DModelSourceFile': 'ملف محلي',
     '3DModelFile': 'اختيار ملف',
     '3DModelOptions': 'خيارات النموذج ثلاثي الأبعاد',
+    '3DModelByValueDescription':
+      'تستخدم كل قيمة النموذج الذي تسميه (نموذج من المعرض أو رابط http(s)) أو النموذج المعيّن أدناه. تستخدم القيم الأخرى النموذج أعلاه.',
+    '3DModelByValueLimit':
+      'يطلب الحقل {count} من النماذج. تُعرض أكثر {limit} استخدامًا، وتستخدم النقاط الأخرى النموذج أعلاه.',
+    '3DModelByValueAdd': 'إضافة نموذج',
+    '3DModelByValueRemove': 'إزالة النموذج',
+    '3DModelByValueScale': 'مضاعف حجم النموذج',
     service: 'الخدمة',
     layer: 'الطبقة',
     appearance: 'المظهر',
@@ -234,6 +242,7 @@ export default {
     fillPatternAngle: 'دوران النقش',
     fillPatternBackground: 'التعبئة خلف النقش',
     fillPatternRange: 'النقوش',
+    modelRange: 'النماذج',
     fillPatternOtherValues: 'القيم الأخرى',
     fillPatternAdd: 'إضافة نقش',
     fillPatternRemove: 'إزالة النقش',

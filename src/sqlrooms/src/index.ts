@@ -51,8 +51,6 @@ export {KeplerMapContainer} from './components/KeplerMapContainer';
 export {SplitMapIndexContext} from './components/SplitMapIndexContext';
 export {KeplerPlotContainer} from './components/KeplerPlotContainer';
 export {KeplerProvider} from './components/KeplerProvider';
-export {KeplerS3Browser} from './components/KeplerS3Browser';
-export type {KeplerS3BrowserProps} from './components/KeplerS3Browser';
 export {KeplerSidePanels} from './components/KeplerSidePanels';
 export {useKeplerStateActions} from './hooks/useKeplerStateActions';
 

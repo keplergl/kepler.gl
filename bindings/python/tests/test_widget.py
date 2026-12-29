@@ -68,16 +68,19 @@ def sent(monkeypatch):
     return widget, lambda: [call.kwargs["data"] for call in send.call_args_list]
 
 
-def _confirmation(**extra):
-    return {"method": "custom", "content": {"type": "config_received", "id": "page-1", **extra}}
+CONFIRMATION = {"method": "custom", "content": {"type": "config_received", "id": "page-1"}}
 
 
 def test_browser_config_is_stored_and_confirmed(sent):
     widget, messages = sent
     _send_from_browser(widget, _map_config(5))
     assert widget.config == _map_config(5)
-    # Nothing else is sent: an update or an echo could undo a newer change in the browser.
-    assert messages() == [_confirmation(config=_map_config(5))]
+    shared, confirmation = messages()
+    # `config` itself is not sent: that could undo a newer change in the browser.
+    assert shared["state"] == {
+        "_browser_config": {"id": "page-1", "config": _map_config(5), "revision": 0}
+    }
+    assert confirmation == CONFIRMATION
 
 
 def test_older_browser_config_does_not_replace_assigned_config(sent):
@@ -86,7 +89,7 @@ def test_older_browser_config_does_not_replace_assigned_config(sent):
     # Sent before the browser received the assignment, so it names the previous revision.
     _send_from_browser(widget, _map_config(6), revision=0)
     assert widget.config == _map_config(10)
-    assert messages()[1:] == [_confirmation()]
+    assert messages()[1:] == [CONFIRMATION]
 
 
 def test_browser_config_after_assigned_config_is_stored(sent):
@@ -100,6 +103,9 @@ def test_browser_config_after_assigned_config_is_stored(sent):
     for zoom in (11, 12):
         _send_from_browser(widget, _map_config(zoom), revision)
         assert widget.config == _map_config(zoom)
+        # A page that knows only the messages from Python can tell that this config is newer.
+        shared = messages()[-2]["state"]["_browser_config"]
+        assert (shared["config"], shared["revision"]) == (_map_config(zoom), revision)
 
 
 def test_config_assigned_while_storing_a_browser_config_is_kept(sent):
@@ -112,7 +118,8 @@ def test_config_assigned_while_storing_a_browser_config_is_kept(sent):
     widget.observe(limit_zoom, names="config")
     _send_from_browser(widget, _map_config(9))
     assert widget.config == _map_config(8)
-    assert messages()[-1] == _confirmation()
+    assert messages()[-1] == CONFIRMATION
+    assert widget._browser_config == {}
     # The browser had not received the limited config when it sent this one.
     _send_from_browser(widget, _map_config(7))
     assert widget.config == _map_config(8)
