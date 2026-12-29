@@ -16,13 +16,16 @@ import {
   mapStyleChange,
   replaceDataInMap,
   setFilter,
+  setFilterPlot,
   setMapSplitMode,
-  setMapViewMode
+  setMapViewMode,
+  setPolygonFilterLayer,
+  syncTimeFilterWithLayerTimeline
 } from '@kepler.gl/actions';
 import {MapSplitMode, MapViewMode, NO_MAP_ID, OVERLAY_BLENDINGS} from '@kepler.gl/constants';
 import {DEFAULT_BASEMAP_COLOR} from '@kepler.gl/deckgl-layers';
 import {createPointCountLabelField} from '@kepler.gl/layers';
-import {processCsvData} from '@kepler.gl/processors';
+import {processCsvData, processGeojson} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
 import {drainTasksForTesting, taskMiddleware} from '@kepler.gl/tasks';
 
@@ -371,7 +374,10 @@ describe('combined updaters', () => {
       });
 
       /** A map with a point layer for each of m1 and m2, colored by value. */
-      const createMap = async (targetRows = [4, 5], targetHeader?: string) => {
+      const createMap = (targetRows = [4, 5], targetHeader?: string) =>
+        createMapOf(dataset('m2', targetRows, targetHeader));
+
+      const createMapOf = async (target: ReturnType<typeof dataset>) => {
         const store: Store<KeplerGlState> = createStore(
           coreReducerFactory() as any,
           applyMiddleware(taskMiddleware as any)
@@ -383,24 +389,21 @@ describe('combined updaters', () => {
           }
           expect(done()).toBe(true);
         };
-        store.dispatch(
-          addDataToMap({
-            datasets: [dataset('m1', [1, 2, 3]), dataset('m2', targetRows, targetHeader)]
-          })
-        );
+        store.dispatch(addDataToMap({datasets: [dataset('m1', [1, 2, 3]), target]}));
         await settle(() => visState().layers.length === 2);
         const targetLayer = () => visState().layers.find(({config}) => config.dataId === 'm2')!;
-        const replace = async (rows: number[], header?: string) => {
-          store.dispatch(
-            replaceDataInMap({datasetToReplaceId: 'm1', datasetToUse: dataset('m2', rows, header)})
-          );
+        const replaceWith = async (datasetToUse: ReturnType<typeof dataset>) => {
+          store.dispatch(replaceDataInMap({datasetToReplaceId: 'm1', datasetToUse}));
           await settle(() => !visState().datasets.m1);
         };
-        const addDataset = async (id: string, rows: number[]) => {
-          store.dispatch(addDataToMap({datasets: dataset(id, rows)}));
-          await settle(() => visState().layers.some(({config}) => config.dataId === id));
+        const replace = (rows: number[], header?: string) =>
+          replaceWith(dataset('m2', rows, header));
+        const add = async (added: ReturnType<typeof dataset>) => {
+          store.dispatch(addDataToMap({datasets: added}));
+          await settle(() => visState().layers.some(l => l.config.dataId === added.info.id));
         };
-        return {store, visState, targetLayer, replace, addDataset};
+        const addDataset = (id: string, rows: number[]) => add(dataset(id, rows));
+        return {store, visState, targetLayer, replace, replaceWith, add, addDataset};
       };
 
       test.each([
@@ -583,6 +586,171 @@ describe('combined updaters', () => {
             const {getFilterValue, data} = layerData[0] as any;
             const passes = data.map(d => getFilterValue(d)[0]).map(v => v >= min && v <= max);
             expect(passes).toEqual([false, true, false]);
+          }
+        );
+
+        describe('with a time interval', () => {
+          const at = (hour: number, minute = 0) => Date.UTC(2026, 0, 1, hour, minute);
+          const iso = (time: number) => new Date(time).toISOString();
+          const events = (rows: number[][], columns = ['latitude', 'start', 'end', 'value']) => ({
+            info: {id: 'm2', label: 'm2'},
+            data: processCsvData(
+              [
+                [...columns, 'longitude'].join(','),
+                ...rows.map(([start, end, value], i) => {
+                  const cells = {latitude: 37 + i, start: iso(start), end: iso(end), value};
+                  return [...columns.map(name => cells[name]), -122].join(',');
+                })
+              ].join('\n')
+            ) as any
+          });
+          const OLD = [
+            [at(0), at(0, 10), 1],
+            [at(1), at(6), 2]
+          ];
+          const NEW = [
+            [at(0), at(5), 10],
+            [at(1), at(1, 10), 20],
+            [at(6), at(6, 10), 30]
+          ];
+          const COLUMNS = [
+            ['the same', ['latitude', 'start', 'end', 'value']],
+            ['reordered', ['value', 'end', 'latitude', 'start']]
+          ] as [string, string[]][];
+
+          test.each(COLUMNS)('uses the new end times with %s columns', async (_name, columns) => {
+            const {store, visState, replaceWith} = await createMapOf(events(OLD));
+            store.dispatch(createOrUpdateFilter('time', 'm2', 'start'));
+            store.dispatch(setFilter(0, 'endName', 'end', 0));
+            store.dispatch(setFilter(0, 'value', [at(2), at(3)]));
+            await replaceWith(events(NEW, columns));
+
+            const {filters, datasets, layers, layerData} = visState();
+            expect(filters[0]).toMatchObject({
+              name: ['start'],
+              endName: ['end'],
+              domain: [at(0), at(6, 10)],
+              value: [at(2), at(3)],
+              gpu: true
+            });
+            const {filterRange} = datasets.m2.gpuFilter;
+            const {getFilterValue, data} = layerData[0] as any;
+            const passes = data.map(d =>
+              getFilterValue(d).every((v, i) => v >= filterRange[i][0] && v <= filterRange[i][1])
+            );
+            expect(passes).toEqual([true, false, false]);
+            // The data table and exports filter on the CPU.
+            expect(datasets.m2.filterTableCPU(filters, layers).filteredIdxCPU).toEqual([0]);
+
+            store.dispatch(setFilter(0, 'inverted', true));
+            expect(visState().datasets.m2.filteredIndex).toEqual([1, 2]);
+          });
+
+          test.each(COLUMNS)('plots the new values with %s columns', async (_name, columns) => {
+            const {store, visState, replaceWith} = await createMapOf(events(OLD));
+            store.dispatch(createOrUpdateFilter('time', 'm2', 'start'));
+            const yAxis = visState().datasets.m2.fields.find(({name}) => name === 'value');
+            store.dispatch(setFilterPlot(0, {yAxis} as any));
+            const plotted = () => (visState().filters[0] as any).lineChart.yDomain;
+            expect(plotted()).toEqual([1, 2]);
+            // The same times, so only the values can tell the plots apart.
+            await replaceWith(
+              events(
+                [
+                  [at(0), at(5), 10],
+                  [at(1), at(6), 20]
+                ],
+                columns
+              )
+            );
+
+            expect(plotted()).toEqual([10, 20]);
+          });
+
+          test.each(COLUMNS)('stays on the layer timeline with %s columns', async (_n, columns) => {
+            const {store, visState, replaceWith, add} = await createMapOf(events(OLD));
+            const trip = [0, 4, 8].map(h => [-122 + h / 100, 37, 0, at(h) / 1000]);
+            await add({
+              info: {id: 'm3', label: 'm3'},
+              data: processGeojson({
+                type: 'FeatureCollection',
+                features: [
+                  {
+                    type: 'Feature',
+                    properties: {},
+                    geometry: {type: 'LineString', coordinates: trip}
+                  }
+                ]
+              }) as any
+            });
+            store.dispatch(createOrUpdateFilter('time', 'm2', 'start'));
+            store.dispatch(syncTimeFilterWithLayerTimeline(0, true));
+            store.dispatch(setFilter(0, 'value', [at(3), at(7)]));
+            expect(visState().animationConfig.currentTime).toBe(at(7));
+            await replaceWith(events(NEW, columns));
+
+            const {filters, datasets, animationConfig} = visState();
+            expect(filters[0]).toMatchObject({
+              syncedWithLayerTimeline: true,
+              domain: [at(0), at(6)],
+              value: [at(3), at(7)]
+            });
+            expect(animationConfig).toMatchObject({domain: [at(0), at(8)], currentTime: at(7)});
+            expect(datasets.m2.gpuFilter.filterRange[0]).toEqual([at(3) - at(0), at(7) - at(0)]);
+          });
+        });
+
+        test.each([
+          ['the same', {value: 1}],
+          ['other', {added: 'a', value: 1}]
+        ])(
+          'moves with the features of a polygon filter with %s columns',
+          async (_n, properties) => {
+            const squares = (longitudes: number[], props: object) => ({
+              info: {id: 'm2', label: 'm2'},
+              data: processGeojson({
+                type: 'FeatureCollection',
+                features: longitudes.map(x => ({
+                  type: 'Feature',
+                  properties: props,
+                  geometry: {
+                    type: 'Polygon',
+                    coordinates: [
+                      [
+                        [x, 0],
+                        [x + 1, 0],
+                        [x + 1, 1],
+                        [x, 1],
+                        [x, 0]
+                      ]
+                    ]
+                  }
+                }))
+              }) as any
+            });
+            const {store, visState, targetLayer, replaceWith} = await createMapOf(
+              squares([0, 10], {value: 1})
+            );
+            const area = squares([-1, 4], {}).data.rows[0][0];
+            area.geometry.coordinates = [
+              [
+                [-1, -1],
+                [5, -1],
+                [5, 5],
+                [-1, 5],
+                [-1, -1]
+              ]
+            ];
+            store.dispatch(setPolygonFilterLayer(targetLayer(), {...area, id: 'area'}));
+            const {id} = targetLayer();
+            expect(visState().datasets.m2.filteredIndexByLayer[id]).toEqual([0]);
+            await replaceWith(squares([10, 0, 2], properties));
+
+            const {filters, datasets, layers, layerData} = visState();
+            expect(filters).toHaveLength(1);
+            expect(datasets.m2.filteredIndexByLayer[id]).toEqual([1, 2]);
+            const {data} = layerData[layers.findIndex(l => l.id === id)] as any;
+            expect(data.map(({properties}) => properties.index)).toEqual([1, 2]);
           }
         );
 

@@ -4595,6 +4595,20 @@ export function refreshDatasetSuccessUpdater(
   return reapplyFiltersToNewRows({...nextPickingState, datasets}, dataId);
 }
 
+/** A time filter keeps the end time of every row, so it has to read them again from new rows. */
+function getNewEndTimes(filter: Filter, dataset: KeplerTable): Partial<TimeRangeFilter> {
+  const {endName, endMappedValue} = filter as TimeRangeFilter;
+  const index = filter.dataId.indexOf(dataset.id);
+  const endField = toArray(endName)[index];
+  if (!endField) {
+    return {};
+  }
+  const nextEndMappedValue = [...toArray(endMappedValue)];
+  const endTimes = getMappedValue(dataset.getColumnFilterProps(endField));
+  nextEndMappedValue[index] = endTimes as (number | null)[] | undefined;
+  return {endMappedValue: nextEndMappedValue};
+}
+
 /** Apply the filters of a dataset to its new rows, which can have another domain. */
 function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
   // Rebuild domains from all datasets in a synced filter, keeping its selection
@@ -4604,7 +4618,16 @@ function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
       return filter;
     }
     const domainSteps = mergeFilterDomain(filter, state.datasets);
-    return domainSteps ? {...filter, domain: domainSteps.domain, step: domainSteps.step} : filter;
+    return domainSteps
+      ? {
+          ...filter,
+          domain: domainSteps.domain,
+          step: domainSteps.step,
+          ...getNewEndTimes(filter, state.datasets[dataId]),
+          // A line chart is reused while its bins are the same, even if the values changed.
+          ...(filter.lineChart ? {lineChart: undefined} : {})
+        }
+      : filter;
   });
   const nextState = reapplyFiltersAndLayerData({...state, filters}, dataId);
   return {

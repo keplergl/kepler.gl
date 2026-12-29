@@ -1315,6 +1315,48 @@ describe('column edits', () => {
     expect(state.filters[0]).toBe(filter);
   });
 
+  test('a refresh updates the end times and the line chart of a time filter', () => {
+    const at = (minute: number) => 1700000000 + minute * 60;
+    const fields = [
+      {name: 'start', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+      {name: 'end', type: ALL_FIELD_TYPES.timestamp, analyzerType: 'TIME', format: 'x'},
+      {name: 'amount', type: ALL_FIELD_TYPES.integer}
+    ];
+    const events = makeTable('events', {
+      fields,
+      rows: [
+        [at(0), at(10), 1],
+        [at(20), at(60), 2]
+      ]
+    });
+    let state = withFilter(withTables(events), 'events', 'start');
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'endName', 'end', 0));
+    state = reduceVisState(state, VisStateActions.setFilterPlot(0, {yAxis: events.fields[2]}));
+    const window = [at(30) * 1000, at(40) * 1000];
+    state = reduceVisState(state, VisStateActions.setFilter(0, 'value', window));
+    const read = () => {
+      const {datasets, filters, layers} = state;
+      return {
+        passed: datasets.events.filterTableCPU(filters, layers).filteredIdxCPU,
+        plotted: (filters[0] as any).lineChart.yDomain
+      };
+    };
+    expect(read()).toEqual({passed: [1], plotted: [1, 2]});
+    const rows = [
+      [at(0), at(60), 10],
+      [at(20), at(25), 20]
+    ];
+    const refresh = VisStateActions.refreshDatasetSuccess('events', {
+      notModified: false,
+      data: {fields, rows}
+    } as any);
+    state = reduceVisState(state, refresh);
+
+    expect(state.filters[0].value).toEqual(window);
+    // Both events run at the start of the second one, so the plot shows their average there.
+    expect(read()).toEqual({passed: [0], plotted: [10, 15]});
+  });
+
   test.each(['refresh', 'append'])('pending statistics complete after a normal %s', update => {
     let state = withCities();
     const types = state.datasets.cities.fields.map(field => field.type);
