@@ -310,7 +310,7 @@ export async function loadRemoteZipDatasets(
       });
       if (!content) throw new Error('No data loaded');
       const [item] = await processFileData({content, fileCache: []});
-      if (!isTabularProcessorResult(item.data)) throw new Error('Archive member is not a dataset');
+      if (!isDatasetProcessorResult(item.data)) throw new Error('Archive member is not a dataset');
       // Embedded IDs are scoped to the URL and filename without storing signed URLs.
       const id = `zip-${bytesToHex(sha256(JSON.stringify([source, file.name])))}`;
       if (file === shape) {
@@ -446,12 +446,22 @@ async function readResponseBlob(
   return new Blob(chunks);
 }
 
-function isTabularProcessorResult(data: unknown): data is NonNullable<ProcessorResult> {
+/**
+ * Table classes that parse GeoJSON themselves, such as the DuckDB table, receive
+ * the feature collection in `rows` and derive `fields` while importing it.
+ */
+function hasFeatureCollectionRows(data: unknown): boolean {
+  const rows = (data as {rows?: {type?: string; features?: unknown}} | null)?.rows;
+  return rows?.type === 'FeatureCollection' && Array.isArray(rows.features);
+}
+
+function isDatasetProcessorResult(data: unknown): data is NonNullable<ProcessorResult> {
   return Boolean(
     data &&
       typeof data === 'object' &&
-      Array.isArray((data as ProcessorResult)?.fields) &&
-      Array.isArray((data as ProcessorResult)?.rows)
+      ((Array.isArray((data as ProcessorResult)?.fields) &&
+        Array.isArray((data as ProcessorResult)?.rows)) ||
+        hasFeatureCollectionRows(data))
   );
 }
 
@@ -577,7 +587,7 @@ export async function loadExternallyHostedDataset(metadata: {
     fileCache: []
   });
   const data = processed[processed.length - 1]?.data;
-  if (!isTabularProcessorResult(data)) {
+  if (!isDatasetProcessorResult(data)) {
     throw new Error(`Remote file is not a dataset: ${source}`);
   }
   return {
@@ -600,7 +610,11 @@ const hydratedEmptyData = new WeakSet<ProtoDataset['data']>();
 function hasTabularDatasetData(data?: ProtoDataset['data'] | null): boolean {
   return Boolean(
     data &&
-      (data.rows?.length || data.cols?.length || data.arrowTable || hydratedEmptyData.has(data))
+      (data.rows?.length ||
+        data.cols?.length ||
+        data.arrowTable ||
+        hasFeatureCollectionRows(data) ||
+        hydratedEmptyData.has(data))
   );
 }
 

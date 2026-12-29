@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import assert from 'assert';
 import {format as d3Format} from 'd3-format';
 import moment from 'moment-timezone';
 import {StructRow} from 'apache-arrow';
@@ -258,8 +257,7 @@ export function roundToFour(num: number): number {
  */
 export function getRoundingDecimalFromStep(step: number): number {
   if (isNaN(step)) {
-    assert('step is not a number');
-    assert(step);
+    throw new Error('step is not a number');
   }
 
   const stepStr = step.toString();

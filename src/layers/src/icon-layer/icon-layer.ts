@@ -34,6 +34,7 @@ import {default as KeplerTable} from '@kepler.gl/table';
 import {createDataContainer, getApplicationConfig, DataContainerInterface} from '@kepler.gl/utils';
 import type {SvgIcon} from '@kepler.gl/utils';
 import GEOCODER_PLACE_ICON from './geocoder-icon';
+import {loadSvgIcons} from './load-svg-icons';
 import {applyDefaultColorField} from '../layer-color-utils';
 import {
   ColorRange,
@@ -408,47 +409,23 @@ export default class IconLayer extends Layer {
   }
 
   getSvgIcons(fallbackIcons: SvgIcon[] = []) {
-    const fetchConfig = {
-      method: 'GET',
-      mode: 'cors',
-      cache: 'no-cache'
-    };
-
-    const appConfig = getApplicationConfig();
-    const customIconUrl = appConfig.customIconUrl;
+    const {svgIconUrl} = this;
+    const {customIconUrl} = getApplicationConfig();
 
     const cdnPromise =
-      Window.fetch && this.svgIconUrl
-        ? Window.fetch(this.svgIconUrl, fetchConfig)
-            .then(response => {
-              if (!response.ok) {
-                throw new Error(`Failed to load svg-icons.json: ${response.status}`);
-              }
-              return response.json();
-            })
-            .then((parsed: {svgIcons?: SvgIcon[]} = {}) => parsed.svgIcons || [])
-            .catch(err => {
-              console.error('Error fetching or parsing svg-icons.json:', err);
-              return [] as SvgIcon[];
-            })
+      Window.fetch && svgIconUrl
+        ? loadSvgIcons(svgIconUrl).catch(err => {
+            console.error('Error fetching or parsing svg-icons.json:', err);
+            return [] as SvgIcon[];
+          })
         : Promise.resolve([] as SvgIcon[]);
 
     const customUrlPromise =
       Window.fetch && customIconUrl
-        ? Window.fetch(customIconUrl, fetchConfig)
-            .then(response => {
-              if (!response.ok) {
-                throw new Error(
-                  `Failed to load custom icons from ${customIconUrl}: ${response.status}`
-                );
-              }
-              return response.json();
-            })
-            .then((parsed: {svgIcons?: SvgIcon[]} = {}) => parsed.svgIcons || [])
-            .catch(err => {
-              console.error(`Error fetching custom icons from ${customIconUrl}:`, err);
-              return [] as SvgIcon[];
-            })
+        ? loadSvgIcons(customIconUrl).catch(err => {
+            console.error(`Error fetching custom icons from ${customIconUrl}:`, err);
+            return [] as SvgIcon[];
+          })
         : Promise.resolve([] as SvgIcon[]);
 
     return Promise.all([cdnPromise, customUrlPromise])

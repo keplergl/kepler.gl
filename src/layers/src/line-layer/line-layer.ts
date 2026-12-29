@@ -420,6 +420,7 @@ export default class LineLayer extends ArcLayer {
                 ...this.getDefaultHoverLayerProps(),
                 ...layerProps,
                 id: `${id}-hovered`,
+                visible: defaultLayerProps.visible,
                 data: [hoveredObject],
                 getHeight: 0,
                 parameters: {cull: false, cullMode: 'none', ...blendingParameters},
@@ -464,6 +465,7 @@ export default class LineLayer extends ArcLayer {
             new EnhancedLineLayer({
               ...this.getDefaultHoverLayerProps(),
               ...layerProps,
+              visible: defaultLayerProps.visible,
               data: [hoveredObject],
               getColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
               getTargetColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
