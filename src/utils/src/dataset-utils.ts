@@ -15,7 +15,6 @@ import {
   getFieldsFromData
 } from '@kepler.gl/common-utils';
 import {Analyzer} from 'type-analyzer';
-import assert from 'assert';
 
 import {
   ProcessorResult,
@@ -243,14 +242,12 @@ export function findDefaultColorFieldWithValues(
  * Validate input data, adding missing field types, rename duplicate columns
  */
 export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
-  if (!isPlainObject(data)) {
-    assert('addDataToMap Error: dataset.data cannot be null');
-    return null;
-  } else if (!Array.isArray(data.fields)) {
-    assert('addDataToMap Error: expect dataset.data.fields to be an array');
-    return null;
-  } else if (!Array.isArray(data.rows) && !Array.isArray(data.cols)) {
-    assert('addDataToMap Error: expect dataset.data.rows or cols to be an array');
+  // data needs an array of fields, and an array of rows or cols
+  if (
+    !isPlainObject(data) ||
+    !Array.isArray(data.fields) ||
+    (!Array.isArray(data.rows) && !Array.isArray(data.cols))
+  ) {
     return null;
   }
 
@@ -259,23 +256,16 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
   // check if all fields has name, format and type
   const allValid = fields.every((f, i) => {
     if (!isPlainObject(f)) {
-      assert(`fields needs to be an array of object, but find ${typeof f}`);
       fields[i] = {name: `column_${i}`, type: ALL_FIELD_TYPES.string};
     }
 
     if (!f.name) {
-      assert(`field.name is required but missing in ${JSON.stringify(f)}`);
       // assign a name
       fields[i].name = `column_${i}`;
     }
 
-    if (!f.type || !ALL_FIELD_TYPES[f.type]) {
-      assert(`unknown field type ${f.type}`);
-      return false;
-    }
-
-    if (!f.analyzerType) {
-      assert(`field ${i} missing analyzerType`);
+    // unknown field type or missing analyzerType
+    if (!f.type || !ALL_FIELD_TYPES[f.type] || !f.analyzerType) {
       return false;
     }
 
