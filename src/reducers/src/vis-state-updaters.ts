@@ -4795,6 +4795,8 @@ type PendingDatasetReplacement = DatasetReplacementOptions & {
 type ProgressiveCreateNewDatasetSuccessPayload = CreateNewDatasetSuccessPayload & {
   onFinish?: ProgressiveLoadContinuation;
   replacement?: PendingDatasetReplacement;
+  /** Datasets on the map when the add started. It updates these, and creates the others. */
+  loadedIds?: string[];
 };
 
 // eslint-disable-next-line complexity
@@ -4837,6 +4839,7 @@ export const updateVisDataUpdater = (
       }
     : undefined;
 
+  const loadedIds = Object.keys(state.datasets);
   const readyTasks: TaskDescriptor[] = [];
   const remoteTasks: TaskDescriptor[] = [];
   const notificationTasks: TaskDescriptor[] = [];
@@ -4926,7 +4929,7 @@ export const updateVisDataUpdater = (
           ),
           addToMapOptions: options,
           progressIds: batch.progressIds,
-          ...(replacement ? {replacement} : {}),
+          ...(replacement ? {replacement} : {loadedIds}),
           ...(onFinish && batchIndex === batches.length - 1 ? {onFinish} : {})
         };
         return createNewDatasetSuccess(payload);
@@ -4940,7 +4943,7 @@ export const createNewDatasetSuccessUpdater = (
   state: VisState,
   action: PayloadAction<CreateNewDatasetSuccessPayload>
 ): VisState => {
-  const {results, addToMapOptions, progressIds, onFinish, replacement} =
+  const {results, addToMapOptions, progressIds, onFinish, replacement, loadedIds} =
     action.payload as ProgressiveCreateNewDatasetSuccessPayload;
   const notificationTasks: TaskDescriptor[] = [];
 
@@ -5021,6 +5024,11 @@ export const createNewDatasetSuccessUpdater = (
             deleteOriginalDataset: replacement.deleteOriginalDataset
           });
         }
+      }
+      if (loadedIds && !loadedIds.includes(dataset.id)) {
+        // The same dataset was added more than once before the first import finished.
+        const superseded = accu[dataset.id] ?? state.datasets[dataset.id];
+        if (superseded) state = disposeDatasets(state, [superseded]);
       }
       return {...accu, [dataset.id]: dataset};
     } else {

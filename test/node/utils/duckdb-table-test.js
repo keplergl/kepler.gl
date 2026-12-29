@@ -1040,6 +1040,56 @@ test('KeplerGlDuckDbTable -> reloading a map after a reset keeps the new tables'
   t.end();
 });
 
+test('KeplerGlDuckDbTable -> maps that share a dataset id share its SQL table', async t => {
+  const db = tableStore();
+  await withDatabase(db, async () => {
+    const inFirstMap = await addTable('a', 'Cities', valueData(1));
+    const inSecondMap = await addTable('a', 'Cities', valueData(1));
+    // A map that is reset and loaded again updates the table it just disposed.
+    await inFirstMap.dispose();
+    await inFirstMap.update(valueData(2));
+    await inSecondMap.dispose();
+    t.deepEqual(db.contents(), {Cities: [2]}, 'keeps the table while one map still uses it');
+    await inFirstMap.dispose();
+    t.deepEqual(db.contents(), {}, 'drops the table with the last map');
+  });
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> adding a dataset again before it loads leaves no unused tables', async t => {
+  drainTasksForTesting();
+  const originalTable = getApplicationConfig().table;
+  const db = tableStore();
+  initApplicationConfig({table: KeplerGlDuckDbTable});
+  const dataset = value => ({
+    info: {id: 'a', label: 'Cities', format: 'row'},
+    data: valueData(value)
+  });
+  try {
+    await withDatabase(db, async () => {
+      for (const adds of [[[1], [2], [3]], [[1, 2, 3]]]) {
+        const started = adds.reduce(
+          (state, values) =>
+            visStateReducer(state, VisStateActions.updateVisData(values.map(dataset))),
+          INITIAL_VIS_STATE
+        );
+        let state = await reduceAndRunTasks(started, {type: 'run the queued tasks'});
+        t.deepEqual(db.contents(), {Cities: [3]}, 'the label returns the last rows');
+
+        // A later update reuses the table that is already on the map.
+        state = await reduceAndRunTasks(state, VisStateActions.updateVisData(dataset(4)));
+        t.deepEqual(db.contents(), {Cities: [4]}, 'an update keeps the table');
+
+        await reduceAndRunTasks(state, VisStateActions.removeDataset('a'));
+        t.deepEqual(db.contents(), {}, 'removing the dataset drops its table');
+      }
+    });
+  } finally {
+    initApplicationConfig({table: originalTable});
+  }
+  t.end();
+});
+
 test('KeplerGlDuckDbTable -> a failed import gives its label back', async t => {
   const db = tableStore();
   await withDatabase(db, async () => {

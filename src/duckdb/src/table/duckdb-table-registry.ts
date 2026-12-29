@@ -115,8 +115,10 @@ export async function claimSqlTable(
   }
 
   if (current && current.entry === entry) {
-    // Only the letter case of the label changed, so it is still the same table.
+    // Still the same table: only the letter case of the label changed, or this link was
+    // released while another map kept the table.
     entry.label = label;
+    entry.users.add(current);
     return current;
   }
   if (current) {
