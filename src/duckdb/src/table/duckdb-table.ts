@@ -344,8 +344,9 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       if (!data.duckdbTableName) await dropTableIfExists(c, tableName);
 
       let format = this.metadata.format;
-      if (!format) {
-        // format is missing when we load Kepler.gl examples
+      if (!format || format === DATASET_FORMATS.row) {
+        // format is missing when we load Kepler.gl examples, and a dataset added by URL
+        // is tagged as rows before its file is downloaded, so rely on the data itself.
         if (Array.isArray(data.rows?.[0]) || typeof data.rows?.[0] === 'object') {
           format = DATASET_FORMATS.row;
         } else if (data.rows?.type === 'FeatureCollection') {
