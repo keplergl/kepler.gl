@@ -38,7 +38,7 @@ export default function AiAssistantControlFactory(
     mapControls,
     onToggleMapControl,
     actionIcons = defaultActionIcons
-  }) => {
+  }: AiAssistantControlProps) => {
     const onClick = useCallback(
       event => {
         event.preventDefault();

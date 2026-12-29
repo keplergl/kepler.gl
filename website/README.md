@@ -19,7 +19,7 @@ listed in `esbuild.config.mjs`. It is a local preview, not a deployment.
 
 The bundle is split into ES modules. `dist/bundle.js` keeps its name, and everything behind an
 `import()` goes to `dist/chunks` with a content hash, which `src/static/_headers` caches
-permanently. The home page does not load kepler.gl: `src/routes.js` imports the demo on demand,
+for a week. The home page does not load kepler.gl: `src/routes.js` imports the demo on demand,
 and `demo-preload.mjs` adds preload hints for the demo routes. Avoid static imports of
 `@kepler.gl/*` or demo code from the home page, and wrap lazy components in `LazyBoundary`.
 

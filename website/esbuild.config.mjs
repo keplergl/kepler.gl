@@ -117,7 +117,7 @@ const config = {
   },
   entryPoints: {bundle: 'src/main.js'},
   outdir: 'dist',
-  // Chunk names change with their content, so `static/_headers` can cache them for good.
+  // Chunk names change with their content, so `static/_headers` can cache them.
   chunkNames: 'chunks/[name]-[hash]',
   // The site is served from nested paths such as /demo/earthquakes.
   publicPath: '/',
@@ -267,7 +267,8 @@ function validateEnvVariable(variable, instruction) {
         alias: RESOLVE_LOCAL_ALIASES
       })
       .then(({metafile}) => {
-        const html = readFileSync('dist/index.html', 'utf8');
+        // Start from the source page, so repeated builds do not keep hints for old chunks.
+        const html = readFileSync('src/static/index.html', 'utf8');
         writeFileSync('dist/index.html', addDemoPreload(html, metafile));
       })
       .catch(e => {

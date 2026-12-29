@@ -52,7 +52,7 @@ const splitMetafile = {
   }
 };
 
-async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {}} = {}) {
+async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {}, files = {}} = {}) {
   const calls = {spawn: [], build: [], serve: [], written: {}, watch: 0};
   const {addDemoPreload} = await import('../demo-preload.mjs');
   const context = vm.createContext({console: {log() {}, info() {}, error() {}}});
@@ -88,9 +88,9 @@ async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {
     'node:path': {dirname: path.dirname, join: path.join},
     'node:fs': {
       existsSync: () => true,
-      readFileSync: () => readStatic('index.html'),
+      readFileSync: file => files[file] ?? readStatic(path.basename(file)),
       writeFileSync: (file, content) => {
-        calls.written[file] = content;
+        calls.written[file] = files[file] = content;
       }
     },
     'node:module': {createRequire: () => require},
@@ -235,7 +235,7 @@ test('the page loads bundle.js as a module and caches only the hashed chunks', a
 
   const {document} = new JSDOM(readStatic('index.html')).window;
   assert.equal(document.querySelector('script[src="/bundle.js"]').type, 'module');
-  assert.match(readStatic('_headers'), /^\/chunks\/\*\n {2}Cache-Control: .*immutable$/m);
+  assert.match(readStatic('_headers'), /^\/chunks\/\*\n {2}Cache-Control: public, max-age=604800$/m);
   assert.doesNotMatch(readStatic('_headers'), /bundle\.js/);
   // A chunk removed by a newer deployment must fail instead of returning the page.
   const redirects = readStatic('_redirects').split('\n');
@@ -260,6 +260,15 @@ test('only the demo routes preload the demo chunks', async () => {
   assert.deepEqual(getPreloads('/auth'), demoChunks);
   assert.deepEqual(getPreloads('/'), []);
   assert.deepEqual(getPreloads('/policy'), []);
+});
+
+test('repeated builds keep only the current preload hints', async () => {
+  const files = {};
+  await runConfig(['--build'], productionEnv, {files});
+  const firstBuild = files['dist/index.html'];
+  await runConfig(['--build'], productionEnv, {files});
+  assert.equal(files['dist/index.html'], firstBuild);
+  assert.equal(firstBuild.match(/modulepreload/g).length, 1);
 });
 
 test('the homepage is readable without JavaScript', () => {
