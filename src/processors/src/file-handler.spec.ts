@@ -124,6 +124,21 @@ describe('GeoParquet native encodings', () => {
     expect(dataset.fields[0].metadata?.has(GEOARROW_METADATA_KEY)).toBe(false);
   });
 
+  test.each([
+    ['point', 'WKB', new arrow.Binary(), new Uint8Array([1, 1, 0, 0, 0])],
+    ['point', 'linestring', list(xy), [p(1, 2), p(3, 4)]],
+    ['polygon', 'point', xy, p(1, 2)],
+    ['multipolygon', 'polygon', list(list(xy)), [ring(0)]]
+  ])('opens %s columns that hold %s data as a table', async (encoding, _actual, type, value) => {
+    const dataset = await load(geoParquetBatches(type, [[value], [value]], {encoding}));
+    expect(dataset.dataContainer.numRows()).toBe(2);
+    expect(dataset.fields[0].metadata?.has(GEOARROW_METADATA_KEY)).toBe(false);
+    const {GeojsonLayer, PointLayer} = KeplerGlLayers as any;
+    [GeojsonLayer, PointLayer].forEach(Layer =>
+      expect(Layer.findDefaultLayerProps(dataset, []).props).toHaveLength(0)
+    );
+  });
+
   test('does not read a column named constructor as geometry', () => {
     const table = new arrow.Table({constructor: arrow.vectorFromArray([1, 2], new arrow.Int32())});
     const [field] = processArrowBatches(table.batches)!.fields;

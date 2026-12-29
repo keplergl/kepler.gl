@@ -650,6 +650,33 @@ const GEOPARQUET_ENCODINGS: Record<string, GEOARROW_EXTENSIONS> = {
   multipolygon: GEOARROW_EXTENSIONS.MULTIPOLYGON
 };
 
+/** List levels around the coordinates of each native GeoParquet encoding. */
+const NATIVE_ENCODING_DEPTH: Record<string, number> = {
+  point: 0,
+  linestring: 1,
+  multipoint: 1,
+  polygon: 2,
+  multilinestring: 2,
+  multipolygon: 3
+};
+
+/** Mislabeled columns stay plain data, as converting them to coordinates would fail. */
+function matchesGeoParquetEncoding(type: arrow.DataType | undefined, encoding: string): boolean {
+  if (!hasOwnProperty(NATIVE_ENCODING_DEPTH, encoding)) {
+    return true;
+  }
+  let coordinates = type;
+  for (let depth = NATIVE_ENCODING_DEPTH[encoding]; depth > 0; depth--) {
+    if (!arrow.DataType.isList(coordinates)) return false;
+    coordinates = coordinates.children[0].type;
+  }
+  // Interleaved coordinates are columns that were already converted.
+  if (arrow.DataType.isFixedSizeList(coordinates)) return true;
+  if (!arrow.DataType.isStruct(coordinates)) return false;
+  const [x, y] = coordinates.children;
+  return x?.name === 'x' && y?.name === 'y';
+}
+
 // GeoParquet always stores x (longitude) first, so EPSG:4326 matches CRS84.
 const LNG_LAT_CRS = ['OGC:CRS84', 'OGC:CRS84h', 'EPSG:4326', 'EPSG:4979'];
 
@@ -733,7 +760,11 @@ export function getGeoArrowMetadataFromSchema(table: arrow.Table): Record<string
         Object.keys(parsedGeoString.columns).forEach(columnName => {
           const columnData = parsedGeoString.columns[columnName];
           const encoding = columnData?.encoding;
-          if (hasOwnProperty(GEOPARQUET_ENCODINGS, encoding)) {
+          const type = table.schema.fields.find(({name}) => name === columnName)?.type;
+          if (
+            hasOwnProperty(GEOPARQUET_ENCODINGS, encoding) &&
+            matchesGeoParquetEncoding(type, encoding)
+          ) {
             geoArrowMetadata[columnName] = GEOPARQUET_ENCODINGS[encoding];
           }
         });
