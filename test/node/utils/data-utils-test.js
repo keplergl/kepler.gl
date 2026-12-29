@@ -103,6 +103,11 @@ test('dataUtils -> getRoundingDecimalFromStep', t => {
   t.equal(getRoundingDecimalFromStep(0.2), 1, 'decimal of step=0.2 should be 1');
   t.equal(getRoundingDecimalFromStep(0.001), 3, 'decimal of step=0.001 should be 3');
   t.equal(getRoundingDecimalFromStep(10), 0, 'decimal of step=10 should be 0');
+  t.throws(
+    () => getRoundingDecimalFromStep(NaN),
+    /step is not a number/,
+    'should throw when step is not a number'
+  );
   t.equal(getRoundingDecimalFromStep(0.5), 1, 'decimal of step=0.5 should be 0');
   t.equal(getRoundingDecimalFromStep(1.5), 1, 'decimal of step=1.5 should be 1');
   t.equal(getRoundingDecimalFromStep(0.0000001), 7, 'decimal of step=1e-7 should be 7');
