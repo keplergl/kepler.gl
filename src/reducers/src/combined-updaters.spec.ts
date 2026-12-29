@@ -2,20 +2,26 @@
 // Copyright contributors to the kepler.gl project
 
 import cloneDeep from 'lodash/cloneDeep';
+import {applyMiddleware, createStore, Store} from 'redux';
 
 import {
+  addDataToMap,
   confirmReplaceDataset,
   globeConfigChange,
+  layerConfigChange,
+  layerTextLabelChange,
   layerTypeChange,
   mapStyleChange,
+  replaceDataInMap,
   setMapSplitMode,
   setMapViewMode
 } from '@kepler.gl/actions';
 import {MapSplitMode, MapViewMode, NO_MAP_ID, OVERLAY_BLENDINGS} from '@kepler.gl/constants';
 import {DEFAULT_BASEMAP_COLOR} from '@kepler.gl/deckgl-layers';
+import {createPointCountLabelField} from '@kepler.gl/layers';
 import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
-import {drainTasksForTesting} from '@kepler.gl/tasks';
+import {drainTasksForTesting, taskMiddleware} from '@kepler.gl/tasks';
 
 import {
   combinedLayerTypeChangeUpdater,
@@ -27,6 +33,7 @@ import {
   syncGlobeConfigColorsToStyle
 } from './combined-updaters';
 import type {KeplerGlState} from './combined-updaters';
+import {coreReducerFactory} from './core';
 import {INITIAL_MAP_STATE, globeConfigChangeUpdater} from './map-state-updaters';
 import {INITIAL_MAP_STYLE} from './map-style-updaters';
 import {INITIAL_PROVIDER_STATE} from './provider-state-updaters';
@@ -338,6 +345,107 @@ describe('combined updaters', () => {
       expect(createdTableIds()).toEqual(['first']);
       expect(next.visState.stagedToAdd).toBeNull();
       expect(next.visState.layers).toEqual(state.visState.layers);
+    });
+
+    describe('with another loaded dataset', () => {
+      const dataset = (id: string, rows: number[]) => ({
+        info: {id, label: id},
+        data: processCsvData(
+          [
+            'city,latitude,longitude,value',
+            ...rows.map((value, i) => `city ${value},${37 + i},${-122 - i},${value}`)
+          ].join('\n')
+        ) as any
+      });
+
+      /** A map with a point layer for each of m1 and m2, colored by value. */
+      const createMap = async () => {
+        const store: Store<KeplerGlState> = createStore(
+          coreReducerFactory() as any,
+          applyMiddleware(taskMiddleware as any)
+        ) as any;
+        const visState = () => store.getState().visState;
+        const settle = async (done: () => boolean) => {
+          for (let i = 0; i < 100 && !done(); i++) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+          }
+          expect(done()).toBe(true);
+        };
+        store.dispatch(addDataToMap({datasets: [dataset('m1', [1, 2, 3]), dataset('m2', [4, 5])]}));
+        await settle(() => visState().layers.length === 2);
+        const targetLayer = () => visState().layers.find(({config}) => config.dataId === 'm2')!;
+        const replace = async (rows: number[]) => {
+          store.dispatch(
+            replaceDataInMap({datasetToReplaceId: 'm1', datasetToUse: dataset('m2', rows)})
+          );
+          await settle(() => !visState().datasets.m1);
+        };
+        return {store, visState, targetLayer, replace};
+      };
+
+      test.each([
+        ['more', [10, 20, 30]],
+        ['the same number of', [10, 20]],
+        ['fewer', [10]]
+      ])('uses the new rows when there are %s rows', async (_rows, values) => {
+        const {store, visState, targetLayer, replace} = await createMap();
+        const targetId = targetLayer().id;
+        store.dispatch(
+          layerTextLabelChange(targetLayer(), 0, 'field', visState().datasets.m2.fields[0])
+        );
+
+        await replace(values);
+
+        const {datasets, layers, layerData} = visState();
+        expect(Object.keys(datasets)).toEqual(['m2']);
+        expect(datasets.m2.allIndexes.map(i => datasets.m2.getValue('value', i))).toEqual(values);
+        expect(layers.map(({config}) => config.dataId)).toEqual(['m2', 'm2']);
+        layers.forEach(({config}, i) => {
+          expect(config.colorField?.name).toBe('value');
+          expect(config.colorDomain).toEqual(values);
+          expect((layerData[i] as any).data).toHaveLength(values.length);
+        });
+        const {getText} = (layerData[layers.findIndex(({id}) => id === targetId)] as any)
+          .textLabels[0];
+        expect(values.map((_, index) => getText({index}))).toEqual(values.map(v => `city ${v}`));
+      });
+
+      test('uses the new rows in a layer that is missing a column', async () => {
+        const {store, visState, targetLayer, replace} = await createMap();
+        const {columns} = targetLayer().config;
+        const targetId = targetLayer().id;
+        const setColumns = (newColumns: typeof columns) =>
+          store.dispatch(layerConfigChange(targetLayer(), {columns: newColumns} as any));
+        const [city, , , value] = visState().datasets.m2.fields;
+        store.dispatch(layerTextLabelChange(targetLayer(), 0, 'field', city));
+        store.dispatch(
+          layerTextLabelChange(targetLayer(), 1, 'field', [{field: city}, {field: value}])
+        );
+        // The count label of aggregation layers is not a column of the dataset.
+        const countField = createPointCountLabelField();
+        store.dispatch(layerTextLabelChange(targetLayer(), 2, 'field', countField));
+        setColumns({...columns, lat: {...columns.lat, value: null as any, fieldIdx: -1}});
+
+        await replace([10, 20, 30]);
+
+        const index = visState().layers.findIndex(({id}) => id === targetId);
+        const {colorDomain, textLabel} = visState().layers[index].config;
+        expect(colorDomain).toEqual([10, 20, 30]);
+        const {fields} = visState().datasets.m2;
+        expect(textLabel.map(({field}) => field)).toEqual([
+          fields[0],
+          [{field: fields[0]}, {field: fields[3]}],
+          countField
+        ]);
+
+        setColumns(columns);
+        const {getText} = (visState().layerData[index] as any).textLabels[0];
+        expect([0, 1, 2].map(row => getText({index: row}))).toEqual([
+          'city 10',
+          'city 20',
+          'city 30'
+        ]);
+      });
     });
   });
 });
