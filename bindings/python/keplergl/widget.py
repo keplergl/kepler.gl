@@ -61,6 +61,10 @@ class KeplerGl(anywidget.AnyWidget):
     # Counts the configs assigned in Python. The browser returns the count its map is based on,
     # so that a config it sent before it received the latest assignment can be recognized.
     _config_revision = traitlets.Int(0).tag(sync=True)
+    # The last config the browser sent. Pages that show this widget follow it, and Colab, which
+    # starts each output from the state Python has sent, needs it to show the current map.
+    # `config` itself is not sent back, because that could undo a newer change on the map.
+    _browser_config = traitlets.Dict({}).tag(sync=True)
     _received_config = None
     _height_explicit = False
     height = _WidgetHeight(400).tag(sync=True)
@@ -119,18 +123,20 @@ class KeplerGl(anywidget.AnyWidget):
         """Store a config that the browser sent, unless Python has assigned one since."""
         if not isinstance(content, dict) or content.get("type") != "config":
             return
-        reply = {"type": "config_received", "id": content["id"]}
         config, revision = content["config"], content["revision"]
         try:
             if revision == self._config_revision:
                 self._received_config = config
                 self.set_state({"config": config})
             if revision == self._config_revision:
-                # Other pages that show this widget follow the change.
-                reply["config"] = config
+                self._browser_config = {
+                    "id": content["id"],
+                    "config": config,
+                    "revision": revision,
+                }
         finally:
             self._received_config = None
-            self.send(reply)
+            self.send({"type": "config_received", "id": content["id"]})
 
     def add_data(self, data, name="data", use_arrow=None):
         """Add data to the map.

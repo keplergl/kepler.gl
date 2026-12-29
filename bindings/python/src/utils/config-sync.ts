@@ -21,10 +21,14 @@ export class ConfigSync {
 
   constructor(private readonly model: WidgetModel) {
     model.on('msg:custom', this.onMessage);
+    model.on('change:_browser_config', this.followBrowserConfig);
+    // Colab gives each output its own page, whose `config` is the last one assigned in Python.
+    this.followBrowserConfig();
   }
 
   dispose() {
     this.model.off('msg:custom', this.onMessage);
+    this.model.off('change:_browser_config', this.followBrowserConfig);
   }
 
   /** Share a config that the user changed on the map with the other views and Python. */
@@ -49,18 +53,22 @@ export class ConfigSync {
   }
 
   private onMessage = (message: unknown) => {
-    const {type, id, config} = (message ?? {}) as Partial<ConfigReceivedMessage>;
-    if (type !== 'config_received') return;
-    if (id === this.unconfirmedId) {
-      const {waiting} = this;
-      this.unconfirmedId = null;
-      this.waiting = null;
-      // Python may have assigned another config in the meantime.
-      if (waiting && waiting === this.model.get('config')) {
-        this.send(waiting);
-      }
-    } else if (config && !this.unconfirmedId) {
-      // The map was changed on another page. A change from this page that is on its way wins.
+    const {type, id} = (message ?? {}) as Partial<ConfigReceivedMessage>;
+    if (type !== 'config_received' || id !== this.unconfirmedId) return;
+    const {waiting} = this;
+    this.unconfirmedId = null;
+    this.waiting = null;
+    // Python may have assigned another config in the meantime.
+    if (waiting && waiting === this.model.get('config')) {
+      this.send(waiting);
+    }
+  };
+
+  /** Take over a change that was made to the map on another page. */
+  private followBrowserConfig = () => {
+    const {config, revision} = this.model.get('_browser_config') ?? {};
+    // A change from this page that is on its way wins, and so does a config assigned since.
+    if (config && !this.unconfirmedId && revision === this.model.get('_config_revision')) {
       this.model.set('config', config);
     }
   };
