@@ -557,6 +557,7 @@ describe('notebook widget', () => {
       map.assignConfig(map.savedConfig());
       expect(push).not.toHaveBeenCalled();
       map.zoomTo(6);
+      await Promise.resolve();
       expect(push).toHaveBeenCalledTimes(1);
       expect(push.mock.calls[0][0].config?.mapState?.zoom).toBe(6);
       push.mockRestore();
@@ -567,6 +568,105 @@ describe('notebook widget', () => {
       const ids = layerIds(map.visState());
       map.assignConfig({config: {visState: {layers: [pointLayer('no-version')]}}});
       expect(layerIds(map.visState())).toEqual(ids);
+    });
+  });
+
+  describe('displaying the same widget more than once', () => {
+    const cities = dataframe('cities', [
+      [37.8, -122.4, 1],
+      [37.7, -122.5, 9]
+    ]);
+    const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+
+    /** All views of a widget share one model, which tells each of them about a change. */
+    function createSharedModel(data: Record<string, DatasetPayload>) {
+      const model = createModel(data);
+      const views: KeplerGlWidget[] = [];
+      const configs: string[] = [];
+      const {set} = model;
+      model.set = ((key: 'config', value: never) => {
+        const changed = JSON.stringify(model.get(key)) !== JSON.stringify(value);
+        set(key, value);
+        if (key === 'config' && changed) {
+          configs.push(JSON.stringify(value));
+          if (configs.length > 50) throw new Error('The views keep updating each other');
+          views.forEach(view => view.onConfigChange());
+        }
+      }) as typeof model.set;
+      const configSync = new ConfigSync(model);
+
+      function display() {
+        const view = new KeplerGlWidget(model, document.createElement('div'), configSync);
+        views.push(view);
+        widgets.push(view);
+        view.mount();
+        const store = view['store'];
+        store.dispatch(registerEntry({id: KEPLER_ID}));
+        const instance = () => store.getState().keplerGl[KEPLER_ID];
+        const zoomTo = (zoom: number) =>
+          store.dispatch(wrapTo(KEPLER_ID, updateMap({...instance().mapState, zoom})));
+        // The map component updates the store several times while it mounts.
+        zoomTo(4);
+        zoomTo(5);
+        return {
+          view,
+          zoomTo,
+          visState: () => instance().visState,
+          mapState: () => instance().mapState
+        };
+      }
+      return {model, display, configs};
+    }
+
+    const layerIds = (map: {visState: () => {layers: {id: string}[]}}) =>
+      map.visState().layers.map(({id}) => id);
+    const savedLayerIds = (model: WidgetModel) =>
+      (model.get('config').config?.visState?.layers as {id: string}[]).map(({id}) => id);
+
+    test('loads the data in a second view and keeps the layers of the first', async () => {
+      const {model, display} = createSharedModel({cities});
+      const first = display();
+      await settle();
+      const ids = layerIds(first);
+      expect(ids).toHaveLength(1);
+
+      const second = display();
+      await settle();
+      expect(datasetRows(second.view)).toEqual(datasetRows(first.view));
+      expect(layerIds(second)).toEqual(ids);
+      expect(layerIds(first)).toEqual(ids);
+      expect(savedLayerIds(model)).toEqual(ids);
+    });
+
+    test('shows the same layers in views that are displayed at the same time', async () => {
+      const {model, display} = createSharedModel({cities});
+      const first = display();
+      const second = display();
+      await settle();
+      expect(datasetRows(second.view)).toEqual(datasetRows(first.view));
+      expect(layerIds(first)).toHaveLength(1);
+      expect(layerIds(second)).toEqual(layerIds(first));
+      expect(savedLayerIds(model)).toEqual(layerIds(first));
+    });
+
+    test('follows a change in either view without updating back and forth', async () => {
+      const {model, display, configs} = createSharedModel({cities});
+      const first = display();
+      await settle();
+      const second = display();
+      await settle();
+
+      configs.length = 0;
+      second.zoomTo(7);
+      await settle();
+      expect(first.mapState().zoom).toBe(7);
+      first.zoomTo(8);
+      await settle();
+      expect(second.mapState().zoom).toBe(8);
+      expect(model.get('config').config?.mapState?.zoom).toBe(8);
+      expect(configs.length).toBeLessThanOrEqual(4);
+      expect(layerIds(first)).toHaveLength(1);
+      expect(layerIds(second)).toEqual(layerIds(first));
     });
   });
 });
