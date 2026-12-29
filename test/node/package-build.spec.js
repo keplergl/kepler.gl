@@ -425,6 +425,7 @@ test.each([
       };
       stub('esbuild-plugin-replace', 'exports.replace = () => ({});');
       stub('@dotenv-run/esbuild', 'exports.dotenvRun = () => ({setup() {}});');
+      stub('esbuild-plugin-copy', 'module.exports = () => ({});');
       stub(
         'esbuild',
         `exports.build = exports.context = async () => {
@@ -483,6 +484,7 @@ test.each(['demo-app', 'demo-app-sqlrooms'])(
         write(path.join(modules, dependency, 'package.json'), '{"main": "index.js"}');
         write(path.join(modules, dependency, 'index.js'), contents);
       };
+      stub('esbuild-plugin-copy', 'module.exports = () => ({});');
       stub('esbuild-plugin-replace', 'exports.replace = () => ({});');
       stub(
         '@dotenv-run/esbuild',
