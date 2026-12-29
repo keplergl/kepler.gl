@@ -4201,7 +4201,7 @@ __metadata:
     apache-arrow: "npm:>=15.0.0"
     d3-dsv: "npm:^2.0.0"
     esbuild: "npm:^0.25.0"
-    parquet-wasm: "npm:0.6.1"
+    parquet-wasm: "npm:0.9.0"
     sql.js: "npm:1.13.0"
     type-analyzer: "npm:0.4.0"
     xlsx: "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
@@ -26136,7 +26136,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"parquet-wasm@npm:0.6.1, parquet-wasm@npm:^0.6.1":
+"parquet-wasm@npm:0.9.0":
+  version: 0.9.0
+  resolution: "parquet-wasm@npm:0.9.0"
+  checksum: 10c0/7df4b9057642139ba7bcfcb9baa2079ccff2a0582d4e8e5c4b058cb873a63bae34ae4b4a3c4ec0c4c6670f1cc66a39d6c4c4fc323cd3e075a420184f4b0d8fa5
+  languageName: node
+  linkType: hard
+
+"parquet-wasm@npm:^0.6.1":
   version: 0.6.1
   resolution: "parquet-wasm@npm:0.6.1"
   checksum: 10c0/dcade4b006ff86edca711dacf3c71997b4a86985384fc183119f73d5dae1d0c94d3e7fa5b48845845df5db97d3eb445d6c137f3459a5d9a66a3b9b3bc0474497

@@ -29,7 +29,10 @@ import {initApplicationConfig} from '@kepler.gl/utils';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import SchemaManager, {datasetSchema, VERSIONS} from '@kepler.gl/schemas';
 import {createNewDataEntryMock} from 'test/helpers/table-utils';
-import {tableFromJSON, tableToIPC} from 'apache-arrow';
+import {Binary, Table, tableFromJSON, tableToIPC, vectorFromArray} from 'apache-arrow';
+import parquetWasm from 'parquet-wasm/node';
+import {parseSync} from '@loaders.gl/core';
+import {WKBLoader} from '@loaders.gl/wkt';
 
 test('#loader-registry -> resolves matching loaders lazily', async t => {
   const loaders = await getKeplerLoaders({name: 'data.csv', type: ''});
@@ -1146,5 +1149,94 @@ test('#loader-registry -> JSON and GeoJSON keep their existing date inference', 
       `${name} preserves source values`
     );
   }
+  t.end();
+});
+
+test('#loader-registry -> reads Parquet with the GEOMETRY logical type', async t => {
+  // Written by pyarrow 27 with a geoarrow.wkb column, so there is no `geo` file metadata.
+  // `name` is a large string and `kind` is a dictionary.
+  const bytes = readFileSync('test/fixtures/geometry-logical-type.parquet');
+
+  for (const [name, type] of [
+    ['points.parquet', ''],
+    ['points', 'application/octet-stream']
+  ]) {
+    const batch = await readLastBatch(new File([bytes], name, {type}));
+    const [{data}] = await processFileData({content: batch, fileCache: []});
+
+    t.deepEqual(
+      data.fields.map(field => [field.name, field.type]),
+      [
+        ['name', 'string'],
+        ['kind', 'string'],
+        ['geometry', 'geoarrow']
+      ],
+      `${name} detects the geometry and string columns`
+    );
+    t.deepEqual(
+      data.cols.slice(0, 2).map(col => [...col]),
+      [
+        ['San Francisco', null],
+        ['city', 'city']
+      ],
+      `${name} keeps the property values`
+    );
+    t.deepEqual(
+      [...data.cols[2]].map(wkb => parseSync(wkb, WKBLoader).coordinates),
+      [
+        [-122.4, 37.8],
+        [2.35, 48.85]
+      ],
+      `${name} keeps the geometries`
+    );
+  }
+  t.end();
+});
+
+test('#loader-registry -> keeps the GeoParquet 1.x file metadata', async t => {
+  const wkb = new Uint8Array(21);
+  const view = new DataView(wkb.buffer);
+  view.setUint8(0, 1);
+  view.setUint32(1, 1, true);
+  view.setFloat64(5, 2.35, true);
+  view.setFloat64(13, 48.85, true);
+  const geo = JSON.stringify({
+    version: '1.1.0',
+    primary_column: 'geometry',
+    columns: {geometry: {encoding: 'WKB', geometry_types: ['Point']}}
+  });
+  const table = new Table({geometry: vectorFromArray([wkb], new Binary())});
+  const bytes = parquetWasm.writeParquet(
+    parquetWasm.Table.fromIPCStream(tableToIPC(table, 'stream')),
+    new parquetWasm.WriterPropertiesBuilder().setKeyValueMetadata(new Map([['geo', geo]])).build()
+  );
+
+  const batch = await readLastBatch(new File([bytes], 'point.parquet'));
+  const [{data}] = await processFileData({content: batch, fileCache: []});
+
+  t.equal(data.fields[0].type, 'geoarrow', 'the column named in `geo` is a geometry');
+  t.deepEqual([...data.metadata], [['geo', geo]], 'the dataset keeps the `geo` metadata');
+  t.end();
+});
+
+test('#loader-registry -> reports invalid Parquet files', async t => {
+  const bytes = readFileSync('test/fixtures/geometry-logical-type.parquet');
+  // The footer is intact, but the first data page is not.
+  const damaged = Uint8Array.from(bytes).fill(0xff, 4, 60);
+  for (const [name, content] of [
+    ['cut-off', bytes.subarray(0, 200)],
+    ['damaged', damaged]
+  ]) {
+    try {
+      await readLastBatch(new File([content], `${name}.parquet`));
+      t.fail(`a ${name} file should be rejected`);
+    } catch (error) {
+      t.ok(/parquet/i.test(String(error)), `a ${name} file is rejected with a Parquet error`);
+    }
+  }
+
+  const next = await readLastBatch(new File([bytes], 'points.parquet'));
+  const [valid] = await processFileData({content: next, fileCache: []});
+  t.equal(valid.data.cols[0].length, 2, 'a valid file still loads after the failures');
   t.end();
 });

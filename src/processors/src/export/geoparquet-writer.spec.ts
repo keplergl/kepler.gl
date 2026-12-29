@@ -11,7 +11,7 @@ const mockInitParquetWasm = jest.fn(async (_url: string) => {
 
 jest.mock('parquet-wasm', () => ({
   __esModule: true,
-  default: (url: string) => mockInitParquetWasm(url)
+  default: (options: {module_or_path: string}) => mockInitParquetWasm(options.module_or_path)
 }));
 
 describe('writeGeoParquet in a browser', () => {
@@ -29,7 +29,7 @@ describe('writeGeoParquet in a browser', () => {
   });
 
   test.each([
-    ['', 'https://unpkg.com/parquet-wasm@0.6.1/esm/parquet_wasm_bg.wasm'],
+    ['', 'https://unpkg.com/parquet-wasm@0.9.0/esm/parquet_wasm_bg.wasm'],
     ['/static/parquet_wasm_bg.wasm', '/static/parquet_wasm_bg.wasm']
   ])('starts parquet-wasm from parquetWasmUrl "%s"', async (parquetWasmUrl, wasmUrl) => {
     initApplicationConfig({parquetWasmUrl});

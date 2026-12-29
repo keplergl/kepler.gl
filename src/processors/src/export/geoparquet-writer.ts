@@ -21,11 +21,11 @@ const GEOPARQUET_GEOMETRY_TYPES = new Set([
 type ParquetWasm = typeof import('parquet-wasm');
 
 /** Keep in sync with the parquet-wasm dependency in package.json. */
-const PARQUET_WASM_URL = 'https://unpkg.com/parquet-wasm@0.6.1/esm/parquet_wasm_bg.wasm';
+const PARQUET_WASM_URL = 'https://unpkg.com/parquet-wasm@0.9.0/esm/parquet_wasm_bg.wasm';
 
 let parquetWasmPromise: Promise<ParquetWasm> | null = null;
 
-async function importParquetWasm(): Promise<ParquetWasm> {
+async function importParquetWasm(wasmUrl?: string): Promise<ParquetWasm> {
   // Jest uses the CommonJS build, which reads the wasm from disk. A literal
   // import of that build makes esbuild pull in Node's fs/path. The browser
   // bundle only keeps the ESM build below, because NODE_ENV is not "test".
@@ -36,16 +36,18 @@ async function importParquetWasm(): Promise<ParquetWasm> {
   }
   const imported = await import('parquet-wasm');
   if (typeof imported.default === 'function') {
-    await imported.default(getApplicationConfig().parquetWasmUrl || PARQUET_WASM_URL);
+    await imported.default({
+      module_or_path: wasmUrl || getApplicationConfig().parquetWasmUrl || PARQUET_WASM_URL
+    });
   }
   return (imported.Table ? imported : imported.default) as ParquetWasm;
 }
 
-function loadParquetWasm(): Promise<ParquetWasm> {
+export function loadParquetWasm(wasmUrl?: string): Promise<ParquetWasm> {
   if (parquetWasmPromise) {
     return parquetWasmPromise;
   }
-  const pending = importParquetWasm().catch(error => {
+  const pending = importParquetWasm(wasmUrl).catch(error => {
     parquetWasmPromise = null;
     throw error;
   });
