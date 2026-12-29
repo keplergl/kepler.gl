@@ -70,6 +70,7 @@ function DatasetLayerSectionFactory(
     const enableA5Layer = getApplicationConfig().enableA5Layer;
     const enableGeohashLayer = getApplicationConfig().enableGeohashLayer;
     const enableFlowFieldLayer = getApplicationConfig().enableFlowFieldLayer;
+    const enableEmitterLayer = getApplicationConfig().enableEmitterLayer;
     const enableZarrLayer = getApplicationConfig().enableZarrLayer;
 
     const filteredLayerClasses = useMemo(() => {
@@ -106,6 +107,10 @@ function DatasetLayerSectionFactory(
         const {flowField: _flowField, ...rest} = filteredClasses;
         filteredClasses = rest as LayerClassesType;
       }
+      if (!enableEmitterLayer) {
+        const {emitter: _emitter, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
       if (!enableZarrLayer) {
         const {zarr: _zarr, ...rest} = filteredClasses;
         filteredClasses = rest as LayerClassesType;
@@ -120,6 +125,7 @@ function DatasetLayerSectionFactory(
       enableA5Layer,
       enableGeohashLayer,
       enableFlowFieldLayer,
+      enableEmitterLayer,
       enableZarrLayer,
       layerClasses
     ]);

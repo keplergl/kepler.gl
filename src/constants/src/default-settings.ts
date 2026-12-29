@@ -1567,6 +1567,7 @@ export const GLOBE_SUPPORTED_LAYERS: Record<string, boolean> = {
   s2: false,
   tile3d: false,
   flow: true,
+  emitter: true,
   // Flow Field uses mercator ClipExtension bounds; stock clipping is wrong on globe.
   flowField: false,
   // Zarr chunks are reprojected into Web Mercator, so the layer draws nothing on the globe.

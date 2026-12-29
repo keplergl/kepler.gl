@@ -152,6 +152,7 @@ import {
 import {
   getGlobeBaseLayers,
   getGlobeTopLayers,
+  addGlobeTopLayers,
   getGlobeDepthDiskLayer,
   getGlobeClearColor,
   getGlobeBasemapAttributions,
@@ -2004,12 +2005,19 @@ export default function MapContainerFactory(
           : layers;
       const finalDeckGlLayers = [
         ...globeLayers(globeBaseLayers),
-        ...(transitionsEnabled
-          ? projectLayers(deckGlLayers as unknown as DeckLayer[], globeTransition?.surface ?? null)
-          : deckGlLayers),
-        ...cameraPathLayers,
-        ...brushLayers,
-        ...globeLayers(globeTopLayers)
+        ...addGlobeTopLayers(
+          [
+            ...(transitionsEnabled
+              ? projectLayers(
+                  deckGlLayers as unknown as DeckLayer[],
+                  globeTransition?.surface ?? null
+                )
+              : deckGlLayers),
+            ...cameraPathLayers,
+            ...brushLayers
+          ],
+          globeLayers(globeTopLayers)
+        )
       ];
 
       const views = options.views

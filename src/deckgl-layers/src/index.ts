@@ -21,6 +21,15 @@ export {default as EnhancedGridLayer} from './grid-layer/enhanced-cpu-grid-layer
 export {default as EnhancedHexagonLayer} from './hexagon-layer/enhanced-hexagon-layer';
 export {default as EnhancedLineLayer} from './line-layer/line-layer';
 export {default as SvgIconLayer} from './svg-icon-layer/svg-icon-layer';
+export {default as EmitterLayer} from './emitter-layer/emitter-layer';
+export type {EmitterLayerProps} from './emitter-layer/emitter-layer';
+export {
+  DEFAULT_EMITTER_EFFECT,
+  EMITTER_EFFECTS,
+  getEmitterEffect,
+  getEmitterParts
+} from './emitter-layer/emitter-effects';
+export type {EmitterEffect, EmitterPartGroup} from './emitter-layer/emitter-effects';
 export {default as ArrowHeadLayer, getArrowHeadGeometry} from './arrow-head-layer/arrow-head-layer';
 export {default as FilterArrowExtension} from './deckgl-extensions/filter-arrow-layer';
 export {globeFillPatternModule} from './deckgl-extensions/globe-fill-pattern-module';

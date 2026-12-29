@@ -635,6 +635,8 @@ jest.mock('@kepler.gl/deckgl-layers', () => ({
     .KeplerGlobeView,
   resolveGlobeBasemapProvider: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
     .resolveGlobeBasemapProvider,
+  addGlobeTopLayers: jest.requireActual('../../../deckgl-layers/src/globe/globe-layers')
+    .addGlobeTopLayers,
   getGlobeBaseLayers: jest.fn(),
   getGlobeTopLayers: jest.fn()
 }));

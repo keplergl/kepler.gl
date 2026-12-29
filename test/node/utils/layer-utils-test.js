@@ -178,6 +178,7 @@ test('layerUtils -> built-in layers expose usable scalar and color transitions',
       'adjustYaw',
       'scenegraphColor'
     ],
+    emitter: ['color', 'windDirection', 'windStrength', 'emissionHeight', 'emissionIntensity'],
     vectorTile: [
       'color',
       'strokeColor',
@@ -323,6 +324,10 @@ test('layerUtils -> new transitions exclude disabled and field-controlled channe
       ['color', 'strokeWidth', 'trailLength']
     ],
     ['flowField', {colorBySpeed: true}, {}, ['color']],
+    ['emitter', {effect: 'fountain'}, {}, ['sourceWidth', 'sourceFacing']],
+    ['emitter', {effect: 'rain'}, {}, ['sourceFacing']],
+    ['emitter', {showPlume: false}, {}, ['color', 'windDirection', 'windStrength']],
+    ['emitter', {}, {heightField: {}, intensityField: {}}, ['emissionHeight', 'emissionIntensity']],
     ['vectorTile', {stroked: true}, {sizeField: {}}, ['strokeWidth']],
     [
       'rasterTile',

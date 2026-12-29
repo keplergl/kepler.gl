@@ -57,6 +57,15 @@ import {default as FlowLayer} from './flow-layer/flow-layer';
 import {default as FlowFieldLayer} from './flow-field-layer/flow-field-layer';
 export {FlowFieldColumnMode, flowFieldVisConfigs} from './flow-field-layer/flow-field-layer';
 export {default as FlowFieldLayerIcon} from './flow-field-layer/flow-field-layer-icon';
+import {default as EmitterLayer} from './emitter-layer/emitter-layer';
+export {emitterVisConfigs} from './emitter-layer/emitter-layer';
+export type {
+  EmitterLayerColumnsConfig,
+  EmitterLayerConfig,
+  EmitterLayerData,
+  EmitterLayerVisConfig,
+  EmitterLayerVisConfigSettings
+} from './emitter-layer/emitter-layer';
 export {getS2Center} from './s2-geometry-layer/s2-utils';
 export {getA5Center} from './a5-layer/a5-utils';
 export {getGeohashCenter} from './geohash-layer/geohash-utils';
@@ -167,6 +176,7 @@ export const KeplerGlLayers = {
   GeohashGeometryLayer,
   FlowLayer,
   FlowFieldLayer,
+  EmitterLayer,
   VectorTileLayer,
   RasterTileLayer,
   WMSLayer,
@@ -198,6 +208,7 @@ export const LayerClasses = {
   [LAYER_TYPES.geohash]: GeohashGeometryLayer,
   [LAYER_TYPES.flow]: FlowLayer,
   [LAYER_TYPES.flowField]: FlowFieldLayer,
+  [LAYER_TYPES.emitter]: EmitterLayer,
   [LAYER_TYPES['vectorTile']]: VectorTileLayer,
   [LAYER_TYPES['rasterTile']]: RasterTileLayer,
   [LAYER_TYPES.wms]: WMSLayer,
