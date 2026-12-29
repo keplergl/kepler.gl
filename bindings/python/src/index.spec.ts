@@ -32,13 +32,16 @@ import {KeplerGlWidget} from './widget';
 
 const MODEL_EVENTS = ['change:data', 'change:config', 'change:height'] as const;
 
-type ModelEvent = (typeof MODEL_EVENTS)[number] | 'msg:custom';
+type ModelEvent = (typeof MODEL_EVENTS)[number] | 'msg:custom' | 'change:_browser_config';
 type Listener = (message?: unknown) => void;
 
 function createModel() {
   const listeners = new Map<ModelEvent, Set<Listener>>();
+  const state: Record<string, unknown> = {_config_revision: 0, _browser_config: {}};
 
   return {
+    state,
+    get: (key: string) => state[key],
     set: jest.fn(),
     on(eventName: ModelEvent, callback: Listener) {
       const handlers = listeners.get(eventName) ?? new Set<Listener>();
@@ -138,11 +141,13 @@ describe('jupyter widget view listeners', () => {
     renderView(model, initialized)();
 
     const config = {version: 'v1', config: {mapState: {zoom: 9}}};
-    model.emit('msg:custom', {type: 'config_received', id: 'another-page-1', config});
+    model.state._browser_config = {id: 'another-page-1', config, revision: 0};
+    model.emit('change:_browser_config');
     expect(model.set).toHaveBeenCalledWith('config', config);
 
     initialized.dispose();
     expect(model.listenerCount('msg:custom')).toBe(0);
+    expect(model.listenerCount('change:_browser_config')).toBe(0);
   });
 
   test('gives all views of a model the same config sync', () => {

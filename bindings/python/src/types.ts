@@ -12,14 +12,23 @@ export interface KeplerGlWidgetModel {
   app_name: string;
   /** Number of configs assigned in Python. */
   _config_revision: number;
+  /** The last config that Python received from a browser. Empty until there is one. */
+  _browser_config: Partial<BrowserConfig>;
 }
 
-/** Python's confirmation of a config that a view sent. */
+/** A config that a page sent to Python. */
+export interface BrowserConfig {
+  /** The message that brought it. */
+  id: string;
+  config: KeplerGlConfig;
+  /** The number of configs that Python had assigned when it was stored. */
+  revision: number;
+}
+
+/** Python's confirmation of a config that a page sent. */
 export interface ConfigReceivedMessage {
   type: 'config_received';
   id: string;
-  /** Left out when Python has assigned a newer config. */
-  config?: KeplerGlConfig;
 }
 
 export interface DatasetPayload {
