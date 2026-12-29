@@ -167,7 +167,7 @@ export default function NotificationItemFactory() {
     isExpanded: initialIsExpanded,
     theme
   }: NotificationItemProps) {
-    const [isExpanded, setIsExpanded] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(Boolean(initialIsExpanded));
     const [copied, setCopied] = useState(false);
 
     useEffect(() => {

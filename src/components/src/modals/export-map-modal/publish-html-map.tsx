@@ -81,6 +81,7 @@ export function usePublishHtml(onPublish?: OnPublishHtml, pageName = '') {
 
   return {
     canPublish: Boolean(onPublish && cloudProviders.length),
+    attempt,
     provider,
     isPublishing: attempt?.status === 'publishing',
     isConflict,

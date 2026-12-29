@@ -792,6 +792,33 @@ describe('ExportMapModal publishing', () => {
     expect(screen.getByDisplayValue(page.url)).toBeVisible();
   });
 
+  test('keeps the footer in view when a result appears, but not while typing a name', async () => {
+    const scrolled: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      scrolled.push(this);
+    };
+    try {
+      await renderPublish(jest.fn().mockRejectedValue(new Error(FILE_CONFLICT_MSG)), [publisher]);
+      await selectPublish();
+      await click(screen.getByText('Pages'));
+      expect(scrolled).toHaveLength(0);
+
+      await click(footerButton('Publish'));
+      expect(scrolled.pop()).toContainElement(footerButton('Replace page'));
+
+      scrolled.length = 0;
+      await click(button('Map details'));
+      const name = screen.getByRole('textbox', {name: 'Name'});
+      fireEvent.change(name, {target: {value: 'Other map'}});
+      fireEvent.change(name, {target: {value: 'City map'}});
+      expect(footerButton('Replace page')).toBeVisible();
+      expect(scrolled).toHaveLength(0);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   test.each([
     ['a conflict', () => Promise.reject(new Error(FILE_CONFLICT_MSG)), 'Replace page'],
     ['a published page', () => Promise.resolve(page), 'Publish']

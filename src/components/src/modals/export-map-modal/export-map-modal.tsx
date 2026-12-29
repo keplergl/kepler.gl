@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
@@ -219,6 +219,9 @@ const FormatButton = styled.button.attrs({type: 'button'})<{$selected: boolean}>
 
 const NO_OP = () => ({} as any);
 
+/** Lets long translations of the footer button stay on one line */
+const PUBLISH_BUTTON_STYLE = {width: 'auto', minWidth: '160px'};
+
 const DESTINATION_OPTIONS: {id: ExportMapDestination; label: string}[] = [
   {id: 'download', label: 'modal.button.download'},
   {id: 'publish', label: 'modal.exportMap.publish.publish'}
@@ -267,10 +270,17 @@ function ExportMapModalFactory(
       getBrandingURL(options.appWebsite ?? appWebsite, KEPLER_GL_WEBSITE) || KEPLER_GL_WEBSITE;
     const previewIcon = getBrandingURL(options.appIcon, null);
     const previewColor = getAppNameColorInputValue(options.appNameColor);
-    const {canPublish, failedAttempts, publish, ...publishResult} = usePublishHtml(
+    const {canPublish, attempt, failedAttempts, publish, ...publishResult} = usePublishHtml(
       onPublishHtml,
       options.fileName?.trim() || draftTitle
     );
+    const footerRef = useRef<HTMLDivElement>(null);
+    // Progress and results appear above the footer and can push its button out of the dialog
+    useEffect(() => {
+      if (attempt) {
+        footerRef.current?.scrollIntoView?.({block: 'nearest'});
+      }
+    }, [attempt]);
     const showDestination = canPublish && options.format === EXPORT_MAP_FORMATS.HTML;
     const showPublish = showDestination && destination === 'publish';
     const isMapboxTokenMissing = needsMapboxToken && !htmlOptions.userMapboxToken?.trim();
@@ -580,11 +590,18 @@ function ExportMapModalFactory(
           </div>
         </StyledExportMapModalContent>
         {showPublish && onChangeDestination ? (
-          <ModalFooter
-            cancel={onCancel}
-            confirm={publish}
-            confirmButton={{large: true, disabled: isPublishDisabled, children: publishLabel}}
-          />
+          <div ref={footerRef}>
+            <ModalFooter
+              cancel={onCancel}
+              confirm={publish}
+              confirmButton={{
+                large: true,
+                style: PUBLISH_BUTTON_STYLE,
+                disabled: isPublishDisabled,
+                children: publishLabel
+              }}
+            />
+          </div>
         ) : null}
       </>
     );
