@@ -6,7 +6,7 @@ import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
 import {ModalFooter} from '../../common/modal';
-import {InputLight} from '../../common/styled-components';
+import {Button, InputLight} from '../../common/styled-components';
 import {getInertAttribute} from '../../common/inert-attribute';
 import {getLocalPMTilesFileStatus} from '../../common/local-pmtiles';
 import {
@@ -83,8 +83,13 @@ interface ExportMapModalFactoryProps {
   onMapInfoDraft?: (info: {title: string; description: string}) => void;
   /** Publishes the exported HTML page. The destination cannot be changed when omitted. */
   onPublishHtml?: OnPublishHtml;
-  /** While publishing is selected for HTML, this modal replaces the footer of the dialog. */
+  /** Used with `onChangeDestination` */
   destination?: ExportMapDestination;
+  /**
+   * When provided, the dialog must hide its own footer while publishing is selected for HTML:
+   * this modal renders one instead. Otherwise the modal keeps the destination itself, and shows
+   * the Publish button in its content.
+   */
   onChangeDestination?: (destination: ExportMapDestination) => void;
   onCancel?: () => void;
   /** The current basemap only works with a Mapbox token, which the user must provide to publish. */
@@ -238,8 +243,8 @@ function ExportMapModalFactory(
     onEditUserMapboxAccessToken = NO_OP,
     onMapInfoDraft = NO_OP,
     onPublishHtml,
-    destination = 'download',
-    onChangeDestination = NO_OP,
+    destination: controlledDestination = 'download',
+    onChangeDestination,
     onCancel = NO_OP,
     needsMapboxToken = false,
     mapInfo,
@@ -248,6 +253,8 @@ function ExportMapModalFactory(
     const intl = useIntl();
     const [draftTitle, setDraftTitle] = useState(mapInfo?.title ?? '');
     const [draftDescription, setDraftDescription] = useState(mapInfo?.description ?? '');
+    const [ownDestination, setOwnDestination] = useState<ExportMapDestination>('download');
+    const destination = onChangeDestination ? controlledDestination : ownDestination;
     const htmlOptions = options[EXPORT_MAP_FORMATS.HTML] || {};
     const hasLocalPMTiles = Object.values(datasets).some(dataset =>
       getLocalPMTilesFileStatus(dataset)
@@ -267,6 +274,11 @@ function ExportMapModalFactory(
     const showDestination = canPublish && options.format === EXPORT_MAP_FORMATS.HTML;
     const showPublish = showDestination && destination === 'publish';
     const isMapboxTokenMissing = needsMapboxToken && !htmlOptions.userMapboxToken?.trim();
+    const isPublishDisabled =
+      !publishResult.provider || publishResult.isPublishing || isMapboxTokenMissing;
+    const publishLabel = publishResult.isConflict
+      ? 'modal.exportMap.publish.replace'
+      : 'modal.exportMap.publish.publish';
     return (
       <>
         <StyledExportMapModalContent className="export-map-modal">
@@ -350,7 +362,7 @@ function ExportMapModalFactory(
                         key={id}
                         $selected={destination === id}
                         aria-pressed={destination === id}
-                        onClick={() => onChangeDestination(id)}
+                        onClick={() => (onChangeDestination ?? setOwnDestination)(id)}
                       >
                         <FormattedMessage id={label} />
                       </FormatButton>
@@ -555,20 +567,23 @@ function ExportMapModalFactory(
             {showPublish ? (
               <PublishResult {...publishResult} isMapboxTokenMissing={isMapboxTokenMissing} />
             ) : null}
+            {showPublish && !onChangeDestination ? (
+              <StyledExportMapSection>
+                <div className="description" />
+                <div className="selection">
+                  <Button onClick={publish} disabled={isPublishDisabled}>
+                    <FormattedMessage id={publishLabel} />
+                  </Button>
+                </div>
+              </StyledExportMapSection>
+            ) : null}
           </div>
         </StyledExportMapModalContent>
-        {showPublish ? (
+        {showPublish && onChangeDestination ? (
           <ModalFooter
             cancel={onCancel}
             confirm={publish}
-            confirmButton={{
-              large: true,
-              disabled:
-                !publishResult.provider || publishResult.isPublishing || isMapboxTokenMissing,
-              children: publishResult.isConflict
-                ? 'modal.exportMap.publish.replace'
-                : 'modal.exportMap.publish.publish'
-            }}
+            confirmButton={{large: true, disabled: isPublishDisabled, children: publishLabel}}
           />
         ) : null}
       </>

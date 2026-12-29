@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {PropsWithChildren, useCallback, useState} from 'react';
+import React, {PropsWithChildren, useCallback, useEffect, useState} from 'react';
 import {FILE_CONFLICT_MSG, Provider, PublishedPage} from '@kepler.gl/cloud-providers';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {useIntl} from 'react-intl';
@@ -49,6 +49,11 @@ export function usePublishHtml(onPublish?: OnPublishHtml, pageName = '') {
   const [lastAttempt, setLastAttempt] = useState<PublishAttempt | null>(null);
   const [failedAttempts, setFailedAttempts] = useState(0);
   const attempt = lastAttempt?.provider === provider ? lastAttempt : null;
+
+  // Logging out deselects the provider, and the next login may be another account:
+  // it must not inherit a confirmed replacement or a published page.
+  useEffect(() => setLastAttempt(null), [provider]);
+
   const isConflict = attempt?.status === 'conflict' && attempt.conflictName === pageName;
 
   const publish = useCallback(async () => {
@@ -56,7 +61,7 @@ export function usePublishHtml(onPublish?: OnPublishHtml, pageName = '') {
       return;
     }
     const started: PublishAttempt = {provider, status: 'publishing'};
-    // Ignore the result when another attempt has started, e.g. with another provider
+    // Ignore the result when the provider or account has changed, or another attempt has started
     const finish = (result: Omit<PublishAttempt, 'provider'>) =>
       setLastAttempt(current => (current === started ? {provider, ...result} : current));
 

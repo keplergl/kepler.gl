@@ -792,6 +792,51 @@ describe('ExportMapModal publishing', () => {
     expect(screen.getByDisplayValue(page.url)).toBeVisible();
   });
 
+  test.each([
+    ['a conflict', () => Promise.reject(new Error(FILE_CONFLICT_MSG)), 'Replace page'],
+    ['a published page', () => Promise.resolve(page), 'Publish']
+  ])('forgets %s when another account logs in', async (_, firstResult, label) => {
+    let user: any = {name: 'Ada', email: ''};
+    const switching = {
+      ...publisher,
+      getUser: () => Promise.resolve(user),
+      logout: async () => void (user = null),
+      login: async () => (user = {name: 'Grace', email: ''})
+    };
+    const onPublishHtml = jest.fn().mockImplementationOnce(firstResult).mockResolvedValue({
+      url: 'https://pages.test/grace'
+    });
+    await renderPublish(onPublishHtml, [switching]);
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    await click(footerButton('Publish'));
+    expect(footerButton(label)).toBeEnabled();
+
+    await click(button('Logout'));
+    await click(button('Login'));
+    expect(screen.getByText('Grace')).toBeVisible();
+    expect(screen.queryByDisplayValue(page.url)).not.toBeInTheDocument();
+
+    await click(footerButton('Publish'));
+    expect(onPublishHtml).toHaveBeenLastCalledWith(switching, {overwrite: false});
+  });
+
+  test('publishes without a second footer in dialogs that do not handle the destination', async () => {
+    const onPublishHtml = jest.fn().mockResolvedValue(page);
+    await renderPublish(onPublishHtml, [publisher], {
+      destination: undefined,
+      onChangeDestination: undefined
+    });
+    await selectPublish();
+    await click(screen.getByText('Pages'));
+    expect(queryFooter()).not.toBeInTheDocument();
+
+    const [, publishButton] = screen.getAllByRole('button', {name: 'Publish'});
+    await click(publishButton);
+    expect(onPublishHtml).toHaveBeenCalledWith(publisher, {overwrite: false});
+    expect(screen.getByDisplayValue(page.url)).toBeVisible();
+  });
+
   test('asks again when the page name changes after a conflict', async () => {
     const onPublishHtml = jest.fn().mockRejectedValue(new Error(FILE_CONFLICT_MSG));
     await renderPublish(onPublishHtml, [publisher]);
