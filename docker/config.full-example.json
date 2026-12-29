@@ -13,6 +13,8 @@
 
   "pageTitle": "kepler.gl demo",
 
+  "duckdb": false,
+
   "mapConfigUrl": "https://raw.githubusercontent.com/keplergl/kepler.gl-data/master/samples.json",
 
   "mapUrl": "https://raw.githubusercontent.com/keplergl/kepler.gl-data/master/nyctrips/config.json",

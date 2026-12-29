@@ -4,6 +4,7 @@
 import {initApplicationConfig, MAPTERHORN_ELEVATION_SOURCE} from '@kepler.gl/utils';
 
 import {CLOUD_PROVIDERS_CONFIGURATION, setMapConfigUrl} from '../constants/default-settings';
+import {applyDuckDbMode} from './duckdb-mode';
 import {getRuntimeConfigHref} from './get-runtime-config-href';
 
 export {getRuntimeConfigHref};
@@ -32,6 +33,8 @@ export {getRuntimeConfigHref};
  * @property {string} [mapConfigUrl] Sample gallery catalogue URL (`samples.json` only)
  * @property {string} [mapUrl] Map JSON to load on boot when `?mapUrl=` is absent
  * @property {string} [pageTitle]
+ * @property {boolean} [duckdb] Store datasets in DuckDB and show the SQL panel. The page URL
+ * wins: `?duckdb=true` or `?duckdb=false`
  */
 
 /** @type {DemoAppRuntimeConfig} */
@@ -56,15 +59,8 @@ const CREDENTIAL_TO_CLOUD_KEY = {
  * icons/flags, and again from {@link loadAndApplyRuntimeConfig} before any
  * runtime config overlay so Docker/source builds can still override them.
  *
- * To enable DuckDB in a source build, also register the plugin here (or via a custom
- * bootstrap), e.g.:
- *   initApplicationConfig({
- *     plugins: [keplerGlDuckdbPlugin],
- *     table: KeplerGlDuckDbTable,
- *     database: new DuckDBWasmAdapter(...),
- *     useArrowProgressiveLoading: false
- *   });
- * Plugins cannot be loaded from JSON alone — they must be bundled.
+ * DuckDB is off by default, see {@link applyDuckDbMode}. Other plugins cannot be loaded from
+ * JSON alone — they must be bundled and registered here (or via a custom bootstrap).
  */
 export function applyDemoApplicationDefaults() {
   initApplicationConfig({
@@ -99,6 +95,7 @@ export function applyDemoApplicationDefaults() {
 
 // Website imports demo-app reducers/app without going through demo-app main.js.
 applyDemoApplicationDefaults();
+applyDuckDbMode();
 
 /**
  * @param {DemoAppRuntimeConfig['credentials']} credentials
@@ -128,6 +125,9 @@ export function applyRuntimeConfig(config = {}) {
   if (config.applicationConfig && typeof config.applicationConfig === 'object') {
     initApplicationConfig(config.applicationConfig);
   }
+
+  // After applicationConfig, which can turn on settings that DuckDB does not support.
+  applyDuckDbMode(config.duckdb);
 
   if (typeof config.mapConfigUrl === 'string' && config.mapConfigUrl.length > 0) {
     setMapConfigUrl(config.mapConfigUrl);
