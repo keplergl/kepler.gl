@@ -3,12 +3,10 @@
 
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import type {Field} from '@kepler.gl/types';
-import type {DataContainerInterface} from '@kepler.gl/utils';
+import {getApplicationConfig, type DataContainerInterface} from '@kepler.gl/utils';
 import {convertGeometryToWKB} from '@loaders.gl/gis';
 import * as arrow from 'apache-arrow';
 import type {FeatureCollection, Geometry} from 'geojson';
-
-import {loadParquetWasm} from '../parquet-wasm';
 
 const GEOPARQUET_GEOMETRY_TYPES = new Set([
   'Point',
@@ -19,6 +17,43 @@ const GEOPARQUET_GEOMETRY_TYPES = new Set([
   'MultiPolygon',
   'GeometryCollection'
 ]);
+
+type ParquetWasm = typeof import('parquet-wasm');
+
+/** Keep in sync with the parquet-wasm dependency in package.json. */
+const PARQUET_WASM_URL = 'https://unpkg.com/parquet-wasm@0.9.0/esm/parquet_wasm_bg.wasm';
+
+let parquetWasmPromise: Promise<ParquetWasm> | null = null;
+
+async function importParquetWasm(wasmUrl?: string): Promise<ParquetWasm> {
+  // Jest uses the CommonJS build, which reads the wasm from disk. A literal
+  // import of that build makes esbuild pull in Node's fs/path. The browser
+  // bundle only keeps the ESM build below, because NODE_ENV is not "test".
+  if (process.env.NODE_ENV === 'test') {
+    const specifier = 'parquet-wasm/node';
+    const imported = (await import(specifier)) as ParquetWasm;
+    return (imported.Table ? imported : imported.default) as ParquetWasm;
+  }
+  const imported = await import('parquet-wasm');
+  if (typeof imported.default === 'function') {
+    await imported.default({
+      module_or_path: wasmUrl || getApplicationConfig().parquetWasmUrl || PARQUET_WASM_URL
+    });
+  }
+  return (imported.Table ? imported : imported.default) as ParquetWasm;
+}
+
+export function loadParquetWasm(wasmUrl?: string): Promise<ParquetWasm> {
+  if (parquetWasmPromise) {
+    return parquetWasmPromise;
+  }
+  const pending = importParquetWasm(wasmUrl).catch(error => {
+    parquetWasmPromise = null;
+    throw error;
+  });
+  parquetWasmPromise = pending;
+  return pending;
+}
 
 function wkbBytes(geometry: Geometry | null): Uint8Array | null {
   if (!geometry) {

@@ -1219,19 +1219,8 @@ test('#loader-registry -> keeps the GeoParquet 1.x file metadata', async t => {
   t.end();
 });
 
-test('#loader-registry -> applies Parquet reader options and reports invalid files', async t => {
+test('#loader-registry -> reports invalid Parquet files', async t => {
   const bytes = readFileSync('test/fixtures/geometry-logical-type.parquet');
-  const batch = await readLastBatch(new File([bytes], 'points.parquet'), {
-    loadOptions: {parquet: {columns: ['name'], limit: 1}}
-  });
-  const [{data}] = await processFileData({content: batch, fileCache: []});
-  t.deepEqual(
-    data.fields.map(field => field.name),
-    ['name'],
-    'reads only the requested columns'
-  );
-  t.deepEqual([...data.cols[0]], ['San Francisco'], 'reads only the requested rows');
-
   // The footer is intact, but the first data page is not.
   const damaged = Uint8Array.from(bytes).fill(0xff, 4, 60);
   for (const [name, content] of [

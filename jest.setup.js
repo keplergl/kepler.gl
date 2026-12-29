@@ -24,4 +24,7 @@ jest.mock('@kepler.gl/utils', () => ({
   hasMobileWidth: jest.fn()
 }));
 
+// @loaders.gl/parquet isn't tested in jest atm, and is generating errors
+jest.mock('@loaders.gl/parquet', () => ({}));
+
 global.URL.createObjectURL = jest.fn();
