@@ -117,6 +117,20 @@ function isUtcIsoTimestamp(value: unknown): value is string {
 const ISO_COMPATIBLE_FORMAT =
   /^(?:|X|x|YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2})$/;
 
+/**
+ * Datasets that reference tiles, images or services instead of holding rows.
+ * There is nothing to import into the database for them.
+ */
+const NON_TABULAR_DATASET_TYPES = new Set<string>([
+  DatasetType.VECTOR_TILE,
+  DatasetType.RASTER_TILE,
+  DatasetType.WMS_TILE,
+  DatasetType.ARCGIS_IMAGE,
+  DatasetType.TILE_3D,
+  DatasetType.BITMAP,
+  DatasetType.ZARR
+]);
+
 type ImportDataToDuckProps = {
   data: ProcessorResult & {arrowSchema: arrow.Schema};
   db: DatabaseAdapter;
@@ -421,8 +435,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
   }
 
   async importData({data}: {data: ProcessorResult}): Promise<void> {
-    // VectorTile is a special case, ignore for now
-    if (this.type === DatasetType.VECTOR_TILE) {
+    if (NON_TABULAR_DATASET_TYPES.has(this.type)) {
       super.importData({data: {...data, rows: []}});
       return;
     }
@@ -433,8 +446,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
   }
 
   async update(data) {
-    // VectorTile is a special case, ignore for now
-    if (this.type === DatasetType.VECTOR_TILE) {
+    if (NON_TABULAR_DATASET_TYPES.has(this.type)) {
       super.importData({data});
       return this;
     }

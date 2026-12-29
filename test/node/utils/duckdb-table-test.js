@@ -744,31 +744,48 @@ test('KeplerGlDuckDbTable -> update replaces the values and keeps the fields', a
   t.end();
 });
 
-test('KeplerGlDuckDbTable -> vector tiles do not use the database', async t => {
-  const table = new KeplerGlDuckDbTable({
-    info: {id: 'tiles', label: 'Tiles', type: 'vector-tile'},
-    metadata: {}
-  });
-  const fields = [{name: 'height', type: 'real', format: ''}];
-  let connected = 0;
-  await withDatabase(
-    {
-      connect: async () => {
-        connected++;
-        throw new Error('should not connect');
+test('KeplerGlDuckDbTable -> tiled and image datasets do not use the database', async t => {
+  const cases = [
+    ['vector-tile', [{name: 'height', type: 'real', format: ''}]],
+    ['raster-tile', []],
+    ['wms-tile', []],
+    ['arcgis-image', []],
+    ['tile-3d', []],
+    ['bitmap', []],
+    ['zarr', []]
+  ];
+  for (const [type, fields] of cases) {
+    const metadata = {source: `https://example.com/${type}`};
+    const table = new KeplerGlDuckDbTable({
+      info: {id: 'tiles', label: 'Tiles', type},
+      metadata
+    });
+    let connected = 0;
+    await withDatabase(
+      {
+        connect: async () => {
+          connected++;
+          throw new Error('should not connect');
+        }
+      },
+      async () => {
+        await table.importData({data: {fields, rows: []}});
+        t.equal(
+          await table.update({fields, rows: []}),
+          table,
+          `${type}: returns the updated table`
+        );
       }
-    },
-    async () => {
-      await table.importData({data: {fields, rows: []}});
-      t.equal(await table.update({fields, rows: []}), table, 'returns the updated table');
-    }
-  );
-  t.equal(connected, 0, 'never opens a connection');
-  t.deepEqual(
-    table.fields.map(f => f.name),
-    ['height'],
-    'keeps the tile fields'
-  );
+    );
+    t.equal(connected, 0, `${type}: never opens a connection`);
+    t.deepEqual(
+      table.fields.map(f => f.name),
+      fields.map(f => f.name),
+      `${type}: keeps the fields`
+    );
+    t.equal(table.length, 0, `${type}: has no rows`);
+    t.equal(table.metadata.source, metadata.source, `${type}: keeps the metadata`);
+  }
   t.end();
 });
 
