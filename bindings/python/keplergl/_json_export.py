@@ -420,6 +420,43 @@ def _csv_records(text: str):
     return [_saved_field(name, "string") for name in header], body, None
 
 
+def _arrow_map_reader(dtype):
+    """Return a function that turns the maps in a ``to_pylist()`` value into dicts.
+
+    ``to_pylist()`` returns a map as a list of pairs. Its ``maps_as_pydicts`` option
+    needs PyArrow 20. Returns ``None`` for a type that contains no map.
+    """
+    dtype = getattr(dtype, "storage_type", dtype)
+    if pa.types.is_map(dtype):
+        read_item = _arrow_map_reader(dtype.item_type)
+
+        def read_map(pairs):
+            result = {}
+            for key, item in pairs:
+                if key in result:
+                    raise ValueError(f"an Arrow map has the key {key!r} more than once")
+                result[key] = item if item is None or read_item is None else read_item(item)
+            return result
+
+        return read_map
+    if pa.types.is_struct(dtype):
+        fields = [dtype.field(index) for index in range(dtype.num_fields)]
+        readers = {field.name: _arrow_map_reader(field.type) for field in fields}
+        readers = {name: reader for name, reader in readers.items() if reader is not None}
+        if not readers:
+            return None
+        return lambda struct: {
+            name: readers[name](value) if name in readers and value is not None else value
+            for name, value in struct.items()
+        }
+    # Lists of every kind, and dictionary or run-end encoded values.
+    value_type = getattr(dtype, "value_type", None)
+    read_value = None if value_type is None else _arrow_map_reader(value_type)
+    if read_value is None or pa.types.is_dictionary(dtype) or pa.types.is_run_end_encoded(dtype):
+        return read_value
+    return lambda values: [None if value is None else read_value(value) for value in values]
+
+
 def _scalar_arrow_records(table: pa.Table, json_encoder):
     specs = [_empty_arrow_field(field) for field in table.schema]
     kinds = [spec["type"] for spec in specs]
@@ -429,7 +466,11 @@ def _scalar_arrow_records(table: pa.Table, json_encoder):
         # retains them. Map cells should arrive in JS as objects, including nested maps.
         if pa.types.is_time(column.type):
             column = column.cast(pa.string())
-        columns.append(column.to_pylist(maps_as_pydicts="strict"))
+        cells = column.to_pylist()
+        read_cell = _arrow_map_reader(column.type)
+        if read_cell is not None:
+            cells = [None if cell is None else read_cell(cell) for cell in cells]
+        columns.append(cells)
     raw_rows = zip(*columns)
     rows = []
     for raw in raw_rows:

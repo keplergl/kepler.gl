@@ -367,6 +367,29 @@ class TestImportKeplerJson:
         assert restored["arrow"]["fields"] == [["clock", "timestamp"], ["attrs", "object"]]
         assert restored["arrow"]["rows"] == [["1970-01-01T00:00:00.123456789", {"rank": 1}], [None, None]]
 
+    def test_nested_arrow_maps_are_saved_as_objects(self):
+        attrs = pa.map_(pa.string(), pa.int64())
+        table = pa.table({
+            "listed": pa.array([[[("a", 1)], None], None], type=pa.list_(attrs)),
+            "fixed": pa.array([[[("a", 1)]], None], type=pa.list_(attrs, 1)),
+            "struct": pa.array([{"attrs": [("a", 1)], "id": 7}, {"attrs": None, "id": 8}],
+                               type=pa.struct([("attrs", attrs), ("id", pa.int64())])),
+            "nested": pa.array([[("outer", [("a", 1)]), ("none", None)], []],
+                               type=pa.map_(pa.string(), attrs)),
+            "pairs": pa.array([[["a", "b"]], []], type=pa.list_(pa.list_(pa.string()))),
+        })
+        dataset = export_map_json({"arrow": table}, {})["datasets"][0]["data"]
+        assert dataset["allData"] == [
+            [[{"a": 1}, None], [{"a": 1}], {"attrs": {"a": 1}, "id": 7},
+             {"outer": {"a": 1}, "none": None}, [["a", "b"]]],
+            [None, None, {"attrs": None, "id": 8}, {}, []],
+        ]
+
+    def test_arrow_map_with_a_repeated_key_is_not_silently_reduced(self):
+        attrs = pa.array([[("a", 1), ("a", 2)]], type=pa.map_(pa.string(), pa.int64()))
+        with pytest.raises(ValueError, match="Cannot export PyArrow dataset 'arrow'.*'a' more than once"):
+            export_map_json({"arrow": pa.table({"attrs": attrs})}, {})
+
     def test_large_identifiers_survive_javascript_number_precision(self, import_json_bundle):
         large = 2**53 + 1
         sources = {
