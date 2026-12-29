@@ -1232,11 +1232,22 @@ test('#loader-registry -> applies Parquet reader options and reports invalid fil
   );
   t.deepEqual([...data.cols[0]], ['San Francisco'], 'reads only the requested rows');
 
-  try {
-    await readLastBatch(new File([bytes.subarray(0, 200)], 'cut-off.parquet'));
-    t.fail('a cut-off file should be rejected');
-  } catch (error) {
-    t.ok(/parquet/i.test(String(error)), 'a cut-off file is rejected with a Parquet error');
+  // The footer is intact, but the first data page is not.
+  const damaged = Uint8Array.from(bytes).fill(0xff, 4, 60);
+  for (const [name, content] of [
+    ['cut-off', bytes.subarray(0, 200)],
+    ['damaged', damaged]
+  ]) {
+    try {
+      await readLastBatch(new File([content], `${name}.parquet`));
+      t.fail(`a ${name} file should be rejected`);
+    } catch (error) {
+      t.ok(/parquet/i.test(String(error)), `a ${name} file is rejected with a Parquet error`);
+    }
   }
+
+  const next = await readLastBatch(new File([bytes], 'points.parquet'));
+  const [valid] = await processFileData({content: next, fileCache: []});
+  t.equal(valid.data.cols[0].length, 2, 'a valid file still loads after the failures');
   t.end();
 });
