@@ -9,7 +9,8 @@ import {App} from './components/App';
 import {configureWidgetTable} from './utils/widget-table';
 import {processDataset} from './utils/data';
 import {clearConfigSections, finishConfigMerge} from './utils/assign-config';
-import type {WidgetModel, DatasetPayload} from './types';
+import type {ConfigSync} from './utils/config-sync';
+import type {DatasetPayload, WidgetModel} from './types';
 import type {AddDataToMapPayload} from '@kepler.gl/types';
 import {addDataToMap, removeDataset, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
@@ -42,7 +43,7 @@ export class KeplerGlWidget {
   private initialLoadVersion = 0;
   private initialLoadPending = true;
 
-  constructor(model: WidgetModel, el: HTMLElement) {
+  constructor(model: WidgetModel, el: HTMLElement, private readonly configSync: ConfigSync) {
     debug('KeplerGlWidget constructor');
     this.model = model;
     this.el = el;
@@ -256,11 +257,6 @@ export class KeplerGlWidget {
       } finally {
         this.isSyncingConfig = false;
       }
-      // A sync sent before this config arrived reaches Python after the assignment and would
-      // undo it. Send the config back, so that it is also the last one Python receives.
-      // The copy matters: Jupyter does not send a value that it is currently delivering.
-      this.model.set('config', {...config});
-      this.model.save_changes();
     }
   }
 
@@ -281,8 +277,7 @@ export class KeplerGlWidget {
     if (hash !== this.previousConfigHash) {
       debug('Config changed, syncing to Python');
       this.previousConfigHash = hash;
-      this.model.set('config', configToSave);
-      this.model.save_changes();
+      this.configSync.push(configToSave);
     }
   }
 }

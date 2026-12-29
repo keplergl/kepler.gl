@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
+import {addDataToMap, registerEntry, updateMap, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
 import {Int64, Table, tableFromArrays, tableToIPC, vectorFromArray} from 'apache-arrow';
 import {processDataset} from './utils/data';
+import {ConfigSync} from './utils/config-sync';
 import {KeplerGlWidget} from './widget';
 import {KEPLER_ID} from './store';
 import type {DatasetPayload, WidgetModel} from './types';
@@ -32,7 +33,12 @@ function dataframe(id: string, rows: unknown[][]): DatasetPayload {
 function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
   state: {data: Record<string, DatasetPayload>};
 } {
-  const state = {data, config: {}, height: 400};
+  const state = {
+    data,
+    config: {},
+    height: 400,
+    _config_revision: 0
+  };
   const model = {
     state,
     get: (key: string) => state[key as keyof typeof state],
@@ -40,6 +46,7 @@ function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
       state[key as keyof typeof state] = value as never;
     },
     save_changes: jest.fn(),
+    send: jest.fn(),
     on: jest.fn(),
     off: jest.fn()
   };
@@ -62,7 +69,7 @@ describe('notebook widget', () => {
   function startWidget(data: Record<string, DatasetPayload>, config = {}) {
     const model = createModel(data);
     model.set('config', config);
-    const widget = new KeplerGlWidget(model, document.createElement('div'));
+    const widget = new KeplerGlWidget(model, document.createElement('div'), new ConfigSync(model));
     widgets.push(widget);
     widget.mount();
     const store = widget['store'];
@@ -280,14 +287,17 @@ describe('notebook widget', () => {
       await widget['dataLoad'];
       const instance = () => store.getState().keplerGl[KEPLER_ID];
       return {
-        model: model as typeof model & {save_changes: jest.Mock},
+        model,
         replaceData,
         visState: () => instance().visState,
         mapState: () => instance().mapState,
         loaded: () => widget['dataLoad'],
         savedConfig: () => JSON.parse(JSON.stringify(KeplerGlSchema.getConfigToSave(instance()))),
+        zoomTo: (zoom: number) => {
+          store.dispatch(wrapTo(KEPLER_ID, updateMap({...instance().mapState, zoom})));
+        },
         assignConfig: (config: object) => {
-          widget['model'].set('config', config);
+          model.set('config', config);
           widget.onConfigChange();
         }
       };
@@ -540,15 +550,16 @@ describe('notebook widget', () => {
       expect(layerIds(map.visState())).toEqual(['second']);
     });
 
-    test('sends the config back so that an older sync cannot replace it in Python', async () => {
+    test('shares map changes, but does not answer an assigned config', async () => {
+      const push = jest.spyOn(ConfigSync.prototype, 'push');
       const map = await displayMap();
-      const config = map.savedConfig();
-      config.config.visState.layers[0].config.visConfig.opacity = 0.2;
-      map.model.save_changes.mockClear();
-      map.assignConfig(config);
-      expect(map.model.save_changes).toHaveBeenCalledTimes(1);
-      expect(map.model.get('config')).toEqual(config);
-      expect(map.model.get('config')).not.toBe(config);
+      push.mockClear();
+      map.assignConfig(map.savedConfig());
+      expect(push).not.toHaveBeenCalled();
+      map.zoomTo(6);
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(push.mock.calls[0][0].config?.mapState?.zoom).toBe(6);
+      push.mockRestore();
     });
 
     test('ignores a config it cannot read', async () => {

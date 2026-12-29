@@ -49,6 +49,75 @@ def test_widget_with_config():
     assert widget.config == config
 
 
+def _map_config(zoom):
+    return {"version": "v1", "config": {"mapState": {"zoom": zoom}}}
+
+
+def _send_from_browser(widget, config, revision=0):
+    """Deliver a config the way the notebook front end sends it."""
+    content = {"type": "config", "id": "page-1", "config": config, "revision": revision}
+    widget._handle_msg({"content": {"data": {"method": "custom", "content": content}}, "buffers": []})
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Create a widget and collect the messages it sends to the browser."""
+    widget = KeplerGl()
+    send = Mock()
+    monkeypatch.setattr(widget.comm, "send", send)
+    return widget, lambda: [call.kwargs["data"] for call in send.call_args_list]
+
+
+def _confirmation(**extra):
+    return {"method": "custom", "content": {"type": "config_received", "id": "page-1", **extra}}
+
+
+def test_browser_config_is_stored_and_confirmed(sent):
+    widget, messages = sent
+    _send_from_browser(widget, _map_config(5))
+    assert widget.config == _map_config(5)
+    # Nothing else is sent: an update or an echo could undo a newer change in the browser.
+    assert messages() == [_confirmation(config=_map_config(5))]
+
+
+def test_older_browser_config_does_not_replace_assigned_config(sent):
+    widget, messages = sent
+    widget.config = _map_config(10)
+    # Sent before the browser received the assignment, so it names the previous revision.
+    _send_from_browser(widget, _map_config(6), revision=0)
+    assert widget.config == _map_config(10)
+    assert messages()[1:] == [_confirmation()]
+
+
+def test_browser_config_after_assigned_config_is_stored(sent):
+    widget, messages = sent
+    widget.config = _map_config(10)
+    # One message, so the browser never knows a revision without its config.
+    (assigned,) = messages()
+    assert assigned["state"]["config"] == _map_config(10)
+
+    revision = assigned["state"]["_config_revision"]
+    for zoom in (11, 12):
+        _send_from_browser(widget, _map_config(zoom), revision)
+        assert widget.config == _map_config(zoom)
+
+
+def test_config_assigned_while_storing_a_browser_config_is_kept(sent):
+    widget, messages = sent
+
+    def limit_zoom(change):
+        if change["new"]["config"]["mapState"]["zoom"] > 8:
+            widget.config = _map_config(8)
+
+    widget.observe(limit_zoom, names="config")
+    _send_from_browser(widget, _map_config(9))
+    assert widget.config == _map_config(8)
+    assert messages()[-1] == _confirmation()
+    # The browser had not received the limited config when it sent this one.
+    _send_from_browser(widget, _map_config(7))
+    assert widget.config == _map_config(8)
+
+
 def test_widget_use_arrow_default():
     widget = KeplerGl()
     assert widget._use_arrow is False
