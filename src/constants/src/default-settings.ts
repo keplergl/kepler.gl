@@ -708,7 +708,8 @@ export const CHANNEL_SCALES = keyMirror({
   colorAggr: null,
   sizeAggr: null,
   angle: null,
-  pattern: null
+  pattern: null,
+  model: null
 });
 
 export const AGGREGATION_TYPES: {
@@ -805,7 +806,8 @@ export const ordinalFieldScaleFunctions = {
   [CHANNEL_SCALES.color]: [SCALE_TYPES.ordinal, SCALE_TYPES.customOrdinal],
   [CHANNEL_SCALES.radius]: [SCALE_TYPES.point],
   [CHANNEL_SCALES.size]: [SCALE_TYPES.point],
-  [CHANNEL_SCALES.pattern]: [SCALE_TYPES.ordinal, SCALE_TYPES.customOrdinal]
+  [CHANNEL_SCALES.pattern]: [SCALE_TYPES.ordinal, SCALE_TYPES.customOrdinal],
+  [CHANNEL_SCALES.model]: [SCALE_TYPES.ordinal]
 };
 
 export const ordinalFieldAggrScaleFunctions = {
@@ -899,7 +901,9 @@ export const FIELD_OPTS = {
         [CHANNEL_SCALES.pattern]: [
           ...linearFieldScaleFunctions[CHANNEL_SCALES.pattern],
           SCALE_TYPES.customOrdinal
-        ]
+        ],
+        // Integers are often type codes. Each one can have its own model.
+        [CHANNEL_SCALES.model]: [SCALE_TYPES.ordinal]
       },
       ...linearFieldAggrScaleFunctions
     },

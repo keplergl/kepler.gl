@@ -1497,7 +1497,11 @@ export default function MapContainerFactory(
           while (topMostLayer.parent) {
             topMostLayer = topMostLayer.parent;
           }
-          if (topMostLayer.id) {
+          // One of several deck.gl layers drawing a Kepler layer, such as a single 3D model.
+          // The rest of the layer still works.
+          const ownerId = topMostLayer.props?.keplerLayerId;
+          const isPartOfLayer = ownerId && ownerId !== topMostLayer.id;
+          if (topMostLayer.id && !isPartOfLayer) {
             visStateActions.layerSetIsValid(topMostLayer, false);
             extraLayerMessage = 'The layer has been disabled and highlighted.';
           }

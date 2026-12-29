@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'モデル',
     weight: '重み',
     label: 'ラベル',
     fillColor: '塗りつぶしの色',
@@ -154,6 +155,13 @@ export default {
     '3DModelSourceFile': 'ローカルファイル',
     '3DModelFile': 'ファイルを選択',
     '3DModelOptions': '3Dモデルのオプション',
+    '3DModelByValueDescription':
+      '各値は、値が示すモデル（ギャラリーのモデルまたは http(s) の URL）か、下で割り当てたモデルを使用します。その他の値は上のモデルを使用します。',
+    '3DModelByValueLimit':
+      'このフィールドには {count} 個のモデルが必要です。使用頻度の高い {limit} 個を表示し、その他のポイントは上のモデルを使用します。',
+    '3DModelByValueAdd': 'モデルを追加',
+    '3DModelByValueRemove': 'モデルを削除',
+    '3DModelByValueScale': 'モデルサイズの倍率',
     columnModesSeparator: 'または',
     service: 'サービス',
     layer: 'レイヤ',
@@ -231,6 +239,7 @@ export default {
     fillPatternAngle: 'パターンの回転',
     fillPatternBackground: 'パターンの背面を塗りつぶす',
     fillPatternRange: 'パターン',
+    modelRange: 'モデル',
     fillPatternOtherValues: 'その他の値',
     fillPatternAdd: 'パターンを追加',
     fillPatternRemove: 'パターンを削除',

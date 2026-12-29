@@ -5,6 +5,7 @@ import {LOCALES} from '../locales';
 
 export default {
   property: {
+    model: 'model',
     weight: 'pes',
     label: 'etiqueta',
     fillColor: 'color de farciment',
@@ -155,6 +156,13 @@ export default {
     '3DModelSourceFile': 'Fitxer local',
     '3DModelFile': 'Tria un fitxer',
     '3DModelOptions': 'Opcions del model 3D',
+    '3DModelByValueDescription':
+      'Cada valor utilitza el model que anomena (un model de la galeria o un URL http(s)) o l’assignat a sota. La resta de valors utilitzen el model de dalt.',
+    '3DModelByValueLimit':
+      'El camp demana {count} models. Es mostren els {limit} més utilitzats; la resta de punts utilitzen el model de dalt.',
+    '3DModelByValueAdd': 'Afegeix un model',
+    '3DModelByValueRemove': 'Elimina el model',
+    '3DModelByValueScale': 'Multiplicador de la mida del model',
     service: 'Servei',
     layer: 'Capa',
     appearance: 'Aparença',
@@ -233,6 +241,7 @@ export default {
     fillPatternAngle: 'Rotació de la trama',
     fillPatternBackground: 'Farciment darrere la trama',
     fillPatternRange: 'Trames',
+    modelRange: 'Models',
     fillPatternOtherValues: 'Altres valors',
     fillPatternAdd: 'Afegeix una trama',
     fillPatternRemove: 'Elimina la trama',
