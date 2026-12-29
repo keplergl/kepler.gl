@@ -7,7 +7,11 @@ import {
   createDataContainer,
   createIndexedDataContainer,
   compactArrowTable,
-  ArrowDataContainer
+  ArrowDataContainer,
+  arrowDataTypeToAnalyzerDataType,
+  arrowDataTypeToFieldType,
+  isArrowFixedSizeList,
+  isArrowStruct
 } from '@kepler.gl/utils';
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
@@ -1491,5 +1495,145 @@ test('Arrow deletion counts only retained nested dictionary entries toward capac
     'only the retained values survive IPC'
   );
   t.deepEqual(arrow.tableToIPC(source), original, 'source dictionaries are unchanged');
+  t.end();
+});
+
+test('ArrowDataContainer -> requires a list of columns', t => {
+  t.throws(() => new ArrowDataContainer({}), /no columns provided/, 'no columns');
+  t.throws(() => new ArrowDataContainer({cols: {}}), /isn't an array/, 'columns are not a list');
+  t.end();
+});
+
+test('ArrowDataContainer -> columns without fields', t => {
+  const dc = new ArrowDataContainer({cols: [arrow.vectorFromArray([1, 2], new arrow.Int32())]});
+  t.deepEqual(dc.flattenData(), [[1], [2]], 'rows can be read');
+
+  dc.update([
+    arrow.vectorFromArray([1, 2, 3], new arrow.Int32()),
+    arrow.vectorFromArray([4, 5, 6], new arrow.Int32())
+  ]);
+  t.equal(dc.numRows(), 3, 'row count follows an update');
+  t.equal(dc.numColumns(), 2, 'column count follows an update');
+  t.deepEqual(dc.rowAsArray(2), [3, 6], 'updated rows can be read');
+  t.end();
+});
+
+test('ArrowDataContainer -> find and reduce', t => {
+  const dc = arrowContainerFromTable(
+    arrow.tableFromJSON([
+      {id: 'a', value: 1},
+      {id: 'b', value: 2},
+      {id: 'c', value: 2}
+    ])
+  );
+  [undefined, true].forEach(sharedRow => {
+    const label = sharedRow ? 'shared row' : 'new rows';
+    const found = dc.find(row => row.valueAt(1) === 2, sharedRow);
+    t.equal(found.valueAt(0), 'b', `${label}: returns the first match`);
+    t.equal(
+      dc.find(row => row.valueAt(1) === 9, sharedRow),
+      undefined,
+      `${label}: undefined without a match`
+    );
+    t.deepEqual(
+      dc.reduce((acc, row, index) => [...acc, [index, row.valueAt(0)]], [], sharedRow),
+      [
+        [0, 'a'],
+        [1, 'b'],
+        [2, 'c']
+      ],
+      `${label}: visits rows in order with their index`
+    );
+  });
+  t.end();
+});
+
+test('ArrowDataContainer.remove rejects invalid indexes', t => {
+  const dc = arrowContainerFromTable(arrow.tableFromJSON([{id: 'a'}, {id: 'b'}]));
+  [undefined, [], [2], [-1], [0.5], [0, 9]].forEach(indexes => {
+    t.equal(dc.remove(indexes), false, `${JSON.stringify(indexes)} is rejected`);
+  });
+  t.deepEqual(dc.flattenData(), [['a'], ['b']], 'no row is removed');
+  t.end();
+});
+
+test('compactArrowTable -> uses combineChunks when Arrow provides it', t => {
+  const table = concatColumnTables('v', new arrow.Int32(), [1, 2], [3]);
+  const original = arrow.Vector.prototype.combineChunks;
+  let result = null;
+  let calls = 0;
+  const withCombine = combine => {
+    arrow.Vector.prototype.combineChunks = combine;
+    try {
+      return compactArrowTable(table, 1);
+    } finally {
+      if (original) arrow.Vector.prototype.combineChunks = original;
+      else delete arrow.Vector.prototype.combineChunks;
+    }
+  };
+
+  result = withCombine(function combineChunks() {
+    calls++;
+    return arrow.vectorFromArray(Array.from(this), this.type);
+  });
+  t.equal(calls, 1, 'the native method is used');
+  t.equal(result.batches.length, 1, 'chunks are combined');
+  t.deepEqual(columnCells(result), [1, 2, 3], 'values are kept');
+
+  result = withCombine(() => {
+    throw new Error('not supported');
+  });
+  t.equal(result.batches.length, 1, 'chunks are still combined when the native method fails');
+  t.deepEqual(columnCells(result), [1, 2, 3], 'values are kept after the failure');
+  t.end();
+});
+
+test('Arrow types map to kepler.gl types', t => {
+  const item = new arrow.Field('item', new arrow.Float64());
+  [
+    [new arrow.Bool(), 'boolean', 'BOOLEAN'],
+    [new arrow.Int64(), 'integer', 'INT'],
+    [new arrow.Float32(), 'real', 'FLOAT'],
+    [new arrow.DateDay(), 'date', 'DATE'],
+    [new arrow.TimestampMillisecond(), 'timestamp', 'DATETIME'],
+    [new arrow.TimeSecond(), 'timestamp', 'DATETIME'],
+    [new arrow.Utf8(), 'string', 'STRING'],
+    [new arrow.Null(), 'string', 'STRING'],
+    [new arrow.Dictionary(new arrow.Utf8(), new arrow.Int32()), 'string', 'STRING'],
+    [new arrow.Dictionary(new arrow.Float64(), new arrow.Int32()), 'object', 'OBJECT'],
+    [new arrow.Binary(), 'object', 'OBJECT'],
+    [new arrow.FixedSizeBinary(4), 'object', 'OBJECT'],
+    [new arrow.List(item), 'object', 'OBJECT'],
+    [new arrow.FixedSizeList(2, item), 'object', 'OBJECT'],
+    [new arrow.Struct([item]), 'object', 'OBJECT'],
+    // not supported, shown as text
+    [new arrow.Decimal(2, 10), 'string', 'STRING']
+  ].forEach(([type, fieldType, analyzerType]) => {
+    t.equal(arrowDataTypeToFieldType(type), fieldType, `${type} is a ${fieldType} field`);
+    t.equal(arrowDataTypeToAnalyzerDataType(type), analyzerType, `${type} is ${analyzerType}`);
+  });
+  t.end();
+});
+
+test('Arrow nested types are recognized without instanceof', t => {
+  const item = new arrow.Field('item', new arrow.Float64());
+  const list = new arrow.FixedSizeList(2, item);
+  const struct = new arrow.Struct([item]);
+  // DuckDB bundles its own Arrow, whose types are not instances of these classes.
+  const foreign = type => ({typeId: type.typeId, children: type.children, listSize: type.listSize});
+  const foreignStruct = {typeId: struct.typeId, children: struct.children};
+
+  [list, foreign(list)].forEach(type => {
+    t.equal(isArrowFixedSizeList(type), true, 'fixed-size list');
+    t.equal(isArrowStruct(type), false, 'a fixed-size list is not a struct');
+  });
+  [struct, foreignStruct].forEach(type => {
+    t.equal(isArrowStruct(type), true, 'struct');
+    t.equal(isArrowFixedSizeList(type), false, 'a struct is not a fixed-size list');
+  });
+  [null, undefined, 'Struct', new arrow.Utf8()].forEach(type => {
+    t.equal(isArrowFixedSizeList(type), false, `${type} is not a fixed-size list`);
+    t.equal(isArrowStruct(type), false, `${type} is not a struct`);
+  });
   t.end();
 });
