@@ -227,6 +227,7 @@ export type {
   ScenegraphLayerVisConfig,
   ScenegraphLayerVisConfigSettings
 } from './scenegraph-layer/scenegraph-layer';
+export {MAX_SCENEGRAPH_MODELS} from './scenegraph-layer/scenegraph-model-utils';
 export {default as ScenegraphLayerIcon} from './scenegraph-layer/scenegraph-layer-icon';
 
 import {

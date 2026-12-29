@@ -521,6 +521,8 @@ export function isLayerVisible(layer, mapLayers, animationTimeMs?: number | null
 
 // Prepare a dict of layers rendered by the deck.gl
 // Note, isVisible: false layer is passed to deck.gl here
+// A layer disabled by an error is not: deck.gl would keep its state and, after a reset,
+// skip a url that it has already tried to load.
 // return {[id]: true \ false}
 export function prepareLayersForDeck(
   layers: Layer[],
@@ -531,6 +533,7 @@ export function prepareLayersForDeck(
     layers.map((layer, idx) => [
       layer.id,
       layer.overlayType === OVERLAY_TYPE_CONST.deckgl &&
+        (layer.isValid !== false || layer.config.isVisible) &&
         isLayerRenderable(layer, layerData[idx], animationTimeMs)
     ])
   );
@@ -1173,10 +1176,12 @@ export function getLayerHoverPropValue(
   return data[fieldIndex];
 }
 
-/** Checks if any Deck layers are in the process of loading. */
+/** Checks if any visible Deck layers are in the process of loading. */
 export function areAnyDeckLayersLoading(layers: DeckLayer[]): boolean {
   return layers.some(
+    // Hidden layers stay in Deck. One that was disabled because its data failed to load
+    // never becomes loaded, so waiting for it would never end.
     // layer.isLoaded changes frequently in Deck (even on hover) so we check additional properties
-    layer => layer.internalState && !layer.isLoaded
+    layer => layer.props?.visible !== false && layer.internalState && !layer.isLoaded
   );
 }

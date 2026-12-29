@@ -35,5 +35,8 @@ export type MetaResponse = {
   dataset?: DatasetCreationAttributes | null;
   loading?: boolean;
   progress?: ZarrMetadataProgress | null;
+  /** Prevents the tileset from being added. */
   error?: Error | null;
+  /** Shown to the user, but the tileset can still be added. */
+  warning?: Error | null;
 };

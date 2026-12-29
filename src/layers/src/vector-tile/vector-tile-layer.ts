@@ -361,16 +361,18 @@ export default class VectorTileLayer extends AbstractTileLayer<VectorTile, Featu
           return fetch(requestData.url, requestData.options);
         };
 
-        return tilesetDataUrl
-          ? MVTSource.createDataSource(decodeURIComponent(tilesetDataUrl), {
-              mvt: {
-                metadataUrl: tilesetMetadataUrl,
-                loadOptions: {
-                  core: {fetch: transformFetch}
-                }
-              }
-            })
-          : null;
+        if (!tilesetDataUrl) return null;
+        const source = MVTSource.createDataSource(decodeURIComponent(tilesetDataUrl), {
+          mvt: {
+            metadataUrl: tilesetMetadataUrl,
+            loadOptions: {
+              core: {fetch: transformFetch}
+            }
+          }
+        });
+        // Tiles load without the metadata, which can be missing or unreadable.
+        source.metadata.catch(() => null);
+        return source;
       }
       if (remoteTileFormat === RemoteTileFormat.PMTILES) {
         const archive = isBlob(localPMTilesFile) ? localPMTilesFile : tilesetDataUrl;

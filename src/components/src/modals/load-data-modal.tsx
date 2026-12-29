@@ -9,7 +9,7 @@ import {IntlShape, useIntl} from 'react-intl';
 
 import {Button} from '../common';
 import Checkbox from '../common/checkbox';
-import {Checkmark, Copy, Docs} from '../common/icons';
+import {Checkmark, Copy, Docs, WarningSign} from '../common/icons';
 import TippyTooltip from '../common/tippy-tooltip';
 import FileUploadFactory from '../common/file-uploader/file-upload';
 import {selectedStagedDatasets} from '../common/file-uploader/upload-file-list';
@@ -81,13 +81,17 @@ const StagedLabel = styled.div`
   font-size: 12px;
 `;
 
-const FooterErrorRow = styled.div`
+const FooterErrorRow = styled.div<{$isWarning?: boolean}>`
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
   min-width: 0;
-  color: ${props => props.theme.errorColor};
+  color: ${props => (props.$isWarning ? '#9a5b00' : props.theme.errorColor)};
+
+  > svg {
+    flex-shrink: 0;
+  }
 `;
 
 const FooterErrorText = styled.div`
@@ -119,7 +123,7 @@ const CopyErrorButton = styled.button`
   }
 `;
 
-function FooterErrorMessage({message}: {message: string}) {
+function FooterErrorMessage({message, isWarning}: {message: string; isWarning?: boolean}) {
   const intl = useIntl();
   const [copied, setCopied] = useState(false);
 
@@ -146,8 +150,9 @@ function FooterErrorMessage({message}: {message: string}) {
   });
 
   return (
-    <FooterErrorRow>
-      <FooterErrorText role="alert">{message}</FooterErrorText>
+    <FooterErrorRow $isWarning={isWarning}>
+      {isWarning ? <WarningSign aria-hidden height="14px" /> : null}
+      <FooterErrorText role={isWarning ? 'status' : 'alert'}>{message}</FooterErrorText>
       <TippyTooltip placement="top" isLightTheme render={() => <div>{copyLabel}</div>}>
         <CopyErrorButton type="button" aria-label={copyLabel} onClick={onCopy}>
           {copied ? <Checkmark height="14px" /> : <Copy height="14px" />}
@@ -274,6 +279,7 @@ type TilesetDraft = {
   canAdd: boolean;
   loading?: boolean;
   error?: string | null;
+  warning?: string | null;
   dataset?: {name: string; type: string; metadata: Record<string, any>};
   metadata?: Record<string, any>;
 };
@@ -506,6 +512,7 @@ export function LoadDataModalFactory(
     const uploadError = !fileLoading && isUpload ? progressErrors(fileLoadingProgress)[0] : '';
     const tilesetError = isTileset ? tilesetDraft?.error : '';
     const footerError = uploadError || tilesetError || '';
+    const footerWarning = isTileset ? tilesetDraft?.warning : '';
 
     const currentModalProps = {
       ...restProps,
@@ -593,7 +600,14 @@ export function LoadDataModalFactory(
                 />
               )}
             </Dimmed>
-            {footerError ? <FooterErrorMessage message={footerError} /> : <StagedLabel />}
+            {footerError || footerWarning ? (
+              <FooterErrorMessage
+                message={footerError || footerWarning || ''}
+                isWarning={!footerError}
+              />
+            ) : (
+              <StagedLabel />
+            )}
             {preparingLayers ? (
               <ProcessingStatus
                 aria-label={intl.formatMessage({id: 'modal.loadData.processingLayers'})}

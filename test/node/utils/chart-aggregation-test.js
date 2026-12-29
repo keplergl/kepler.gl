@@ -10,6 +10,9 @@ import {
   ChartType,
   LayerChartType,
   BinType,
+  SortType,
+  CHART_COLORS,
+  MAX_CHART_POINTS,
   buildBigNumber,
   buildGroupedBins,
   buildHeatmapCells,
@@ -22,6 +25,7 @@ import {
   computeLayerChart,
   formatNumber,
   displayBinKey,
+  rgbToCss,
   getHoverRowIndexes,
   supportsLayerChartType
 } from '@kepler.gl/charts';
@@ -951,5 +955,209 @@ test('charts -> pivot displays categorical modes and marks empty extrema cells',
     t.equal(table.values.Q2.South, 20, 'preserves populated cell');
     t.equal(table.missingValues?.Q1?.South, true, 'empty combination is missing');
   }
+  t.end();
+});
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+function categoryBins(options) {
+  const rows = ['b', 'b', 'b', 'a', 'c', 'c', 'd'].map((category, i) => ({category, value: i}));
+  return buildGroupedBins({
+    dataset: mockDataset(rows),
+    applyFilters: false,
+    binAxis: {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin},
+    ...options
+  });
+}
+
+function timeSeries(times, options = {}) {
+  const dataset = mockDataset(times.map(time => ({time, value: 1})));
+  return buildTimeSeries({
+    dataset,
+    indexes: dataset.allIndexes,
+    xAxis: {field: {name: 'time', type: 'timestamp'}},
+    ...options
+  });
+}
+
+test('charts -> buildGroupedBins sorts by value or name', t => {
+  const keys = sort => categoryBins({sort}).map(bin => bin.key);
+  t.deepEqual(keys(undefined), ['b', 'a', 'c', 'd'], 'data order by default');
+  t.deepEqual(keys(SortType.ascending), ['a', 'd', 'c', 'b'], 'smallest first');
+  t.deepEqual(keys(SortType.descending), ['b', 'c', 'a', 'd'], 'largest first');
+  t.deepEqual(keys(SortType.alphaAsc), ['a', 'b', 'c', 'd'], 'A to Z');
+  t.deepEqual(keys(SortType.alphaDesc), ['d', 'c', 'b', 'a'], 'Z to A');
+  t.end();
+});
+
+test('charts -> buildGroupedBins drops or folds the categories over the limit', t => {
+  const options = {sort: SortType.descending, numGroups: 2};
+  t.deepEqual(
+    categoryBins(options).map(bin => [bin.key, bin.value]),
+    [
+      ['b', 3],
+      ['c', 2]
+    ],
+    'the rest is dropped'
+  );
+  const folded = categoryBins({...options, groupOthers: true});
+  t.deepEqual(
+    folded.map(bin => [bin.key, bin.value]),
+    [
+      ['b', 3],
+      ['c', 2],
+      ['Other', 2]
+    ],
+    'the rest is counted together'
+  );
+  t.deepEqual(folded[2].filterValue, ['a', 'd'], 'Other selects every folded category');
+  t.equal(categoryBins({...options, truncate: false}).length, 4, 'truncation can be turned off');
+  t.end();
+});
+
+test('charts -> buildGroupedBins leaves out rows without a category', t => {
+  const bins = buildGroupedBins({
+    dataset: mockDataset(['a', null, '', undefined, 'a'].map(category => ({category}))),
+    applyFilters: false,
+    binAxis: {field: {name: 'category', type: 'string'}, aggregation: BinType.uniqueBin}
+  });
+  t.deepEqual(
+    bins.map(bin => [bin.key, bin.count]),
+    [['a', 2]],
+    'empty cells are not a category'
+  );
+  t.end();
+});
+
+test('charts -> buildTimeSeries groups by calendar period', t => {
+  const at = (...args) => Date.UTC(...args);
+  const times = [at(2020, 0, 31, 22, 30), at(2020, 1, 1, 0, 15), at(2021, 5, 2, 12)];
+  const expected = {
+    year: [
+      ['2020', at(2020, 0, 1), at(2021, 0, 1), 2],
+      ['2021', at(2021, 0, 1), at(2022, 0, 1), 1]
+    ],
+    month: [
+      ['2020-01', at(2020, 0, 1), at(2020, 1, 1), 1],
+      ['2020-02', at(2020, 1, 1), at(2020, 2, 1), 1],
+      ['2021-06', at(2021, 5, 1), at(2021, 6, 1), 1]
+    ],
+    // UTC weeks start on Sunday
+    week: [
+      ['Week of 2020-01-26', at(2020, 0, 26), at(2020, 1, 2), 2],
+      ['Week of 2021-05-30', at(2021, 4, 30), at(2021, 5, 6), 1]
+    ],
+    hour: [
+      ['2020-01-31 22:00', at(2020, 0, 31, 22), at(2020, 0, 31, 23), 1],
+      ['2020-02-01 00:00', at(2020, 1, 1, 0), at(2020, 1, 1, 1), 1],
+      ['2021-06-02 12:00', at(2021, 5, 2, 12), at(2021, 5, 2, 13), 1]
+    ]
+  };
+  Object.entries(expected).forEach(([interval, rows]) => {
+    t.deepEqual(
+      timeSeries(times, {interval}).map(bin => [bin.key, ...bin.filterValue, bin.count]),
+      rows,
+      `${interval} label, filter range and row count`
+    );
+  });
+  t.end();
+});
+
+test('charts -> buildTimeSeries picks a period from the time span', t => {
+  const start = Date.UTC(2020, 0, 1);
+  [
+    [0, '2020-01-01'],
+    [2 * DAY, '2020-01-01 00:00'],
+    [100 * DAY, '2020-01-01'],
+    [1000 * DAY, 'Week of 2019-12-29'],
+    [3000 * DAY, '2020-01'],
+    [20000 * DAY, '2020'],
+    [90000 * DAY, '2020']
+  ].forEach(([span, label]) => {
+    t.equal(timeSeries([start, start + span])[0].key, label, `${span / DAY} days`);
+  });
+  t.end();
+});
+
+test('charts -> buildTimeSeries caps dense periods without losing rows', t => {
+  const start = Date.UTC(2020, 0, 1);
+  const count = MAX_CHART_POINTS + 200;
+  const hours = Array.from({length: count}, (_, i) => start + i * HOUR);
+  const capped = timeSeries(hours, {interval: 'hour'});
+  t.equal(capped.length, MAX_CHART_POINTS, 'a chosen period falls back to equal ranges');
+  t.equal(
+    capped.reduce((sum, bin) => sum + bin.count, 0),
+    count,
+    'every row is still counted'
+  );
+  t.equal(capped[0].filterValue[0], start, 'ranges start at the first row');
+  t.equal(capped[capped.length - 1].filterValue[1], hours[count - 1], 'ranges end at the last row');
+
+  const years = Array.from({length: count}, (_, i) => Date.UTC(2000 + i, 6, 1));
+  const auto = timeSeries(years);
+  t.equal(auto.length, MAX_CHART_POINTS, 'an automatic period is capped once years are too many');
+  t.equal(
+    auto.reduce((sum, bin) => sum + bin.count, 0),
+    count,
+    'every year is still counted'
+  );
+  t.end();
+});
+
+test('charts -> charts stay empty when a field is missing or has no values', t => {
+  const dataset = mockDataset([{category: 'a', value: null, time: null}]);
+  const gone = {field: {name: 'gone', type: 'string'}};
+  const category = {field: {name: 'category', type: 'string'}};
+  const base = {dataset, applyFilters: false};
+
+  t.deepEqual(buildGroupedBins({...base, binAxis: gone}), [], 'bars for a removed field');
+  t.deepEqual(
+    buildGroupedBins({...base, binAxis: {field: {name: 'value', type: 'real'}}}),
+    [],
+    'bars for a numeric field without numbers'
+  );
+  t.deepEqual(timeSeries([null, 'not a date']), [], 'line for a time field without dates');
+  t.deepEqual(timeSeries([0], {xAxis: undefined}), [], 'line without a time field');
+  t.deepEqual(timeSeries([0], {xAxis: gone}), [], 'line for a removed time field');
+  t.deepEqual(buildHeatmapCells({...base, xAxis: category}), [], 'heatmap without a y axis');
+  t.deepEqual(buildHeatmapCells({...base, xAxis: category, yAxis: gone}), [], 'removed y axis');
+  t.deepEqual(
+    buildPivotTable({...base, xAxis: category}),
+    {rowKeys: [], columnKeys: [], values: {}},
+    'pivot table without rows'
+  );
+  t.deepEqual(
+    buildBigNumber({...base, axis: {...gone, aggregation: 'sum'}}),
+    {value: 1, count: 1},
+    'big number for a removed field counts rows'
+  );
+  t.deepEqual(
+    buildBigNumber({...base, axis: {field: {name: 'value', type: 'real'}, aggregation: 'sum'}}),
+    {value: 0, count: 1},
+    'sum without numbers'
+  );
+  t.end();
+});
+
+test('charts -> variance and numeric mode', t => {
+  const dataset = mockDataset([2, 4, 4, 6].map(value => ({value})));
+  const bigNumber = aggregation =>
+    buildBigNumber({
+      dataset,
+      applyFilters: false,
+      axis: {field: {name: 'value', type: 'real'}, aggregation}
+    }).value;
+  t.ok(Math.abs(bigNumber('variance') - 8 / 3) < 1e-12, 'sample variance');
+  t.equal(bigNumber('mode'), 4, 'most frequent number');
+  t.end();
+});
+
+test('charts -> number, color and bin labels handle unusual input', t => {
+  t.equal(formatNumber(NaN), '0');
+  t.equal(formatNumber(Infinity), '0');
+  t.equal(rgbToCss([1, 2, 3]), 'rgb(1, 2, 3)');
+  t.equal(rgbToCss(undefined), CHART_COLORS[0], 'a dataset without a color uses the first one');
+  t.equal(displayBinKey('a\u001fb'), 'a\u001fb', 'a category that only looks like a range');
   t.end();
 });

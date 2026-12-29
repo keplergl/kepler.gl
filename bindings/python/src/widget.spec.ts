@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {addDataToMap, registerEntry, wrapTo} from '@kepler.gl/actions';
+import {addDataToMap, registerEntry, updateMap, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
 import {Int64, Table, tableFromArrays, tableToIPC, vectorFromArray} from 'apache-arrow';
 import {processDataset} from './utils/data';
+import {ConfigSync} from './utils/config-sync';
 import {KeplerGlWidget} from './widget';
 import {KEPLER_ID} from './store';
 import type {DatasetPayload, WidgetModel} from './types';
@@ -32,7 +33,12 @@ function dataframe(id: string, rows: unknown[][]): DatasetPayload {
 function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
   state: {data: Record<string, DatasetPayload>};
 } {
-  const state = {data, config: {}, height: 400};
+  const state = {
+    data,
+    config: {},
+    height: 400,
+    _config_revision: 0
+  };
   const model = {
     state,
     get: (key: string) => state[key as keyof typeof state],
@@ -40,6 +46,7 @@ function createModel(data: Record<string, DatasetPayload>): WidgetModel & {
       state[key as keyof typeof state] = value as never;
     },
     save_changes: jest.fn(),
+    send: jest.fn(),
     on: jest.fn(),
     off: jest.fn()
   };
@@ -62,7 +69,7 @@ describe('notebook widget', () => {
   function startWidget(data: Record<string, DatasetPayload>, config = {}) {
     const model = createModel(data);
     model.set('config', config);
-    const widget = new KeplerGlWidget(model, document.createElement('div'));
+    const widget = new KeplerGlWidget(model, document.createElement('div'), new ConfigSync(model));
     widgets.push(widget);
     widget.mount();
     const store = widget['store'];
@@ -280,14 +287,17 @@ describe('notebook widget', () => {
       await widget['dataLoad'];
       const instance = () => store.getState().keplerGl[KEPLER_ID];
       return {
-        model: model as typeof model & {save_changes: jest.Mock},
+        model,
         replaceData,
         visState: () => instance().visState,
         mapState: () => instance().mapState,
         loaded: () => widget['dataLoad'],
         savedConfig: () => JSON.parse(JSON.stringify(KeplerGlSchema.getConfigToSave(instance()))),
+        zoomTo: (zoom: number) => {
+          store.dispatch(wrapTo(KEPLER_ID, updateMap({...instance().mapState, zoom})));
+        },
         assignConfig: (config: object) => {
-          widget['model'].set('config', config);
+          model.set('config', config);
           widget.onConfigChange();
         }
       };
@@ -540,15 +550,17 @@ describe('notebook widget', () => {
       expect(layerIds(map.visState())).toEqual(['second']);
     });
 
-    test('sends the config back so that an older sync cannot replace it in Python', async () => {
+    test('shares map changes, but does not answer an assigned config', async () => {
+      const push = jest.spyOn(ConfigSync.prototype, 'push');
       const map = await displayMap();
-      const config = map.savedConfig();
-      config.config.visState.layers[0].config.visConfig.opacity = 0.2;
-      map.model.save_changes.mockClear();
-      map.assignConfig(config);
-      expect(map.model.save_changes).toHaveBeenCalledTimes(1);
-      expect(map.model.get('config')).toEqual(config);
-      expect(map.model.get('config')).not.toBe(config);
+      push.mockClear();
+      map.assignConfig(map.savedConfig());
+      expect(push).not.toHaveBeenCalled();
+      map.zoomTo(6);
+      await Promise.resolve();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(push.mock.calls[0][0].config?.mapState?.zoom).toBe(6);
+      push.mockRestore();
     });
 
     test('ignores a config it cannot read', async () => {
@@ -556,6 +568,105 @@ describe('notebook widget', () => {
       const ids = layerIds(map.visState());
       map.assignConfig({config: {visState: {layers: [pointLayer('no-version')]}}});
       expect(layerIds(map.visState())).toEqual(ids);
+    });
+  });
+
+  describe('displaying the same widget more than once', () => {
+    const cities = dataframe('cities', [
+      [37.8, -122.4, 1],
+      [37.7, -122.5, 9]
+    ]);
+    const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+
+    /** All views of a widget share one model, which tells each of them about a change. */
+    function createSharedModel(data: Record<string, DatasetPayload>) {
+      const model = createModel(data);
+      const views: KeplerGlWidget[] = [];
+      const configs: string[] = [];
+      const {set} = model;
+      model.set = ((key: 'config', value: never) => {
+        const changed = JSON.stringify(model.get(key)) !== JSON.stringify(value);
+        set(key, value);
+        if (key === 'config' && changed) {
+          configs.push(JSON.stringify(value));
+          if (configs.length > 50) throw new Error('The views keep updating each other');
+          views.forEach(view => view.onConfigChange());
+        }
+      }) as typeof model.set;
+      const configSync = new ConfigSync(model);
+
+      function display() {
+        const view = new KeplerGlWidget(model, document.createElement('div'), configSync);
+        views.push(view);
+        widgets.push(view);
+        view.mount();
+        const store = view['store'];
+        store.dispatch(registerEntry({id: KEPLER_ID}));
+        const instance = () => store.getState().keplerGl[KEPLER_ID];
+        const zoomTo = (zoom: number) =>
+          store.dispatch(wrapTo(KEPLER_ID, updateMap({...instance().mapState, zoom})));
+        // The map component updates the store several times while it mounts.
+        zoomTo(4);
+        zoomTo(5);
+        return {
+          view,
+          zoomTo,
+          visState: () => instance().visState,
+          mapState: () => instance().mapState
+        };
+      }
+      return {model, display, configs};
+    }
+
+    const layerIds = (map: {visState: () => {layers: {id: string}[]}}) =>
+      map.visState().layers.map(({id}) => id);
+    const savedLayerIds = (model: WidgetModel) =>
+      (model.get('config').config?.visState?.layers as {id: string}[]).map(({id}) => id);
+
+    test('loads the data in a second view and keeps the layers of the first', async () => {
+      const {model, display} = createSharedModel({cities});
+      const first = display();
+      await settle();
+      const ids = layerIds(first);
+      expect(ids).toHaveLength(1);
+
+      const second = display();
+      await settle();
+      expect(datasetRows(second.view)).toEqual(datasetRows(first.view));
+      expect(layerIds(second)).toEqual(ids);
+      expect(layerIds(first)).toEqual(ids);
+      expect(savedLayerIds(model)).toEqual(ids);
+    });
+
+    test('shows the same layers in views that are displayed at the same time', async () => {
+      const {model, display} = createSharedModel({cities});
+      const first = display();
+      const second = display();
+      await settle();
+      expect(datasetRows(second.view)).toEqual(datasetRows(first.view));
+      expect(layerIds(first)).toHaveLength(1);
+      expect(layerIds(second)).toEqual(layerIds(first));
+      expect(savedLayerIds(model)).toEqual(layerIds(first));
+    });
+
+    test('follows a change in either view without updating back and forth', async () => {
+      const {model, display, configs} = createSharedModel({cities});
+      const first = display();
+      await settle();
+      const second = display();
+      await settle();
+
+      configs.length = 0;
+      second.zoomTo(7);
+      await settle();
+      expect(first.mapState().zoom).toBe(7);
+      first.zoomTo(8);
+      await settle();
+      expect(second.mapState().zoom).toBe(8);
+      expect(model.get('config').config?.mapState?.zoom).toBe(8);
+      expect(configs.length).toBeLessThanOrEqual(4);
+      expect(layerIds(first)).toHaveLength(1);
+      expect(layerIds(second)).toEqual(layerIds(first));
     });
   });
 });
