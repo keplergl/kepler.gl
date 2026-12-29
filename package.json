@@ -1,7 +1,7 @@
 {
   "name": "kepler.gl",
   "author": "Shan He <shan@uber.com>",
-  "version": "3.3.0-alpha.48",
+  "version": "3.3.0-alpha.49",
   "description": "Interactive maps for exploring large geospatial datasets in the browser. A React component built on deck.gl and MapLibre GL",
   "license": "MIT",
   "keywords": [
@@ -126,7 +126,7 @@
   ],
   "dependencies": {
     "@deck.gl/mapbox": "^9.4.1",
-    "@kepler.gl/components": "3.3.0-alpha.48",
+    "@kepler.gl/components": "3.3.0-alpha.49",
     "@loaders.gl/polyfills": "^4.4.5",
     "@types/mapbox__geo-viewport": "^0.4.1",
     "html-webpack-plugin": "^5.6.3",
