@@ -6,6 +6,7 @@ import {GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 
+import {processArrowBatches} from './data-processor';
 import {
   getGeoJsonFromLoaderResult,
   isFeature,
@@ -116,8 +117,16 @@ describe('GeoParquet native encodings', () => {
     expect(warn).toHaveBeenCalledTimes(warnings);
   });
 
-  test('leaves columns with an unknown encoding as plain data', async () => {
-    const dataset = await load(geoParquetBatches(xy, [[p(1, 2)]], {encoding: 'other'}));
+  // "constructor" is an inherited property of plain objects.
+  test.each(['other', 'constructor'])('leaves %s encodings as plain data', async encoding => {
+    const dataset = await load(geoParquetBatches(xy, [[p(1, 2)]], {encoding}));
     expect(dataset.fields[0].type).not.toBe('geoarrow');
+    expect(dataset.fields[0].metadata?.has(GEOARROW_METADATA_KEY)).toBe(false);
+  });
+
+  test('does not read a column named constructor as geometry', () => {
+    const table = new arrow.Table({constructor: arrow.vectorFromArray([1, 2], new arrow.Int32())});
+    const [field] = processArrowBatches(table.batches)!.fields;
+    expect(field.type).toBe('integer');
   });
 });

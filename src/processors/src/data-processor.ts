@@ -723,7 +723,8 @@ export function interleaveGeoParquetColumns(table: arrow.Table): arrow.Table {
  * @throws Logs an error message if parsing of metadata fails.
  */
 export function getGeoArrowMetadataFromSchema(table: arrow.Table): Record<string, string> {
-  const geoArrowMetadata: Record<string, string> = {};
+  // No prototype, so a column named "constructor" does not look like geometry.
+  const geoArrowMetadata: Record<string, string> = Object.create(null);
   try {
     const geoString = table.schema.metadata?.get('geo');
     if (geoString) {
@@ -731,9 +732,9 @@ export function getGeoArrowMetadataFromSchema(table: arrow.Table): Record<string
       if (parsedGeoString.columns) {
         Object.keys(parsedGeoString.columns).forEach(columnName => {
           const columnData = parsedGeoString.columns[columnName];
-          const extension = GEOPARQUET_ENCODINGS[columnData?.encoding];
-          if (extension) {
-            geoArrowMetadata[columnName] = extension;
+          const encoding = columnData?.encoding;
+          if (hasOwnProperty(GEOPARQUET_ENCODINGS, encoding)) {
+            geoArrowMetadata[columnName] = GEOPARQUET_ENCODINGS[encoding];
           }
         });
       }
