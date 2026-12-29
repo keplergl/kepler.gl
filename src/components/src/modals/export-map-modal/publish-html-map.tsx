@@ -1,123 +1,150 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useState} from 'react';
+import React, {PropsWithChildren, useCallback, useState} from 'react';
 import {FILE_CONFLICT_MSG, Provider, PublishedPage} from '@kepler.gl/cloud-providers';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {useIntl} from 'react-intl';
 
-import {Button} from '../../common/styled-components';
 import {CloudListProvider, useCloudListProvider} from '../../hooks/use-cloud-list-provider';
 import {ProviderSelect} from '../cloud-components/provider-select';
 import {SharingUrl} from '../share-map-modal';
 import StatusPanel from '../status-panel';
-import {
-  CollapsibleExportMapSection,
-  ExportMapHelp,
-  ExportMapLink,
-  ExportMapNotice,
-  StyledExportMapSection
-} from './components';
+import {ExportMapHelp, ExportMapLink, ExportMapNotice, StyledExportMapSection} from './components';
 
 export type OnPublishHtml = (
   provider: Provider,
   options: {overwrite: boolean}
 ) => Promise<PublishedPage>;
 
-type PublishHtmlMapProps = {
-  onPublish: OnPublishHtml;
-  /** Name the page will be published under */
-  pageName?: string;
-  /** Names of the datasets, layers and map styles that put access keys into the page */
-  exposedKeySources?: string[];
-  /** Blocks publishing: the page would open without a basemap */
-  isMapboxTokenMissing?: boolean;
-};
-
-type PublishState = {
-  status: 'idle' | 'publishing' | 'conflict' | 'published' | 'error';
+type PublishAttempt = {
+  provider: Provider;
+  status: 'publishing' | 'conflict' | 'published' | 'error';
   page?: PublishedPage;
   error?: string;
   /** Name that is already taken. Replacing is only confirmed for this name. */
   conflictName?: string;
 };
 
-const IDLE: PublishState = {status: 'idle'};
+/**
+ * Offers only the providers that can publish pages, with a selection of their own:
+ * a provider that only publishes pages must not become the selected provider
+ * of the save, load and share dialogs.
+ */
+export const PublishHtmlProvider: React.FC<PropsWithChildren> = ({children}) => {
+  const {cloudProviders} = useCloudListProvider();
+  // Providers are duck-typed by some host apps, so the hook may be missing.
+  const publishers = cloudProviders.filter(provider => provider.canPublishHtml?.());
 
-const PublishControls: React.FC<
-  Omit<PublishHtmlMapProps, 'exposedKeySources'> & {provider: Provider; onError: () => void}
-> = ({provider, onPublish, onError, pageName = '', isMapboxTokenMissing}) => {
-  const [{status, page, error, conflictName}, setState] = useState<PublishState>(IDLE);
-  const isPublishing = status === 'publishing';
-  const isConflict = status === 'conflict' && conflictName === pageName;
+  return <CloudListProvider providers={publishers}>{children}</CloudListProvider>;
+};
+
+/**
+ * State of publishing the map with the provider selected in `PublishHtmlProvider`
+ * @param onPublish publishes the page
+ * @param pageName name the page will be published under
+ */
+export function usePublishHtml(onPublish?: OnPublishHtml, pageName = '') {
+  const {provider, cloudProviders} = useCloudListProvider();
+  const [lastAttempt, setLastAttempt] = useState<PublishAttempt | null>(null);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const attempt = lastAttempt?.provider === provider ? lastAttempt : null;
+  const isConflict = attempt?.status === 'conflict' && attempt.conflictName === pageName;
 
   const publish = useCallback(async () => {
-    setState({status: 'publishing'});
+    if (!provider || !onPublish) {
+      return;
+    }
+    const started: PublishAttempt = {provider, status: 'publishing'};
+    // Ignore the result when another attempt has started, e.g. with another provider
+    const finish = (result: Omit<PublishAttempt, 'provider'>) =>
+      setLastAttempt(current => (current === started ? {provider, ...result} : current));
+
+    setLastAttempt(started);
     try {
-      setState({
-        status: 'published',
-        page: await onPublish(provider, {overwrite: isConflict})
-      });
+      finish({status: 'published', page: await onPublish(provider, {overwrite: isConflict})});
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message === FILE_CONFLICT_MSG) {
-        setState({status: 'conflict', conflictName: pageName});
+        finish({status: 'conflict', conflictName: pageName});
       } else {
-        setState({status: 'error', error: message});
-        onError();
+        finish({status: 'error', error: message});
+        setFailedAttempts(count => count + 1);
       }
     }
-  }, [isConflict, onError, onPublish, pageName, provider]);
+  }, [isConflict, onPublish, pageName, provider]);
 
-  return (
-    <>
+  return {
+    canPublish: Boolean(onPublish && cloudProviders.length),
+    provider,
+    isPublishing: attempt?.status === 'publishing',
+    isConflict,
+    page: attempt?.page,
+    error: attempt?.error,
+    failedAttempts,
+    publish
+  };
+}
+
+type PublishResultProps = Pick<
+  ReturnType<typeof usePublishHtml>,
+  'provider' | 'isPublishing' | 'isConflict' | 'page' | 'error'
+> & {
+  /** Blocks publishing: the page would open without a basemap */
+  isMapboxTokenMissing?: boolean;
+};
+
+/** What prevents publishing, its progress and its result. Shown next to the Publish button. */
+export const PublishResult: React.FC<PublishResultProps> = ({
+  provider,
+  isPublishing,
+  isConflict,
+  page,
+  error,
+  isMapboxTokenMissing
+}) => (
+  <>
+    {isMapboxTokenMissing || isConflict ? (
       <StyledExportMapSection>
         <div className="description" />
         <div className="selection">
-          <Button onClick={publish} disabled={isPublishing || isMapboxTokenMissing}>
-            <FormattedMessage
-              id={
-                isConflict ? 'modal.exportMap.publish.replace' : 'modal.exportMap.publish.publish'
-              }
-            />
-          </Button>
+          {isMapboxTokenMissing ? (
+            <ExportMapNotice>
+              <FormattedMessage id="modal.exportMap.publish.tokenRequired" />
+            </ExportMapNotice>
+          ) : null}
           {isConflict ? (
-            <>
-              <Button link onClick={() => setState(IDLE)}>
-                <FormattedMessage id="modal.button.defaultCancel" />
-              </Button>
-              <ExportMapNotice>
-                <FormattedMessage id="modal.exportMap.publish.conflict" />
-              </ExportMapNotice>
-            </>
+            <ExportMapNotice>
+              <FormattedMessage id="modal.exportMap.publish.conflict" />
+            </ExportMapNotice>
           ) : null}
         </div>
       </StyledExportMapSection>
-      {isPublishing || error ? (
-        <StatusPanel isLoading={isPublishing} error={error} providerIcon={provider.icon} />
-      ) : null}
-      {page ? (
-        <StyledExportMapSection>
-          <div className="description">
-            <div className="title">
-              <FormattedMessage id="modal.exportMap.publish.published" />
-            </div>
+    ) : null}
+    {isPublishing || error ? (
+      <StatusPanel isLoading={isPublishing} error={error} providerIcon={provider?.icon} />
+    ) : null}
+    {page ? (
+      <StyledExportMapSection>
+        <div className="description">
+          <div className="title">
+            <FormattedMessage id="modal.exportMap.publish.published" />
           </div>
-          <div className="selection">
-            <SharingUrl key={page.url} url={page.url} />
-            {page.managementUrl ? (
-              <ExportMapLink href={page.managementUrl}>
-                <FormattedMessage id="modal.exportMap.publish.manage" />
-              </ExportMapLink>
-            ) : null}
-          </div>
-        </StyledExportMapSection>
-      ) : null}
-    </>
-  );
-};
+        </div>
+        <div className="selection">
+          <SharingUrl key={page.url} url={page.url} />
+          {page.managementUrl ? (
+            <ExportMapLink href={page.managementUrl}>
+              <FormattedMessage id="modal.exportMap.publish.manage" />
+            </ExportMapLink>
+          ) : null}
+        </div>
+      </StyledExportMapSection>
+    ) : null}
+  </>
+);
 
-const PublishHelp: React.FC = () => {
+export const PublishHelp: React.FC = () => {
   const intl = useIntl();
 
   return (
@@ -137,67 +164,44 @@ const PublishHelp: React.FC = () => {
   );
 };
 
-const PublishSection: React.FC<PublishHtmlMapProps> = ({exposedKeySources = [], ...props}) => {
-  const {provider, cloudProviders} = useCloudListProvider();
-  const [failedAttempts, setFailedAttempts] = useState(0);
-  const onError = useCallback(() => setFailedAttempts(count => count + 1), []);
+type PublishAccountProps = {
+  /** Names of the datasets, layers and map styles that put access keys into the page */
+  exposedKeySources?: string[];
+  failedAttempts: number;
+};
+
+/** Selects the account to publish with, and tells what becomes public. */
+export const PublishAccount: React.FC<PublishAccountProps> = ({
+  exposedKeySources = [],
+  failedAttempts
+}) => {
+  const {cloudProviders} = useCloudListProvider();
 
   return (
-    <CollapsibleExportMapSection
-      id="export-map-publish"
-      title={<FormattedMessage id="modal.exportMap.publish.title" />}
-      help={<PublishHelp />}
-      keepMounted
-    >
-      <StyledExportMapSection>
-        <div className="description">
-          <div className="subtitle">
-            <FormattedMessage id="modal.exportMap.publish.subtitle" />
-          </div>
+    <StyledExportMapSection>
+      <div className="description">
+        <div className="title">
+          <FormattedMessage id="modal.exportMap.publish.title" />
         </div>
-        <div className="selection">
-          {/* The session may have expired: remount after a failure to check it, and offer Login */}
-          <ProviderSelect key={failedAttempts} cloudProviders={cloudProviders} compact />
+        <div className="subtitle">
+          <FormattedMessage id="modal.exportMap.publish.subtitle" />
+        </div>
+      </div>
+      <div className="selection">
+        {/* The session may have expired: remount after a failure to check it, and offer Login */}
+        <ProviderSelect key={failedAttempts} cloudProviders={cloudProviders} compact />
+        <ExportMapNotice>
+          <FormattedMessage id="modal.exportMap.publish.warning" />
+        </ExportMapNotice>
+        {exposedKeySources.length ? (
           <ExportMapNotice>
-            <FormattedMessage id="modal.exportMap.publish.warning" />
+            <FormattedMessage
+              id="modal.exportMap.publish.exposedKeys"
+              values={{names: exposedKeySources.join(', ')}}
+            />
           </ExportMapNotice>
-          {props.isMapboxTokenMissing ? (
-            <ExportMapNotice>
-              <FormattedMessage id="modal.exportMap.publish.tokenRequired" />
-            </ExportMapNotice>
-          ) : null}
-          {exposedKeySources.length ? (
-            <ExportMapNotice>
-              <FormattedMessage
-                id="modal.exportMap.publish.exposedKeys"
-                values={{names: exposedKeySources.join(', ')}}
-              />
-            </ExportMapNotice>
-          ) : null}
-        </div>
-      </StyledExportMapSection>
-      {provider ? (
-        <PublishControls key={provider.name} provider={provider} onError={onError} {...props} />
-      ) : null}
-    </CollapsibleExportMapSection>
+        ) : null}
+      </div>
+    </StyledExportMapSection>
   );
 };
-
-/**
- * Publishes the exported HTML map with any cloud provider that supports it.
- * Provider selection is scoped to this section: a provider that only publishes pages
- * must not become the selected provider of the save, load and share dialogs.
- */
-const PublishHtmlMap: React.FC<PublishHtmlMapProps> = props => {
-  const {cloudProviders} = useCloudListProvider();
-  // Providers are duck-typed by some host apps, so the hook may be missing.
-  const publishers = cloudProviders.filter(provider => provider.canPublishHtml?.());
-
-  return publishers.length ? (
-    <CloudListProvider providers={publishers}>
-      <PublishSection {...props} />
-    </CloudListProvider>
-  ) : null;
-};
-
-export default PublishHtmlMap;

@@ -975,6 +975,27 @@ describe('modal container actions', () => {
     expect(uiStateActions.toggleModal).toHaveBeenCalledWith(null);
   });
 
+  test('leaves the footer to the export modal only while it publishes HTML', () => {
+    const {content} = openModal(EXPORT_MAP_ID, {modal: MODALS.exportMap});
+    expect(button('Export')).toBeInTheDocument();
+
+    act(() => content().onChangeDestination('publish'));
+    expect(content().destination).toBe('publish');
+    expect(screen.queryByRole('button', {name: 'Export'})).not.toBeInTheDocument();
+
+    act(() => content().onCancel());
+    expect(content().destination).toBe('download');
+  });
+
+  test('always downloads JSON', () => {
+    const {content} = openModal(EXPORT_MAP_ID, {
+      modal: MODALS.exportMap,
+      uiState: {exportMap: {...INITIAL_UI_STATE.exportMap, format: EXPORT_MAP_FORMATS.JSON}}
+    });
+    act(() => content().onChangeDestination('publish'));
+    expect(button('Export')).toBeInTheDocument();
+  });
+
   test.each([
     ['has no URL', {label: 'Streets', url: null, error: false}],
     ['has no name', {label: null, url: 'https://example.com/style.json', error: false}],

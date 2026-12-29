@@ -1091,6 +1091,7 @@ export default {
       formatHelpLabel: 'Tietoja HTML- ja JSON-formaateista',
       formatHtmlHelp: 'Itsenäinen interaktiivinen kartta, jonka voit avata selaimessa.',
       formatJsonHelp: 'Kartan tiedot ja asetukset, jotka voit avata uudelleen kepler.gl:ssä.',
+      destinationTitle: 'Kohde',
       localPMTilesNotice:
         'Paikalliset PMTiles-tiedostot pysyvät laitteellasi. Kun olet avannut viedyn kartan, lisää tiedostot uudelleen alkuperäisillä nimillään kohdassa Lisää aineisto → Lataa tiedostot.',
       mapDetailsTitle: 'Kartan tiedot',

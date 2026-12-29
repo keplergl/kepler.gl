@@ -1100,6 +1100,7 @@ export default {
       formatHelpLabel: 'Quant als formats HTML i JSON',
       formatHtmlHelp: 'Un mapa interactiu autònom que pots obrir en un navegador.',
       formatJsonHelp: 'Dades i configuració del mapa que pots tornar a obrir a kepler.gl.',
+      destinationTitle: 'Destinació',
       localPMTilesNotice:
         'Els fitxers PMTiles locals es queden al teu dispositiu. Després d’obrir el mapa exportat, utilitza Afegeix Dades → Carrega arxius per tornar a afegir els fitxers amb els noms originals.',
       mapDetailsTitle: 'Detalls del mapa',

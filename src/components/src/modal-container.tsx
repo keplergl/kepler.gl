@@ -34,7 +34,9 @@ import DataTableModalFactory from './modals/data-table-modal';
 import LoadDataModalFactory from './modals/load-data-modal';
 import ExportImageModalFactory from './modals/export-image-modal';
 import ExportDataModalFactory from './modals/export-data-modal';
-import ExportMapModalFactory from './modals/export-map-modal/export-map-modal';
+import ExportMapModalFactory, {
+  ExportMapDestination
+} from './modals/export-map-modal/export-map-modal';
 import type {OnPublishHtml} from './modals/export-map-modal/publish-html-map';
 import ExportVideoModalFactory from './modals/export-video-modal';
 import type {MapContainerProps} from './map-container';
@@ -208,7 +210,12 @@ export default function ModalContainerFactory(
   ShareMapModal: ReturnType<typeof ShareMapModalFactory>
 ): React.ElementType<ModalContainerProps> {
   /** @augments React.Component<ModalContainerProps> */
-  class ModalContainer extends Component<ModalContainerProps> {
+  class ModalContainer extends Component<
+    ModalContainerProps,
+    {exportMapDestination: ExportMapDestination}
+  > {
+    state = {exportMapDestination: 'download' as ExportMapDestination};
+
     // TODO - remove when prop types are fully exported
     componentDidMount = () => {
       document.addEventListener('keyup', this._onKeyUp);
@@ -260,6 +267,7 @@ export default function ModalContainerFactory(
 
     _closeModal = () => {
       this._mapInfoDraft = null;
+      this._onChangeExportMapDestination('download');
       if (this.props.uiState.currentModal === ADD_DATA_ID) {
         this.props.visStateActions.clearStagedLoadedFiles();
       }
@@ -382,6 +390,10 @@ export default function ModalContainerFactory(
         closeModal: this._closeModal,
         addNotification: this.props.uiStateActions.addNotification
       });
+    };
+
+    _onChangeExportMapDestination = (exportMapDestination: ExportMapDestination) => {
+      this.setState({exportMapDestination});
     };
 
     _onExportMapError = (error: unknown) => {
@@ -693,12 +705,18 @@ export default function ModalContainerFactory(
                 onChangeExportMapFileName={uiStateActions.setExportMapFileName}
                 onMapInfoDraft={this._onMapInfoDraft}
                 onPublishHtml={this._onPublishHtml}
+                destination={this.state.exportMapDestination}
+                onChangeDestination={this._onChangeExportMapDestination}
+                onCancel={this._closeModal}
               />
             );
             modalProps = {
               title: 'modal.title.exportMap',
               cssStyle: ExportMapModalStyle,
-              footer: true,
+              // The modal renders its own footer to publish the map
+              footer:
+                uiState.exportMap.format !== EXPORT_MAP_FORMATS.HTML ||
+                this.state.exportMapDestination !== 'publish',
               onCancel: this._closeModal,
               onConfirm: this._onExportMap,
               confirmButton: {

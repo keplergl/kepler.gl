@@ -1079,6 +1079,7 @@ export default {
       formatHelpLabel: 'HTML形式とJSON形式について',
       formatHtmlHelp: 'ブラウザで開ける、単体で動作するインタラクティブな地図です。',
       formatJsonHelp: 'kepler.glで再び開くことができる地図データと設定です。',
+      destinationTitle: '出力先',
       localPMTilesNotice:
         'ローカルのPMTilesファイルはお使いのデバイスに残ります。出力した地図を開いた後、「データ追加」→「ファイルをロード」で元のファイル名のままファイルを追加し直してください。',
       mapDetailsTitle: '地図の詳細',
