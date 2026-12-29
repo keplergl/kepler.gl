@@ -15,7 +15,7 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Data Visualization",
-      "description": "Create interactive HTML maps from geographic data, write Python map scripts or edit an attached WebMCP map. Common CSV and GeoJSON maps need only Python 3.9+."
+      "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map."
     },
     {
       "name": "kepler-gl-live",

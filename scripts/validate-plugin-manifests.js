@@ -28,6 +28,23 @@ const MARKETPLACES = {
   codex: path.join(ROOT, '.agents', 'plugins', 'marketplace.json')
 };
 const AGENT_PLUGINS_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json';
+// OpenAI rejects other values (plugin_category_unknown):
+// https://developers.openai.com/plugins/deploy/submission-errors
+const OPENAI_CATEGORIES = [
+  'Productivity',
+  'Creativity',
+  'Developer Tools',
+  'Business & Operations',
+  'Data & Analytics',
+  'Communication',
+  'Education & Research',
+  'Security',
+  'Finance',
+  'Healthcare',
+  'Travel',
+  'Entertainment',
+  'Other'
+];
 const SHARED_BLOCKS = ['layer-types', 'basemaps', 'trip', 'palettes'];
 
 const errors = [];
@@ -134,10 +151,12 @@ function validatePlugin(name, {dir, skills}) {
   if (Object.keys(manifests).length === Object.keys(files).length) {
     const identity = {};
     for (const [label, json] of Object.entries(manifests)) {
-      if ([json, ...Object.values(json.extensions || {})].some(section =>
-        section && Object.hasOwn(section, 'mcpServers')
-      )) {
-        fail(name + ' ' + label + ': inline MCP configuration is prohibited');
+      if (
+        [json, ...Object.values(json.extensions || {})].some(
+          section => section && Object.hasOwn(section, 'mcpServers')
+        )
+      ) {
+        fail(`${name} ${label}: inline MCP configuration is prohibited`);
       }
       identity[label] = {
         name: json.name,
@@ -204,6 +223,10 @@ function validatePlugin(name, {dir, skills}) {
         if (!ui[key])
           fail(`portable manifest: extensions["com.openai"].interface.${key} is missing`);
       }
+      // Live is not submitted to the OpenAI directory, so only check the base plugin.
+      if (dir === PLUGIN_DIR && ui.category && !OPENAI_CATEGORIES.includes(ui.category)) {
+        fail(`portable manifest: category "${ui.category}" is not an OpenAI directory category`);
+      }
       if (ui.brandColor && !/^#[0-9A-Fa-f]{6}$/.test(ui.brandColor)) {
         fail(`portable manifest: brandColor "${ui.brandColor}" is not #RRGGBB`);
       }
@@ -237,7 +260,7 @@ function validatePlugin(name, {dir, skills}) {
   if (
     declared !== undefined &&
     (!Array.isArray(declared) ||
-      declared.slice().sort().join(',') !== found.map(skill => './skills/' + skill).join(','))
+      declared.slice().sort().join(',') !== found.map(skill => `./skills/${skill}`).join(','))
   ) {
     fail(`${name}: Claude skills must match the installed folders`);
   }
@@ -328,11 +351,11 @@ function liveServer(root) {
       '-y',
       '--legacy-peer-deps',
       '--ignore-scripts',
-      '--package=@kepler.gl/mcp@' + version,
+      `--package=@kepler.gl/mcp@${version}`,
       '--package=@babel/runtime@7.28.4',
       '--',
       'node',
-      root + '/bridge.cjs',
+      `${root}/bridge.cjs`,
       version
     ]
   };
@@ -423,7 +446,7 @@ if (isFile(pythonSkill)) {
 // --- 8. Marketplaces point at the plugin ----------------------------------
 
 for (const [client, file] of Object.entries(MARKETPLACES)) {
-  const label = client + ' marketplace';
+  const label = `${client} marketplace`;
   const catalog = readJson(file, label);
   if (!catalog) continue;
   if (catalog.name !== 'kepler-gl') fail(`${label}: preserve the kepler-gl marketplace name`);

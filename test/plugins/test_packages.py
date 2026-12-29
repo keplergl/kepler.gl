@@ -93,6 +93,15 @@ class PluginPackages(unittest.TestCase):
                 return subprocess.run(["node", str(validator)], cwd=root, capture_output=True)
 
             self.assertEqual(validate().returncode, 0)
+            path = root / "plugins/kepler.gl/plugin.json"
+            original = path.read_text()
+            data = json.loads(original)
+            data["extensions"]["com.openai"]["interface"]["category"] = "Data Visualization"
+            path.write_text(json.dumps(data))
+            result = validate()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"not an OpenAI directory category", result.stderr)
+            path.write_text(original)
             for file, key, value in [
                 ("kepler.gl/.claude-plugin/plugin.json", "mcpServers", {"other": {"command": "node"}}),
                 ("kepler.gl/plugin.json", "mcpServers", "./custom.json"),

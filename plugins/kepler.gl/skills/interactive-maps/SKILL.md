@@ -1,11 +1,11 @@
 ---
 name: interactive-maps
-description: Create interactive geographic maps and downloadable HTML files from coordinates, CSV or GeoJSON. Default for mapping locations, store visits, pickup heatmaps, regional rates, routes and GPS trips, including “把门店画在地图上” and “上车点集中在哪儿”. Route Python scripts and DataFrames to keplergl-python and editable browser sessions to live-map. Exclude diagrams and directions.
+description: Create interactive geographic maps and downloadable HTML files from coordinates, CSV or GeoJSON. Use when the user wants to map locations, store visits, pickup heatmaps, regional rates, routes and GPS trips, including “把门店画在地图上” and “上车点集中在哪儿”. Route Python scripts and DataFrames to keplergl-python and editable browser sessions to live-map. Exclude diagrams and directions.
 ---
 
 # Create a geographic map
 
-For locations, density or regional data, deliver an interactive kepler.gl HTML map by default. For a connected native WebMCP page use kepler-gl-app. For a new editable browser map, use live-map if installed, or use a native WebMCP browser to open https://kepler.gl/demo, read kepler.get-map-skill and verify with map.get-dataset-context.
+For locations, density or regional data, deliver an interactive kepler.gl HTML map by default. For a connected native WebMCP page use kepler-gl-app. For a new editable browser map, use live-map if installed. Otherwise, in a native WebMCP browser, open https://kepler.gl/demo and continue with kepler-gl-app once the page has registered its map tools.
 
 ## Common maps
 
