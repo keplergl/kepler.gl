@@ -4625,16 +4625,15 @@ function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
 /**
  * Apply the filters of a loaded dataset to the table that took its place.
  * Filters are matched to their columns by name. One that no longer fits waits to be merged,
- * the same as a filter of the dataset being replaced.
+ * the same as a filter of the dataset being replaced. A filter the user has not finished, with
+ * no column in one of its datasets, stays in the list: it would never find a column to merge.
  */
 function rebindFiltersToReplacedTable(
   state: VisState,
   dataId: string,
   schemaUnchanged: boolean
 ): VisState {
-  const [filters, otherFilters] = partition(state.filters, filter =>
-    filter.dataId.includes(dataId)
-  );
+  const filters = state.filters.filter(filter => filter.dataId.includes(dataId));
   if (!filters.length) {
     return state;
   }
@@ -4642,19 +4641,36 @@ function rebindFiltersToReplacedTable(
     return reapplyFiltersToNewRows(state, dataId);
   }
 
-  const {preserveFilterOrder} = state;
-  const merged = mergeFilters(
-    {...state, filters: otherFilters, preserveFilterOrder: state.filters.map(({id}) => id)},
-    filters as Parameters<typeof mergeFilters>[1]
+  const [unfinished, finished] = partition(
+    filters,
+    filter =>
+      filter.type !== FILTER_TYPES.polygon && filter.dataId.some((_, index) => !filter.name[index])
   );
-  // A dataset that shared a dropped filter has to stop using it.
-  const unsyncedIds = filters
-    .filter(({id}) => !merged.filters.some(filter => filter.id === id))
+  const reboundUnfinished = unfinished.map(filter => {
+    const index = filter.dataId.indexOf(dataId);
+    return filter.name[index]
+      ? _updateFilterDataIdAtValueIndex(filter, index, dataId, state.datasets, state.filters)
+      : filter;
+  });
+  const merged = mergeFilters(
+    {
+      ...state,
+      filters: state.filters.flatMap(filter =>
+        finished.includes(filter)
+          ? []
+          : [reboundUnfinished.find(({id}) => id === filter.id) ?? filter]
+      )
+    },
+    finished as Parameters<typeof mergeFilters>[1]
+  );
+  // mergeFilters only applies the filters it accepts. Update the datasets that shared the others.
+  const dropped = finished.filter(({id}) => !merged.filters.some(filter => filter.id === id));
+  const affectedIds = [...unfinished, ...dropped]
     .flatMap(filter => filter.dataId)
     .filter(id => merged.datasets[id]);
-  return uniq([dataId, ...unsyncedIds]).reduce(reapplyFiltersToNewRows, {
+  return uniq([dataId, ...affectedIds]).reduce(reapplyFiltersToNewRows, {
     ...merged,
-    preserveFilterOrder
+    filters: state.filters.flatMap(({id}) => merged.filters.find(filter => filter.id === id) ?? [])
   });
 }
 

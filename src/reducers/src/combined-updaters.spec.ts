@@ -6,6 +6,7 @@ import {applyMiddleware, createStore, Store} from 'redux';
 
 import {
   addDataToMap,
+  addFilter,
   confirmReplaceDataset,
   createOrUpdateFilter,
   globeConfigChange,
@@ -14,6 +15,7 @@ import {
   layerTypeChange,
   mapStyleChange,
   replaceDataInMap,
+  setFilter,
   setMapSplitMode,
   setMapViewMode
 } from '@kepler.gl/actions';
@@ -356,7 +358,12 @@ describe('combined updaters', () => {
           [
             header,
             ...rows.map((value, i) => {
-              const cells = {city: `city ${value}`, latitude: 37 + i, longitude: -122 - i};
+              const cells = {
+                city: `city ${value}`,
+                latitude: 37 + i,
+                longitude: -122 - i,
+                time: `2026-01-01T0${i}:00:00Z`
+              };
               return header.split(',').map(name => cells[name] ?? value);
             })
           ].join('\n')
@@ -515,6 +522,69 @@ describe('combined updaters', () => {
           expect(visState().filters.map(({id}) => id)).toEqual(['target', 'replaced']);
           expect(filtered(visState()).values).toEqual([50]);
         });
+
+        test('keeps a filter that has no column yet', async () => {
+          const {store, visState, replace, addDataset} = await createFilteredMap();
+          await addDataset('m3', [4, 20, 50]);
+          store.dispatch(addFilter('m2', 'unfinished'));
+          store.dispatch(createOrUpdateFilter('other', 'm3', 'value', [10, 50]));
+          await replace([4, 20, 50], 'value,latitude,longitude,city');
+
+          expect(visState().filters.map(({id}) => id)).toEqual(['target', 'unfinished', 'other']);
+          // It would wait forever, since it has no column to find.
+          expect(visState().filterToBeMerged).toEqual([]);
+          expect(filtered(visState())).toEqual({values: [20, 50], gpuRange: [6, 46]});
+        });
+
+        test.each([
+          ['follows its column', 'value,latitude,longitude,city', 'value', [20, 50]],
+          ['clears its missing column', 'other,latitude,longitude,city', '', undefined]
+        ])(
+          'keeps a filter that has no column in a synced dataset yet and %s',
+          async (_name, header, column, values) => {
+            const {store, visState, replace, addDataset} = await createFilteredMap();
+            await addDataset('m3', [4, 20, 50]);
+            store.dispatch(setFilter(0, 'dataId', 'm3', 1));
+            await replace([4, 20, 50], header);
+
+            const {filters, filterToBeMerged, datasets} = visState();
+            expect(filters).toHaveLength(1);
+            expect(filters[0]).toMatchObject({id: 'target', dataId: ['m2', 'm3']});
+            expect(filters[0].name[0]).toBe(column);
+            expect(filterToBeMerged).toEqual([]);
+            if (values) {
+              expect(filtered(visState()).values).toEqual(values);
+            } else {
+              expect(datasets.m2.filteredIndexForDomain).toEqual([0, 1, 2]);
+            }
+          }
+        );
+
+        test.each(['city,latitude,longitude,time', 'time,latitude,longitude,city'])(
+          'keeps a time filter when the new columns are %s',
+          async header => {
+            const {store, visState, replace} = await createMap(
+              [4, 50],
+              'city,latitude,longitude,time'
+            );
+            const [start, end] = [Date.UTC(2026, 0, 1, 0, 30), Date.UTC(2026, 0, 1, 1)];
+            store.dispatch(createOrUpdateFilter('time', 'm2', 'time', [start, end]));
+            await replace([4, 20, 50], header);
+
+            const {filters, datasets, layerData} = visState();
+            expect(filters).toHaveLength(1);
+            expect(filters[0]).toMatchObject({
+              type: 'timeRange',
+              domain: [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 1, 2)],
+              value: [start, end]
+            });
+            // A time filter does not change the layer domains, so check what the GPU compares.
+            const [min, max] = datasets.m2.gpuFilter.filterRange[0];
+            const {getFilterValue, data} = layerData[0] as any;
+            const passes = data.map(d => getFilterValue(d)[0]).map(v => v >= min && v <= max);
+            expect(passes).toEqual([false, true, false]);
+          }
+        );
 
         test('drops a filter whose column is missing in the new rows', async () => {
           const {store, visState, replace, addDataset} = await createFilteredMap();
