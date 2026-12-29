@@ -52,7 +52,11 @@ const splitMetafile = {
   }
 };
 
-async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {}, files = {}} = {}) {
+async function runConfig(
+  args,
+  env = {},
+  {runCommand = () => {}, build = () => {}, files = {}} = {}
+) {
   const calls = {spawn: [], build: [], serve: [], written: {}, watch: 0};
   const {addDemoPreload} = await import('../demo-preload.mjs');
   const context = vm.createContext({console: {log() {}, info() {}, error() {}}});
@@ -235,7 +239,10 @@ test('the page loads bundle.js as a module and caches only the hashed chunks', a
 
   const {document} = new JSDOM(readStatic('index.html')).window;
   assert.equal(document.querySelector('script[src="/bundle.js"]').type, 'module');
-  assert.match(readStatic('_headers'), /^\/chunks\/\*\n {2}Cache-Control: public, max-age=604800$/m);
+  assert.match(
+    readStatic('_headers'),
+    /^\/chunks\/\*\n {2}Cache-Control: public, max-age=604800$/m
+  );
   assert.doesNotMatch(readStatic('_headers'), /bundle\.js/);
   // A chunk removed by a newer deployment must fail instead of returning the page.
   const redirects = readStatic('_redirects').split('\n');
