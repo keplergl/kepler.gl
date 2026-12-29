@@ -11,6 +11,7 @@ import {SqlPanel} from './sql-panel';
 import {SchemaPanel} from './schema-panel';
 import {PreviewDataPanel} from './preview-data-panel';
 import {tableFromFile} from '../table/duckdb-table-utils';
+import {claimSqlTable, releaseSqlTable} from '../table/duckdb-table-registry';
 
 jest.mock('@duckdb/duckdb-wasm', () => ({DuckDBDataProtocol: {BROWSER_FILEREADER: 2}}));
 
@@ -305,6 +306,26 @@ it('loads table/column suggestions, renders their types and refreshes after data
   await screen.findByText('Add files to DuckDB');
   expect(setTableSchema).toHaveBeenLastCalledWith([]);
   expect(close).toHaveBeenCalledTimes(2);
+});
+
+it('removes a table from the list after its dataset is removed', async () => {
+  const {query, connect} = configureDatabase();
+  const original = query.getMockImplementation();
+  if (!original) throw new Error('Expected configured query mock');
+  let tables = ['cities'];
+  query.mockImplementation(async sql => {
+    if (sql === 'SHOW TABLES;')
+      return tables.length ? arrow.tableFromArrays({name: tables}) : empty();
+    if (sql.startsWith('DROP TABLE')) tables = [];
+    return sql.startsWith('Select') ? result() : original(sql);
+  });
+  const database = getApplicationConfig().database as any;
+  const sqlTable = await claimSqlTable(database, await connect(), {label: 'cities'});
+  mount(<SchemaPanel setTableSchema={jest.fn()} droppedFile={null} schemaUpdateTrigger={0} />);
+  await screen.findByText('cities');
+  await act(async () => releaseSqlTable(sqlTable));
+  expect(await screen.findByText('Add files to DuckDB')).toBeInTheDocument();
+  expect(screen.queryByText('cities')).not.toBeInTheDocument();
 });
 
 it('shows loading while a dropped file has no schema and handles an unconfigured database', () => {

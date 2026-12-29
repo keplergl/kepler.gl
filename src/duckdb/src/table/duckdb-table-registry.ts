@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
+import {DatabaseAdapter, DatabaseConnection} from '@kepler.gl/utils';
+
+import {dropTableIfExists, quoteTableName} from './duckdb-table-utils';
+
+type SqlTableEntry = {
+  name: string;
+  /** Dataset label the name was made from. Undefined for a table Kepler did not create. */
+  label?: string;
+  datasetId?: string;
+  /** True when a dataset refers to the table by its exact name, so it can't be renamed. */
+  pinned?: boolean;
+  users: Set<SqlTable>;
+};
+
+/** A dataset's link to its SQL table. Copies of a Kepler table share this object. */
+export type SqlTable = {db: DatabaseAdapter; entry: SqlTableEntry};
+
+type SqlTableSource = {datasetId?: string; label: string; duckdbTableName?: string};
+
+const registries = new WeakMap<DatabaseAdapter, Map<string, SqlTableEntry>>();
+const locks = new WeakMap<DatabaseAdapter, Promise<void>>();
+const releaseListeners = new Set<() => void>();
+
+function getEntries(db: DatabaseAdapter): Map<string, SqlTableEntry> {
+  let entries = registries.get(db);
+  if (!entries) {
+    entries = new Map();
+    registries.set(db, entries);
+  }
+  return entries;
+}
+
+/** DuckDB identifiers are case-insensitive. */
+const toKey = (name: string) => quoteTableName(name).toLowerCase();
+
+/**
+ * Wait for earlier imports, drops and renames in the database to finish, and hold back
+ * later ones. A drop could otherwise remove a table that is being imported again.
+ * @returns A function that lets the next operation start.
+ */
+export async function lockSqlTables(db: DatabaseAdapter): Promise<() => void> {
+  const previous = locks.get(db) ?? Promise.resolve();
+  let unlock: () => void = () => undefined;
+  const current = new Promise<void>(resolve => {
+    unlock = resolve;
+  });
+  locks.set(
+    db,
+    previous.then(() => current)
+  );
+  await previous;
+  return unlock;
+}
+
+async function getUnusedName(
+  c: DatabaseConnection,
+  entries: Map<string, SqlTableEntry>,
+  {datasetId, label}: SqlTableSource
+): Promise<string> {
+  // A dataset that is loaded again under the same id replaces its own table.
+  const isOwn = (entry: SqlTableEntry) =>
+    entry.label !== undefined && entry.datasetId === datasetId;
+  const labelEntry = entries.get(toKey(label));
+  if (!labelEntry || isOwn(labelEntry)) return label;
+
+  // Do not overwrite tables created in the SQL editor with a made-up name.
+  const tables = await c.query('SHOW TABLES;');
+  const existing = new Set(Array.from(tables.getChildAt(0) ?? [], name => toKey(String(name))));
+  for (let index = 1; ; index++) {
+    const name = `${label}_${index}`;
+    const entry = entries.get(toKey(name));
+    if (entry ? isOwn(entry) : !existing.has(toKey(name))) return name;
+  }
+}
+
+/**
+ * Reserve a SQL table for a dataset. The first dataset with a label gets the label
+ * as the table name, and later ones get a numeric suffix. Call it with the lock held.
+ * @param current The dataset's existing link. Its table is kept while the label is the same.
+ */
+export async function claimSqlTable(
+  db: DatabaseAdapter,
+  c: DatabaseConnection,
+  source: SqlTableSource,
+  current?: SqlTable
+): Promise<SqlTable> {
+  const {datasetId, label, duckdbTableName} = source;
+  const entries = getEntries(db);
+
+  if (current?.db === db && current.entry.users.has(current)) {
+    const {entry} = current;
+    const isUnchanged = duckdbTableName
+      ? toKey(duckdbTableName) === toKey(entry.name)
+      : entry.label === label && entry.datasetId === datasetId;
+    if (isUnchanged) return current;
+  }
+
+  const name = duckdbTableName ?? (await getUnusedName(c, entries, source));
+  let entry = entries.get(toKey(name));
+  if (!entry) {
+    entry = {name, datasetId, users: new Set(), ...(duckdbTableName ? {} : {label})};
+    entries.set(toKey(name), entry);
+  }
+  if (duckdbTableName) entry.pinned = true;
+
+  if (current && current.entry === entry) {
+    // Only the letter case of the label changed, so it is still the same table.
+    entry.label = label;
+    return current;
+  }
+  if (current) {
+    await unlinkSqlTable(c, current);
+    // Keep the shared object, so copies of the Kepler table follow the new link.
+    Object.assign(current, {db, entry});
+  }
+  const sqlTable = current ?? {db, entry};
+  entry.users.add(sqlTable);
+  return sqlTable;
+}
+
+/**
+ * Stop using a SQL table, and drop it if Kepler created it and no other dataset uses it.
+ * Call it with the lock held.
+ */
+export async function unlinkSqlTable(c: DatabaseConnection, sqlTable: SqlTable): Promise<void> {
+  const {db, entry} = sqlTable;
+  if (!entry.users.delete(sqlTable) || entry.users.size) return;
+
+  const entries = getEntries(db);
+  entries.delete(toKey(entry.name));
+  if (entry.label === undefined) return;
+  await dropTableIfExists(c, entry.name);
+
+  // The label is free again, so give it to the next dataset that has it. This keeps the
+  // label working after a file is replaced by a newer one with the same name.
+  const labelKey = toKey(entry.label);
+  if (toKey(entry.name) !== labelKey) return;
+  const next = [...entries.values()].find(
+    ({label, pinned}) => label !== undefined && !pinned && toKey(label) === labelKey
+  );
+  if (!next?.label) return;
+  try {
+    await c.query(
+      `ALTER TABLE ${quoteTableName(next.name)} RENAME TO ${quoteTableName(next.label)};`
+    );
+    entries.delete(toKey(next.name));
+    next.name = next.label;
+    entries.set(labelKey, next);
+  } catch (error) {
+    // For example, a view depends on the table. It stays available under its current name.
+    console.error('Renaming table failed', next.name, error);
+  }
+}
+
+/** Release the SQL table of a dataset that left the map. */
+export async function releaseSqlTable(sqlTable: SqlTable): Promise<void> {
+  const unlock = await lockSqlTables(sqlTable.db);
+  try {
+    const c = await sqlTable.db.connect();
+    try {
+      await unlinkSqlTable(c, sqlTable);
+    } finally {
+      await c.close();
+    }
+  } catch (error) {
+    console.error('Releasing table failed', sqlTable.entry.name, error);
+  } finally {
+    unlock();
+  }
+  releaseListeners.forEach(listener => listener());
+}
+
+/** Get notified after a removed dataset released its SQL table. Returns a function to unsubscribe. */
+export function onSqlTableReleased(listener: () => void): () => void {
+  releaseListeners.add(listener);
+  return () => {
+    releaseListeners.delete(listener);
+  };
+}

@@ -312,6 +312,12 @@ class KeplerTable<F extends Field = Field> {
 
   getFileProcessor?: (data: any, inputFormat?: string) => {data: any; format: string};
 
+  /**
+   * Optional. Frees resources a table class keeps outside of the map state, such as a
+   * database table. Called once a dataset is removed, replaced or cleared by a map reset.
+   */
+  dispose?(): Promise<void>;
+
   constructor({
     info,
     color,
