@@ -1639,6 +1639,25 @@ def test_data_update_during_initialization_is_not_overwritten(widget_initial_dat
         raise AssertionError(result.stderr or result.stdout)
 
 
+def test_widget_loads_next_to_other_luma_and_deck_versions(tmp_path):
+    """A map from another keplergl version may still be on the page after an upgrade."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    binding = Path(__file__).resolve().parents[1]
+    if not (binding / "node_modules/esbuild/package.json").is_file() or not shutil.which("node"):
+        pytest.skip("Bundle test requires Node and the binding's npm dependencies")
+
+    result = subprocess.run(
+        ["node", "tests/check-page-globals.mjs", str(tmp_path / "page-globals.mjs")],
+        cwd=binding,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+
+
 def test_geoarrow_empty_points_keep_their_widget_rows(load_widget_datasets):
     import json
 
