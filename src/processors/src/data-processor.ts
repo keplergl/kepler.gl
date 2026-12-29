@@ -22,6 +22,7 @@ import {
   arrowDataTypeToFieldType,
   compactArrowTable,
   hasOwnProperty,
+  interleaveGeoArrowCoordinates,
   isPlainObject,
   optionalMapInfo
 } from '@kepler.gl/utils';
@@ -638,6 +639,82 @@ export function processArrowTable(arrowTable: ArrowTable): ProcessorResult | nul
   return processArrowBatches(arrowTable.data.batches);
 }
 
+/** GeoParquet column encodings and the GeoArrow extensions Kepler reads them as. */
+const GEOPARQUET_ENCODINGS: Record<string, GEOARROW_EXTENSIONS> = {
+  WKB: GEOARROW_EXTENSIONS.WKB,
+  point: GEOARROW_EXTENSIONS.POINT,
+  linestring: GEOARROW_EXTENSIONS.LINESTRING,
+  polygon: GEOARROW_EXTENSIONS.POLYGON,
+  multipoint: GEOARROW_EXTENSIONS.MULTIPOINT,
+  multilinestring: GEOARROW_EXTENSIONS.MULTILINESTRING,
+  multipolygon: GEOARROW_EXTENSIONS.MULTIPOLYGON
+};
+
+// GeoParquet always stores x (longitude) first, so EPSG:4326 matches CRS84.
+const LNG_LAT_CRS = ['OGC:CRS84', 'OGC:CRS84h', 'EPSG:4326', 'EPSG:4979'];
+
+/** Coordinates are drawn as longitude and latitude, without reprojection. */
+function warnAboutProjectedGeoParquet(table: arrow.Table): void {
+  let columns: Record<string, any> = {};
+  try {
+    columns = JSON.parse(table.schema.metadata?.get('geo') || '{}').columns || {};
+  } catch {
+    // getGeoArrowMetadataFromSchema reports malformed metadata
+  }
+  Object.entries(columns).forEach(([name, column]) => {
+    // A missing crs means OGC:CRS84, and null means unknown.
+    const crs = column?.crs;
+    if (!crs) return;
+    const id = crs.id ? `${crs.id.authority}:${crs.id.code}` : crs.name;
+    if (!LNG_LAT_CRS.includes(id)) {
+      console.warn(
+        `GeoParquet column "${name}" uses the coordinate reference system ${
+          id || 'unknown'
+        }. Kepler.gl expects longitude and latitude (OGC:CRS84), so its geometries may be misplaced.`
+      );
+    }
+  });
+}
+
+/**
+ * GeoParquet's native encodings store coordinates as structs of x and y, while
+ * the layers, DuckDB import and geometry parsers expect interleaved coordinates.
+ * @param table Arrow table read from a GeoParquet file.
+ * @returns The same table when no column needs conversion.
+ */
+export function interleaveGeoParquetColumns(table: arrow.Table): arrow.Table {
+  const encodings = getGeoArrowMetadataFromSchema(table);
+  const isNative = (field: arrow.Field) =>
+    Boolean(encodings[field.name]) && encodings[field.name] !== GEOARROW_EXTENSIONS.WKB;
+  if (!table.batches.length || !table.schema.fields.some(isNative)) {
+    return table;
+  }
+
+  const batchColumns = table.batches.map(batch =>
+    batch.data.children.map((column, i) =>
+      isNative(table.schema.fields[i]) ? interleaveGeoArrowCoordinates(column) : column
+    )
+  );
+  const fields = table.schema.fields.map((field, i) => {
+    const {type} = batchColumns[0][i];
+    return isNative(field)
+      ? new arrow.Field(field.name, type, field.nullable, field.metadata)
+      : field;
+  });
+  const schema = new arrow.Schema(fields, table.schema.metadata);
+  const type = new arrow.Struct(fields);
+  return new arrow.Table(
+    schema,
+    batchColumns.map(
+      (children, i) =>
+        new arrow.RecordBatch(
+          schema,
+          arrow.makeData({type, length: table.batches[i].numRows, nullCount: 0, children})
+        )
+    )
+  );
+}
+
 /**
  * Extracts GeoArrow metadata from an Apache Arrow table schema.
  * For geoparquet files geoarrow metadata isn't present in fields, so extract extra info from schema.
@@ -654,10 +731,10 @@ export function getGeoArrowMetadataFromSchema(table: arrow.Table): Record<string
       if (parsedGeoString.columns) {
         Object.keys(parsedGeoString.columns).forEach(columnName => {
           const columnData = parsedGeoString.columns[columnName];
-          if (columnData?.encoding === 'WKB') {
-            geoArrowMetadata[columnName] = GEOARROW_EXTENSIONS.WKB;
+          const extension = GEOPARQUET_ENCODINGS[columnData?.encoding];
+          if (extension) {
+            geoArrowMetadata[columnName] = extension;
           }
-          // TODO potentially there are other types but no datasets to test
         });
       }
     }
@@ -826,10 +903,14 @@ export function processArrowBatches(
   if (arrowBatches.length === 0) {
     return null;
   }
-  const arrowTable =
-    options?.compact === false
-      ? castBigIntColumnsToFloat64(new arrow.Table(arrowBatches))
-      : compactArrowTable(castBigIntColumnsToFloat64(new arrow.Table(arrowBatches)));
+  const sourceTable = castBigIntColumnsToFloat64(new arrow.Table(arrowBatches));
+  // Convert after compaction, whose padded buffers would add stray coordinates.
+  const arrowTable = interleaveGeoParquetColumns(
+    options?.compact === false ? sourceTable : compactArrowTable(sourceTable)
+  );
+  if (options?.compact !== false) {
+    warnAboutProjectedGeoParquet(arrowTable);
+  }
   const fields = arrowSchemaToFields(arrowTable);
 
   const cols = [...Array(arrowTable.numCols).keys()].map(i => arrowTable.getChildAt(i));
