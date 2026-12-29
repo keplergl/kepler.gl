@@ -3,4 +3,4 @@
 
 """Version information."""
 
-__version__ = "0.5.0rc5"
+__version__ = "0.5.0rc6"
