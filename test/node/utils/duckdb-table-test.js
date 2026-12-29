@@ -901,6 +901,44 @@ test('KeplerGlDuckDbTable -> the next dataset takes over a free label', async t 
   t.end();
 });
 
+test('KeplerGlDuckDbTable -> a rejected drop does not break the removal', async t => {
+  drainTasksForTesting();
+  const originalError = console.error;
+  console.error = () => undefined;
+  try {
+    for (const failing of ['drop', 'connection']) {
+      const db = tableStore();
+      let fail = false;
+      const connect = async () => {
+        if (fail && failing === 'connection') throw new Error('connection failed');
+        const connection = await db.connect();
+        return {
+          ...connection,
+          query: async sql => {
+            if (fail && sql.startsWith('DROP TABLE')) throw new Error('drop failed');
+            return connection.query(sql);
+          }
+        };
+      };
+      await withDatabase({...db, connect}, async () => {
+        const a = await addTable('a', 'Cities', valueData(1));
+        const b = await addTable('b', 'Roads', valueData(2));
+        const initial = {...INITIAL_VIS_STATE, datasets: {a, b}};
+        fail = true;
+        const state = await reduceAndRunTasks(initial, VisStateActions.removeDataset('a'));
+        t.deepEqual(Object.keys(state.datasets), ['b'], `${failing}: the dataset leaves the map`);
+
+        fail = false;
+        await b.update(valueData(20));
+        t.deepEqual(db.contents().Roads, [20], `${failing}: later imports are not blocked`);
+      });
+    }
+  } finally {
+    console.error = originalError;
+  }
+  t.end();
+});
+
 test('KeplerGlDuckDbTable -> a reader by name holds the table name only while it is loaded', async t => {
   drainTasksForTesting();
   for (const order of [
