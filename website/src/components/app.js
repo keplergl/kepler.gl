@@ -3,7 +3,6 @@
 
 import React from 'react';
 import styled from 'styled-components';
-import {connect} from 'react-redux';
 import {Outlet} from 'react-router-dom';
 
 const GlobalStyleDiv = styled.div`
@@ -36,12 +35,10 @@ const GlobalStyleDiv = styled.div`
   }
 `;
 
-function App() {
+export default function App() {
   return (
     <GlobalStyleDiv className="kg-web-content">
       <Outlet />
     </GlobalStyleDiv>
   );
 }
-
-export default connect(state => state)(App);

@@ -23,8 +23,8 @@ try {
 } catch {
   ChartManagerFactory = undefined;
 }
-import {AiAssistantControlFactory} from '@openassistant/kepler-assistant';
 
+import AiAssistantControlFactory from '../components/map-control/ai-assistant-control';
 import {SampleMapPanel} from '../components/map-control/map-control';
 import SqlPanelControlFactory from '../components/map-control/sql-panel-control';
 

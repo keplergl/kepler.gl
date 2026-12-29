@@ -5,9 +5,10 @@ import esbuild from 'esbuild';
 import { replace } from 'esbuild-plugin-replace';
 import process from 'node:process';
 import { dirname, join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import {addDemoPreload} from './demo-preload.mjs';
 import WebsitePackage from '../package.json' with {type: 'json'};
 
 const require = createRequire(import.meta.url);
@@ -97,7 +98,10 @@ RESOLVE_LOCAL_ALIASES['@kepler.gl/mcp/skill/kepler/SKILL.md'] = join(
 
 const config = {
   platform: 'browser',
-  format: 'iife',
+  // ES modules with splitting keep each `import()` in its own chunk, so the first load
+  // skips code the page does not need yet.
+  format: 'esm',
+  splitting: true,
   logLevel: 'info',
   inject: ['../examples/demo-app/src/react19-shim.js'],
   loader: {
@@ -111,10 +115,12 @@ const config = {
     '.woff': 'file',
     '.woff2': 'file'
   },
-  entryPoints: [
-    'src/main.js',
-  ],
-  outfile: 'dist/bundle.js',
+  entryPoints: {bundle: 'src/main.js'},
+  outdir: 'dist',
+  // Chunk names change with their content, so `static/_headers` can cache them for good.
+  chunkNames: 'chunks/[name]-[hash]',
+  // The site is served from nested paths such as /demo/earthquakes.
+  publicPath: '/',
   bundle: true,
   define: {
     NODE_ENV: JSON.stringify(nodeEnv),
@@ -257,7 +263,12 @@ function validateEnvVariable(variable, instruction) {
         ...config,
         minify: true,
         sourcemap: false,
+        metafile: true,
         alias: RESOLVE_LOCAL_ALIASES
+      })
+      .then(({metafile}) => {
+        const html = readFileSync('dist/index.html', 'utf8');
+        writeFileSync('dist/index.html', addDemoPreload(html, metafile));
       })
       .catch(e => {
         console.error(e);
@@ -275,9 +286,8 @@ function validateEnvVariable(variable, instruction) {
         minify: isProduction,
         sourcemap: !isProduction,
         alias: RESOLVE_LOCAL_ALIASES,
-        banner: {
-          js: `new EventSource('/esbuild').addEventListener('change', () => location.reload());`
-        }
+        // A banner would be repeated in every chunk and open one connection for each.
+        inject: [...config.inject, 'live-reload.js']
       })
       .then(async ctx => {
         await ctx.watch();
