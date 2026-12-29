@@ -116,6 +116,55 @@ describe('dataset ops vis-state', () => {
     expect(state.datasets[resultId].dataContainer.numRows()).toBe(2);
   });
 
+  test('running a group by into its earlier result updates that dataset and keeps its layers', () => {
+    const fields = [
+      {name: 'lat', type: ALL_FIELD_TYPES.real},
+      {name: 'lng', type: ALL_FIELD_TYPES.real},
+      {name: 'pop', type: ALL_FIELD_TYPES.integer}
+    ];
+    const cities = makeTable('cities', fields, [
+      [1, 5, 10],
+      [1, 5, 20],
+      [2, 6, 40]
+    ]);
+    const run = (state: VisState, resultLabel: string) => {
+      const added = reduceVisState(state, VisStateActions.addGroupBy('cities'));
+      const {id} = added.groupBys[0];
+      const config = {
+        fieldName: 'lat',
+        aggregations: {lng: 'average', pop: 'sum'},
+        resultId: 'by-lat',
+        resultLabel
+      };
+      const configured = reduceVisState(added, VisStateActions.setGroupByConfig(id, config as any));
+      return flushCreateTableTasks(reduceVisState(configured, VisStateActions.runGroupBy(id)));
+    };
+
+    let state = run({...INITIAL_VIS_STATE, datasets: {cities}} as VisState, 'First');
+    const first = state.datasets['by-lat'];
+    const [lat, lng] = first.fields.map(({name}) => name);
+    state = reduceVisState(
+      state,
+      VisStateActions.addLayer({
+        id: 'result',
+        type: 'point',
+        config: {dataId: 'by-lat', columns: {lat, lng}, isVisible: true}
+      })
+    );
+    state = reduceVisState(state, VisStateActions.addToDataset('cities', [3, 7, 80]));
+    const layerIds = state.layers.map(({id}) => id);
+    const next = run(state, 'Second');
+
+    expect(Object.keys(next.datasets)).toEqual(['cities', 'by-lat']);
+    expect(first.dataContainer.numRows()).toBe(2);
+    expect(next.datasets['by-lat'].dataContainer.numRows()).toBe(3);
+    expect(next.datasets['by-lat'].label).toBe('Second');
+    expect(next.datasets['by-lat'].metadata.derivedDataset.operationId).not.toBe(
+      first.metadata.derivedDataset.operationId
+    );
+    expect(next.layers.map(({id}) => id)).toEqual(layerIds);
+  });
+
   test.each([false, true])(
     'joined BigInts filter and save after source removal (mixed: %s)',
     mixed => {
