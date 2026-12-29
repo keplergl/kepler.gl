@@ -629,19 +629,25 @@ test('KeplerGlDuckDbTable -> loader row tables are unwrapped before processing',
   t.end();
 });
 
-test('KeplerGlDuckDbTable -> infers the importer when the format is missing', async t => {
+test('KeplerGlDuckDbTable -> infers the importer when the format is missing or a placeholder', async t => {
+  const cols = [arrow.vectorFromArray([0, 2], new arrow.Int32())];
+  // Datasets added by URL are tagged as rows before their file is downloaded.
   const cases = [
-    ['importGeoJsonData', {rows: {type: 'FeatureCollection', features: []}}],
-    ['importArrowData', {cols: [arrow.vectorFromArray([0, 2], new arrow.Int32())]}]
+    ['importGeoJsonData', {rows: {type: 'FeatureCollection', features: []}}, {}],
+    ['importGeoJsonData', {rows: {type: 'FeatureCollection', features: []}}, {format: 'row'}],
+    ['importArrowData', {cols}, {}],
+    ['importArrowData', {cols, rows: []}, {format: 'row'}],
+    ['importRowData', {fields: [], rows: [{value: 1}]}, {format: 'row'}],
+    ['importRowData', {fields: [], rows: []}, {format: 'row'}]
   ];
-  for (const [importer, data] of cases) {
+  for (const [importer, data, metadata] of cases) {
     const fixture = queryFixture();
     const imported = [];
     await withDatabase({connect: async () => fixture.connection}, () =>
       KeplerGlDuckDbTable.prototype.createTableAndGetArrow.call(
         {
           label: 'Data',
-          metadata: {},
+          metadata,
           [importer]: async args => {
             imported.push(args.data);
           }
@@ -649,7 +655,7 @@ test('KeplerGlDuckDbTable -> infers the importer when the format is missing', as
         data
       )
     );
-    t.deepEqual(imported, [data], `uses ${importer}`);
+    t.deepEqual(imported, [data], `uses ${importer} for format ${metadata.format}`);
     t.equal(fixture.getClosed(), 1, 'closes the connection');
   }
   t.end();
