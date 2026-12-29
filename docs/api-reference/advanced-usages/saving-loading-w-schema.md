@@ -16,6 +16,8 @@ Under the hood, `SchemaManager.save()` calls `SchemaManager.getDatasetToSave()` 
 - `SchemaManager.getDatasetToSave()` will output an array of dataset.
 - `SchemaManager.getConfigToSave()` will output a JSON blob of the current config.
 
+The pin of the current geocoder search is not part of a saved map. Both functions leave out its layer and dataset.
+
 In the example below, `foo` is the id of the KeplerGl instance to be save.
 
 ```js

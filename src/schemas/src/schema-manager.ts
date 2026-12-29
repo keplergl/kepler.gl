@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import omit from 'es-toolkit/compat/omit';
 import {console as Console} from 'global/window';
 
-import {ALL_FIELD_TYPES, DatasetType, LAYER_TYPES} from '@kepler.gl/constants';
+import {
+  ALL_FIELD_TYPES,
+  DatasetType,
+  GEOCODER_DATASET_NAME,
+  GEOCODER_LAYER_ID,
+  LAYER_TYPES
+} from '@kepler.gl/constants';
 import {Datasets} from '@kepler.gl/table';
 import datasetSchema from './dataset-schema';
 import mapStyleSchema from './map-style-schema';
@@ -95,6 +102,49 @@ export type SavedMap = {
     appNameColor?: string;
   };
 };
+
+/**
+ * The geocoder shows its search result as a hidden layer with a hidden dataset. They belong to the
+ * search, not to the map: a reopened map has no search to clear them with.
+ */
+function omitGeocoderPin(config: SavedConfigV1): SavedConfigV1 {
+  const visState = config.config.visState;
+  if (!visState) {
+    return config;
+  }
+  const {layers, layerOrder, splitMaps, interactionConfig} = visState;
+  const tooltip = interactionConfig?.tooltip;
+  return {
+    ...config,
+    config: {
+      ...config.config,
+      visState: {
+        ...visState,
+        ...(layers ? {layers: layers.filter(({id}) => id !== GEOCODER_LAYER_ID)} : {}),
+        ...(layerOrder ? {layerOrder: layerOrder.filter(id => id !== GEOCODER_LAYER_ID)} : {}),
+        ...(splitMaps
+          ? {
+              splitMaps: splitMaps.map(splitMap => ({
+                ...splitMap,
+                layers: omit(splitMap.layers, GEOCODER_LAYER_ID)
+              }))
+            }
+          : {}),
+        ...(tooltip?.fieldsToShow
+          ? {
+              interactionConfig: {
+                ...interactionConfig,
+                tooltip: {
+                  ...tooltip,
+                  fieldsToShow: omit(tooltip.fieldsToShow, GEOCODER_DATASET_NAME)
+                }
+              }
+            }
+          : {})
+      }
+    }
+  };
+}
 
 // The dataset schema flattens embedded Arrow tables to rows and saves their
 // geometry as GeoJSON. Point layers must use the matching row geometry mode.
@@ -281,10 +331,12 @@ export class KeplerGLSchema {
 
     const {visState} = state;
 
-    const datasets = Object.values(visState.datasets as Datasets).map(ds => ({
-      version: this._version,
-      data: this._datasetSchema[this._version].save(ds)
-    }));
+    const datasets = Object.values(visState.datasets as Datasets)
+      .filter(({id}) => id !== GEOCODER_DATASET_NAME)
+      .map(ds => ({
+        version: this._version,
+        data: this._datasetSchema[this._version].save(ds)
+      }));
 
     // keep a copy of formatted datasets to save
     this._datasetLastSaved = visState.datasets;
@@ -296,9 +348,12 @@ export class KeplerGLSchema {
   /**
    * Get App config to save
    * @param state - app state
+   * @param options
+   * @param options.keepGeocoderPin - keep the layer of the current geocoder search result, for
+   * serializing a live map instead of saving it
    * @returns - config to save
    */
-  getConfigToSave(state: any): SavedConfigV1 {
+  getConfigToSave(state: any, options: {keepGeocoderPin?: boolean} = {}): SavedConfigV1 {
     const toSave =
       typeof this._composedReducerSchema?.save === 'function'
         ? this._composedReducerSchema.save(state)
@@ -311,11 +366,12 @@ export class KeplerGLSchema {
       {}
     );
 
-    return {
+    const saved: SavedConfigV1 = {
       version: this._version,
       // @ts-expect-error
       config
     };
+    return options.keepGeocoderPin ? saved : omitGeocoderPin(saved);
   }
 
   /**

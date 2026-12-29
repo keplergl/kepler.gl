@@ -292,9 +292,8 @@ export function serializeVisState(
   visState: Partial<VisState>,
   schema: KeplerGLSchemaClass
 ): ParsedVisState | undefined {
-  const savedState = schema.getConfigToSave({
-    visState
-  });
+  // The result goes back into the open map, where the geocoder pin keeps its place in the order.
+  const savedState = schema.getConfigToSave({visState}, {keepGeocoderPin: true});
   return savedState ? schema.parseSavedConfig(savedState)?.visState : undefined;
 }
 /**
