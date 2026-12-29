@@ -10,6 +10,7 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import get from 'es-toolkit/compat/get';
 import isEqual from 'es-toolkit/compat/isEqual';
 import pick from 'es-toolkit/compat/pick';
+import partition from 'es-toolkit/compat/partition';
 import uniq from 'es-toolkit/compat/uniq';
 import xor from 'es-toolkit/compat/xor';
 import Task, {disableStackCapturing, withTask} from '@kepler.gl/tasks';
@@ -189,6 +190,7 @@ import {
   VIS_STATE_MERGERS,
   createLayerFromConfig,
   isSavedLayerConfigV1,
+  mergeFilters,
   parseLayerConfig,
   serializeFilter,
   serializeLayer,
@@ -4590,16 +4592,21 @@ export function refreshDatasetSuccessUpdater(
     return rebindLayersAndFiltersAfterSchemaChange(nextPickingState, dataId, datasets);
   }
 
+  return reapplyFiltersToNewRows({...nextPickingState, datasets}, dataId);
+}
+
+/** Apply the filters of a dataset to its new rows, which can have another domain. */
+function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
   // Rebuild domains from all datasets in a synced filter, keeping its selection
   // and settings. Revalidating a saved filter would reset its GPU mode.
   const filters = state.filters.map(filter => {
     if (!filter.dataId.includes(dataId) || filter.type === FILTER_TYPES.polygon) {
       return filter;
     }
-    const domainSteps = mergeFilterDomain(filter, datasets);
+    const domainSteps = mergeFilterDomain(filter, state.datasets);
     return domainSteps ? {...filter, domain: domainSteps.domain, step: domainSteps.step} : filter;
   });
-  const nextState = reapplyFiltersAndLayerData({...nextPickingState, datasets, filters}, dataId);
+  const nextState = reapplyFiltersAndLayerData({...state, filters}, dataId);
   return {
     ...nextState,
     filters: nextState.filters.map(filter =>
@@ -4613,6 +4620,42 @@ export function refreshDatasetSuccessUpdater(
         : filter
     )
   };
+}
+
+/**
+ * Apply the filters of a loaded dataset to the table that took its place.
+ * Filters are matched to their columns by name. One that no longer fits waits to be merged,
+ * the same as a filter of the dataset being replaced.
+ */
+function rebindFiltersToReplacedTable(
+  state: VisState,
+  dataId: string,
+  schemaUnchanged: boolean
+): VisState {
+  const [filters, otherFilters] = partition(state.filters, filter =>
+    filter.dataId.includes(dataId)
+  );
+  if (!filters.length) {
+    return state;
+  }
+  if (schemaUnchanged) {
+    return reapplyFiltersToNewRows(state, dataId);
+  }
+
+  const {preserveFilterOrder} = state;
+  const merged = mergeFilters(
+    {...state, filters: otherFilters, preserveFilterOrder: state.filters.map(({id}) => id)},
+    filters as Parameters<typeof mergeFilters>[1]
+  );
+  // A dataset that shared a dropped filter has to stop using it.
+  const unsyncedIds = filters
+    .filter(({id}) => !merged.filters.some(filter => filter.id === id))
+    .flatMap(filter => filter.dataId)
+    .filter(id => merged.datasets[id]);
+  return uniq([dataId, ...unsyncedIds]).reduce(reapplyFiltersToNewRows, {
+    ...merged,
+    preserveFilterOrder
+  });
 }
 
 function reapplyFiltersAndLayerData(state: VisState, dataId: string): VisState {
@@ -4994,6 +5037,8 @@ export const createNewDatasetSuccessUpdater = (
     }
   }
 
+  // Loaded datasets that got a new table, and whether its columns are the same.
+  const replacedTargets: Record<string, boolean> = {};
   const newDataEntries = results.reduce((accu, result, idx) => {
     if (result.status === 'fulfilled') {
       let dataset = result.value;
@@ -5011,6 +5056,8 @@ export const createNewDatasetSuccessUpdater = (
         if (target && target.id !== replacement.datasetToReplaceId) {
           // Replacing into another loaded table used to update its rows while
           // retaining its settings. Read them at commit to preserve newer edits.
+          const schemaUnchanged = fieldNamesEqual(target.fields, dataset.fields);
+          replacedTargets[dataset.id] = schemaUnchanged;
           dataset = copyTableAndUpdate(dataset, {
             ...pick(target, [
               'label',
@@ -5023,7 +5070,7 @@ export const createNewDatasetSuccessUpdater = (
               'hiddenColumns',
               'getFileProcessor'
             ]),
-            fields: fieldNamesEqual(target.fields, dataset.fields)
+            fields: schemaUnchanged
               ? target.fields.map(({filterProps: _filterProps, ...field}, index) => ({
                   ...field,
                   valueAccessor: getFieldValueAccessor(field, index, dataset.dataContainer)
@@ -5086,10 +5133,10 @@ export const createNewDatasetSuccessUpdater = (
   let updatedState = state;
   // A replacement that accepts no datasets must leave the existing map and pending config alone.
   if (!replacement || newDataIds.length) {
-    const mergedState = {
-      ...state,
-      datasets: mergeDatasetsByOrder(state, newDataEntries)
-    };
+    const mergedState = Object.entries(replacedTargets).reduce(
+      (accu, [id, schemaUnchanged]) => rebindFiltersToReplacedTable(accu, id, schemaUnchanged),
+      {...state, datasets: mergeDatasetsByOrder(state, newDataEntries)}
+    );
     const layerMergers = state.mergers.filter(m => m.waitForLayerData);
     const datasetMergers = state.mergers.filter(m => !layerMergers.includes(m));
 
