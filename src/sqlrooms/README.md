@@ -33,8 +33,9 @@ npm install @kepler.gl/sqlrooms \
 ```
 
 Install every `@sqlrooms/*` package at one version that satisfies the peer range
-(currently `^0.29.0`, which in 0.x means `>=0.29.0 <0.30.0`). Then check that
-only one copy of the room store is installed:
+(currently `^0.29.0 || ^0.30.0-rc.0`, which covers 0.29.x, the 0.30 release
+candidates and 0.30.x). Then check that only one copy of the room store is
+installed:
 
 ```bash
 npm ls @sqlrooms/room-store
@@ -409,11 +410,12 @@ The serialized map envelope and legacy tab migration retain their original
 format; moving the package does not require rewriting saved maps.
 
 The adapter depends on Kepler and SQLRooms. Kepler's foundational packages must
-not depend on this adapter. SQLRooms packages are peer dependencies (`^0.29.0`)
-and are tested against `0.29.0`; Kepler packages follow this repository's version. Keep React,
-React Redux, React Intl, styled-components, and the deck.gl/luma.gl stack shared
-within the host application. SQLRooms room-store, room-shell, and UI contexts must
-also resolve to one copy (see the SQLRooms demo esbuild aliases).
+not depend on this adapter. SQLRooms packages are peer dependencies
+(`^0.29.0 || ^0.30.0-rc.0`) and are tested against `0.29.0`; Kepler packages
+follow this repository's version. Keep React, React Redux, React Intl,
+styled-components, and the deck.gl/luma.gl stack shared within the host
+application. SQLRooms room-store, room-shell, and UI contexts must also resolve
+to one copy (see the SQLRooms demo esbuild aliases).
 Do not force all third-party versions of Immer to
 one version; older Redux Toolkit dependencies require their own supported copy.
 
