@@ -1,5 +1,7 @@
 # kepler.gl for Jupyter
 
+> **Upgrading from v0.4.x?** See [what changed in v0.5](install.md#upgrading).
+
 > **Upgrading from v0.3.x?**
 > `keplergl` v0.4 switched to [anywidget](https://anywidget.dev/) — no JupyterLab extension install is needed anymore. Just `pip install keplergl` and go.
 >
