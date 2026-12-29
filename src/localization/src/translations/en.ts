@@ -1145,7 +1145,7 @@ export default {
         helpLabel: 'About publishing',
         howTitle: 'How it works',
         howHelp:
-          'Sign in to a hosting service. Your browser sends the page straight to your account there; kepler.gl does not keep a copy.',
+          'Sign in to a hosting service, such as Hugging Face. Your browser sends the page straight to your account there, where anyone can open it; kepler.gl does not keep a copy.',
         whatTitle: 'What is published',
         whatHelp:
           'The same interactive page as the HTML export: all loaded data, including rows hidden by filters, with the layers, map settings, name and description. Remote files that are linked to the map are published as links.',
@@ -1154,7 +1154,7 @@ export default {
           'The page also contains your own Mapbox token if you enter one, tokens of custom map styles, and any keys inside tileset, file or map style addresses. “Include layer API keys” only controls tokens entered separately for 3D tiles.',
         afterTitle: 'After publishing',
         afterHelp:
-          'Changes to the map do not appear on the page until you publish again. Replaced versions may stay in the history of the page. To remove the data completely, delete the page from your hosting account.',
+          'You can find the page later in your hosting account (on Hugging Face, under your Spaces). Changes to the map do not appear on the page until you publish again. Replaced versions may stay in the history of the page. To remove the data completely, delete the page from your hosting account.',
         warning:
           'Anyone can open the published page and read all of its map data, including any Mapbox token or layer API keys in the export.',
         tokenRequired:
