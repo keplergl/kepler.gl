@@ -119,6 +119,34 @@ export function convertStructToFixedSizeList(coords: arrow.Data): arrow.Data<arr
   });
 }
 
+/**
+ * Convert native geometries with separated coordinates (structs of x and y) to
+ * the interleaved layout the renderers read. Handles any level of list nesting,
+ * from points to multipolygons. Interleaved input is returned unchanged.
+ */
+export function interleaveGeoArrowCoordinates(geometry: arrow.Data): arrow.Data {
+  if (arrow.DataType.isStruct(geometry.type)) {
+    return convertStructToFixedSizeList(geometry);
+  }
+  if (!arrow.DataType.isList(geometry.type)) {
+    return geometry;
+  }
+  const child = geometry.children[0];
+  const interleaved = interleaveGeoArrowCoordinates(child);
+  if (interleaved === child) {
+    return geometry;
+  }
+  const {name, nullable, metadata} = geometry.type.children[0];
+  return geometry.clone(
+    new arrow.List(new arrow.Field(name, interleaved.type, nullable, metadata)),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    [interleaved]
+  );
+}
+
 /** Build an Arrow vector while letting Arrow infer the physical type from converted values. */
 export function createArrowVector(values: unknown[]): arrow.Vector {
   return arrow.vectorFromArray(values as any[]);

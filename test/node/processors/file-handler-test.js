@@ -989,6 +989,55 @@ test('#file-handler -> failed latest worker batch preserves incremental row ids'
   t.end();
 });
 
+test('#file-handler -> native GeoParquet row groups reach workers interleaved', async t => {
+  const point = new arrow.Struct(
+    ['x', 'y'].map(name => new arrow.Field(name, new arrow.Float64()))
+  );
+  const type = new arrow.List(new arrow.Field('element', point));
+  const geo = JSON.stringify({columns: {geometry: {encoding: 'linestring'}}});
+  const schema = new arrow.Schema(
+    [new arrow.Field('geometry', type, true)],
+    new Map([['geo', geo]])
+  );
+  const data = [10, 50].map(x => {
+    const line = [
+      {x, y: 20},
+      {x: x + 20, y: 40}
+    ];
+    const table = new arrow.Table({geometry: arrow.vectorFromArray([line], type)});
+    return new arrow.RecordBatch(schema, table.batches[0].data);
+  });
+  let jobs = 0;
+  await withGeoArrowWorker(
+    input => {
+      jobs++;
+      return parseGeoArrowWorkerInput(input);
+    },
+    async () => {
+      const [file] = await processFileData({
+        content: {fileName: 'lines.parquet', data},
+        fileCache: []
+      });
+      const {layer} = await layerFromFile(file);
+      t.equal(jobs, 2, 'one worker job per row group');
+      t.deepEqual(
+        layer.dataToFeature.flatMap(({lines}) => Array.from(lines.positions.value)),
+        [10, 20, 30, 40, 50, 20, 70, 40],
+        'both row groups keep their coordinates'
+      );
+      t.deepEqual(
+        layer.centroids,
+        [
+          [20, 30],
+          [60, 30]
+        ],
+        'centroids match their rows'
+      );
+    }
+  );
+  t.end();
+});
+
 test('#file-handler -> geometry errors still reject after worker fallback', async t => {
   const malformed = arrow.tableFromArrays({geometry: new Int32Array([1])});
   malformed.schema.fields[0].metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.POINT);
