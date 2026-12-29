@@ -26,7 +26,10 @@ import {
   countExtraLines,
   formatTextLabelData,
   getMultilinePointOffset,
-  getSingleTextLabelValue,
+  getTextLabelFieldTrigger,
+  getTextLabelFields,
+  getTextLabelValue,
+  mapTextLabelField,
   getTextOffsetByRadius
 } from '../layer-text-label';
 
@@ -669,7 +672,7 @@ export default class TripLayer extends Layer {
         };
       }
 
-      const field = fields.find(fld => fld.name === (tl.field as Field).name);
+      const field = mapTextLabelField(tl.field, ({name}) => fields.find(fld => fld.name === name));
       if (!field) {
         return {
           getText: null,
@@ -679,7 +682,7 @@ export default class TripLayer extends Layer {
 
       const getText = (f, animationConfig) => {
         const {datum} = this._findDatumForFeatureByTime(f, animationConfig);
-        return getSingleTextLabelValue({field, format: ''}, datum);
+        return getTextLabelValue(field, datum);
       };
 
       return {
@@ -687,8 +690,12 @@ export default class TripLayer extends Layer {
         getText,
         updateTriggers: {
           getText: {
-            field: field.name,
-            fieldDisplayName: field.displayName
+            field: getTextLabelFields(field)
+              .map(({name}) => name)
+              .join(),
+            fieldDisplayName: getTextLabelFields(field)
+              .map(({displayName}) => displayName)
+              .join()
           }
         }
       };
@@ -753,7 +760,7 @@ export default class TripLayer extends Layer {
           if (!field) {
             return f => '';
           }
-          return f => getSingleTextLabelValue({field, format: ''}, {index: f.properties.index});
+          return f => getTextLabelValue(field, {index: f.properties.index});
         };
         textLabels = formatTextLabelData({
           textLabel,
@@ -1103,7 +1110,7 @@ export default class TripLayer extends Layer {
               },
               getPixelOffset: {
                 currentTime: animationConfig.currentTime,
-                fields: this.config.textLabel.map(tl => tl.field?.name)
+                fields: this.config.textLabel.map(tl => getTextLabelFieldTrigger(tl.field).name)
               }
             },
             sharedProps: null

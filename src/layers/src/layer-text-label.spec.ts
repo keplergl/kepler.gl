@@ -6,6 +6,7 @@ import {DataFilterExtension} from '@deck.gl/extensions';
 import {LayerManager} from '@deck.gl/core';
 import {NullDevice} from '@luma.gl/test-utils';
 import KeplerTable from '@kepler.gl/table';
+import type {LayerTextLabel} from '@kepler.gl/types';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 import {ALL_FIELD_TYPES, DEFAULT_TEXT_LABEL} from '@kepler.gl/constants';
 import {
@@ -143,6 +144,94 @@ describe('formatTextLabelData', () => {
 
     expect(getText({index: 0})).toBe('3.5');
     expect(getText({index: 1})).toBe('1.25');
+  });
+});
+
+describe('labels that show several fields', () => {
+  test('list each title and value, using the display format of the field first', async () => {
+    const table = await makeTable();
+    const entries = [
+      {field: {...findField(table, 'time')!, displayFormat: 'YYYY-MM-DD'}, format: 'YYYY'},
+      {field: {...findField(table, 'value')!, displayName: 'Speed'}, format: '.2f'}
+    ];
+    const [{getText, characterSet}] = getTextLabels(table, entries);
+
+    expect(getText({index: 0})).toBe('time  2021-01-01\nSpeed       3.50');
+    // A missing value keeps its line.
+    expect(getText({index: 1})).toBe('time      \nSpeed 1.25');
+    expect(characterSet).toEqual(expect.arrayContaining(['S', '-', '\n', '5']));
+  });
+
+  test('show only the value when a single field is left', async () => {
+    const table = await makeTable();
+    const [{getText}] = getTextLabels(table, [{field: findField(table, 'value'), format: '.2f'}]);
+
+    expect(getText({index: 0})).toBe('3.50');
+  });
+
+  test('show the plain value when a format does not fit the column', async () => {
+    const table = await makeTable();
+    const [time, value] = [findField(table, 'time')!, findField(table, 'value')!];
+    const [{getText}] = getTextLabels(table, [
+      {field: time, format: 'YYYY'},
+      {field: value, format: 'YYYY-MM-DD'}
+    ]);
+
+    expect(getText({index: 0})).toBe('time  2021\nvalue  3.5');
+  });
+
+  test('are not drawn without fields', async () => {
+    expect(getTextLabels(await makeTable(), [])).toEqual([{getText: null, characterSet: []}]);
+  });
+
+  test('do not reuse the text column of the first field in Arrow tables', () => {
+    const dataset = new KeplerTable({color: [0, 0, 0]}).updateSchema(
+      labelSnapshot(['A', 'B'], true)
+    );
+    const [latitude, , label] = dataset.fields;
+    const layer = makeLabelLayer(dataset, [{field: label}, {field: latitude, format: '.1f'}]);
+    const data: any = layer.formatLayerData({[dataset.id]: dataset}, null);
+
+    expect(data.textLabels[0].getText.get(0).split('\n')).toEqual([
+      expect.stringMatching(/^label +A$/),
+      expect.stringMatching(/^latitude +\d+\.\d$/)
+    ]);
+  });
+
+  test('are rebuilt when the format of any of their fields changes', async () => {
+    const table = await makeTable();
+    const [time, value] = [findField(table, 'time')!, findField(table, 'value')!];
+    const layer = new PointLayer({
+      id: 'point',
+      dataId: table.id,
+      columns: {lat: {value: 'latitude', fieldIdx: 0}, lng: {value: 'longitude', fieldIdx: 1}}
+    });
+    const render = (displayFormat: string, oldData) => {
+      layer.updateLayerConfig({
+        textLabel: [
+          {
+            ...DEFAULT_TEXT_LABEL,
+            field: [{field: time}, {field: {...value, displayFormat}}]
+          }
+        ]
+      });
+      const data = layer.formatLayerData({[table.id]: table}, oldData);
+      return {data, props: renderedTextLabel(layer, data).props};
+    };
+    const before = render('.1f', null);
+    const after = render('.3f', before.data);
+
+    expect(before.props.getText({index: 0})).toContain('3.5');
+    expect(after.props.getText({index: 0})).toContain('3.500');
+    expect(after.props.updateTriggers.getText).not.toEqual(before.props.updateTriggers.getText);
+  });
+
+  test('get their own deck.gl layer ids', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map(name => ({field: {name}}));
+    const labels = [{field: [a, b]}, {field: [a, c]}, a, {field: [a, b]}];
+    const ids = labels.map((_, index) => textLabelDeckLayerId('layer', labels, index, false));
+
+    expect(new Set(ids).size).toBe(4);
   });
 });
 
@@ -451,7 +540,7 @@ function labelSnapshot(labels: string[], useArrow: boolean) {
   };
 }
 
-function makeLabelLayer(table: KeplerTable, field = table.fields[2]) {
+function makeLabelLayer(table: KeplerTable, field: LayerTextLabel['field'] = table.fields[2]) {
   const layer = new PointLayer({
     id: 'labels',
     dataId: table.id,

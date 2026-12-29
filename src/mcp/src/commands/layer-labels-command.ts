@@ -7,8 +7,10 @@ import {DEFAULT_TEXT_LABEL, LAYER_TEXT_CONFIGS} from '@kepler.gl/constants';
 import {
   AGGREGATION_COUNT_LAYER_TYPES,
   COLUMN_MODE_GEOJSON,
-  createPointCountLabelField
+  createPointCountLabelField,
+  getTextLabelFields
 } from '@kepler.gl/layers';
+import type {LayerTextLabel} from '@kepler.gl/types';
 import type {KeplerContext, RoomCommand} from './types';
 
 const layerSchema = z.object({layerId: z.string().min(1)}).strict();
@@ -18,7 +20,11 @@ const rgba = z.tuple([channel, channel, channel, channel]);
 const bounded = (range: number[]) => z.number().min(range[0]).max(range[1]);
 const labelSchema = z
   .object({
-    field: z.string().min(1),
+    field: z
+      .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+      .describe(
+        'Dataset field name. An array names a grouped label already on the layer, to keep or restyle it; new groups cannot be created.'
+      ),
     size: bounded(LAYER_TEXT_CONFIGS.fontSize.range).optional(),
     weight: bounded(LAYER_TEXT_CONFIGS.fontWeight.range).optional(),
     color: rgb.optional(),
@@ -55,6 +61,12 @@ function getTarget(ctx: KeplerContext, layerId: string) {
   return {layer, fields, supported, aggregation};
 }
 
+/** A field name, or the list of names in a grouped label. */
+function getLabelFieldNames({field}: LayerTextLabel): string | string[] {
+  const names = getTextLabelFields(field).map(({name}) => name);
+  return Array.isArray(field) ? names : names[0];
+}
+
 function describeLabels(ctx: KeplerContext, layerId: string) {
   const {layer, fields, supported, aggregation} = getTarget(ctx, layerId);
   return {
@@ -65,7 +77,7 @@ function describeLabels(ctx: KeplerContext, layerId: string) {
     availableFields: supported ? fields.map(({name, type}) => ({name, type})) : [],
     labels: layer.config.textLabel
       .filter(label => label.field)
-      .map(label => ({...label, field: label.field!.name}))
+      .map(label => ({...label, field: getLabelFieldNames(label)}))
   };
 }
 
@@ -117,13 +129,21 @@ export function getSetLayerLabelsCommand(ctx: KeplerContext): RoomCommand {
           layer.getDefaultLayerConfig({dataId: layer.config.dataId}).textLabel?.[0] ??
           DEFAULT_TEXT_LABEL;
         const textLabel = labels.map(label => {
-          const field = fields.find(item => item.name === label.field);
+          const key = JSON.stringify(label.field);
+          const current = layer.config.textLabel.find(
+            item => item.field && JSON.stringify(getLabelFieldNames(item)) === key
+          );
+          const field = Array.isArray(label.field)
+            ? current?.field
+            : fields.find(item => item.name === label.field);
           if (!field)
             throw new Error(
-              `Label field "${label.field}" not found. Use map.get-layer-labels for available fields.`
+              Array.isArray(label.field)
+                ? `Grouped label ${key} not found. Only grouped labels already on the layer can be used.`
+                : `Label field "${label.field}" not found. Use map.get-layer-labels for available fields.`
             );
-          if (seen.has(field.name)) throw new Error(`Duplicate label field "${field.name}".`);
-          seen.add(field.name);
+          if (seen.has(key)) throw new Error(`Duplicate label field ${key}.`);
+          seen.add(key);
           if (!aggregation && label.offset?.some(value => value !== 0)) {
             throw new Error(
               'This layer positions labels using anchor/alignment; explicit pixel offsets are unsupported.'
@@ -131,7 +151,7 @@ export function getSetLayerLabelsCommand(ctx: KeplerContext): RoomCommand {
           }
           return {
             ...defaults,
-            ...layer.config.textLabel.find(current => current.field?.name === field.name),
+            ...current,
             ...label,
             field
           };

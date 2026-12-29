@@ -525,6 +525,17 @@ test.each([false, true])('a read-only legend has no visibility eyes (split=%s)',
   expect(screen.getByText('Points')).toBeInTheDocument();
 });
 
+test('a replacement layer header knows when the legend is read-only', () => {
+  const HostLegend = MapLegendFactory(
+    ({disableEdit}) => <span>{disableEdit ? 'viewer controls' : 'editor controls'}</span>,
+    () => null
+  );
+  const view = renderLegend(<HostLegend layers={[layer]} />);
+  expect(screen.getByText('editor controls')).toBeInTheDocument();
+  view.rerender(<HostLegend layers={[layer]} disableEdit />);
+  expect(screen.getByText('viewer controls')).toBeInTheDocument();
+});
+
 const ColorLegend = ColorLegendFactory(
   LegendRowFactory(LegendColorDisplayFactory(), LegendRowEditorFactory(), ResetColorLabelFactory())
 );

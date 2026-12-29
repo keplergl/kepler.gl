@@ -63,6 +63,7 @@ import {
   TooltipInfo,
   SavedEditor,
   ParsedConfig,
+  Field,
   Filter,
   Effect as EffectType,
   ParsedEffect,
@@ -1237,6 +1238,31 @@ export function validateColumn(
 }
 
 /**
+ * Restore a label that shows several fields. Fields missing from the dataset are left out.
+ */
+function validateSavedTextLabelGroup(
+  fields: Field[],
+  savedEntries: any[],
+  {throwOnError}: {throwOnError?: boolean}
+): LayerTextLabel['field'] {
+  const entries = savedEntries.flatMap(entry => {
+    // Older maps can list the fields themselves, without a label format.
+    const {field: saved, format} = entry?.field ? entry : {field: entry};
+    const field =
+      saved?.name &&
+      fields.find(({name, type}) => name === saved.name && (!saved.type || type === saved.type));
+    if (!field && throwOnError) {
+      throw new Error(`Layer has invalid text label field: ${JSON.stringify(saved)}`);
+    }
+    return field ? [{field, format}] : [];
+  });
+
+  if (!entries.length) return null;
+  // One field without its own format is an ordinary label.
+  return entries.length === 1 && !entries[0].format ? entries[0].field : entries;
+}
+
+/**
  * Validate saved text label config with new data
  * refer to vis-state-schema.js TextLabelSchemaV1
  *
@@ -1259,8 +1285,10 @@ export function validateSavedTextLabel(
 
   // validate field
   const labels = savedTextLabels.map(textLabel => {
-    let field = null;
-    if (textLabel.field) {
+    let field: LayerTextLabel['field'] | undefined = null;
+    if (Array.isArray(textLabel.field)) {
+      field = validateSavedTextLabelGroup(fields, textLabel.field, options);
+    } else if (textLabel.field) {
       // Cluster, hexbin, and grid persist a synthetic point-count field that
       // is not one of the dataset columns.
       field =

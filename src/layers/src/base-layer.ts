@@ -28,6 +28,7 @@ import {getPatternMap} from './layer-pattern-utils';
 import {diffUpdateTriggers} from './layer-update';
 import {
   createTextLabelRowSelector,
+  getTextLabelFieldTrigger,
   getMultilinePointOffset,
   textLabelDeckLayerId
 } from './layer-text-label';
@@ -1555,9 +1556,7 @@ class Layer implements KeplerLayer {
       ...(this.config.textLabel || []).reduce(
         (accu, tl, i) => ({
           ...accu,
-          [`getLabelCharacterSet-${i}`]: tl.field
-            ? {name: tl.field.name, displayFormat: tl.field.displayFormat}
-            : null
+          [`getLabelCharacterSet-${i}`]: tl.field ? getTextLabelFieldTrigger(tl.field) : null
         }),
         {}
       )
@@ -2010,6 +2009,7 @@ class Layer implements KeplerLayer {
         const getText = animationConfig ? f => d.getText(f, animationConfig) : d.getText;
         const pixelOffset = getPixelOffset(textLabel[i]);
         const background = userBackground || collisionEnabled;
+        const fieldTrigger = getTextLabelFieldTrigger(textLabel[i].field);
         const angle = data.textLabelAngles?.[i];
         const extraLines =
           (textLabel[i].alignment !== 'center' || (angle && textLabel[i].anchor !== 'middle')) &&
@@ -2093,8 +2093,8 @@ class Layer implements KeplerLayer {
               ...updateTriggers,
               ...(textLabel[i].angleField !== undefined ? {getAngle: angle?.trigger ?? null} : {}),
               getText: {
-                field: textLabel[i].field?.name,
-                displayFormat: textLabel[i].field?.displayFormat,
+                field: fieldTrigger.name,
+                displayFormat: fieldTrigger.displayFormat,
                 ...(updateTriggers.getText || {})
               },
               getPixelOffset: {

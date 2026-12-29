@@ -212,8 +212,16 @@ export type FieldPair = {
 
 export type SizeRange = [number, number];
 
+/** One of the fields in a label that shows several. */
+export type LayerTextLabelEntry = {
+  field: Field;
+  /** Used when the field has no display format of its own. */
+  format?: string | null;
+};
+
 export type LayerTextLabel = {
-  field: Field | null;
+  /** A single field, or a list of fields drawn together, one per line. */
+  field: Field | LayerTextLabelEntry[] | null;
   /** Point labels: name of an optional numeric field containing rotation in degrees. */
   angleField?: string | null;
   color: RGBColor;
