@@ -420,41 +420,44 @@ def _csv_records(text: str):
     return [_saved_field(name, "string") for name in header], body, None
 
 
-def _arrow_map_reader(dtype):
-    """Return a function that turns the maps in a ``to_pylist()`` value into dicts.
-
-    ``to_pylist()`` returns a map as a list of pairs. Its ``maps_as_pydicts`` option
-    needs PyArrow 20. Returns ``None`` for a type that contains no map.
-    """
+def _contains_arrow_map(dtype) -> bool:
     dtype = getattr(dtype, "storage_type", dtype)
     if pa.types.is_map(dtype):
-        read_item = _arrow_map_reader(dtype.item_type)
-
-        def read_map(pairs):
-            result = {}
-            for key, item in pairs:
-                if key in result:
-                    raise ValueError(f"an Arrow map has the key {key!r} more than once")
-                result[key] = item if item is None or read_item is None else read_item(item)
-            return result
-
-        return read_map
-    if pa.types.is_struct(dtype):
-        fields = [dtype.field(index) for index in range(dtype.num_fields)]
-        readers = {field.name: _arrow_map_reader(field.type) for field in fields}
-        readers = {name: reader for name, reader in readers.items() if reader is not None}
-        if not readers:
-            return None
-        return lambda struct: {
-            name: readers[name](value) if name in readers and value is not None else value
-            for name, value in struct.items()
-        }
+        return True
     # Lists of every kind, and dictionary or run-end encoded values.
     value_type = getattr(dtype, "value_type", None)
-    read_value = None if value_type is None else _arrow_map_reader(value_type)
-    if read_value is None or pa.types.is_dictionary(dtype) or pa.types.is_run_end_encoded(dtype):
-        return read_value
-    return lambda values: [None if value is None else read_value(value) for value in values]
+    if value_type is not None:
+        return _contains_arrow_map(value_type)
+    # Structs and unions.
+    return any(_contains_arrow_map(dtype.field(index).type) for index in range(dtype.num_fields))
+
+
+def _arrow_value_with_dicts(scalar):
+    """Return ``scalar.as_py()`` with maps as dicts instead of lists of pairs.
+
+    Matches ``as_py(maps_as_pydicts="strict")``, which needs PyArrow 20.
+    """
+    if scalar is None or not scalar.is_valid:
+        return None
+    if isinstance(scalar, pa.MapScalar):
+        result = {}
+        for key, item in zip(scalar.values.field(0), scalar.values.field(1)):
+            key = key.as_py()
+            if key in result:
+                raise ValueError(f"an Arrow map has the key {key!r} more than once")
+            result[key] = _arrow_value_with_dicts(item)
+        return result
+    if isinstance(scalar, pa.StructScalar):
+        names = [scalar.type.field(index).name for index in range(scalar.type.num_fields)]
+        if len(set(names)) != len(names):
+            raise ValueError("an Arrow struct has the same field name more than once")
+        return {name: _arrow_value_with_dicts(scalar[index]) for index, name in enumerate(names)}
+    if isinstance(scalar, pa.ListScalar):
+        return [_arrow_value_with_dicts(value) for value in scalar.values]
+    if isinstance(scalar, (pa.DictionaryScalar, pa.ExtensionScalar,
+                           pa.RunEndEncodedScalar, pa.UnionScalar)):
+        return _arrow_value_with_dicts(scalar.value)
+    return scalar.as_py()
 
 
 def _scalar_arrow_records(table: pa.Table, json_encoder):
@@ -466,11 +469,10 @@ def _scalar_arrow_records(table: pa.Table, json_encoder):
         # retains them. Map cells should arrive in JS as objects, including nested maps.
         if pa.types.is_time(column.type):
             column = column.cast(pa.string())
-        cells = column.to_pylist()
-        read_cell = _arrow_map_reader(column.type)
-        if read_cell is not None:
-            cells = [None if cell is None else read_cell(cell) for cell in cells]
-        columns.append(cells)
+        if _contains_arrow_map(column.type):
+            columns.append([_arrow_value_with_dicts(cell) for cell in column])
+        else:
+            columns.append(column.to_pylist())
     raw_rows = zip(*columns)
     rows = []
     for raw in raw_rows:

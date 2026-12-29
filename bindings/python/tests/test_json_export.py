@@ -385,6 +385,23 @@ class TestImportKeplerJson:
             [None, None, {"attrs": None, "id": 8}, {}, []],
         ]
 
+    @pytest.mark.parametrize("dense", [True, False])
+    def test_arrow_maps_in_unions_are_saved_as_objects(self, dense):
+        def table(first_map):
+            maps = pa.array([first_map, None, [("b", 2)]], type=pa.map_(pa.string(), pa.int64()))
+            children, names = [maps, pa.array([None, 6, None], pa.int64())], ["map", "number"]
+            codes = pa.array([0, 1, 0], pa.int8())
+            if dense:
+                union = pa.UnionArray.from_dense(codes, pa.array([0, 1, 2], pa.int32()), children, names)
+            else:
+                union = pa.UnionArray.from_sparse(codes, children, names)
+            return pa.table({"cell": pa.StructArray.from_arrays([union], ["value"])})
+
+        dataset = export_map_json({"arrow": table([("a", 1)])}, {})["datasets"][0]["data"]
+        assert dataset["allData"] == [[{"value": {"a": 1}}], [{"value": 6}], [{"value": {"b": 2}}]]
+        with pytest.raises(ValueError, match="'a' more than once"):
+            export_map_json({"arrow": table([("a", 1), ("a", 2)])}, {})
+
     def test_arrow_map_with_a_repeated_key_is_not_silently_reduced(self):
         attrs = pa.array([[("a", 1), ("a", 2)]], type=pa.map_(pa.string(), pa.int64()))
         with pytest.raises(ValueError, match="Cannot export PyArrow dataset 'arrow'.*'a' more than once"):
