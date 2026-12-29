@@ -7,6 +7,7 @@ import {getApplicationConfig} from '@kepler.gl/utils';
 
 import {KeplerCSVLoader} from './kepler-csv-loader';
 import {KeplerExcelLoader} from './kepler-excel-loader';
+import {KeplerParquetLoader} from './kepler-parquet-loader';
 
 export type KeplerLoaderEntry = {
   id: string;
@@ -142,7 +143,7 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     id: 'parquet',
     extensions: ['parquet'],
     mimeTypes: ['application/vnd.apache.parquet'],
-    load: async () => (await import('@loaders.gl/parquet')).ParquetArrowLoader
+    load: async () => KeplerParquetLoader
   },
   {
     id: 'shapefile',

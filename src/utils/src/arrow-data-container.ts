@@ -1119,7 +1119,8 @@ export class ArrowDataContainer implements DataContainerInterface {
 function isArrowString(arrowType: arrow.DataType): boolean {
   return (
     arrow.DataType.isUtf8(arrowType) ||
-    (arrow.DataType.isDictionary(arrowType) && arrow.DataType.isUtf8(arrowType.dictionary))
+    arrow.DataType.isLargeUtf8(arrowType) ||
+    (arrow.DataType.isDictionary(arrowType) && isArrowString(arrowType.dictionary))
   );
 }
 

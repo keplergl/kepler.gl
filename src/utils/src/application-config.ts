@@ -176,8 +176,8 @@ export type KeplerApplicationConfig = {
    */
   sqlJsUrl?: string;
   /**
-   * URL of `parquet_wasm_bg.wasm` from the parquet-wasm version kepler.gl depends on,
-   * which Export data uses to write GeoParquet files. Empty loads it from unpkg.
+   * URL of `esm/parquet_wasm_bg.wasm` from the parquet-wasm version kepler.gl depends on (0.9.0),
+   * used to load Parquet files and to export GeoParquet. Empty loads it from unpkg.
    */
   parquetWasmUrl?: string;
 
