@@ -142,9 +142,14 @@ When opening a PR for a feature or fix that changes what the user sees (UI, map 
 
 ### Assessing whether a PR is safe to land
 
-When asked whether a PR is "safe to land" or "safe to merge", assess the changes for correctness, regressions, and newly introduced bugs. Review the diff, affected behavior, relevant tests, and edge cases.
+"Safe to land" and "safe to merge" are questions about the code, not about the merge process. A PR is safe when:
 
-Lead with a clear safety assessment, concrete findings, and any remaining uncertainty. Do not focus on whether CI is passing or the PR is approved unless the user explicitly asks about merge-process readiness. Passing CI and approvals do not replace reviewing the changes; pending CI or missing approvals alone are not code-safety findings. Include relevant test failures when they expose a concrete bug or regression.
+- It fixes the issue or implements the feature it claims to, completely and well. Read the linked issue and check the change against it.
+- It introduces no bugs or regressions and breaks no existing behavior. Review the diff, the code that depends on it, relevant tests, and edge cases.
+
+Lead with a clear verdict, then concrete findings and any remaining uncertainty.
+
+Do not check CI status or approvals for this question, and do not report pending CI or missing approvals as reasons a PR is unsafe, unless the user explicitly asks about merge readiness. Passing CI and approvals are not evidence that the change is safe. If you come across a test failure that exposes a real bug or regression, report the bug.
 
 ### Addressing GitHub comments
 
