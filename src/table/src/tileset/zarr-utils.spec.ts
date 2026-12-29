@@ -29,6 +29,7 @@ import {
   parseOmeMultiscaleLevels,
   getZarrDimensionNames,
   getZarrMetadata,
+  openZarrNode,
   openZarrStore,
   getZarrTimeDomain,
   axisSpacingFromValues,
@@ -336,7 +337,7 @@ describe('Zarr metadata', () => {
     expect(metadata.bounds).toBeNull();
   });
 
-  it.each(['known', 'unknown', 'encoded'])(
+  it.each(['known', 'unknown', 'encoded', 'understated'])(
     'reports streamed metadata and coordinate bytes with %s response size',
     async size => {
       const bytes = new TextEncoder().encode(JSON.stringify(consolidated));
@@ -346,6 +347,8 @@ describe('Zarr metadata', () => {
         headers['content-length'] = '500';
         headers['content-encoding'] = 'gzip';
       }
+      // A proxy can hide the encoding but keep the smaller, encoded length.
+      if (size === 'understated') headers['content-length'] = '50';
       let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -703,6 +706,332 @@ describe('Zarr metadata', () => {
     const metadata = await getZarrMetadata(url);
     expect(metadata.nonSpatialDims[0].values).toEqual([1, 2]);
   });
+
+  describe('stores that do not declare GeoZarr metadata', () => {
+    type Nodes = Record<string, {shape?: number[]; attrs?: Record<string, unknown>}>;
+    const dims = (...names: unknown[]) => ({_ARRAY_DIMENSIONS: names});
+    const float64 = (...values: number[]) =>
+      new Response(Buffer.from(new Float64Array(values).buffer));
+
+    /** Serve the nodes with or without a listing. Nodes without a shape are groups. */
+    function serveNodes(nodes: Nodes, chunks: Record<string, number[]> = {}, listed = true) {
+      const files: Record<string, unknown> = {};
+      for (const [path, {shape, attrs = {}}] of Object.entries(nodes)) {
+        const prefix = path ? `${path}/` : '';
+        files[`${prefix}.zattrs`] = attrs;
+        if (shape) files[`${prefix}.zarray`] = {...array, shape, chunks: shape};
+        else files[`${prefix}.zgroup`] = {zarr_format: 2};
+      }
+      fetchMock.mockImplementation((request: Request | string) => {
+        const path = (typeof request === 'string' ? request : request.url).replace(`${url}/`, '');
+        if (path === '.zmetadata' && listed) {
+          return Promise.resolve(Response.json({zarr_consolidated_format: 1, metadata: files}));
+        }
+        if (chunks[path]) return Promise.resolve(float64(...chunks[path]));
+        return Promise.resolve(
+          !listed && files[path] ? Response.json(files[path]) : new Response(null, {status: 404})
+        );
+      });
+    }
+
+    function expectBounds(bounds: ZarrDatasetMetadata['bounds'], expected: number[]) {
+      expect(bounds).toHaveLength(4);
+      bounds?.forEach((value, i) => expect(value).toBeCloseTo(expected[i], 9));
+    }
+
+    const requestedPaths = () =>
+      fetchMock.mock.calls.map(([request]) =>
+        (typeof request === 'string' ? request : request.url).replace(`${url}/`, '')
+      );
+
+    const grid: Nodes = {
+      '': {},
+      rain: {shape: [2, 2], attrs: dims('lat', 'lon')},
+      lat: {shape: [2], attrs: dims('lat')},
+      lon: {shape: [2], attrs: dims('lon')}
+    };
+    const axes = {'lat/0': [20, 19], 'lon/0': [10, 11]};
+    const rain = {shape: [2, 2], attrs: dims('y', 'x')};
+    const NO_VARIABLES = /No renderable variables found/;
+
+    it('derives a geographic grid from latitude and longitude arrays', async () => {
+      serveNodes(grid, axes);
+      const metadata = await getZarrMetadata(url);
+      expect(metadata.variables.map(({path}) => path)).toEqual(['rain']);
+      expect(metadata.variables[0].geoAttrs).toEqual({
+        'spatial:dimensions': ['lat', 'lon'],
+        'spatial:transform': [1, 0, 9.5, 0, -1, 20.5],
+        'spatial:shape': [2, 2],
+        'proj:code': 'EPSG:4326'
+      });
+      expectBounds(metadata.bounds, [9.5, 18.5, 11.5, 20.5]);
+    });
+
+    it.each<[string, Nodes, Record<string, number[]>]>([
+      ['no longitude array', {...grid, lon: {}}, axes],
+      ['a longitude array of another length', {...grid, lon: {shape: [3]}}, axes],
+      [
+        'a two-dimensional longitude array',
+        {...grid, lon: {shape: [2, 2]}},
+        {...axes, 'lon/0.0': [10, 11, 12, 13]}
+      ],
+      ['a longitude axis without a step', grid, {...axes, 'lon/0': [10, 10]}],
+      [
+        'an axis of one cell',
+        {...grid, rain: {shape: [2, 1], attrs: dims('lat', 'lon')}, lon: {shape: [1]}},
+        {...axes, 'lon/0': [10]}
+      ],
+      [
+        'dimensions that are not on a map',
+        {
+          ...grid,
+          rain: {...rain, attrs: dims('row', 'col')},
+          crs: {shape: [], attrs: {epsg_code: 4326, GeoTransform: '10 1 0 20 0 -1'}}
+        },
+        axes
+      ],
+      ['a single dimension', {'': {}, rain: {shape: [2], attrs: dims('lon')}}, axes],
+      ['unnamed dimensions', {...grid, rain: {...rain, attrs: dims('lat', null)}}, axes],
+      [
+        'projected axes without a coordinate system',
+        {'': {}, rain, y: {shape: [2]}, x: {shape: [2]}},
+        {'y/0': [2, 1], 'x/0': [1, 2]}
+      ]
+    ])('offers no variable with %s', async (_reason, nodes, chunks) => {
+      serveNodes(nodes, chunks);
+      await expect(getZarrMetadata(url)).rejects.toThrow(NO_VARIABLES);
+    });
+
+    it('reads the grid and the coordinate system from the named grid mapping', async () => {
+      const wkt =
+        'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]';
+      serveNodes({
+        '': {},
+        rain: {shape: [2, 2], attrs: {...dims('y', 'x'), grid_mapping: 'my_grid'}},
+        // The named mapping wins over the conventional names.
+        crs: {shape: [], attrs: {epsg_code: 3857, GeoTransform: '0 9 0 0 0 -9'}},
+        my_grid: {shape: [], attrs: {crs_wkt: wkt, geotransform: [10, 1, 0, 20, 0, -1]}}
+      });
+      const metadata = await getZarrMetadata(url);
+      expect(metadata.variables[0].geoAttrs).toMatchObject({
+        'spatial:transform': [1, 0, 10, 0, -1, 20],
+        'proj:wkt2': wkt
+      });
+      expectBounds(metadata.bounds, [10, 18, 12, 20]);
+    });
+
+    it('takes the grid from the coordinate arrays when the grid mapping has none', async () => {
+      serveNodes(
+        {
+          '': {},
+          rain,
+          y: {shape: [2]},
+          x: {shape: [2]},
+          // Without a coordinate system or a grid, the next conventional name is read.
+          spatial_ref: {shape: [], attrs: {long_name: 'nothing useful'}},
+          crs: {shape: [], attrs: {epsg_code: 4326}}
+        },
+        {'y/0': [2, 1], 'x/0': [1, 2]}
+      );
+      const metadata = await getZarrMetadata(url);
+      expect(metadata.crs).toEqual({code: 'EPSG:4326'});
+      expectBounds(metadata.bounds, [0.5, 0.5, 2.5, 2.5]);
+    });
+
+    it('uses geographic coordinates when a grid mapping only has a grid', async () => {
+      serveNodes({
+        '': {},
+        rain: {shape: [2, 2], attrs: dims('lat', 'lon')},
+        crs: {shape: [], attrs: {GeoTransform: '10 1 0 20 0 -1'}}
+      });
+      const metadata = await getZarrMetadata(url);
+      expect(metadata.crs).toEqual({code: 'EPSG:4326'});
+      expectBounds(metadata.bounds, [10, 18, 12, 20]);
+    });
+
+    it.each([true, false])(
+      'probes for coordinates when the store has no listing (progress reported: %s)',
+      async withProgress => {
+        const {rain: root, lat, lon} = grid;
+        serveNodes({'': root, lat, lon}, axes, false);
+        const onProgress = jest.fn();
+        const metadata = await getZarrMetadata(url, withProgress ? {onProgress} : {});
+        expect(metadata.variables).toMatchObject([{path: '', name: 'data', displayName: 'data'}]);
+        expectBounds(metadata.bounds, [9.5, 18.5, 11.5, 20.5]);
+        expect(requestedPaths()).toContain('crs/.zattrs');
+        expect(onProgress.mock.calls.length > 0).toBe(withProgress);
+        // The layer opens the same root array.
+        const node = await openZarrNode(url);
+        expect(node.path).toBe('/');
+        expect(node).toMatchObject({shape: [2, 2]});
+      }
+    );
+
+    it('asks for a direct link when a store without a listing has nothing to render', async () => {
+      serveNodes({}, {}, false);
+      const onProgress = jest.fn();
+      await expect(getZarrMetadata(url, {onProgress})).rejects.toThrow(/no consolidated metadata/);
+      // Missing files do not leave the progress waiting for a response.
+      expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({phase: 'processing'}));
+    });
+
+    describe('pyramids', () => {
+      const pyramid = (...paths: string[]) => ({
+        attrs: {multiscales: [{datasets: paths.map(path => ({path}))}]}
+      });
+      const level = (size: number) => ({
+        shape: [size, size],
+        attrs: {...dims('lat', 'lon'), grid_mapping: `grid${size}`}
+      });
+      const levelGrid = (size: number) => ({
+        shape: [],
+        attrs: {GeoTransform: `0 ${8 / size} 0 8 0 ${-8 / size}`}
+      });
+      const levels: Nodes = {
+        '0': level(4),
+        '1': level(2),
+        grid4: levelGrid(4),
+        grid2: levelGrid(2)
+      };
+
+      it('reads levels that are arrays at the root of the store', async () => {
+        serveNodes({'': pyramid('0', '1'), ...levels});
+        const metadata = await getZarrMetadata(url);
+        expect(metadata.variables).toMatchObject([{path: '', nodePath: '', name: 'data'}]);
+        expect(metadata.levels.map(({path, shape}) => [path, shape])).toEqual([
+          ['0', [4, 4]],
+          ['1', [2, 2]]
+        ]);
+        expectBounds(metadata.bounds, [0, 0, 8, 8]);
+        expect(metadata.webMercatorPyramid).toBe(false);
+      });
+
+      it('names a pyramid of arrays after its group', async () => {
+        const nested = Object.entries(levels).map(([path, node]) => [`maps/rain/${path}`, node]);
+        serveNodes({'': {}, 'maps/rain': pyramid('0', '1'), ...Object.fromEntries(nested)});
+        const metadata = await getZarrMetadata(url);
+        expect(metadata.variables).toMatchObject([
+          {path: 'maps/rain', nodePath: 'maps/rain', name: 'rain'}
+        ]);
+        expect(metadata.levels.map(({path}) => path)).toEqual(['0', '1']);
+      });
+
+      it.each<[string, Nodes]>([
+        ['is missing', {}],
+        ['has no grid', {'2': {shape: [1, 1], attrs: dims('lat', 'lon')}}],
+        ['has unnamed dimensions', {'2': {shape: [1, 1]}}]
+      ])('keeps the finer levels when a coarser level %s', async (_reason, last) => {
+        serveNodes({'': pyramid('0', '1', '2'), ...levels, ...last});
+        const metadata = await getZarrMetadata(url);
+        expect(metadata.levels.map(({path}) => path)).toEqual(['0', '1']);
+      });
+
+      it('offers the arrays one by one when the first level cannot be placed', async () => {
+        serveNodes({
+          '': pyramid('broken', '0'),
+          broken: {shape: [8, 8]},
+          '0': levels['0'],
+          grid4: levels.grid4
+        });
+        const metadata = await getZarrMetadata(url);
+        expect(metadata.variables.map(({path}) => path)).toEqual(['0']);
+      });
+    });
+  });
+
+  describe('details of a variable', () => {
+    /** The declared store with changed arrays or attributes. */
+    async function metadataWith(changes: Record<string, Record<string, unknown>>) {
+      const nodes: Record<string, unknown> = {...consolidated.metadata};
+      for (const [path, change] of Object.entries(changes)) {
+        nodes[path] = {...(nodes[path] as Record<string, unknown>), ...change};
+      }
+      fetchMock.mockImplementation((request: Request) =>
+        Promise.resolve(
+          request.url.endsWith('/.zmetadata')
+            ? Response.json({...consolidated, metadata: nodes})
+            : serve(request)
+        )
+      );
+      return getZarrMetadata(url);
+    }
+
+    it.each([
+      ['actual_range', {actual_range: [1, 5], valid_min: 0, valid_max: 9}, [1, 5]],
+      ['valid_range', {valid_range: ['1', '5']}, [1, 5]],
+      [
+        'limits instead of an empty range',
+        {actual_range: [3, 3], valid_min: 0, valid_max: 9},
+        [0, 9]
+      ],
+      ['nothing from one limit', {valid_min: 0}, undefined],
+      ['nothing from reversed limits', {vmin: 9, vmax: 0}, undefined]
+    ])('reads the data range from %s', async (_source, attrs, expected) => {
+      const metadata = await metadataWith({'climate/.zattrs': attrs});
+      expect(metadata.dataRange).toEqual(expected);
+    });
+
+    it.each([
+      ['has another length', {'month/.zarray': {shape: [3], chunks: [3]}}],
+      ['cannot be read', {'month/.zarray': {dtype: '|O', filters: [{id: 'unknown'}]}}]
+    ])('keeps a dimension without values when its array %s', async (_reason, changes) => {
+      const metadata = await metadataWith(changes);
+      expect(metadata.nonSpatialDims).toEqual([{name: 'month', size: 2}]);
+      expect(metadata.timeDimension).toBeUndefined();
+    });
+
+    it('does not read a dimension that is too long for a slider', async () => {
+      const size = 20_001;
+      const metadata = await metadataWith({
+        'climate/.zarray': {shape: [size, 2, 2]},
+        'month/.zarray': {shape: [size], chunks: [size]}
+      });
+      expect(metadata.nonSpatialDims).toEqual([{name: 'month', size}]);
+      expect(
+        fetchMock.mock.calls.some(([request]) => String(request.url).endsWith('/month/0'))
+      ).toBe(false);
+    });
+
+    it('does not animate a single time step', async () => {
+      const attrs = {units: 'days since 1970-01-01'};
+      const animated = await metadataWith({'month/.zattrs': attrs});
+      expect(animated.timeDimension?.values).toEqual([DAY, 2 * DAY]);
+
+      clearZarrStoreCache();
+      const single = await metadataWith({
+        'climate/.zarray': {shape: [1, 2, 2]},
+        'month/.zarray': {shape: [1], chunks: [1]},
+        'month/.zattrs': attrs
+      });
+      expect(single.nonSpatialDims).toMatchObject([{name: 'month', values: [DAY]}]);
+      expect(single.timeDimension).toBeUndefined();
+    });
+
+    it('explains that every dimension of a declared variable needs a name', async () => {
+      await expect(
+        metadataWith({'climate/.zattrs': {_ARRAY_DIMENSIONS: undefined}})
+      ).rejects.toThrow(/"\/climate" does not name every dimension/);
+    });
+
+    it('has no zoom bounds when the coordinate system is unreadable', async () => {
+      const metadata = await metadataWithGeoAttrs({
+        'proj:code': undefined,
+        'proj:wkt2': 'unreadable'
+      });
+      expect(metadata.variable).toBe('climate');
+      expect(metadata.bounds).toBeNull();
+    });
+
+    it('uses a declared PROJJSON definition without a lookup', async () => {
+      const metadata = await metadataWithGeoAttrs({
+        'proj:code': undefined,
+        'proj:projjson': lookupDefinition
+      });
+      const bounds = metadata.bounds as number[];
+      [0, 0, 2, 2].forEach((value, i) => expect(bounds[i]).toBeCloseTo(value, 5));
+      expect(fetchMock.mock.calls.some(([request]) => typeof request === 'string')).toBe(false);
+    });
+  });
 });
 
 describe('Zarr dimension axes', () => {
@@ -886,6 +1215,13 @@ describe('Zarr dimension axes', () => {
   });
 });
 
+it('keeps no values for a coordinate that is not text or a number', () => {
+  expect(decodeZarrCoordinate('band', 2, ['red', null], {units: '1'})).toEqual({
+    dimension: {name: 'band', size: 2, units: '1'},
+    isCfTime: false
+  });
+});
+
 describe('parseCfTimeUnits', () => {
   it('parses the fixed-length units', () => {
     expect(parseCfTimeUnits('seconds since 1970-01-01')).toEqual({stepMs: 1000, originMs: 0});
@@ -919,6 +1255,12 @@ describe('parseCfTimeUnits', () => {
       stepMs: HOUR,
       originMs: Date.UTC(2020, 0, 1) - 2 * HOUR
     });
+    expect(parseCfTimeUnits('hours since 2020-01-01 00:00:00 -05')?.originMs).toBe(
+      Date.UTC(2020, 0, 1) + 5 * HOUR
+    );
+    expect(parseCfTimeUnits('hours since 2020-01-01 00:00:00 -0330')?.originMs).toBe(
+      Date.UTC(2020, 0, 1) + 3.5 * HOUR
+    );
   });
 
   it('keeps years below 100 instead of mapping them into the 1900s', () => {
@@ -1000,6 +1342,7 @@ describe('getZarrDimensionNames', () => {
     expect(getZarrDimensionNames({dimensionNames: [null, 'y', 'x'], shape: [3, 4, 5]})).toBeNull();
     expect(getZarrDimensionNames({dimensionNames: ['y', 'x'], shape: [3, 4, 5]})).toBeNull();
     expect(getZarrDimensionNames({shape: [4, 5]})).toBeNull();
+    expect(getZarrDimensionNames({attrs: {_ARRAY_DIMENSIONS: ['y', 2]}, shape: [4, 5]})).toBeNull();
   });
 });
 
