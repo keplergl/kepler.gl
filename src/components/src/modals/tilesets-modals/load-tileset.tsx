@@ -138,6 +138,7 @@ type LoadTilesetTabProps = {
     canAdd: boolean;
     loading?: boolean;
     error?: string | null;
+    warning?: string | null;
     dataset?: any;
     metadata?: any;
   }) => void;
@@ -205,6 +206,7 @@ function LoadTilesetTabFactory() {
     const [response, setResponse] = useState<MetaResponse>({});
 
     const error = response.error;
+    const warning = response.warning;
     const loading = response.loading;
     const data = response.metadata;
     const isZarr = response.dataset?.type === DatasetType.ZARR;
@@ -230,10 +232,11 @@ function LoadTilesetTabFactory() {
         canAdd: isReady(response),
         loading: Boolean(response.loading),
         error: error ? getError(error) : null,
+        warning: warning ? getError(warning) : null,
         dataset: response.dataset,
         metadata: response.metadata
       });
-    }, [error, onTilesetDraftChange, response]);
+    }, [error, warning, onTilesetDraftChange, response]);
 
     // temp patch to hide raster tile layer while in development
     const enableRasterTileLayer = getApplicationConfig().enableRasterTileLayer;
@@ -341,6 +344,7 @@ function LoadTilesetTabFactory() {
             onConfirm={createTileDataset}
             confirmText="tilesetSetup.addTilesetText"
             errorText={error && getError(error)}
+            warningText={warning && getError(warning)}
           />
         )}
       </LoadTilesetTabContainer>
