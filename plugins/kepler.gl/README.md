@@ -12,11 +12,56 @@ Use the optional **kepler.gl Live** plugin to open an editable map in a browser.
 | Start a new editable map | live-map in kepler-gl-live | Node 24, npm 11 and a local browser |
 | Direct an animated map or export a video | animation-storytelling in kepler-gl-live | Live and a browser with video export support |
 
-HTML files contain the entire input dataset, including fields outside the tooltip.
-Remove sensitive fields before sharing. Viewing requires WebGL and internet access
-to load libraries, styles, fonts and map tiles. For example, from this plugin directory run
+To run the renderer yourself, from this plugin directory run
 `python3 skills/interactive-maps/scripts/render.py point stops.csv stores.html --color-by visits`.
 Choose a fresh output filename.
+
+## Examples
+
+- “Plot the stores in stops.csv, color them by visits and save an interactive HTML map.”
+- “Where are the pickups in pickups.csv concentrated? Make a heatmap.”
+- “Map districts.geojson and color each district by its rate.”
+- “Write a Python script that loads trips.csv with pandas and animates the trips.”
+
+Files need WGS84 longitude and latitude in decimal degrees. The plugin does not
+geocode addresses or give directions.
+
+## Data and network access
+
+- The bundled renderer reads the file you name and writes one HTML file. It runs
+  locally with the Python standard library and makes no network requests. The
+  plugin has no server, account or analytics.
+- The HTML file contains the entire input dataset, including fields outside the
+  tooltip. Remove sensitive fields before sharing it.
+- Opening the HTML file requires WebGL and internet access. The browser loads
+  JavaScript, styles and fonts from `unpkg.com`, `esm.sh`, `ga.jspm.io` and
+  `d1a3f4spazzrp4.cloudfront.net`, and map tiles from `basemaps.cartocdn.com` and
+  its subdomains. These hosts receive ordinary web requests. Tile requests reveal
+  the area being viewed. The dataset stays in the page.
+- Choosing another basemap or adding remote layers in the map's side panel
+  contacts those providers too, such as `api.mapbox.com` for Mapbox styles.
+- Python scripts use the [keplergl](https://pypi.org/project/keplergl/) package,
+  which you install from PyPI. Image export also needs Playwright and Chromium.
+- Editing a connected map uses the tools of the map page you connected. If you ask
+  for a new editable map and your assistant has a WebMCP browser, it can open
+  https://kepler.gl/demo there. The plugin does not start a local server.
+
+## Troubleshooting
+
+| Problem | What to do |
+| --- | --- |
+| The renderer reports a missing or invalid `lat` or `lng` field | Pass the column names with `--lat` and `--lng`, and check for out-of-range coordinates |
+| The renderer reports that it could not convert a string to a number | Remove or fix rows with empty or non-numeric coordinates |
+| The renderer reports that the output file exists | Choose a new filename. Existing files are never overwritten |
+| The HTML page is blank | Check internet access, WebGL support and whether the hosts above are blocked |
+| Points appear in the wrong place | Check that latitude and longitude are not swapped and that the data uses WGS84 |
+
+## Support
+
+Ask questions in [GitHub Discussions](https://github.com/keplergl/kepler.gl/discussions)
+and report bugs in [GitHub Issues](https://github.com/keplergl/kepler.gl/issues).
+Report security problems privately, as described in the
+[security policy](https://github.com/keplergl/kepler.gl/security/policy).
 
 ## Install
 
@@ -193,6 +238,6 @@ Keep each plugin's version identical across its own manifests. The workflow buil
 client-specific ZIPs and a source ZIP. The base plugin includes Cursor support.
 A `plugin-v<version>` tag selects only the base plugin. A `plugin-live-v<version>`
 tag selects only Live. A version mismatch stops packaging. Check the intended
-release locally with `python3 scripts/package-plugin.py dist/check --tag plugin-v0.2.0`.
+release locally with `python3 scripts/package-plugin.py dist/check --tag plugin-v0.2.1`.
 Each build prints its ZIP paths under a separate tag directory such as
-`dist/check/plugin-v0.2.0/`. Use only the files listed for this build.
+`dist/check/plugin-v0.2.1/`. Use only the files listed for this build.

@@ -1,14 +1,31 @@
 [project]
 name = "keplergl"
 version = "0.5.0rc3"
-description = "Kepler.gl Jupyter Widget"
+description = "Interactive maps for large geospatial datasets in Jupyter and Python, powered by kepler.gl"
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 authors = [{name = "Uber Technologies, Inc."}]
+keywords = [
+    "kepler.gl",
+    "maps",
+    "interactive map",
+    "geospatial",
+    "gis",
+    "visualization",
+    "geojson",
+    "geopandas",
+    "heatmap",
+    "h3",
+    "jupyter",
+    "deck.gl",
+]
 classifiers = [
     "Framework :: Jupyter",
+    "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Topic :: Scientific/Engineering :: Visualization",
 ]
 dependencies = [
     "anywidget>=0.9.0",

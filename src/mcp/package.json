@@ -30,6 +30,10 @@
     "kepler.gl",
     "map",
     "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "geospatial",
+    "geojson",
     "ai"
   ],
   "repository": {

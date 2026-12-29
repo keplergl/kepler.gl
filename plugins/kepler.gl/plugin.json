@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kepler-gl",
-  "version": "0.2.0",
-  "description": "Create interactive HTML maps from geographic data, write Python map scripts or edit an attached WebMCP map. Common CSV and GeoJSON maps need only Python 3.9+.",
+  "version": "0.2.1",
+  "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map.",
   "author": {
     "name": "kepler.gl",
     "url": "https://github.com/keplergl"
@@ -12,23 +12,32 @@
   "license": "MIT",
   "keywords": [
     "maps",
+    "interactive map",
     "geospatial",
-    "visualization",
-    "kepler.gl",
-    "keplergl",
+    "GIS",
+    "data visualization",
+    "heatmap",
+    "choropleth",
+    "hexbin",
+    "arcs",
+    "CSV",
     "GeoJSON",
     "DataFrame",
+    "pandas",
+    "Jupyter",
     "HTML",
-    "mcp"
+    "kepler.gl",
+    "keplergl",
+    "deck.gl"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "kepler.gl",
         "shortDescription": "Create interactive HTML maps",
-        "longDescription": "Create interactive HTML maps from geographic data, write Python map scripts or edit an attached WebMCP map. Common CSV and GeoJSON maps need only Python 3.9+.",
+        "longDescription": "Turn a CSV or GeoJSON file into an interactive kepler.gl map saved as a single HTML file. Plot points, density heatmaps, hexagon counts, origin-destination arcs and regions colored by a value.\n\nFor analysts, data scientists and anyone with location data. The plugin can also write Python scripts and notebooks with the keplergl package, and edit a kepler.gl map that is already connected to the assistant.\n\nLimitations: files need WGS84 longitude and latitude. The HTML file contains the whole input dataset, so remove sensitive fields before sharing it. Opening it requires WebGL and internet access to load libraries and basemaps. The plugin does not geocode addresses or give directions.",
         "developerName": "kepler.gl",
-        "category": "Data Visualization",
+        "category": "Data & Analytics",
         "capabilities": [
           "Read",
           "Write"
@@ -41,7 +50,8 @@
         ],
         "brandColor": "#1FBAD6",
         "composerIcon": "./assets/icon-large.svg",
-        "logo": "./assets/icon-large.svg"
+        "logo": "./assets/icon-large.svg",
+        "supportURL": "https://kepler.gl/policy"
       }
     }
   }

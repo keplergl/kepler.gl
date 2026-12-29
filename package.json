@@ -2,7 +2,7 @@
   "name": "kepler.gl",
   "author": "Shan He <shan@uber.com>",
   "version": "3.3.0-alpha.48",
-  "description": "kepler.gl is a webgl based application to visualize large scale location data in the browser",
+  "description": "Interactive maps for exploring large geospatial datasets in the browser. A React component built on deck.gl and MapLibre GL",
   "license": "MIT",
   "keywords": [
     "babel",
@@ -10,7 +10,14 @@
     "react",
     "webgl",
     "visualization",
-    "deck.gl"
+    "deck.gl",
+    "map",
+    "maps",
+    "maplibre",
+    "geospatial",
+    "gis",
+    "geojson",
+    "heatmap"
   ],
   "private": true,
   "workspaces": [
