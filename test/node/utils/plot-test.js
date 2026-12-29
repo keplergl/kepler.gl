@@ -5,11 +5,13 @@ import test from 'tape';
 import sinon from 'sinon';
 import * as arrow from 'apache-arrow';
 import {TIME_INTERVALS} from '@kepler.gl/constants';
+import {processCsvData} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
 import {
   adjustValueToAnimationWindow,
   getBinThresholds,
   getTimeBins,
+  histogramFromOrdinal,
   histogramFromThreshold,
   histogramFromDomain,
   histogramFromValues,
@@ -30,7 +32,8 @@ import {
   lineChartSeriesLegend,
   PLOT_GROUP_OTHERS_NAME,
   PLOT_NUM_GROUPS_ALL,
-  MAX_PLOT_NUM_GROUPS
+  MAX_PLOT_NUM_GROUPS,
+  validateFiltersUpdateDatasets
 } from '@kepler.gl/utils';
 
 const values1 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
@@ -1795,6 +1798,162 @@ test('Utils -> numeric interval selection matches histogram row membership', t =
     );
   });
 
+  t.end();
+});
+
+// CSV rows with an empty `v` cell become null
+function restoreRangeFilter(values, plotType) {
+  const csv = ['v,n', ...values.map((value, index) => `${value ?? ''},row${index}`)].join('\n');
+  const dataset = new KeplerTable({info: {id: 'ds'}, color: [0, 0, 0]}).updateSchema(
+    processCsvData(csv)
+  );
+  const {validated} = validateFiltersUpdateDatasets(
+    {datasets: {ds: dataset}, layers: [], isMergingDatasets: {}},
+    [
+      {
+        id: 'f',
+        dataId: ['ds'],
+        name: ['v'],
+        type: 'range',
+        value: dataset.getColumnFilterProps('v').domain,
+        ...(plotType ? {plotType} : {})
+      }
+    ]
+  );
+  return validated[0];
+}
+
+const nonEmptyBins = bins =>
+  bins.filter(bin => bin.count).map(bin => [bin.x0, bin.x1, bin.count, [...bin.indexes]]);
+
+test('Utils -> range filter bins leave out empty values', t => {
+  const automatic = values => restoreRangeFilter(values).bins.ds;
+
+  t.deepEqual(
+    nonEmptyBins(automatic([-5, null, null, null, 5, 3])),
+    [
+      [-5, -4.5, 1, [0]],
+      [3, 3.5, 1, [5]],
+      [5, 5, 1, [4]]
+    ],
+    'automatic bins should not count empty values as 0'
+  );
+  t.deepEqual(
+    nonEmptyBins(automatic([-5, null, 0, null, 5, 3])),
+    [
+      [-5, -4.5, 1, [0]],
+      [0, 0.5, 1, [2]],
+      [3, 3.5, 1, [5]],
+      [5, 5, 1, [4]]
+    ],
+    'automatic bins should count only the real 0'
+  );
+  t.deepEqual(
+    nonEmptyBins(automatic([1, null, 5, 3])),
+    [
+      [1, 1.1, 1, [0]],
+      [3, 3.1, 1, [3]],
+      [5, 5, 1, [2]]
+    ],
+    'automatic bins should leave out empty values when the domain excludes 0'
+  );
+  t.deepEqual(
+    automatic([-5, null, 0, null, 5, 3]).map(({x0, x1}) => [x0, x1]),
+    automatic([-5, 0, 5, 3]).map(({x0, x1}) => [x0, x1]),
+    'empty values should not change the automatic bin edges'
+  );
+
+  const byInterval = values => {
+    const filter = restoreRangeFilter(values, {type: 'histogram', numericInterval: 2});
+    t.equal(filter.plotType.numericInterval, 2, 'should keep the numeric interval');
+    return filter.bins.ds;
+  };
+
+  t.deepEqual(
+    byInterval([-4, null, null, 4, 3]).map(bin => [bin.x0, bin.x1, bin.count, [...bin.indexes]]),
+    [
+      [-4, -2, 1, [0]],
+      [-2, 0, 0, []],
+      [0, 2, 0, []],
+      [2, 4, 1, [4]],
+      [4, 4, 1, [3]]
+    ],
+    'interval bins should not count empty values as 0'
+  );
+  t.deepEqual(
+    nonEmptyBins(byInterval([-4, null, 0, null, 4, 3])),
+    [
+      [-4, -2, 1, [0]],
+      [0, 2, 1, [2]],
+      [2, 4, 1, [5]],
+      [4, 4, 1, [4]]
+    ],
+    'interval bins should count only the real 0'
+  );
+  t.deepEqual(
+    nonEmptyBins(byInterval([2, null, 6, 5])),
+    [
+      [2, 4, 1, [0]],
+      [4, 6, 1, [3]],
+      [6, 6, 1, [2]]
+    ],
+    'interval bins should leave out empty values when the domain excludes 0'
+  );
+
+  t.end();
+});
+
+test('Utils -> time bins leave out empty values', t => {
+  const hour = 3600000;
+  const mappedValue = [-hour, null, 0, undefined, hour];
+  const dataset = {
+    ...mockGpuPlotDataset(
+      mappedValue.map(value => [value]),
+      ['time']
+    ),
+    getColumnField: () => ({filterProps: {mappedValue}})
+  };
+  const filter = {dataId: ['dsA'], name: ['time'], domain: [-hour, hour]};
+
+  t.deepEqual(
+    nonEmptyBins(getTimeBins(filter, {dsA: dataset}, '1-hour').dsA['1-hour']),
+    [
+      [-hour, 0, 1, [0]],
+      [0, hour, 1, [2]],
+      [hour, 2 * hour, 1, [4]]
+    ],
+    'should not count empty times at the epoch'
+  );
+  t.end();
+});
+
+test('Utils -> color scale histograms leave out empty values', t => {
+  const numbers = [-5, null, 0, undefined, 5];
+  const numberBins = histogramFromValues([0, 1, 2, 3, 4], 2, index => numbers[index]);
+  t.deepEqual(
+    numberBins.flatMap(bin => [...bin.indexes]),
+    [0, 2, 4],
+    'histogramFromValues should not count empty values as 0'
+  );
+  t.deepEqual(
+    histogramFromValues([-5, null, 0, 5], 2).flatMap(bin => [...bin.indexes]),
+    [-5, 0, 5],
+    'histogramFromValues should leave out empty values without an accessor'
+  );
+
+  const strings = ['0', null, '1', undefined, '2'];
+  t.deepEqual(
+    histogramFromOrdinal(['0', '1', '2'], [0, 1, 2, 3, 4], index => strings[index]).map(bin => [
+      bin.x0,
+      [...bin.indexes]
+    ]),
+    [
+      ['0', [0]],
+      ['1', [2]],
+      ['2', [4]]
+    ],
+    'histogramFromOrdinal should not count empty values as "0"'
+  );
   t.end();
 });
 

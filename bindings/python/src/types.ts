@@ -10,6 +10,16 @@ export interface KeplerGlWidgetModel {
   mapbox_token: string;
   theme: string;
   app_name: string;
+  /** Number of configs assigned in Python. */
+  _config_revision: number;
+}
+
+/** Python's confirmation of a config that a view sent. */
+export interface ConfigReceivedMessage {
+  type: 'config_received';
+  id: string;
+  /** Left out when Python has assigned a newer config. */
+  config?: KeplerGlConfig;
 }
 
 export interface DatasetPayload {

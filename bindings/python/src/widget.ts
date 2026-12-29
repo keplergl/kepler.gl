@@ -9,7 +9,8 @@ import {App} from './components/App';
 import {configureWidgetTable} from './utils/widget-table';
 import {processDataset} from './utils/data';
 import {clearConfigSections, finishConfigMerge} from './utils/assign-config';
-import type {WidgetModel, DatasetPayload} from './types';
+import type {ConfigSync} from './utils/config-sync';
+import type {DatasetPayload, WidgetModel} from './types';
 import type {AddDataToMapPayload} from '@kepler.gl/types';
 import {addDataToMap, removeDataset, wrapTo} from '@kepler.gl/actions';
 import KeplerGlSchema from '@kepler.gl/schemas';
@@ -38,11 +39,14 @@ export class KeplerGlWidget {
   private previousConfigHash = '';
   private mapUpdateCounter = 0;
   private isSyncingConfig = false;
+  private configSyncScheduled = false;
+  // Datasets that the initial load is putting on the map.
+  private initialDatasets: string[] = [];
   private loadedDatasetHashes: Map<string, string> = new Map();
   private initialLoadVersion = 0;
   private initialLoadPending = true;
 
-  constructor(model: WidgetModel, el: HTMLElement) {
+  constructor(model: WidgetModel, el: HTMLElement, private readonly configSync: ConfigSync) {
     debug('KeplerGlWidget constructor');
     this.model = model;
     this.el = el;
@@ -61,7 +65,7 @@ export class KeplerGlWidget {
         this.registered = true;
         this.dataLoad = this.loadInitial().catch(reportDataLoadError);
       }
-      this.syncConfigToPython(instanceState);
+      this.scheduleConfigSync();
     });
     this.root.render(
       React.createElement(Provider, {
@@ -133,10 +137,17 @@ export class KeplerGlWidget {
         this.previousConfigHash = JSON.stringify(config);
       }
       const action = addDataToMap(payload as AddDataToMapPayload);
-      await this.dispatchDatasetLoad(
-        action,
-        datasets.map(({info}) => [info.id, JSON.stringify(data[info.id])])
-      );
+      this.initialDatasets = datasets.map(({info}) => info.id);
+      try {
+        await this.dispatchDatasetLoad(
+          action,
+          datasets.map(({info}) => [info.id, JSON.stringify(data[info.id])])
+        );
+      } finally {
+        // A dataset that failed to load must not hold back later changes.
+        this.initialDatasets = [];
+        this.scheduleConfigSync();
+      }
       debug('loadInitial: dispatched addDataToMap with datasets + config');
     }
   }
@@ -256,16 +267,16 @@ export class KeplerGlWidget {
       } finally {
         this.isSyncingConfig = false;
       }
-      // A sync sent before this config arrived reaches Python after the assignment and would
-      // undo it. Send the config back, so that it is also the last one Python receives.
-      // The copy matters: Jupyter does not send a value that it is currently delivering.
-      this.model.set('config', {...config});
-      this.model.save_changes();
     }
   }
 
-  private syncConfigToPython(instanceState: unknown) {
-    if (this.isSyncingConfig) {
+  /**
+   * Sync the config once the current store update is complete. Other views of the widget apply it
+   * to their own stores right away, and kepler.gl queues the tasks of all stores on a page
+   * together: updating a store inside another one's update would take over its pending tasks.
+   */
+  private scheduleConfigSync() {
+    if (this.isSyncingConfig || this.configSyncScheduled) {
       return;
     }
 
@@ -275,14 +286,27 @@ export class KeplerGlWidget {
       return;
     }
 
+    this.configSyncScheduled = true;
+    Promise.resolve().then(() => {
+      this.configSyncScheduled = false;
+      this.syncConfigToPython();
+    });
+  }
+
+  private syncConfigToPython() {
+    const instanceState = this.store.getState().keplerGl[KEPLER_ID];
+    if (!this.registered || !instanceState) return;
+    // Until its datasets are on the map, a view has no layers to share.
+    const {datasets} = instanceState.visState;
+    if (this.initialDatasets.some(id => !datasets[id])) return;
+
     const configToSave = KeplerGlSchema.getConfigToSave(instanceState);
     const hash = JSON.stringify(configToSave);
 
     if (hash !== this.previousConfigHash) {
       debug('Config changed, syncing to Python');
       this.previousConfigHash = hash;
-      this.model.set('config', configToSave);
-      this.model.save_changes();
+      this.configSync.push(configToSave);
     }
   }
 }

@@ -3,31 +3,38 @@
 
 import type {WidgetModel} from './types';
 import {KeplerGlWidget} from './widget';
+import {ConfigSync} from './utils/config-sync';
 import './styles.css';
 
-export default {
-  initialize(_context: {model: WidgetModel}) {
-    // Each rendered view owns its subscriptions and cleans them up on unmount.
-    return () => undefined;
-  },
+// anywidget calls this once for each widget model, and `render` for each displayed view of it.
+export default () => {
+  let configSync: ConfigSync;
 
-  render({model, el}: {model: WidgetModel; el: HTMLElement}) {
-    const widget = new KeplerGlWidget(model, el);
-    widget.mount();
+  return {
+    initialize({model}: {model: WidgetModel}) {
+      configSync = new ConfigSync(model);
+      // Each rendered view owns its subscriptions and cleans them up on unmount.
+      return () => configSync.dispose();
+    },
 
-    const onDataChange = () => widget.onDataChange();
-    const onConfigChange = () => widget.onConfigChange();
-    const onHeightChange = () => widget.onHeightChange();
+    render({model, el}: {model: WidgetModel; el: HTMLElement}) {
+      const widget = new KeplerGlWidget(model, el, configSync);
+      widget.mount();
 
-    model.on('change:data', onDataChange);
-    model.on('change:config', onConfigChange);
-    model.on('change:height', onHeightChange);
+      const onDataChange = () => widget.onDataChange();
+      const onConfigChange = () => widget.onConfigChange();
+      const onHeightChange = () => widget.onHeightChange();
 
-    return () => {
-      model.off('change:data', onDataChange);
-      model.off('change:config', onConfigChange);
-      model.off('change:height', onHeightChange);
-      widget.unmount();
-    };
-  }
+      model.on('change:data', onDataChange);
+      model.on('change:config', onConfigChange);
+      model.on('change:height', onHeightChange);
+
+      return () => {
+        model.off('change:data', onDataChange);
+        model.off('change:config', onConfigChange);
+        model.off('change:height', onHeightChange);
+        widget.unmount();
+      };
+    }
+  };
 };
