@@ -521,6 +521,8 @@ export function isLayerVisible(layer, mapLayers, animationTimeMs?: number | null
 
 // Prepare a dict of layers rendered by the deck.gl
 // Note, isVisible: false layer is passed to deck.gl here
+// A layer disabled by an error is not: deck.gl would keep its state and, after a reset,
+// skip a url that it has already tried to load.
 // return {[id]: true \ false}
 export function prepareLayersForDeck(
   layers: Layer[],
@@ -531,6 +533,7 @@ export function prepareLayersForDeck(
     layers.map((layer, idx) => [
       layer.id,
       layer.overlayType === OVERLAY_TYPE_CONST.deckgl &&
+        (layer.isValid !== false || layer.config.isVisible) &&
         isLayerRenderable(layer, layerData[idx], animationTimeMs)
     ])
   );
