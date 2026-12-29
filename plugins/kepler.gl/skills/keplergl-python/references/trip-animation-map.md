@@ -128,6 +128,7 @@ map_1.save_to_html(file_name='trip_map_styled.html')
 | `columns.geojson` | Must be `'_geojson'` for GeoJSON data |
 | `visConfig.trailLength` | Trail length in seconds |
 | `visConfig.thickness` | Line width |
+| `animationConfig.currentTime` | Time shown when the map opens, in epoch milliseconds even if the coordinates use seconds. `None` starts at the first timestamp |
 | `animationConfig.speed` | Playback speed multiplier |
 | `visualChannels.colorField` | Property to map to color |
 
@@ -136,3 +137,4 @@ map_1.save_to_html(file_name='trip_map_styled.html')
 - The animation will auto-play when the HTML is opened in a browser.
 - `trailLength` controls how many seconds of trail are visible behind the moving point.
 - Coordinates must include timestamps as the 4th value: `[lng, lat, alt, timestamp]`.
+- For `save_to_image()`, set `animationConfig.currentTime` to a moment during the trips, such as the middle. At the first timestamp there is no trail to draw, so the image shows an empty basemap.

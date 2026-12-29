@@ -7,7 +7,7 @@ Use the optional **kepler.gl Live** plugin to open an editable map in a browser.
 | Request | Skill | Requirements |
 | --- | --- | --- |
 | CSV points, heatmaps, hexagons, arcs and GeoJSON | [interactive-maps](skills/interactive-maps/SKILL.md) | Python 3.9+ standard library |
-| Python scripts, DataFrames or custom layers | [keplergl-python](skills/keplergl-python/SKILL.md) | keplergl >= 0.4.0 |
+| Python scripts, DataFrames or custom layers | [keplergl-python](skills/keplergl-python/SKILL.md) | keplergl >= 0.5.0 |
 | Edit a connected WebMCP or manually configured map | [kepler-gl-app](skills/kepler-gl-app/SKILL.md) | Existing map connection |
 | Start a new editable map | live-map in kepler-gl-live | Node 24, npm 11 and a local browser |
 | Direct an animated map or export a video | animation-storytelling in kepler-gl-live | Live and a browser with video export support |
@@ -238,6 +238,6 @@ Keep each plugin's version identical across its own manifests. The workflow buil
 client-specific ZIPs and a source ZIP. The base plugin includes Cursor support.
 A `plugin-v<version>` tag selects only the base plugin. A `plugin-live-v<version>`
 tag selects only Live. A version mismatch stops packaging. Check the intended
-release locally with `python3 scripts/package-plugin.py dist/check --tag plugin-v0.2.1`.
+release locally with `python3 scripts/package-plugin.py dist/check --tag plugin-v0.2.2`.
 Each build prints its ZIP paths under a separate tag directory such as
-`dist/check/plugin-v0.2.1/`. Use only the files listed for this build.
+`dist/check/plugin-v0.2.2/`. Use only the files listed for this build.
