@@ -10,10 +10,10 @@ Use this workflow for Python or custom map requests. For simple HTML maps from C
 ## Installation
 
 ```bash
-pip install keplergl
+pip install 'keplergl>=0.5.0'
 ```
 
-Requires `keplergl >= 0.4.0`. Earlier versions use a different widget/serialization API and the examples in this skill will not work. Requirements: Python >= 3.9. Dependencies (`pandas`, `geopandas`, `shapely`) are installed automatically.
+Requires `keplergl >= 0.5.0`. Earlier versions lack image export, the GeoDataFrame trip helper, and the contour, Voronoi and camera tour support described in this skill. Requirements: Python >= 3.9. Dependencies (`pandas`, `geopandas`, `shapely`) are installed automatically.
 
 ## Instructions
 
@@ -67,7 +67,7 @@ argument. Pass `center_map=False` to preserve a saved latitude, longitude, and z
 
 Writes a PNG from a notebook or a plain Python script. No widget has to be displayed. The image is a new render of the same data and config as `save_to_html()`, captured by kepler.gl's Export Image action in headless Chromium.
 
-Requires `pip install 'keplergl[image]'` and `python -m playwright install chromium`, plus network access to the kepler.gl CDN and basemap tiles. `width` and `height` are PNG pixels (each edge 1–8192, product ≤ 25,000,000), not the notebook widget height. `legend=True` draws the legend. `file_name=None` returns the PNG bytes without writing a file. `center_map` follows `save_to_html()`.
+Requires `pip install 'keplergl[image]>=0.5.0'` and `python -m playwright install chromium`, plus network access to the kepler.gl CDN and basemap tiles. `width` and `height` are PNG pixels (each edge 1–8192, product ≤ 25,000,000), not the notebook widget height. `legend=True` draws the legend. `file_name=None` returns the PNG bytes without writing a file. `center_map` follows `save_to_html()`. A trip map is captured at the start of its animation, before any trail is visible, unless the config sets `animationConfig.currentTime`; see [Trip Animation Map](references/trip-animation-map.md).
 
 ```python
 map_1.save_to_image(file_name='cities.png', width=1600, height=900, legend=True)

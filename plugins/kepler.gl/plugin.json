@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kepler-gl",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map.",
   "author": {
     "name": "kepler.gl",

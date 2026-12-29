@@ -2,7 +2,7 @@
   "name": "kepler-gl",
   "displayName": "kepler.gl",
   "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "author": {
     "name": "kepler.gl"
   },
