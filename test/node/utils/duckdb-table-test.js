@@ -824,3 +824,97 @@ test('restoreGeoarrowMetadata -> names the geometry type of each column', t => {
   );
   t.end();
 });
+
+test('restoreGeoarrowMetadata -> uses a saved name only when it fits the column type', t => {
+  const list = type => new arrow.List(new arrow.Field('item', type));
+  const point = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
+  const line = list(point);
+  const polygon = list(line);
+  const cases = [
+    ['multipoint', line, 'geoarrow.multipoint', 'geoarrow.multipoint'],
+    ['multilinestring', polygon, 'geoarrow.multilinestring', 'geoarrow.multilinestring'],
+    ['linestring', line, 'geoarrow.linestring', 'geoarrow.linestring'],
+    ['unsaved_line', line, undefined, 'geoarrow.linestring'],
+    ['unsaved_polygon', polygon, undefined, 'geoarrow.polygon'],
+    ['geometry', line, 'geoarrow.wkb', 'geoarrow.linestring'],
+    ['point_as_multipoint', point, 'geoarrow.multipoint', 'geoarrow.point'],
+    ['polygon_as_multipoint', polygon, 'geoarrow.multipoint', 'geoarrow.polygon'],
+    ['binary_as_multipoint', new arrow.Binary(), 'geoarrow.multipoint', undefined],
+    ['number_as_multipoint', new arrow.Float64(), 'geoarrow.multipoint', undefined]
+  ];
+  const schema = new arrow.Schema(cases.map(([name, type]) => new arrow.Field(name, type)));
+  const saved = Object.fromEntries(cases.flatMap(([name, , ext]) => (ext ? [[name, ext]] : [])));
+  restoreGeoarrowMetadata({schema}, saved);
+
+  cases.forEach(([name, , savedName, expected], i) => {
+    t.equal(
+      schema.fields[i].metadata.get('ARROW:extension:name'),
+      expected,
+      `${name}: saved ${savedName} gives ${expected}`
+    );
+  });
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> Arrow import keeps multipoint and multilinestring columns', async t => {
+  const list = type => new arrow.List(new arrow.Field('item', type));
+  const point = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()));
+  const createTable = () =>
+    new arrow.Table({
+      // The name alone suggests WKB, so the saved extension has to win.
+      geometry: arrow.vectorFromArray(
+        [
+          [
+            [1, 2],
+            [3, 4]
+          ]
+        ],
+        list(point)
+      ),
+      routes: arrow.vectorFromArray(
+        [
+          [
+            [
+              [1, 2],
+              [3, 4]
+            ]
+          ]
+        ],
+        list(list(point))
+      )
+    });
+  const source = createTable();
+  source.schema.fields[0].metadata.set('ARROW:extension:name', 'geoarrow.multipoint');
+  source.schema.fields[1].metadata.set('ARROW:extension:name', 'geoarrow.multilinestring');
+  const connection = {
+    insertArrowTable: async () => undefined,
+    query: async sql => {
+      if (sql.startsWith('PRAGMA')) {
+        return arrow.tableFromArrays({
+          name: ['geometry', 'routes'],
+          type: ['DOUBLE[2][]', 'DOUBLE[2][][]']
+        });
+      }
+      // DuckDB returns the same columns without the extension names.
+      return sql.startsWith('SELECT') ? createTable() : new arrow.Table();
+    },
+    close: async () => undefined
+  };
+  const table = new KeplerGlDuckDbTable({
+    info: {id: 'native', label: 'Native'},
+    metadata: {format: 'arrow'}
+  });
+  await withDatabase({connect: async () => connection}, () =>
+    table.importData({data: {rows: source}})
+  );
+
+  t.deepEqual(
+    table.fields.map(f => [f.name, f.type, f.metadata.get('ARROW:extension:name')]),
+    [
+      ['geometry', 'geoarrow', 'geoarrow.multipoint'],
+      ['routes', 'geoarrow', 'geoarrow.multilinestring']
+    ],
+    'reads the geometry types saved before the import'
+  );
+  t.end();
+});

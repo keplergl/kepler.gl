@@ -512,30 +512,47 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 }
 
 /**
+ * Native GeoArrow encodings, in the order they are guessed from the column type.
+ * MultiPoint has the same structure as LineString, and MultiLineString as Polygon,
+ * so those two are only recognized by their saved extension name.
+ */
+const NATIVE_GEOARROW_TYPES: [string, (type: arrow.DataType) => boolean][] = [
+  [GEOARROW_EXTENSIONS.POINT, isGeoArrowPoint],
+  [GEOARROW_EXTENSIONS.LINESTRING, isGeoArrowLineString],
+  [GEOARROW_EXTENSIONS.POLYGON, isGeoArrowPolygon],
+  [GEOARROW_EXTENSIONS.MULTIPOINT, isGeoArrowMultiPoint],
+  [GEOARROW_EXTENSIONS.MULTILINESTRING, isGeoArrowMultiLineString],
+  [GEOARROW_EXTENSIONS.MULTIPOLYGON, isGeoArrowMultiPolygon]
+];
+
+/**
  * Try to restore geoarrow metadata lost during DuckDb ingestion.
- * Note that this function can generate wrong geometry types.
+ * A saved extension name is used when it fits the column type. Otherwise the type is guessed
+ * from the structure, which reads MultiPoint as LineString and MultiLineString as Polygon.
  * @param arrowTable Arrow table to update.
- * @param geoarrowMetadata A map with field names that usually used to store geoarrow geometry.
+ * @param geoarrowMetadata A map of field names to their saved or suggested geoarrow extension names.
  */
 export const restoreGeoarrowMetadata = (
   arrowTable: arrow.Table,
   geoarrowMetadata: Record<string, string>
 ) => {
   arrowTable.schema.fields.forEach(f => {
-    if (arrow.DataType.isBinary(f.type) && geoarrowMetadata[f.name]) {
-      f.metadata.set(GEOARROW_METADATA_KEY, geoarrowMetadata[f.name]);
-    } else if (isGeoArrowPoint(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.POINT);
-    } else if (isGeoArrowLineString(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.LINESTRING);
-    } else if (isGeoArrowPolygon(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.POLYGON);
-    } else if (isGeoArrowMultiPoint(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.MULTIPOINT);
-    } else if (isGeoArrowMultiLineString(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.MULTILINESTRING);
-    } else if (isGeoArrowMultiPolygon(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.MULTIPOLYGON);
+    const savedExtension = geoarrowMetadata[f.name];
+
+    if (arrow.DataType.isBinary(f.type)) {
+      const isNative = NATIVE_GEOARROW_TYPES.some(([name]) => name === savedExtension);
+      if (savedExtension && !isNative) {
+        f.metadata.set(GEOARROW_METADATA_KEY, savedExtension);
+      }
+      return;
+    }
+
+    const matches = NATIVE_GEOARROW_TYPES.filter(([, isType]) => isType(f.type)).map(
+      ([name]) => name
+    );
+    const extension = matches.includes(savedExtension) ? savedExtension : matches[0];
+    if (extension) {
+      f.metadata.set(GEOARROW_METADATA_KEY, extension);
     }
   });
 };
