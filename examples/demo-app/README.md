@@ -81,7 +81,7 @@ HuggingFaceClientId=<your_hugging_face_client_id>
 
 For Google Drive, create an OAuth 2.0 **Web application** client in [Google Cloud Console](https://console.cloud.google.com/), enable the **Google Drive API**, and add your demo-app origin (e.g. `http://localhost:8080`) to Authorized JavaScript origins. Only the client ID is required (no API key).
 
-For Hugging Face, which publishes exported HTML maps as public [static Spaces](https://huggingface.co/docs/hub/spaces-sdks-static), create an OAuth app **without a client secret** in [your Hugging Face settings](https://huggingface.co/settings/applications/new). Enable the `contribute-repos` scope and add `<demo-app origin>/auth` (e.g. `http://localhost:8080/auth`) as a redirect URL. Set the client ID as `HuggingFaceClientId` in `.env`, or in the runtime [`config.json`](#optional-runtime-configjson) as `credentials.HuggingFaceClientId`. Without a client ID, the publish section is hidden.
+For Hugging Face, which publishes exported HTML maps as public [static Spaces](https://huggingface.co/docs/hub/spaces-sdks-static), create an OAuth app **without a client secret** in [your Hugging Face settings](https://huggingface.co/settings/applications/new). Enable the `contribute-repos` scope and add `<demo-app origin>/auth` (e.g. `http://localhost:8080/auth`) as a redirect URL. Set the client ID as `HuggingFaceClientId` in `.env`, or in the runtime [`config.json`](#optional-runtime-configjson) as `credentials.HuggingFaceClientId`. Without a client ID, the Publish destination is hidden.
 
 #### 3. Start the app
 

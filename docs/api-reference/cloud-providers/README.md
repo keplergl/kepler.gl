@@ -33,7 +33,7 @@ Cloud-providers providers can implement the following properties
 | `uploadMap` | Method called to upload map to storage | required |
 | `listMaps` | Method called to load a catalog of maps saved by the current user | required |
 | `downloadMap` | Method called to download a specific map | required |
-| `canPublishHtml` | To offer the provider under "Publish to the web" when exporting an HTML map |
+| `canPublishHtml` | To offer the provider when the destination of an HTML map export is "Publish" |
 | `publishHtml` | Method called to publish an exported HTML map as a public web page | required if `canPublishHtml` returns `true` |
 
 

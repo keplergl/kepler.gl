@@ -1094,6 +1094,7 @@ export default {
       formatHelpLabel: 'حول تنسيقي HTML و JSON',
       formatHtmlHelp: 'خريطة تفاعلية مستقلة يمكنك فتحها في المتصفح.',
       formatJsonHelp: 'بيانات الخريطة وتهيئتها التي يمكنك إعادة فتحها في kepler.gl.',
+      destinationTitle: 'الوجهة',
       localPMTilesNotice:
         'تبقى ملفات PMTiles المحلية على جهازك. بعد فتح الخريطة المصدَّرة، استخدم «إضافة بيانات ← تحميل الملفات» لإعادة إضافة الملفات بأسمائها الأصلية.',
       mapDetailsTitle: 'تفاصيل الخريطة',

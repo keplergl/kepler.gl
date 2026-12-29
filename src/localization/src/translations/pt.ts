@@ -1105,6 +1105,7 @@ export default {
       formatHelpLabel: 'Sobre os formatos HTML e JSON',
       formatHtmlHelp: 'Um mapa interativo independente que você pode abrir em um navegador.',
       formatJsonHelp: 'Dados e configuração do mapa que você pode reabrir no kepler.gl.',
+      destinationTitle: 'Destino',
       localPMTilesNotice:
         'Os arquivos PMTiles locais permanecem no seu dispositivo. Após abrir o mapa exportado, use Adicionar Dados → Carregar arquivos para adicionar novamente os arquivos com seus nomes originais.',
       mapDetailsTitle: 'Detalhes do mapa',

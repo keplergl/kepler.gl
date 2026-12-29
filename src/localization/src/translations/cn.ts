@@ -1035,6 +1035,7 @@ export default {
       formatHelpLabel: '关于 HTML 和 JSON 格式',
       formatHtmlHelp: '可在浏览器中打开的独立交互式地图。',
       formatJsonHelp: '可在 kepler.gl 中重新打开的地图数据和配置。',
+      destinationTitle: '导出目标',
       localPMTilesNotice:
         '本地 PMTiles 文件会保留在您的设备上。打开导出的地图后，请使用“添加数据 → 上传文件”以原文件名重新添加这些文件。',
       mapDetailsTitle: '地图详情',
