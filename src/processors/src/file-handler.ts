@@ -778,10 +778,11 @@ const COLUMN_SAMPLE_ROWS = 1000;
 const COLUMN_SAMPLE_LENGTH = 60;
 
 /** Collect original values before parsing, which can drop leading zeros or replace text. */
-function getColumnSamples(records: unknown[]): Record<string, string[]> {
+function getColumnSamples(records: unknown[], isGeojson: boolean): Record<string, string[]> {
   // A column can be named after an Object.prototype member, such as `constructor`.
   const samples: Record<string, string[]> = Object.create(null);
-  for (const record of records.slice(0, COLUMN_SAMPLE_ROWS)) {
+  for (const item of records.slice(0, COLUMN_SAMPLE_ROWS)) {
+    const record = isGeojson ? (item as Feature | null)?.properties : item;
     if (!isPlainObject(record)) continue;
     for (const [name, value] of Object.entries(record)) {
       samples[name] ??= [];
@@ -874,9 +875,7 @@ export async function processFileData({
       const nativeJson = 'jsonpath' in content || content.mimeType === 'application/x-ndjson';
       const processFeatures = nativeJson ? processGeojson : processConvertedGeojson;
       processor = () => processFeatures(geojsonData, options);
-      records = (isFeatureCollection(geojsonData) ? geojsonData.features : [geojsonData]).map(
-        feature => feature.properties
-      );
+      records = isFeatureCollection(geojsonData) ? geojsonData.features : [geojsonData];
     } else if (isRowObject(data)) {
       format = DATASET_FORMATS.row;
       processor = processTable;
@@ -894,10 +893,13 @@ export async function processFileData({
     }
   }
   if (format && processor) {
-    const samples = content.sourceFile && records ? getColumnSamples(records) : undefined;
+    let samples: Record<string, string[]> | undefined;
     // eslint-disable-next-line no-useless-catch
     let result;
     try {
+      if (content.sourceFile && Array.isArray(records)) {
+        samples = getColumnSamples(records, format === DATASET_FORMATS.geojson);
+      }
       result =
         format === DATASET_FORMATS.arrow && content.skipArrowCompact
           ? await processArrowBatches(data as any, {compact: false})

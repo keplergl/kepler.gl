@@ -6524,9 +6524,10 @@ export const changeStagedColumnTypesUpdater = (
   state: VisState,
   {datasetId, fieldTypes}: VisStateActions.ChangeStagedColumnTypesUpdaterAction
 ): VisState => {
-  const item: FileCacheItem | undefined = state.stagedToAdd?.find(
-    staged => staged.info?.id === datasetId && staged.columnTypes
-  );
+  // Adding several files with the same name keeps the newest one.
+  const item: FileCacheItem | undefined = state.stagedToAdd
+    ?.filter(staged => staged.info?.id === datasetId && staged.columnTypes)
+    .pop();
   if (!item?.columnTypes) {
     return state;
   }

@@ -278,11 +278,14 @@ function stagedByteSize(metadata?: {size?: number}): number | null {
 
 type StagedDataset = NonNullable<FileUploadProps['stagedToAdd']>[number];
 
+/** Add Data keeps the newest of several files with the same name, so describe that one. */
 function findStagedFile(
   staged: FileUploadProps['stagedToAdd'],
   fileName: string
 ): StagedDataset | undefined {
-  return (staged || []).find(item => item?.info?.label === fileName && !item?.metadata?.source);
+  return (staged || [])
+    .filter(item => item?.info?.label === fileName && !item?.metadata?.source)
+    .pop();
 }
 
 /** Card props for a staged file whose column types can still be changed. */
@@ -588,6 +591,7 @@ function FileUploadFactory() {
           return;
         }
         const key = source || name;
+        const staged = source ? item : findStagedFile(stagedToAdd, name);
         seen.add(key);
         uploadItems.push(
           selectionFor(
@@ -598,10 +602,10 @@ function FileUploadFactory() {
               percent: 1,
               isSuccess: true,
               isLarge: isLargeDatasetUpload({
-                rows: countDatasetRows(item.data),
-                bytes: stagedByteSize(item.metadata)
+                rows: countDatasetRows(staged?.data),
+                bytes: stagedByteSize(staged?.metadata)
               }),
-              ...columnTypesProps(intl, item, onChangeColumnTypes)
+              ...columnTypesProps(intl, staged, onChangeColumnTypes)
             },
             key,
             true

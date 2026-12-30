@@ -72,6 +72,19 @@ describe('reparseWithColumnTypes', () => {
     ]);
   });
 
+  test.each([undefined, {file: new File([''], 'bad.geojson')}])(
+    'explains that GeoJSON is not valid, with and without a kept file',
+    async sourceFile => {
+      const data = {type: 'FeatureCollection', features: {a: 1}};
+      await expect(
+        processFileData({
+          content: {data, fileName: 'bad.geojson', sourceFile} as any,
+          fileCache: []
+        })
+      ).rejects.toThrow('File is not a valid GeoJSON');
+    }
+  );
+
   test('fails when the original file was not kept', async () => {
     await expect(
       reparseWithColumnTypes({item: {data: {}, info: {label: 'a', format: 'row'}}, fieldTypes: {}})

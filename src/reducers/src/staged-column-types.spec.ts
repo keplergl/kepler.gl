@@ -74,6 +74,25 @@ describe('column types of staged files', () => {
     expect(dataContainer.rowAsArray(0)).toEqual(['01234', '8a2a1072b59ffff', 1]);
   });
 
+  test('changes the newest file when the same name is dropped twice', async () => {
+    setEnabled(true);
+    const {store, visState, staged} = await stageCsv('zip\n01234\n');
+    const {id} = staged().info;
+    const newest = () => visState().stagedToAdd![1];
+    store.dispatch(
+      loadFiles([new File(['zip\n05678\n'], 'codes.csv')], stageLoadedFiles, {
+        deferAddToMap: true
+      })
+    );
+    await waitFor(() => Boolean(newest()));
+
+    store.dispatch(changeStagedColumnTypes(id, {zip: 'string'}));
+    await waitFor(() => !newest().columnTypes.requestId);
+    store.dispatch(loadFilesSuccess(visState().stagedToAdd!));
+    await waitFor(() => Boolean(visState().datasets[id]));
+    expect(visState().datasets[id].dataContainer.rowAsArray(0)).toEqual(['05678']);
+  });
+
   test('drops a result that arrives after the files were discarded', async () => {
     setEnabled(true);
     const {store, visState, staged} = await stageCsv('zip\n01234\n');

@@ -768,6 +768,20 @@ describe('column types of a staged file', () => {
     expect(view.getByRole('button', {name: 'Add Data'})).toBeEnabled();
   });
 
+  test('describes the newest file when the same name is dropped twice', () => {
+    const view = renderModal({
+      onChangeColumnTypes: jest.fn(),
+      stagedToAdd: [
+        stagedFile({}, {invalidCount: 3}),
+        stagedFile({samples: {zip: ['05678'], day: []}})
+      ]
+    });
+    expect(view.queryByRole('status')).not.toBeInTheDocument();
+    fireEvent.click(view.getByRole('button', typesToggle));
+    expect(view.getByText('05678')).toBeInTheDocument();
+    expect(view.queryByText('01234')).not.toBeInTheDocument();
+  });
+
   test('shows no toggle for files without selectable types', () => {
     const {columnTypes: _columnTypes, ...file} = stagedFile();
     const view = renderModal({onChangeColumnTypes: jest.fn(), stagedToAdd: [file]});
