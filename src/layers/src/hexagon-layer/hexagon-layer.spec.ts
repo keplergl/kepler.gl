@@ -121,6 +121,13 @@ test('a flat grid cell draws one face, so it blends once at the layer opacity', 
   });
 });
 
+test('a 3D hexagon cell hides its far walls, so it blends once at the layer opacity', () => {
+  expect(renderCells(createLayer(), [0, 1]).props.parameters).toMatchObject({
+    cullMode: 'back',
+    depthTest: true
+  });
+});
+
 test('starts linear point-count heights at zero only when opted in', () => {
   const layer = createLayer();
   const latitudes = [0, 1, 1, 2, 2, 2];

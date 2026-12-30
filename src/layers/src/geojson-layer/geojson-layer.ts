@@ -57,6 +57,7 @@ import {getVisualZoom, LayerZoomState} from '../layer-zoom';
 import GeojsonLayerIcon from './geojson-layer-icon';
 import {
   GEOJSON_FIELDS,
+  CULL_MODE,
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
   LAYER_VIS_CONFIGS,
@@ -1552,6 +1553,10 @@ export default class GeoJsonLayer extends Layer {
             type: OffsetSolidPolygonLayer,
             getElevationOffset: wrapElevationOffsetAccessor(props.getElevationOffset),
             getElevation: offsetActive && !visConfig.enable3d ? 0 : props.getElevation,
+            // Arrow polygons keep the winding order of the file, so culling could hide their front.
+            ...(visConfig.enable3d && !this.geoArrowMode
+              ? {parameters: {...defaultLayerProps.parameters, cullMode: CULL_MODE.BACK}}
+              : {}),
             updateTriggers: {
               // Let GeoJsonLayer forward the final fill and stroke color triggers.
               getElevationOffset: updateTriggers.getElevationOffset,

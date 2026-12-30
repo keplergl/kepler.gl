@@ -7,6 +7,7 @@ import type {Layer as DeckLayer} from '@deck.gl/core';
 import type {Feature, MultiPolygon, Polygon} from 'geojson';
 import {polygonFromRing} from '../selection-utils';
 import {
+  CULL_MODE,
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
   LAYER_VIS_CONFIGS,
@@ -301,7 +302,11 @@ export default class S2GeometryLayer extends Layer {
     };
   }
 
-  isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon | MultiPolygon>) {
+  isInPolygon(
+    data: DataContainerInterface,
+    index: number,
+    polygon: Feature<Polygon | MultiPolygon>
+  ) {
     const token = data.valueAt(index, this.config.columns.token.fieldIdx);
     const center = validS2Token(token) ? getS2Center(token) : null;
     return Boolean(center && center.every(Number.isFinite) && isInPolygon(center, polygon));
@@ -426,6 +431,9 @@ export default class S2GeometryLayer extends Layer {
         // Elevation
         elevationScale: visConfig.elevationScale * eleZoomFactor,
         extruded: visConfig.enable3d,
+        ...(visConfig.enable3d
+          ? {parameters: {...defaultLayerProps.parameters, cullMode: CULL_MODE.BACK}}
+          : {}),
 
         wireframe: visConfig.wireframe,
 

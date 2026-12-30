@@ -3,6 +3,7 @@
 
 import {HexagonLayer, HexagonLayerPickingInfo} from '@deck.gl/aggregation-layers';
 import {DefaultProps, GetPickingInfoParams, Layer, PickingInfo, Viewport} from '@deck.gl/core';
+import {CULL_MODE} from '@kepler.gl/constants';
 import {enrichedAggregationUpdate, enrichedRenderLayers} from '../layer-utils/aggregation-utils';
 import {getHexbinCentroid} from '../layer-utils/aggregation-count-labels';
 import {
@@ -100,6 +101,15 @@ export default class ScaleEnhancedHexagonLayer extends HexagonLayer<any> {
       };
     }
     return resolved;
+  }
+
+  // Without culling, the far walls of a column also blend, so 3D cells look more opaque than
+  // the layer opacity. Cull per layer: deck-wide culling would hide text, icons and arcs.
+  getSubLayerProps(sublayerProps: any = {}): any {
+    const props = super.getSubLayerProps(sublayerProps);
+    return sublayerProps.id === 'cells' && this.props.extruded
+      ? {...props, parameters: {...props.parameters, cullMode: CULL_MODE.BACK}}
+      : props;
   }
 
   getPickingInfo(params: GetPickingInfoParams): PickingInfo {

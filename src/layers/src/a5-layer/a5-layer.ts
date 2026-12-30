@@ -7,6 +7,7 @@ import {GeoJsonLayer} from '@deck.gl/layers';
 import {cellToBoundary, hexToU64} from 'a5-js';
 import type {Feature, MultiPolygon, Polygon} from 'geojson';
 import {
+  CULL_MODE,
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
   LAYER_VIS_CONFIGS,
@@ -316,7 +317,11 @@ export default class A5GeometryLayer extends Layer {
     };
   }
 
-  isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon | MultiPolygon>) {
+  isInPolygon(
+    data: DataContainerInterface,
+    index: number,
+    polygon: Feature<Polygon | MultiPolygon>
+  ) {
     const center = getA5Center(data.valueAt(index, this.config.columns.token.fieldIdx));
     return Boolean(center && isInPolygon(center, polygon));
   }
@@ -439,6 +444,9 @@ export default class A5GeometryLayer extends Layer {
         // Elevation
         elevationScale: visConfig.elevationScale * eleZoomFactor,
         extruded: visConfig.enable3d,
+        ...(visConfig.enable3d
+          ? {parameters: {...defaultLayerProps.parameters, cullMode: CULL_MODE.BACK}}
+          : {}),
 
         wireframe: visConfig.wireframe,
 

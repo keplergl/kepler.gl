@@ -6,6 +6,7 @@ import {GeohashLayer as DeckGeohashLayer} from '@deck.gl/geo-layers';
 import {GeoJsonLayer} from '@deck.gl/layers';
 import type {Feature, MultiPolygon, Polygon} from 'geojson';
 import {
+  CULL_MODE,
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
   LAYER_VIS_CONFIGS,
@@ -306,7 +307,11 @@ export default class GeohashGeometryLayer extends Layer {
     };
   }
 
-  isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon | MultiPolygon>) {
+  isInPolygon(
+    data: DataContainerInterface,
+    index: number,
+    polygon: Feature<Polygon | MultiPolygon>
+  ) {
     const center = getGeohashCenter(data.valueAt(index, this.config.columns.token.fieldIdx));
     return Boolean(center && isInPolygon(center, polygon));
   }
@@ -429,6 +434,9 @@ export default class GeohashGeometryLayer extends Layer {
         // Elevation
         elevationScale: visConfig.elevationScale * eleZoomFactor,
         extruded: visConfig.enable3d,
+        ...(visConfig.enable3d
+          ? {parameters: {...defaultLayerProps.parameters, cullMode: CULL_MODE.BACK}}
+          : {}),
 
         wireframe: visConfig.wireframe,
 
