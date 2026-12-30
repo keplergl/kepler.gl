@@ -148,8 +148,8 @@ it('detects CSV numbers with types that keep their values', async () => {
 });
 
 it('samples cells and headers with line breaks, quotes and commas as standard CSV', async () => {
-  const quotedHeader = 'the "note",\nlong';
-  const {registerFileText} = configureSchema([
+  const quotedHeader = 'the "note",\r\nlong';
+  const {registerFileText, query} = configureSchema([
     {name: 'id', type: 'INTEGER'},
     {name: quotedHeader, type: 'VARCHAR'},
     {name: 'big', type: 'BIGINT'}
@@ -164,7 +164,7 @@ it('samples cells and headers with line breaks, quotes and commas as standard CS
 
   expect(registerFileText.mock.calls[0][1]).toBe(
     [
-      'id,"the ""note"",\nlong",big\n',
+      'id,"the ""note"",\r\nlong",big\n',
       '0,plain,1700000000000\n',
       '1,"two\nlines",1700000000000\n',
       '2,"two\r\nlines",1700000000000\n',
@@ -173,6 +173,8 @@ it('samples cells and headers with line breaks, quotes and commas as standard CS
       '5,"say ""hi"", ok",1700000000000\n'
     ].join('')
   );
+  // DuckDB would otherwise take the CRLF in the header for the row separator.
+  expect(query.mock.calls[0][0]).toContain("new_line = '\\n'");
   expect(result.fields.map(field => [field.name, (field as any).duckDBColumnType])).toEqual([
     ['id', 'INTEGER'],
     [quotedHeader, 'VARCHAR'],
