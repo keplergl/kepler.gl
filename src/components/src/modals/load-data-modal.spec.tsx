@@ -684,7 +684,7 @@ describe('column types of a staged file', () => {
       ...columnTypes
     }
   });
-  const cogwheel = {name: 'Change column types of codes.csv'};
+  const typesToggle = {name: 'Change column types of codes.csv'};
   const typeSelector = (view: ReturnType<typeof renderModal>, column: string) =>
     view.getByText(column).parentElement!.parentElement!.querySelector('.item-selector')!;
   const chooseType = (view: ReturnType<typeof renderModal>, column: string, type: string) => {
@@ -695,9 +695,12 @@ describe('column types of a staged file', () => {
   test('sends only the types that differ from the detected ones', () => {
     const onChangeColumnTypes = jest.fn();
     const view = renderModal({onChangeColumnTypes, stagedToAdd: [stagedFile()]});
+    const toggle = view.getByRole('button', typesToggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(view.queryByText('01234')).not.toBeInTheDocument();
 
-    fireEvent.click(view.getByRole('button', cogwheel));
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(view.getByText('01234')).toBeInTheDocument();
     const apply = view.getByRole('button', {name: 'Apply'});
     expect(apply).toBeDisabled();
@@ -710,7 +713,7 @@ describe('column types of a staged file', () => {
 
   test('names each type menu after its column and selected type', () => {
     const view = renderModal({onChangeColumnTypes: jest.fn(), stagedToAdd: [stagedFile()]});
-    fireEvent.click(view.getByRole('button', cogwheel));
+    fireEvent.click(view.getByRole('button', typesToggle));
     expect(view.getByRole('button', {name: 'zip Integer'})).toBeInTheDocument();
 
     chooseType(view, 'zip', 'String');
@@ -725,7 +728,7 @@ describe('column types of a staged file', () => {
     });
     file.data.fields[0].name = 'constructor';
     const view = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
-    fireEvent.click(view.getByRole('button', cogwheel));
+    fireEvent.click(view.getByRole('button', typesToggle));
     expect(view.getByRole('button', {name: 'constructor Integer'})).toBeInTheDocument();
     expect(view.getByRole('button', {name: 'Apply'})).toBeDisabled();
 
@@ -736,7 +739,7 @@ describe('column types of a staged file', () => {
 
   test('Escape in the type menu does not reach the dialog, which would discard the files', () => {
     const view = renderModal({onChangeColumnTypes: jest.fn(), stagedToAdd: [stagedFile()]});
-    fireEvent.click(view.getByRole('button', cogwheel));
+    fireEvent.click(view.getByRole('button', typesToggle));
     const selector = typeSelector(view, 'zip');
     fireEvent.keyDown(selector, {key: 'Enter'});
     const onKeyUp = jest.fn();
@@ -753,7 +756,7 @@ describe('column types of a staged file', () => {
       stagedToAdd: [stagedFile({requestId: 1})]
     });
     expect(view.getByRole('button', {name: 'Add Data'})).toBeDisabled();
-    expect(view.queryByRole('button', cogwheel)).not.toBeInTheDocument();
+    expect(view.queryByRole('button', typesToggle)).not.toBeInTheDocument();
   });
 
   test('warns about values that will be empty and still allows adding the file', () => {
@@ -765,9 +768,9 @@ describe('column types of a staged file', () => {
     expect(view.getByRole('button', {name: 'Add Data'})).toBeEnabled();
   });
 
-  test('shows no cogwheel for files without selectable types', () => {
+  test('shows no toggle for files without selectable types', () => {
     const {columnTypes: _columnTypes, ...file} = stagedFile();
     const view = renderModal({onChangeColumnTypes: jest.fn(), stagedToAdd: [file]});
-    expect(view.queryByRole('button', cogwheel)).not.toBeInTheDocument();
+    expect(view.queryByRole('button', typesToggle)).not.toBeInTheDocument();
   });
 });

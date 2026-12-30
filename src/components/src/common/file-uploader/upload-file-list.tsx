@@ -8,7 +8,7 @@ import styled, {keyframes} from 'styled-components';
 import {media} from '@kepler.gl/styles';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import Checkbox from '../checkbox';
-import {FileType, Gear, WarningSign} from '../icons';
+import {ArrowDown, ArrowUp, FileType, WarningSign} from '../icons';
 import TippyTooltip from '../tippy-tooltip';
 import ColumnTypeEditor, {UploadColumn} from './column-type-editor';
 
@@ -415,7 +415,7 @@ const UploadFileList: FC<UploadFileListProps> = ({title, items}) => {
                   aria-expanded={isEditing}
                   onClick={() => setEditedItem(isEditing ? null : itemKey)}
                 >
-                  <Gear height="16px" />
+                  {isEditing ? <ArrowUp height="16px" /> : <ArrowDown height="16px" />}
                 </ColumnTypesButton>
               ) : null}
               {!item.isSuccess && !item.isError ? (
