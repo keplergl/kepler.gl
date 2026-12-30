@@ -21,7 +21,7 @@ import {
   setFeaturesUpdater
 } from '@kepler.gl/reducers';
 import {FILTER_TYPES} from '@kepler.gl/constants';
-import {getDefaultFilter} from '@kepler.gl/utils';
+import {getApplicationConfig, getDefaultFilter, initApplicationConfig} from '@kepler.gl/utils';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
 import {MVTLayer} from '../../../layers/src/vector-tile/mvt-layer';
@@ -35,6 +35,8 @@ import {LayerHistoryMapRoot, withLayerEditHistory} from '../layer-history-shortc
 type PopoverContentProps = React.ComponentProps<
   Parameters<typeof MapPopoverFactory>[0]['WrappedComponent']
 >;
+// Read before any test changes it.
+const DEFAULT_VALUE_EDITING = getApplicationConfig().enableValueEditing;
 const LayerHoverInfo = LayerHoverInfoFactory();
 const MapPopover = MapPopoverFactory(injectIntl((_props: PopoverContentProps) => null));
 const PopoverWithContent = MapPopoverFactory(
@@ -784,6 +786,9 @@ describe('pinned anchor', () => {
 });
 
 describe('editing values in a pinned tooltip', () => {
+  beforeEach(() => initApplicationConfig({enableValueEditing: true}));
+  afterEach(() => initApplicationConfig({enableValueEditing: DEFAULT_VALUE_EDITING}));
+
   type Props = React.ComponentProps<typeof PopoverWithContent>;
 
   function setup({
@@ -912,6 +917,12 @@ describe('editing values in a pinned tooltip', () => {
     ]
   ])('is not offered when %s', (_reason, options) => {
     setup(options);
+    expect(editButton()).not.toBeInTheDocument();
+  });
+
+  test('is off unless the application turns it on', () => {
+    initApplicationConfig({enableValueEditing: DEFAULT_VALUE_EDITING});
+    setup();
     expect(editButton()).not.toBeInTheDocument();
   });
 });
