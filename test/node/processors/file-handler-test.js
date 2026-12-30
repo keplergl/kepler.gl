@@ -604,7 +604,7 @@ test('#file-handler -> worker fallback accepts points and lines from another Arr
     };
     const table = new foreignArrow.Table({geometry: geoColumn});
     const originalBytes = foreignArrow.tableToIPC(table);
-    t.notOk(chunks[0] instanceof arrow.Data, 'fixture uses a separate Arrow runtime');
+    t.notEqual(chunks[0].constructor, arrow.Data, 'fixture uses a separate Arrow runtime');
 
     for (const latestOnly of [false, true]) {
       const result = await parseGeoArrowBatchesOnWorkers(
