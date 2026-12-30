@@ -797,6 +797,61 @@ describe('GeoJsonLayer source revisions', () => {
     expect(layer.centroids).toBe(centroids);
   });
 
+  describe('column mode', () => {
+    const modeTable = () =>
+      new KeplerTable({info: {id: 'refresh'}, color: [1, 2, 3]}).updateSchema({
+        fields: [
+          {name: 'geometry', type: 'geojson'},
+          {name: 'id', type: 'string'},
+          {name: 'lat', type: 'real'},
+          {name: 'lng', type: 'real'}
+        ],
+        rows: [0, 1, 2, 3].map(i => [
+          {type: 'Feature', geometry: polygon(i), properties: {}},
+          `line-${i % 2}`,
+          i,
+          i + 10
+        ])
+      });
+    const modeLayer = (dataset: KeplerTable, columnMode: string) =>
+      new GeoJsonLayer({
+        id: 'column_mode',
+        dataId: dataset.id,
+        columnMode,
+        columns: {
+          geojson: {value: 'geometry', fieldIdx: 0},
+          id: {value: 'id', fieldIdx: 1},
+          lat: {value: 'lat', fieldIdx: 2},
+          lng: {value: 'lng', fieldIdx: 3},
+          sortBy: {value: null, fieldIdx: -1, optional: true}
+        }
+      });
+
+    test.each([
+      ['geojson', 'table'],
+      ['table', 'geojson']
+    ])('rebuilds shapes after switching from %s to %s and back', (initial, other) => {
+      const dataset = modeTable();
+      const datasets = {refresh: dataset};
+      const layer = modeLayer(dataset, initial);
+      let data = layer.formatLayerData(datasets, undefined) as any;
+
+      for (const columnMode of [other, initial]) {
+        layer.updateLayerConfig({columnMode});
+        data = layer.formatLayerData(datasets, data);
+        const fresh = modeLayer(dataset, columnMode);
+        const expected = fresh.formatLayerData(datasets, undefined) as any;
+        expect(data.data).toEqual(expected.data);
+        expect(layer.centroids).toEqual(fresh.centroids);
+        expect(layer.meta).toEqual(fresh.meta);
+      }
+
+      const geometry = layer.dataToFeature;
+      expect((layer.formatLayerData(datasets, data) as any).data).toBe(data.data);
+      expect(layer.dataToFeature).toBe(geometry);
+    });
+  });
+
   test('rebuilds when a new container has the same revision', () => {
     const original = rowTable(feature([1, 2]));
     const layer = layerFor(original);

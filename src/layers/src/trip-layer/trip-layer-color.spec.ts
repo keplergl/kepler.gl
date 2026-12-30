@@ -1623,6 +1623,69 @@ describe('TripLayer TABLE mode grouping', () => {
   });
 });
 
+describe('TripLayer column mode', () => {
+  const start = Date.UTC(2020, 0, 1) / 1000;
+  const columns = {
+    geojson: {value: 'path', fieldIdx: 0},
+    id: {value: 'id', fieldIdx: 1},
+    lat: {value: 'lat', fieldIdx: 2},
+    lng: {value: 'lng', fieldIdx: 3},
+    timestamp: {value: 'timestamp', fieldIdx: 4}
+  };
+  const makeTable = () =>
+    new KeplerTable({info: {id: 'trips'}, color: [255, 0, 0]} as any).updateSchema({
+      fields: [
+        {name: 'path', type: ALL_FIELD_TYPES.geojson},
+        {name: 'id', type: ALL_FIELD_TYPES.string},
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real},
+        {name: 'timestamp', type: ALL_FIELD_TYPES.timestamp}
+      ],
+      rows: [0, 1, 2, 3].map(i => [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [i, 1, 0, start],
+              [i + 1, 2, 0, start + 600]
+            ]
+          }
+        },
+        `trip-${i % 2}`,
+        i,
+        i + 10,
+        `2024-01-01 00:0${i}:00`
+      ])
+    } as any);
+  const makeLayer = (columnMode: string) =>
+    new TripLayer({id: 'trip_mode', dataId: 'trips', columnMode, columns} as any);
+
+  test.each([
+    ['geojson', 'table'],
+    ['table', 'geojson']
+  ])('rebuilds paths and times after switching from %s to %s and back', (initial, other) => {
+    const datasets = {trips: makeTable()};
+    const layer = makeLayer(initial);
+    let data = layer.formatLayerData(datasets, undefined);
+
+    for (const columnMode of [other, initial]) {
+      layer.updateLayerConfig({columnMode});
+      data = layer.formatLayerData(datasets, data);
+      const fresh = makeLayer(columnMode);
+      const expected = fresh.formatLayerData(datasets, undefined);
+      expect(data.data).toEqual(expected.data);
+      expect(data.data.map(data.getTimestamps)).toEqual(expected.data.map(expected.getTimestamps));
+      expect(layer.config.animation.domain).toEqual(fresh.config.animation.domain);
+    }
+
+    const geometry = layer.dataToFeature;
+    expect(layer.formatLayerData(datasets, data).data).toBe(data.data);
+    expect(layer.dataToFeature).toBe(geometry);
+  });
+});
+
 describe('TripLayer timestamps at zero', () => {
   const numericStringCases = [
     {times: ['0', '60'], expected: [0, 60000]},

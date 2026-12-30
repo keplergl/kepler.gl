@@ -251,7 +251,6 @@ export default class DonutLayer extends Layer {
     for (const key of ['getData', 'getMeta']) {
       triggers[key] = {
         ...triggers[key],
-        columnMode: this.config.columnMode,
         compositionFields,
         fields: dataset.fields
       };

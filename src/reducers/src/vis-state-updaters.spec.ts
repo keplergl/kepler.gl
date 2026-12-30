@@ -944,6 +944,53 @@ describe('vis state updaters', () => {
       expect(isSynced(hide(one, 3))).toBe(false);
     });
 
+    test('follows the trips when the column mode changes', () => {
+      const paths = [0, 1].map(i => {
+        const path = {
+          type: 'LineString',
+          coordinates: [
+            [i, 1, 0, START / 1000],
+            [i + 1, 2, 0, START / 1000 + 600]
+          ]
+        };
+        return `"${JSON.stringify(path).replace(/"/g, '""')}",t,${i},${i},2024-02-0${
+          i + 1
+        } 00:00:00`;
+      });
+      const csv = ['path,id,lat,lng,time', ...paths].join('\n');
+      const config = {
+        dataId: 'paths',
+        label: 'paths',
+        columnMode: 'geojson',
+        columns: {geojson: 'path'},
+        isVisible: true
+      };
+      let state = reduce(
+        withDataset(INITIAL_VIS_STATE as VisState, 'paths', csv),
+        VisStateActions.addLayer({id: 'paths', type: 'trip', config})
+      );
+      const change = (newConfig: Record<string, unknown>) =>
+        reduce(state, VisStateActions.layerConfigChange(state.layers[0], newConfig));
+      const pathDomain = [START, START + 600 * 1000];
+      const tableDomain = [START + 31 * DAY, START + 32 * DAY];
+      expect(state.animationConfig.domain).toEqual(pathDomain);
+
+      const columns = {
+        ...state.layers[0].config.columns,
+        id: {value: 'id', fieldIdx: 1},
+        lat: {value: 'lat', fieldIdx: 2},
+        lng: {value: 'lng', fieldIdx: 3},
+        timestamp: {value: 'time', fieldIdx: 4}
+      };
+      state = change({columnMode: 'table', columns});
+      expect(state.animationConfig.domain).toEqual(tableDomain);
+      state = change({columnMode: 'geojson'});
+      expect(state.animationConfig.domain).toEqual(pathDomain);
+      expect(state.animationConfig.currentTime).toBe(START);
+      state = change({columnMode: 'table'});
+      expect(state.animationConfig.domain).toEqual(tableDomain);
+    });
+
     test('cannot sync without a visible animated layer', () => {
       const state = withTrips();
       expect(sync(state)).toBe(state);
