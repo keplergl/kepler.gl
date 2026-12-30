@@ -29,6 +29,8 @@ import LayerHoverInfoFactory from './layer-hover-info';
 import MapPopoverFactory, {getSelectedFeature, PinnedAnchor} from './map-popover';
 import MapPopoverContentFactory from './map-popover-content';
 import CoordinateInfoFactory from './coordinate-info';
+import {RootContext} from '../context';
+import {LayerHistoryMapRoot, withLayerEditHistory} from '../layer-history-shortcuts';
 
 type PopoverContentProps = React.ComponentProps<
   Parameters<typeof MapPopoverFactory>[0]['WrappedComponent']
@@ -778,5 +780,138 @@ describe('pinned anchor', () => {
   test('is not drawn while the tooltip follows the cursor', () => {
     renderPopover(null, false);
     expect(document.querySelector('.map-popover__anchor')).not.toBeInTheDocument();
+  });
+});
+
+describe('editing values in a pinned tooltip', () => {
+  type Props = React.ComponentProps<typeof PopoverWithContent>;
+
+  function setup({
+    layer = new KeplerGlLayers.PointLayer({id: 'points', dataId: 'places'}) as Layer,
+    type = '',
+    props = {}
+  }: {layer?: Layer; type?: string; props?: Partial<Props>} = {}) {
+    const table = new KeplerTable({info: {id: 'places', type}, color: [0, 0, 0]}).updateSchema({
+      fields: [
+        {name: 'height', type: 'integer'},
+        {name: 'name', type: 'string'}
+      ],
+      rows: [
+        [5, 'a'],
+        [6, 'b']
+      ]
+    });
+    const onUpdateDatasetRows = jest.fn();
+    const historyActions = {undoLayerEdit: jest.fn(), redoLayerEdit: jest.fn()};
+    const Map = withLayerEditHistory(() => {
+      const [root, setRoot] = React.useState<HTMLDivElement | null>(null);
+      return (
+        <LayerHistoryMapRoot
+          className="kepler-gl"
+          ref={setRoot}
+          editable
+          canUndo
+          canRedo
+          historyActions={
+            historyActions as unknown as React.ComponentProps<
+              typeof LayerHistoryMapRoot
+            >['historyActions']
+          }
+        >
+          <RootContext.Provider value={{current: root}}>
+            {root ? popover : null}
+          </RootContext.Provider>
+        </LayerHistoryMapRoot>
+      );
+    });
+    const popover = (
+      <PopoverWithContent
+        x={20}
+        y={30}
+        zoom={10}
+        frozen
+        coordinate={false}
+        layerHoverProp={{
+          layer,
+          data: table.dataContainer.row(1),
+          fields: table.fields,
+          fieldsToShow: ['height', 'name'].map(name => ({name, format: null}))
+        }}
+        datasets={{places: table}}
+        onClose={jest.fn()}
+        setSelectedFeature={jest.fn()}
+        onSetFeatures={jest.fn()}
+        onUpdateDatasetRows={onUpdateDatasetRows}
+        {...props}
+      />
+    );
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <Map dispatch={jest.fn()} />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    return {onUpdateDatasetRows, historyActions};
+  }
+  const editButton = () => screen.queryByRole('button', {name: 'Edit values'});
+
+  function startEditing() {
+    const result = setup();
+    fireEvent.click(editButton()!);
+    return {...result, height: screen.getByRole('textbox', {name: 'height'})};
+  }
+
+  test('saves a changed value to the pinned row on Enter', () => {
+    const {onUpdateDatasetRows, height} = startEditing();
+    expect(height).toHaveValue('6');
+    height.focus();
+    fireEvent.change(height, {target: {value: '18'}});
+    fireEvent.keyDown(height, {key: 'Enter'});
+    expect(onUpdateDatasetRows.mock.calls).toEqual([['places', {index: 1, values: {height: 18}}]]);
+  });
+
+  test.each(['Enter', 'Escape'])('the undo shortcut works right after %s', key => {
+    const {historyActions, height} = startEditing();
+    height.focus();
+    fireEvent.change(height, {target: {value: '18'}});
+    fireEvent.keyDown(height, {key});
+    fireEvent.keyDown(document.activeElement!, {key: 'z', metaKey: true});
+    expect(historyActions.undoLayerEdit).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps an invalid value in the input and says why', () => {
+    const {onUpdateDatasetRows, height} = startEditing();
+    fireEvent.change(height, {target: {value: 'tall'}});
+    fireEvent.blur(height);
+    expect(height).toHaveValue('tall');
+    expect(height).toBeInvalid();
+    expect(screen.getByRole('alert')).toHaveTextContent('integer');
+    expect(onUpdateDatasetRows).not.toHaveBeenCalled();
+  });
+
+  test('Escape and an unchanged value save nothing', () => {
+    const {onUpdateDatasetRows, height} = startEditing();
+    height.focus();
+    fireEvent.change(height, {target: {value: '18'}});
+    fireEvent.keyDown(height, {key: 'Escape'});
+    expect(height).toHaveValue('6');
+    height.focus();
+    fireEvent.blur(height);
+    expect(onUpdateDatasetRows).not.toHaveBeenCalled();
+  });
+
+  test.each<[string, Parameters<typeof setup>[0]]>([
+    ['the tooltip follows the cursor', {props: {frozen: false}}],
+    ['the map is read-only', {props: {onUpdateDatasetRows: undefined}}],
+    ['the dataset reloads from a URL', {type: 'externally-hosted'}],
+    ['the layer is aggregated', {layer: new KeplerGlLayers.GridLayer({dataId: 'places'})}],
+    [
+      'a line is built from many rows',
+      {layer: new KeplerGlLayers.GeojsonLayer({dataId: 'places', columnMode: 'table'})}
+    ]
+  ])('is not offered when %s', (_reason, options) => {
+    setup(options);
+    expect(editButton()).not.toBeInTheDocument();
   });
 });

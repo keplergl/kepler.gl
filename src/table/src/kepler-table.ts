@@ -38,9 +38,11 @@ import {
   getSortingFunction,
   getApplicationConfig,
   isNumber,
+  isPlainObject,
   naturalBreaks,
   timeToUnixMilli,
   getArrowTimeToMilliseconds,
+  CellUpdate,
   createDataContainer,
   ArrowDataContainer,
   DataForm,
@@ -240,7 +242,7 @@ export type TimeFieldFilterProps = TimeRangeFieldDomain & {
 const FID_KEY = 'name';
 
 const ROW_EDIT_NOT_IMPLEMENTED =
-  'In-place row edits (append, upsert, delete) are not implemented for this table. DuckDB tables omit row edits (no INSERT yet). Use addDataToMap with keepExistingConfig to replace the table.';
+  'In-place row edits (append, upsert, update, delete) are not implemented for this table. DuckDB tables omit row edits (no INSERT yet). Use addDataToMap with keepExistingConfig to replace the table.';
 
 function warnRowEditsUnavailable(method: string): void {
   Console.warn(`KeplerTable.${method}: ${ROW_EDIT_NOT_IMPLEMENTED}`);
@@ -642,6 +644,74 @@ class KeplerTable<F extends Field = Field> {
         : this.allIndexes;
     this.afterRowMutation(nextIndexes);
     return true;
+  }
+
+  /**
+   * Replace single cells in place. No-op when the container has no `updateCells`.
+   * @returns false when any cell is rejected and the table is unchanged.
+   */
+  updateCells(cells: CellUpdate[]): boolean {
+    if (typeof this.dataContainer.updateCells !== 'function') {
+      warnRowEditsUnavailable('updateCells');
+      return false;
+    }
+    const rowCount = this.dataContainer.numRows();
+    const isKnownCell = ({rowIndex, columnIndex}: CellUpdate) =>
+      Number.isInteger(rowIndex) &&
+      rowIndex >= 0 &&
+      rowIndex < rowCount &&
+      Boolean(this.fields[columnIndex]);
+    if (!cells.length || !cells.every(isKnownCell)) {
+      return false;
+    }
+    if (!this.dataContainer.updateCells([...cells, ...this.getFeaturePropertyUpdates(cells)])) {
+      return false;
+    }
+    this.afterRowMutation(this.allIndexes);
+    return true;
+  }
+
+  /** Whether `updateCells` accepts values for this column. */
+  canUpdateColumn(fieldName: string): boolean {
+    return Boolean(this.dataContainer.canUpdateColumn?.(this.getColumnFieldIdx(fieldName)));
+  }
+
+  /**
+   * GeoJSON rows hold each property twice: in its column and inside the feature.
+   * Layers read styles such as `fillColor` from the feature, so update both.
+   */
+  private getFeaturePropertyUpdates(cells: CellUpdate[]): CellUpdate[] {
+    const geojsonColumns = this.fields.flatMap((field, i) =>
+      field.type === ALL_FIELD_TYPES.geojson ? [i] : []
+    );
+    if (!geojsonColumns.length) {
+      return [];
+    }
+    const cellsByRow = new Map<number, CellUpdate[]>();
+    for (const cell of cells) {
+      cellsByRow.set(cell.rowIndex, [...(cellsByRow.get(cell.rowIndex) ?? []), cell]);
+    }
+    const updates: CellUpdate[] = [];
+    for (const [rowIndex, rowCells] of cellsByRow) {
+      for (const columnIndex of geojsonColumns) {
+        const replacement = rowCells.find(cell => cell.columnIndex === columnIndex);
+        const feature = this.dataContainer.valueAt(rowIndex, columnIndex);
+        const properties = feature?.properties;
+        if (!replacement && isPlainObject(properties)) {
+          const changed = rowCells
+            .map(cell => [this.fields[cell.columnIndex].name, cell.value ?? null] as const)
+            .filter(([name]) => Object.prototype.hasOwnProperty.call(properties, name));
+          if (changed.length) {
+            updates.push({
+              rowIndex,
+              columnIndex,
+              value: {...feature, properties: {...properties, ...Object.fromEntries(changed)}}
+            });
+          }
+        }
+      }
+    }
+    return updates;
   }
 
   /**

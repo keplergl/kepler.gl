@@ -4816,6 +4816,39 @@ export function addToDatasetUpdater(
 }
 
 /**
+ * Change values of existing rows in an in-memory row or Arrow dataset. Keeps layers and re-runs filters.
+ * DuckDB tables warn and are left unchanged.
+ * @memberof visStateUpdaters
+ * @public
+ */
+export function updateDatasetRowsUpdater(
+  state: VisState,
+  {dataId, updates}: VisStateActions.UpdateDatasetRowsUpdaterAction
+): VisState {
+  const dataset = state.datasets[dataId];
+  if (!dataset) {
+    return state;
+  }
+
+  const cells = toArray(updates).flatMap(({index, values}) =>
+    Object.entries(values).map(([name, value]) => ({
+      rowIndex: index,
+      columnIndex: dataset.getColumnFieldIdx(name),
+      value
+    }))
+  );
+  if (!dataset.updateCells(cells)) {
+    return state;
+  }
+
+  const datasets = {
+    ...state.datasets,
+    [dataId]: copyTableAndUpdate(dataset, {})
+  };
+  return reapplyFiltersToEditedRows({...state, datasets}, dataId);
+}
+
+/**
  * Delete rows by index or by field values from an existing in-memory row or Arrow dataset.
  * Keeps layers. DuckDB tables warn and are left unchanged.
  * @memberof visStateUpdaters

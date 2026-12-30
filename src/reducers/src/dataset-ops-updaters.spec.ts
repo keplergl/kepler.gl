@@ -1214,3 +1214,75 @@ describe('native GeoArrow attribute joins', () => {
     expect(JSON.parse(first.dataContainer.valueAt(0, 1))).toEqual(point(10));
   });
 });
+
+describe('updating values of an Arrow dataset', () => {
+  function geoArrowState() {
+    const geometry = [0, 1, 2].map(
+      x => new Uint8Array(convertGeometryToWKB({type: 'Point', coordinates: [x, x]}))
+    );
+    const source = new arrow.Table({
+      geometry: vectorFromArray(geometry, new arrow.Binary()),
+      count: vectorFromArray([1, 2, 3], new arrow.Int32()),
+      id: vectorFromArray([1n, 2n, 3n], new Int64()),
+      kind: vectorFromArray(
+        ['a', 'b', 'a'],
+        new arrow.Dictionary(new arrow.Utf8(), new arrow.Int32())
+      ),
+      open: vectorFromArray([true, false, null], new arrow.Bool())
+    });
+    const fields = source.schema.fields.map(field =>
+      field.name === 'geometry'
+        ? field.clone({metadata: new Map([['ARROW:extension:name', 'geoarrow.wkb']])})
+        : field
+    );
+    const schema = new arrow.Schema(fields);
+    const table = new arrow.Table(
+      schema,
+      source.batches.map(batch => new arrow.RecordBatch(schema, batch.data))
+    );
+    const dataset = new KeplerTable({info: {id: 'places', label: 'places'}, color: [0, 0, 0]});
+    dataset.updateSchema({
+      fields: arrowSchemaToFields(table),
+      cols: fields.map((_, i) => table.getChildAt(i)),
+      rows: [],
+      arrowTable: table
+    } as any);
+    return {...INITIAL_VIS_STATE, datasets: {places: dataset}} as VisState;
+  }
+
+  test('keeps the geometry column and the values that were not named', () => {
+    const state = geoArrowState();
+    const before = [0, 1, 2].map(i => state.datasets.places.dataContainer.rowAsArray(i));
+    const next = reduceVisState(
+      state,
+      VisStateActions.updateDatasetRows('places', [
+        {index: 1, values: {count: 20, kind: 'new', id: 1152921504606846976n}},
+        {index: 2, values: {open: true, count: null}}
+      ])
+    );
+    const rows = [0, 1, 2].map(i => next.datasets.places.dataContainer.rowAsArray(i));
+    expect(rows).toEqual([
+      before[0],
+      [before[1][0], 20, 1152921504606846976n, 'new', false],
+      [before[2][0], null, 3n, 'a', true]
+    ]);
+    const field = (next.datasets.places.dataContainer.getTable?.() as Table).schema.fields[0];
+    expect(field.metadata.get('ARROW:extension:name')).toBe('geoarrow.wkb');
+  });
+
+  test.each([
+    {count: 1.5},
+    {count: 2 ** 40},
+    {count: 'many'},
+    {geometry: new Uint8Array()},
+    {missing: 1}
+  ])('rejects %j together with the valid values', values => {
+    const state = geoArrowState();
+    const next = reduceVisState(
+      state,
+      VisStateActions.updateDatasetRows('places', {index: 0, values: {kind: 'b', ...values}})
+    );
+    expect(next).toBe(state);
+    expect(state.datasets.places.dataContainer.rowAsArray(0).slice(1)).toEqual([1, 1n, 'a', true]);
+  });
+});

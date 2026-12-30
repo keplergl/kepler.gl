@@ -1446,6 +1446,8 @@ export default {
   mapAttribution: {sourceCredits: '数据来源署名'},
   mapPopover: {
     primary: '主要',
+    editValues: '编辑值',
+    invalidValue: '请输入有效的值（{type}）',
     bandValues: '波段值',
     rgbaChannels: 'RGBA 通道',
     reportedValues: '报告值',

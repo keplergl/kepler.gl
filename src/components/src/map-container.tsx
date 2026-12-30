@@ -1620,6 +1620,9 @@ export default function MapContainerFactory(
               layerHoverProp={layerPinnedProp}
               coordinate={interactionConfig.coordinate.enabled && (pinned || {}).coordinate}
               frozen={true}
+              onUpdateDatasetRows={
+                this.props.readOnly ? undefined : this.props.visStateActions.updateDatasetRows
+              }
               isBase={compareMode}
               onSetFeatures={this.props.visStateActions.setFeatures}
               setSelectedFeature={this.props.visStateActions.setSelectedFeature}

@@ -13,6 +13,7 @@ import {
 } from '@kepler.gl/utils';
 import {
   addFilter,
+  addToDataset,
   addLayer,
   applyFilterConfig,
   createOrUpdateFilter,
@@ -27,6 +28,7 @@ import {
   receiveMapConfig,
   redoLayerEdit,
   removeFilter,
+  removeFromDataset,
   reorderLayer,
   swapLayerOrderEntries,
   replaceDataInMap,
@@ -36,6 +38,7 @@ import {
   toggleSplitMap,
   undoLayerEdit,
   updateDatasetProps,
+  updateDatasetRows,
   updateLayerBlending,
   updateMap,
   updateOverlayBlending,
@@ -714,3 +717,60 @@ test.each(['color', 'size'])(
     }
   }
 );
+
+describe('value edits', () => {
+  const kinds = (state: any) => {
+    const {dataContainer, filteredIndex} = state.visState.datasets.places;
+    return {
+      values: dataContainer.flattenData().map((row: unknown[]) => row[3]),
+      visible: [...filteredIndex]
+    };
+  };
+  async function filteredState() {
+    let state = await mapStateWithData();
+    state = core(state, addFilter('places'));
+    state = core(state, setFilter(0, 'name', 'kind'));
+    return core(state, setFilter(0, 'value', ['a']));
+  }
+
+  test('undo and redo restore the value and filter the row again', async () => {
+    let state = await filteredState();
+    const before = kinds(state);
+    expect(before).toEqual({values: ['a', 'b', 'c'], visible: [0]});
+    state = core(state, updateDatasetRows('places', {index: 1, values: {kind: 'a'}}));
+    const after = kinds(state);
+    expect(after).toEqual({values: ['a', 'a', 'c'], visible: [0, 1]});
+    state = core(state, undoLayerEdit());
+    expect(kinds(state)).toEqual(before);
+    state = core(state, redoLayerEdit());
+    expect(kinds(state)).toEqual(after);
+  });
+
+  test('a rejected update adds no undo step', async () => {
+    let state = await filteredState();
+    const history = state.visState.layerEditHistory;
+    state = core(state, updateDatasetRows('places', {index: 7, values: {kind: 'a'}}));
+    expect(state.visState.layerEditHistory).toBe(history);
+  });
+
+  test.each([
+    ['deleting rows', () => removeFromDataset('places', 0)],
+    ['upserting rows', () => addToDataset('places', [[40, -70, 1, 'z']], {upsertBy: 'kind'})]
+  ])('%s drops value edits and keeps the other edits', async (_name, change) => {
+    let state = await filteredState();
+    state = core(state, updateDatasetRows('places', {index: 1, values: {kind: 'x'}}));
+    state = core(state, change());
+    const {values} = kinds(state);
+    state = core(state, undoLayerEdit());
+    expect(kinds(state).values).toEqual(values);
+    expect(state.visState.filters[0].value).not.toEqual(['a']);
+  });
+
+  test('appending rows keeps value edits', async () => {
+    let state = await filteredState();
+    state = core(state, updateDatasetRows('places', {index: 1, values: {kind: 'x'}}));
+    state = core(state, addToDataset('places', [[40, -70, 1, 'z']]));
+    state = core(state, undoLayerEdit());
+    expect(kinds(state).values).toEqual(['a', 'b', 'c', 'z']);
+  });
+});

@@ -22,6 +22,7 @@ import {
 import {KeplerTable} from '@kepler.gl/table';
 import {Field} from '@kepler.gl/types';
 import {
+  CellUpdate,
   getApplicationConfig,
   DatabaseAdapter,
   DatabaseConnection,
@@ -84,7 +85,7 @@ const DUCKDB_WKB_COLUMN = 'wkb_geometry';
 const KEPLER_GEOM_FROM_GEOJSON_COLUMN = '_geojson';
 
 const DUCKDB_ROW_EDIT_NOT_IMPLEMENTED =
-  'In-place row edits (append, upsert, delete) are not implemented for DuckDB tables. DuckDB INSERT is not supported yet. Use addDataToMap with keepExistingConfig to replace the table.';
+  'In-place row edits (append, upsert, update, delete) are not implemented for DuckDB tables. DuckDB INSERT is not supported yet. Use addDataToMap with keepExistingConfig to replace the table.';
 
 function warnDuckDbRowEdits(method: string): void {
   Console.warn(`KeplerGlDuckDbTable.${method}: ${DUCKDB_ROW_EDIT_NOT_IMPLEMENTED}`);
@@ -542,6 +543,15 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 
   upsertRows(_rows: any[][], _keyField: string): boolean {
     warnDuckDbRowEdits('upsertRows');
+    return false;
+  }
+
+  updateCells(_cells: CellUpdate[]): boolean {
+    warnDuckDbRowEdits('updateCells');
+    return false;
+  }
+
+  canUpdateColumn(_fieldName: string): boolean {
     return false;
   }
 

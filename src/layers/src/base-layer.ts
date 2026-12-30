@@ -58,6 +58,7 @@ import {
 } from '@kepler.gl/constants';
 import {
   DataContainerInterface,
+  DataRow,
   DomainQuantiles,
   getApplicationConfig,
   getLatLngBounds,
@@ -773,6 +774,18 @@ class Layer implements KeplerLayer {
     // By default, each entry of layerData should have an index of a row in the original data container.
     // Each layer can implement its own getHoverData method
     return dataContainer.row(object.index);
+  }
+
+  /**
+   * Row whose values can be edited from this layer's tooltip, or null when the
+   * picked object stands for no row or for several.
+   */
+  getEditableRowIndex(hoverData: unknown): number | null {
+    return !this.isAggregated &&
+      hoverData instanceof DataRow &&
+      Number.isInteger(hoverData._rowIndex)
+      ? hoverData._rowIndex
+      : null;
   }
 
   /** Return the picked feature for Select Geometry, or null when unsupported. */

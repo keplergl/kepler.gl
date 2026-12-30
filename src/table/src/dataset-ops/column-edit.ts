@@ -258,6 +258,47 @@ function convertColumnValue(
   }
 }
 
+/** Text to start editing a cell with, or null when the cell cannot be edited as one line of text. */
+export function formatCellInput(value: unknown, field: Pick<Field, 'type'>): string | null {
+  if (!isEditableFieldType(field.type) && field.type !== ALL_FIELD_TYPES.boolean) {
+    return null;
+  }
+  if (value === null || value === undefined) {
+    return '';
+  }
+  // A text input would drop the line breaks.
+  return typeof value === 'object' || /[\r\n]/.test(String(value)) ? null : String(value);
+}
+
+/**
+ * Read a typed value as the type of its column. Empty text clears the cell.
+ * Timestamps have to use the format the rest of the column has.
+ */
+export function parseCellInput(
+  text: string,
+  field: Pick<Field, 'type' | 'format' | 'analyzerType'>
+): {value: unknown} | {error: string} {
+  if (!text.trim()) {
+    return {value: null};
+  }
+  if (field.type === ALL_FIELD_TYPES.boolean) {
+    const normalized = text.trim().toLowerCase();
+    return ['true', 'false'].includes(normalized)
+      ? {value: normalized === 'true'}
+      : {error: 'is not true or false'};
+  }
+  if (!isEditableFieldType(field.type)) {
+    return {error: 'cannot be edited'};
+  }
+  const values: unknown[] = [];
+  const state =
+    field.type === ALL_FIELD_TYPES.timestamp
+      ? {analyzerType: field.analyzerType ?? '', format: field.format}
+      : conversionState(field.type);
+  const error = convertColumnValue(text, field.type, 0, state, values);
+  return error ? {error: error.reason} : {value: values[0]};
+}
+
 /** Validate every candidate in one pass without allocating converted columns. */
 export function getCompatibleColumnTypes(
   dataContainer: DataContainerInterface,

@@ -74,6 +74,11 @@ class DesktopKeplerTable extends KeplerTable {
     // Default validator accepts only string timestamps
     return (d: any) => d;
   };
+
+  // Rows are a snapshot of a DuckDB table, so an edit would be lost on the next sync.
+  canUpdateColumn(): boolean {
+    return false;
+  }
 }
 
 export type KeplerGLBasicProps = {

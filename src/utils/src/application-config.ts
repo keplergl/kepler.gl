@@ -349,6 +349,9 @@ export type KeplerApplicationConfig = {
   /** Whether to record layer, filter value and base map edits and enable undo/redo keyboard shortcuts. Enabled by default. */
   enableUndoRedo?: boolean;
 
+  /** Whether values can be edited from a pinned tooltip. Enabled by default, and always off in read-only maps. */
+  enableValueEditing?: boolean;
+
   /**
    * Whether to show per-layer tooltip field controls. Enabled by default.
    * Existing tooltip field overrides still apply when the controls are hidden.
@@ -662,6 +665,7 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   enableUndoRedo: true,
 
+  enableValueEditing: true,
   enableLayerTooltipFields: true,
 
   themes: [],

@@ -1524,6 +1524,8 @@ export default {
   },
   mapPopover: {
     primary: 'الأساسي',
+    editValues: 'تعديل القيم',
+    invalidValue: 'أدخل قيمة صالحة ({type})',
     bandValues: 'قيم الحزم',
     rgbaChannels: 'قنوات RGBA',
     reportedValues: 'القيم الواردة',

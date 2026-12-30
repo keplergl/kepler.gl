@@ -43,6 +43,7 @@
   - [onMouseMove][72]
   - [removeDataset][74]
   - [removeFromDataset](#removefromdataset)
+  - [updateDatasetRows](#updatedatasetrows)
   - [removeFilter][76]
   - [removeLayer][78]
   - [reorderLayer][80]
@@ -741,6 +742,26 @@ Remove a dataset and all layers, filters, tooltip configs that based on it
 - `key` **[string][162]** dataset id
 
 Returns **{type: ActionTypes.REMOVE_DATASET, key: key}**
+
+### updateDatasetRows
+
+Change some values of existing rows in an in-memory row or Arrow dataset. Fields that are left out keep their values, and no key field is needed. Layers keep their identity and style, filters run again, and the change can be undone. The source file or database is not changed.
+
+An unknown field, an out-of-range index or a value that does not fit an Arrow column rejects the whole action. Arrow tables, including GeoArrow ones, accept values for string, number and boolean columns. DuckDB tables warn and are left unchanged.
+
+- **ActionTypes**: `ActionTypes.UPDATE_DATASET_ROWS`
+- **Updaters**: `visStateUpdaters.updateDatasetRowsUpdater`
+
+**Parameters**
+
+- `dataId` **[string][162]** dataset id
+- `updates` one `{index, values}` update or an array of them, where `values` is keyed by field name
+
+```js
+dispatch(updateDatasetRows('buildings', {index: 42, values: {height: 18}}));
+```
+
+Returns **{type: ActionTypes.UPDATE_DATASET_ROWS, dataId, updates}**
 
 ### removeFromDataset
 

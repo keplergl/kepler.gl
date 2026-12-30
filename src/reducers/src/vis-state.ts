@@ -120,6 +120,8 @@ const actionHandler = {
 
   [ActionTypes.ADD_TO_DATASET]: visStateUpdaters.addToDatasetUpdater,
 
+  [ActionTypes.UPDATE_DATASET_ROWS]: visStateUpdaters.updateDatasetRowsUpdater,
+
   [ActionTypes.REMOVE_FROM_DATASET]: visStateUpdaters.removeFromDatasetUpdater,
 
   [ActionTypes.TOGGLE_FILTER_ANIMATION]: visStateUpdaters.toggleFilterAnimationUpdater,

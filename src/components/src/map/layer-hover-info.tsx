@@ -22,6 +22,7 @@ import {useIntl} from 'react-intl';
 import {VisState} from '@kepler.gl/schemas';
 import {capitalizeFirstLetter} from '@kepler.gl/utils';
 import {DonutTooltip} from './donut-layer-info';
+import EditableValue from './editable-value';
 import {ColorBlock} from '../side-panel/layer-panel/color-selector';
 
 export const StyledLayerName = styled(CenterFlexbox)`
@@ -58,6 +59,9 @@ const StyledTable = styled.table`
     text-overflow: ellipsis;
     white-space: pre-line;
     max-width: 250px;
+  }
+  & .layer-hover-info__row--editing td {
+    align-self: baseline;
   }
 `;
 
@@ -167,6 +171,13 @@ const Row: React.FC<RowProps> = ({name, value, deltaValue, url, isComparing, col
   );
 };
 
+/** Lets the tooltip change the values of its row. */
+export type TooltipValueEditing = {
+  rowKey: string;
+  fieldNames: Set<string>;
+  onChange: (fieldName: string, value: unknown) => void;
+};
+
 export type EntryInfoProps = Merge<LayerHoverProp, {fieldsToShow: TooltipField[]}>;
 
 const EntryInfo: React.FC<EntryInfoProps> = ({fieldsToShow, ...props}) => (
@@ -186,6 +197,7 @@ export type EntryInfoRowProps = {
   currentTime?: VisState['animationConfig']['currentTime'];
   timezone?: LayerHoverProp['timezone'];
   item: TooltipField;
+  editing?: TooltipValueEditing | null;
 };
 
 const EntryInfoRow: React.FC<EntryInfoRowProps> = ({
@@ -196,13 +208,32 @@ const EntryInfoRow: React.FC<EntryInfoRowProps> = ({
   primaryData,
   compareType,
   currentTime,
-  timezone
+  timezone,
+  editing
 }) => {
   const fieldIdx = fields.findIndex(f => f.name === item.name);
   if (fieldIdx < 0) {
     return null;
   }
   const field = fields[fieldIdx];
+  const name = field.displayName || field.name;
+  if (editing?.fieldNames.has(field.name) && data instanceof DataRow) {
+    return (
+      <tr className="layer-hover-info__row layer-hover-info__row--editing">
+        <td className="row__name">{name}</td>
+        <td className="row__value">
+          <EditableValue
+            key={editing.rowKey}
+            label={name}
+            field={field}
+            value={data.valueAt(fieldIdx)}
+            onChange={value => editing.onChange(field.name, value)}
+          />
+        </td>
+        {primaryData ? <td /> : null}
+      </tr>
+    );
+  }
   const fieldValueAccessor = layer.accessVSFieldValue(field, currentTime);
   const value = fieldValueAccessor(field, data instanceof DataRow ? {index: data._rowIndex} : data);
 
@@ -232,7 +263,7 @@ const EntryInfoRow: React.FC<EntryInfoRowProps> = ({
 
   return (
     <Row
-      name={field.displayName || field.name}
+      name={name}
       value={displayValue}
       deltaValue={displayDeltaValue}
       isComparing={Boolean(primaryData)}

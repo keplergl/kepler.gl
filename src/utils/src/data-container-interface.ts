@@ -12,6 +12,10 @@ export type RangeOptions = {
   start?: number;
   end?: number;
 };
+
+/** A new value for one cell. */
+export type CellUpdate = {rowIndex: number; columnIndex: number; value: unknown};
+
 export interface DataContainerInterface {
   /**
    * Updates the data container with new data.
@@ -30,6 +34,17 @@ export interface DataContainerInterface {
    * @returns false when the index or row is rejected and the container is unchanged.
    */
   replace?(index: number, row: any[]): boolean;
+
+  /**
+   * Replace single cells in place, leaving other columns untouched. Implemented by row and Arrow containers.
+   * @returns false when any cell is rejected and the container is unchanged.
+   */
+  updateCells?(cells: CellUpdate[]): boolean;
+
+  /**
+   * Whether `updateCells` accepts values for this column.
+   */
+  canUpdateColumn?(columnIndex: number): boolean;
 
   /**
    * Remove rows by index in place. Implemented by row and Arrow containers.

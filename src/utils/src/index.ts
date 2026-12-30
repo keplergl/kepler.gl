@@ -246,7 +246,7 @@ export {
   isArrowStruct,
   isArrowVector
 } from './arrow-data-container';
-export type {DataContainerInterface} from './data-container-interface';
+export type {CellUpdate, DataContainerInterface} from './data-container-interface';
 export {
   DataForm,
   createDataContainer,

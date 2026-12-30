@@ -9,8 +9,10 @@ import {
   buildChangeColumnTypeData,
   buildDeleteColumnData,
   buildRenameColumnData,
+  formatCellInput,
   formatColumnTypeConversionError,
-  getCompatibleColumnTypes
+  getCompatibleColumnTypes,
+  parseCellInput
 } from './column-edit';
 
 function makeTable() {
@@ -295,5 +297,39 @@ describe('column edit payloads', () => {
     expect(result?.payload?.data.rows).toEqual([]);
     expect(result?.payload?.data.cols?.[1]).toBe(untouched);
     expect(Array.from(result?.payload?.data.cols?.[0] as Iterable<unknown>)).toEqual([10, 20]);
+  });
+});
+
+describe('cell input', () => {
+  const day = {type: ALL_FIELD_TYPES.timestamp, format: 'YYYY-M-D', analyzerType: 'DATE'};
+
+  test.each([
+    ['12', {type: 'integer'}, 12],
+    ['-1.5e2', {type: 'real'}, -150],
+    [' a ', {type: 'string'}, ' a '],
+    ['TRUE', {type: 'boolean'}, true],
+    ['', {type: 'string'}, null],
+    ['  ', {type: 'real'}, null],
+    ['1700000000', {type: 'timestamp', format: 'x', analyzerType: 'TIME'}, 1700000000]
+  ])('reads %j as %j', (text, field, value) => {
+    expect(parseCellInput(text, {format: '', ...field})).toEqual({value});
+  });
+
+  test.each([
+    ['1.5', {type: 'integer'}],
+    ['12 m', {type: 'real'}],
+    ['yes', {type: 'boolean'}],
+    ['soon', day],
+    ['2020-01-01 10:00:00', day],
+    ['{}', {type: 'geojson'}]
+  ])('rejects %j for %j', (text, field) => {
+    expect(parseCellInput(text, {format: '', ...field})).toEqual({error: expect.any(String)});
+  });
+
+  test('offers no text for values a text input cannot hold', () => {
+    expect(formatCellInput(null, {type: 'integer'})).toBe('');
+    expect(formatCellInput(0, {type: 'integer'})).toBe('0');
+    expect(formatCellInput('two\nlines', {type: 'string'})).toBeNull();
+    expect(formatCellInput({}, {type: 'geojson'})).toBeNull();
   });
 });
