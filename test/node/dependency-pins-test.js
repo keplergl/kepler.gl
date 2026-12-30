@@ -20,11 +20,12 @@ const LOCKFILES = [
 // those packages break across minor versions.
 const FLOORS = {
   '@xmldom/xmldom': {0.8: '0.8.15'},
-  axios: {1: '1.20.0'},
+  axios: {1: '1.22.0'},
   'brace-expansion': {1: '1.1.21', 2: '2.1.7', 5: '5.0.12'},
   compression: {1: '1.8.2'},
   'd3-color': {3: '3.1.0'},
-  dompurify: {3: '3.4.17'},
+  dompurify: {3: '3.5.0'},
+  'es-toolkit': {1: '1.53.1'},
   'fast-uri': {3: '3.1.9'},
   fflate: {0.7: '0.7.5', 0.8: '0.8.3'},
   'follow-redirects': {1: '1.16.2'},
@@ -33,13 +34,14 @@ const FLOORS = {
   'js-yaml': {3: '3.15.2', 4: '4.3.2'},
   moment: {2: '2.31.0'},
   'node-fetch': {2: '2.6.7'},
-  'postcss-selector-parser': {6: '6.1.5', 7: '7.1.6'},
+  'postcss-selector-parser': {6: '6.1.6', 7: '7.1.8'},
   'proxy-addr': {2: '2.0.8'},
   qs: {6: '6.16.1'},
   'shell-quote': {1: '1.11.0'},
   'smol-toml': {1: '1.9.0'},
   'source-map-js': {1: '1.2.2'},
-  thrift: {0.23: '0.23.0'}
+  thrift: {0.23: '0.23.0'},
+  'websocket-driver': {0.8: '0.8.0'}
 };
 
 // The standalone projects use PostCSS 8. The root still has a legacy
@@ -47,7 +49,9 @@ const FLOORS = {
 const STANDALONE_FLOORS = {
   ...FLOORS,
   postcss: {8: '8.5.23'},
-  'react-router-dom': {6: '6.30.6'}
+  'react-router-dom': {6: '6.30.6'},
+  // The root still has tar 6 and 7 through Lerna and older node-gyp releases.
+  tar: {8: '8.2.1'}
 };
 
 // These patches apply to the root build tools. Examples have separate trees.
@@ -67,9 +71,7 @@ const ROOT_FLOORS = {
 // These existing legacy copies need parent upgrades. Other versions and
 // lockfile locations must still fail the security checks.
 const LEGACY_EXCEPTIONS = {
-  'yarn.lock': {zod: '3.25.76'},
-  'examples/demo-app/yarn.lock': {undici: '5.29.0'},
-  'examples/demo-app-sqlrooms/yarn.lock': {undici: '5.29.0'}
+  'yarn.lock': {zod: '3.25.76'}
 };
 
 function compareVersions(left, right) {
@@ -198,8 +200,8 @@ test('Python widget npm lockfile resolves patched dependencies, including nested
 });
 
 test('lockfiles keep patched Undici and Zod release lines above their security floors', t => {
-  // Undici 5 and Zod 3 still need parent upgrades; do not present those legacy
-  // release lines as patched by this round of compatible dependency updates.
+  // Zod 3 still needs parent upgrades; do not present that legacy release line
+  // as patched by this round of compatible dependency updates.
   const floors = {
     undici: {6: '6.29.1', 7: '7.30.1', 8: '8.12.2'},
     zod: {4: '4.6.6'}
@@ -229,17 +231,13 @@ test('lockfiles keep patched Undici and Zod release lines above their security f
 test('legacy security exceptions require the exact lockfile, dependency, and version', t => {
   [
     ['yarn.lock', 'zod', '3.25.76', true],
-    ['examples/demo-app/yarn.lock', 'undici', '5.29.0', true],
-    ['examples/demo-app-sqlrooms/yarn.lock', 'undici', '5.29.0', true],
     ['yarn.lock', 'zod', '3.25.75', false],
     ['yarn.lock', 'zod', '3.25.77', false],
-    ['examples/demo-app/yarn.lock', 'undici', '5.0.0', false],
-    ['examples/demo-app-sqlrooms/yarn.lock', 'undici', '5.29.1', false],
-    ['examples/node-app/yarn.lock', 'undici', '5.29.0', false],
-    ['website/yarn.lock', 'undici', '5.29.0', false],
+    ['website/yarn.lock', 'zod', '3.25.76', false],
     ['examples/demo-app/yarn.lock', 'zod', '3.25.76', false],
     ['examples/demo-app-sqlrooms/yarn.lock', 'zod', '3.25.76', false],
-    ['yarn.lock', 'undici', '5.29.0', false]
+    ['yarn.lock', 'undici', '5.29.0', false],
+    ['examples/demo-app/yarn.lock', 'undici', '5.29.0', false]
   ].forEach(([rel, name, version, expected]) => {
     t.equal(
       isKnownLegacyDependency(rel, name, version),
