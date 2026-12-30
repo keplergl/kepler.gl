@@ -8,6 +8,8 @@ import {convertGeometryToWKB} from '@loaders.gl/gis';
 import * as arrow from 'apache-arrow';
 import type {FeatureCollection, Geometry} from 'geojson';
 
+import {geometryHasZ, withDefaultZ} from './geometry-z';
+
 const GEOPARQUET_GEOMETRY_TYPES = new Set([
   'Point',
   'LineString',
@@ -59,7 +61,8 @@ function wkbBytes(geometry: Geometry | null): Uint8Array | null {
   if (!geometry) {
     return null;
   }
-  return new Uint8Array(convertGeometryToWKB(geometry));
+  const hasZ = geometryHasZ(geometry);
+  return new Uint8Array(convertGeometryToWKB(hasZ ? withDefaultZ(geometry) : geometry, {hasZ}));
 }
 
 const MIN_INT64 = -(1n << 63n);
@@ -201,11 +204,11 @@ export async function writeGeoParquet(
   const ipc = arrow.tableToIPC(table, 'stream');
   const parquetWasm = await loadParquetWasm();
   const wasmTable = parquetWasm.Table.fromIPCStream(ipc);
-  const geometryTypes: string[] = [];
-  for (const feature of features) {
-    const type = feature.geometry?.type;
-    if (type && GEOPARQUET_GEOMETRY_TYPES.has(type) && !geometryTypes.includes(type)) {
-      geometryTypes.push(type);
+  const geometryTypes = new Set<string>();
+  for (const {geometry} of features) {
+    if (geometry && GEOPARQUET_GEOMETRY_TYPES.has(geometry.type)) {
+      // GeoParquet marks 3D geometries with a " Z" suffix.
+      geometryTypes.add(geometryHasZ(geometry) ? `${geometry.type} Z` : geometry.type);
     }
   }
   const geoMetadata = JSON.stringify({
@@ -214,7 +217,7 @@ export async function writeGeoParquet(
     columns: {
       geometry: {
         encoding: 'WKB',
-        geometry_types: geometryTypes
+        geometry_types: [...geometryTypes]
       }
     }
   });
