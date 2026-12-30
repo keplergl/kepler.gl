@@ -174,6 +174,51 @@ describe('lighting effect with shadows turned on after setup', () => {
   });
 });
 
+describe('shadows on layers drawn in common space', () => {
+  // Position in the shadow map of a common-space point, as the vertex shader computes it.
+  function getShadowPosition(coordinateSystem: string, zoom: number) {
+    const effect = new CustomDeckLightingEffect({
+      sunLight: new SunLight({timestamp: Date.UTC(2026, 5, 21, 12), _shadow: true})
+    });
+    const deck = {_addDefaultShaderModule: jest.fn(), _removeDefaultShaderModule: jest.fn()};
+    const context = {device, deck} as any;
+    effect.setup(context);
+    try {
+      const viewport = new WebMercatorViewport({
+        width: 800,
+        height: 600,
+        longitude: 33,
+        latitude: 19,
+        zoom
+      });
+      const shadowModule = deck._addDefaultShaderModule.mock.calls
+        .map(([module]) => module)
+        .find(module => module.name === shadow.name);
+      const uniforms = shadowModule.getUniforms({
+        project: {viewport, coordinateSystem},
+        shadowMatrices: [new Matrix4().lookAt({eye: [-1, -1, 2]})],
+        shadowMaps: []
+      });
+      const [x, y] = viewport.projectPosition([33.01, 19.01]);
+      // Above zoom 12 the shader subtracts the viewport center from the position.
+      const [originX, originY] = zoom < 12 ? [0, 0] : viewport.center;
+      const matrix = new Matrix4(uniforms.viewProjectionMatrix0);
+      return matrix
+        .transform([x - originX, y - originY, 0, 1])
+        .map((value, i) => value + uniforms.projectCenter0[i]);
+    } finally {
+      effect.cleanup(context);
+    }
+  }
+
+  test.each([4, 10, 14])('match layers drawn in degrees at zoom %d', zoom => {
+    const expected = getShadowPosition('lnglat', zoom);
+    getShadowPosition('cartesian', zoom).forEach((value, i) =>
+      expect(value).toBeCloseTo(expected[i], 2)
+    );
+  });
+});
+
 describe('shadowMapHoverFixModule', () => {
   test('re-encodes shadow map depth after picking highlight', () => {
     const inject = (

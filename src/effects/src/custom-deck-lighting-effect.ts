@@ -55,11 +55,15 @@ export function patchShadowPassDepth(pass: {
   });
 }
 
+// deck.gl does not export its PROJECTION_MODE constants.
+const PROJECTION_MODE_WEB_MERCATOR = 1;
+
 /** Extended shadow module props with our custom field. */
 interface CustomShadowProps {
   outputUniformShadow?: boolean;
   useSimplePhong?: boolean;
   dummyShadowMap?: Texture | null;
+  project?: {coordinateSystem?: string; viewport?: {projectionMode?: number}};
   [key: string]: unknown;
 }
 
@@ -207,6 +211,20 @@ function insertBefore(source: string, target: string, textToInsert: string): str
 }
 
 /**
+ * Below zoom 12 deck.gl passes common-space positions to the shader without an offset for both
+ * `lnglat` and `cartesian` layers, but its shadow module only expects that for `lnglat`. A
+ * `cartesian` layer (raster tiles read directly from a COG) then lands in the wrong place in the
+ * shadow map and is shaded entirely.
+ */
+function withShadowCoordinateSystem(opts: CustomShadowProps): CustomShadowProps {
+  const {project} = opts;
+  return project?.coordinateSystem === 'cartesian' &&
+    project.viewport?.projectionMode === PROJECTION_MODE_WEB_MERCATOR
+    ? {...opts, project: {...project, coordinateSystem: 'lnglat'}}
+    : opts;
+}
+
+/**
  * Create a patched shadow module that adds:
  * - `outputUniformShadow`: when true, shadow_getShadowWeight returns 1.0
  *   (full uniform shadow) instead of sampling the shadow map.
@@ -283,7 +301,7 @@ function createCustomShadowModule(): ShaderModule | null {
     prevUniforms: Record<string, unknown>
   ) => Record<string, unknown>;
   mod.getUniforms = (opts: CustomShadowProps = {}, context = {}) => {
-    const u = originalGetUniforms(opts, context);
+    const u = originalGetUniforms(withShadowCoordinateSystem(opts), context);
     u.outputUniformShadow = opts.outputUniformShadow ? 1.0 : 0.0;
     u.useSimplePhong = opts.useSimplePhong ? 1.0 : 0.0;
     return u;
