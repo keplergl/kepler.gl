@@ -86,9 +86,8 @@ export const StyledLayerConfigGroup = styled.div`
       .layer-config-group__content__collapsible {
         overflow: hidden;
         max-height: 0;
-        /* Keep hidden settings out of the tab order */
+        /* Keep hidden settings out of the tab order, also while the group is closing */
         visibility: hidden;
-        transition: max-height 0.3s ease-out, visibility 0s 0.3s;
       }
     }
   }

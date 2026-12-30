@@ -18,6 +18,20 @@ const PRIMARY_TEXT_KEYS = [
   'selectColor'
 ] as const;
 
+// Backgrounds behind the text colors above
+const SURFACE_KEYS = [
+  'sidePanelBg',
+  'sidePanelHeaderBg',
+  'panelBackground',
+  'inputBgd',
+  'inputBgdHover',
+  'inputBgdActive',
+  'secondaryInputBgd',
+  'secondaryInputBgdHover',
+  'secondaryInputBgdActive',
+  'dropdownListBgd'
+] as const;
+
 type SidePanelColors = {
   base: Record<string, any>;
   /** Contrast of at least 4.5:1 on the side panel surfaces of the theme */
@@ -36,12 +50,12 @@ const SIDE_PANEL_COLORS: SidePanelColors[] = [
 /**
  * Raise the contrast of the built-in text colors inside the side panel.
  * The shared theme keeps its values because white dialogs and the map attribution use them too.
- * A theme with its own panel backgrounds, or its own value for a color, keeps what it set.
+ * A theme that changes any of the backgrounds keeps all its colors, since the new ones may not be
+ * readable there. A theme that only sets some of the colors keeps those.
  */
 export function getSidePanelTheme<T extends Record<string, any>>(theme: T): T {
-  const match = SIDE_PANEL_COLORS.find(
-    ({base}) =>
-      base.sidePanelBg === theme.sidePanelBg && base.panelBackground === theme.panelBackground
+  const match = SIDE_PANEL_COLORS.find(({base}) =>
+    SURFACE_KEYS.every(key => theme[key] === base[key])
   );
   if (!match) {
     return theme;

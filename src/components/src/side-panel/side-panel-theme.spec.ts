@@ -64,8 +64,11 @@ describe('getSidePanelTheme', () => {
     expect(panelTheme.subtextColor).not.toBe(theme.subtextColor);
   });
 
-  test('leaves a theme with its own panel background unchanged', () => {
-    const custom = {...theme, sidePanelBg: '#FFFFFF'};
-    expect(getSidePanelTheme(custom)).toBe(custom);
-  });
+  test.each(['sidePanelBg', 'inputBgd', 'secondaryInputBgdHover', 'dropdownListBgd'])(
+    'leaves a theme with its own %s unchanged',
+    key => {
+      const custom = {...theme, [key]: '#FFFFFF'};
+      expect(getSidePanelTheme(custom)).toBe(custom);
+    }
+  );
 });
