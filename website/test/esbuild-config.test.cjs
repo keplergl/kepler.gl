@@ -21,7 +21,6 @@ const productionEnv = {
   MapboxAccessToken: 'test-mapbox',
   DropboxClientId: 'test-dropbox',
   MapboxExportToken: 'test-export',
-  CartoClientId: 'test-carto',
   FoursquareClientId: 'test-foursquare',
   FoursquareDomain: 'test-domain',
   FoursquareAPIURL: 'test-api',

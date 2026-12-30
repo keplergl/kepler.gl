@@ -61,13 +61,6 @@ for (const basePath of ['/demo', '/demo-next']) {
       `${basePath}/map?mapUrl=https://example.com/map.json`
     );
 
-    const Carto = load('cloud-providers/carto/carto-provider.js', settings).default;
-    const carto = Object.create(Carto.prototype);
-    assert.equal(
-      carto.getMapUrl(true, {mapId: 'map-id', owner: 'user', privateMap: false}),
-      `https://kepler.gl${basePath}/map/carto?mapId=map-id&owner=user&privateMap=false`
-    );
-
     const GoogleDrive = load(
       'cloud-providers/google-drive/google-drive-provider.js',
       settings

@@ -3,7 +3,6 @@
     "MapboxAccessToken": "pk.your-mapbox-token",
     "MapboxExportToken": "pk.your-mapbox-export-token",
     "DropboxClientId": "your-dropbox-client-id",
-    "CartoClientId": "your-carto-client-id",
     "FoursquareClientId": "your-foursquare-client-id",
     "FoursquareDomain": "your-tenant.auth0.com",
     "FoursquareAPIURL": "https://api.foursquare.com",

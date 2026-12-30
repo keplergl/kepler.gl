@@ -52,7 +52,6 @@ Supported `KEPLER_*` env vars (used in patterns B and C):
 | `KEPLER_MAPBOX_ACCESS_TOKEN` | `credentials.MapboxAccessToken` |
 | `KEPLER_MAPBOX_EXPORT_TOKEN` | `credentials.MapboxExportToken` |
 | `KEPLER_DROPBOX_CLIENT_ID` | `credentials.DropboxClientId` |
-| `KEPLER_CARTO_CLIENT_ID` | `credentials.CartoClientId` |
 | `KEPLER_FOURSQUARE_CLIENT_ID` | `credentials.FoursquareClientId` |
 | `KEPLER_FOURSQUARE_DOMAIN` | `credentials.FoursquareDomain` |
 | `KEPLER_FOURSQUARE_API_URL` | `credentials.FoursquareAPIURL` |

@@ -70,7 +70,6 @@ Then update the following environment variables in your `.env` file, and remove 
 MapboxAccessToken=<your_mapbox_token>
 DropboxClientId=<your_dropbox_client_id>
 MapboxExportToken=<your_mapbox_export_token>
-CartoClientId=<your_carto_client_id>
 FoursquareClientId=<your_foursquare_client_id>
 FoursquareDomain=<your_foursquare_domain>
 FoursquareAPIURL=<your_foursquare_api_url>

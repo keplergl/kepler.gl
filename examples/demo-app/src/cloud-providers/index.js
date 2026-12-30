@@ -4,14 +4,12 @@
 import {CLOUD_PROVIDERS_CONFIGURATION} from '../constants/default-settings';
 
 import DropboxProvider from './dropbox/dropbox-provider';
-import CartoProvider from './carto/carto-provider';
 import FoursquareProvider from './foursquare/foursquare-provider';
 import GoogleDriveProvider from './google-drive/google-drive-provider';
 import HuggingFaceProvider from './hugging-face/hugging-face-provider';
 
 const {
   DROPBOX_CLIENT_ID,
-  CARTO_CLIENT_ID,
   FOURSQUARE_CLIENT_ID,
   FOURSQUARE_DOMAIN,
   FOURSQUARE_API_URL,
@@ -38,7 +36,6 @@ export const CLOUD_PROVIDERS = [
     clientId: GOOGLE_DRIVE_CLIENT_ID,
     appName: GOOGLE_DRIVE_APP_NAME
   }),
-  new CartoProvider(CARTO_CLIENT_ID),
   new HuggingFaceProvider(HUGGING_FACE_CLIENT_ID)
 ];
 
