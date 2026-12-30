@@ -9,9 +9,12 @@ import {ScatterplotLayer} from '@deck.gl/layers';
 import {device} from '@deck.gl/test-utils';
 import {VisStateActions} from '@kepler.gl/actions';
 import {CUSTOM_SCENEGRAPH_MODEL_ID} from '@kepler.gl/constants';
+import {processArrowBatches} from '@kepler.gl/processors';
 import type {VisState} from '@kepler.gl/schemas';
 import {KeplerTable} from '@kepler.gl/table';
-import {computeDeckLayers} from './layer-utils';
+import {validateInputData} from '@kepler.gl/utils';
+import * as arrow from 'apache-arrow';
+import {computeDeckLayers, findDefaultLayer} from './layer-utils';
 import {INITIAL_MAP_STATE} from './map-state-updaters';
 import visStateReducer from './vis-state';
 import {INITIAL_VIS_STATE} from './vis-state-updaters';
@@ -30,6 +33,33 @@ test('returns deck.gl layers in the custom render order', () => {
   expect(layers).toEqual([bottom, top]);
   expect(layers[0].props.id).toBe('bottom');
   expect(layers[1].props.id).toBe('top');
+});
+
+test('finds the default layer of a GeoArrow table with an all-null timestamp column', () => {
+  const point = new Uint8Array(21);
+  point.set([1, 1]); // little-endian WKB point at [0, 0]
+  const {batches} = new arrow.Table({
+    geometry: arrow.vectorFromArray([point], new arrow.Binary()),
+    time: arrow.vectorFromArray([null], new arrow.TimestampMillisecond())
+  });
+  const schema = new arrow.Schema([
+    new arrow.Field(
+      'geometry',
+      new arrow.Binary(),
+      true,
+      new Map([['ARROW:extension:name', 'geoarrow.wkb']])
+    ),
+    new arrow.Field('time', new arrow.TimestampMillisecond(), true)
+  ]);
+  const processed = processArrowBatches(
+    batches.map(batch => new arrow.RecordBatch(schema, batch.data))
+  );
+  const data = processed && validateInputData(processed);
+  if (!data) throw new Error('Invalid Arrow fixture');
+  const table = new KeplerTable({info: {id: 'geoarrow'}, color: [0, 0, 0]}).updateSchema(data);
+
+  const layers = findDefaultLayer(table, INITIAL_VIS_STATE.layerClasses);
+  expect(layers.map(({type}) => type)).toEqual(['geojson']);
 });
 
 describe('resetting a 3D layer whose model failed to load', () => {
