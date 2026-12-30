@@ -21,6 +21,7 @@ import {
   exportMap,
   exportJson,
   exportImage,
+  getApplicationConfig,
   getBaseMapLibrary,
   getMapHtml
 } from '@kepler.gl/utils';
@@ -450,7 +451,14 @@ export default function ModalContainerFactory(
     _exportFileToCloud = ({provider, isPublic, overwrite, closeModal}) => {
       let toSave;
       try {
-        toSave = exportMap(this._propsWithMapInfoDraft());
+        const {defaultExportJsonSettings} = getApplicationConfig();
+        toSave = exportMap(
+          this._propsWithMapInfoDraft(),
+          // Anyone with the link can read a shared map, so it must not contain private keys.
+          isPublic
+            ? {...defaultExportJsonSettings, includeLayerApiKeys: false}
+            : defaultExportJsonSettings
+        );
       } catch (error) {
         this._onExportMapError(error);
         return;

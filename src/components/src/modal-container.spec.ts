@@ -1057,6 +1057,32 @@ describe('modal container actions', () => {
       });
     });
 
+    test.each([
+      ['a shared map leaves out', SHARE_MAP_ID, MODALS.shareMap, 'onExport', false],
+      ['a private save keeps', SAVE_MAP_ID, MODALS.saveMap, 'onConfirm', true],
+      ['an overwrite keeps', OVERWRITE_MAP_ID, MODALS.overwriteMap, 'onConfirm', true]
+    ])('%s the layer API key', (_, id, modal, callback, keepsKey) => {
+      const metadata = {tile3dUrl: 'https://tiles.test/tileset.json', tile3dProvider: 'google'};
+      const apiKey = {tile3dAccessToken: 'fake-api-key'};
+      const dataset = {version: 'v1', data: {id: 'tiles', metadata: {...metadata, ...apiKey}}};
+      const map = {...saved, datasets: [dataset]};
+      const {content, providerActions} = openModal(id, {
+        modal,
+        visState: {schema: {getConfigToSave: () => ({}), save: () => map}}
+      });
+      content()[callback](provider);
+      const {mapData} = providerActions.exportFileToCloud.mock.calls[0][0];
+      expect(mapData.map).toEqual({
+        ...saved,
+        datasets: [
+          {
+            version: 'v1',
+            data: {id: 'tiles', metadata: keepsKey ? {...metadata, ...apiKey} : metadata}
+          }
+        ]
+      });
+    });
+
     test('forgets the shared link when the share dialog closes', () => {
       const {providerActions, uiStateActions} = openModal(SHARE_MAP_ID);
       fireEvent.click(document.querySelector('.modal--close') as HTMLElement);
