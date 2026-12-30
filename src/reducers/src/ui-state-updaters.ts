@@ -454,13 +454,28 @@ export const toggleSidePanelCloseButtonUpdater = (
 
 // Map control dropdowns/menus that overlap each other visually and therefore
 // should be mutually exclusive: opening one closes all the others.
-// (split/view-mode menu, top/3d/globe menu, polygon draw tool, language menu)
+// (split/view-mode menu, top/3d/globe menu, language menu)
 export const MUTUALLY_EXCLUSIVE_MAP_CONTROLS: string[] = [
   MAP_CONTROLS.splitMap,
   MAP_CONTROLS.toggle3d,
-  MAP_CONTROLS.mapDraw,
   MAP_CONTROLS.mapLocale
 ];
+
+// Tools that take clicks and drags on the map. Only one is on at a time.
+const MAP_TOOLS: string[] = [MAP_CONTROLS.mapDraw, MAP_CONTROLS.annotation];
+
+/** The controls that turn off when `panelId` turns on. */
+function getControlsToDeactivate(panelId: string): string[] {
+  if (MUTUALLY_EXCLUSIVE_MAP_CONTROLS.includes(panelId)) {
+    // Opening a menu leaves the current tool on, so changing the view does not end a drawing.
+    return MUTUALLY_EXCLUSIVE_MAP_CONTROLS;
+  }
+  if (panelId === MAP_CONTROLS.mapDraw) {
+    // The draw toolbar opens where the menus do.
+    return [...MAP_TOOLS, ...MUTUALLY_EXCLUSIVE_MAP_CONTROLS];
+  }
+  return MAP_TOOLS.includes(panelId) ? MAP_TOOLS : [];
+}
 
 /**
  * Toggle active map control panel
@@ -477,14 +492,13 @@ export const toggleMapControlUpdater = (
 ): UiState => {
   let updatedState = state;
 
-  // The overlapping map control menus should be mutually exclusive: when one of
-  // them is being opened, deactivate every other one that is currently active
-  // so their dropdowns never overlap on screen.
+  // Menus never overlap on screen, and two tools never take the same map clicks.
   const isOpening = !updatedState.mapControls[panelId]?.active;
-  if (isOpening && MUTUALLY_EXCLUSIVE_MAP_CONTROLS.includes(panelId)) {
+  const controlsToDeactivate = isOpening ? getControlsToDeactivate(panelId) : [];
+  if (controlsToDeactivate.length) {
     const nextMapControls = {...updatedState.mapControls};
     let didDeactivate = false;
-    MUTUALLY_EXCLUSIVE_MAP_CONTROLS.forEach(controlId => {
+    controlsToDeactivate.forEach(controlId => {
       if (controlId !== panelId && nextMapControls[controlId]?.active) {
         nextMapControls[controlId] = {...nextMapControls[controlId], active: false};
         didDeactivate = true;

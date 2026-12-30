@@ -63,6 +63,7 @@ import {
   INITIAL_VIS_STATE,
   layerClickUpdater,
   mapStateUpdaters,
+  uiStateUpdaters,
   visStateUpdaters,
   wmsFeatureInfoUpdater
 } from '@kepler.gl/reducers';
@@ -2661,15 +2662,38 @@ describe('ruler measuring', () => {
     map.componentWillUnmount();
   });
 
-  test('measuring closes Draw on Map, whose editor would take the same clicks', () => {
-    const {measureFrom, toggleMapControl} = setupDrawing(null, {
+  test.each([[['mapDraw']], [['mapDraw', 'annotation']]])(
+    'measuring with %j on leaves only annotations on',
+    active => {
+      const mapControls: Record<string, any> = {...INITIAL_UI_STATE.mapControls};
+      active.forEach(id => (mapControls[id] = {...mapControls[id], active: true}));
+      const {map, measureFrom, toggleMapControl} = setupDrawing(null, {mapControls});
+      measureFrom(start);
+      // Draw on Map's editor would take the same clicks.
+      const uiState = toggleMapControl.mock.calls.reduce(
+        (state, [panelId, index]) =>
+          uiStateUpdaters.toggleMapControlUpdater(state, {payload: {panelId, index}}),
+        {...INITIAL_UI_STATE, mapControls}
+      );
+      expect(uiState.mapControls.mapDraw.active).toBe(false);
+      expect(uiState.mapControls.annotation.active).toBe(true);
+      expect(map.state.rulerDraft).toEqual([start]);
+    }
+  );
+
+  test('opening Draw on Map cancels the ruler being drawn', () => {
+    const {map, addAnnotation} = setupDrawing([start, middle]);
+    const prevProps = map.props;
+    map.props = {
+      ...map.props,
       mapControls: {
-        ...INITIAL_UI_STATE.mapControls,
-        mapDraw: {...INITIAL_UI_STATE.mapControls.mapDraw, active: true}
+        ...map.props.mapControls,
+        mapDraw: {...map.props.mapControls.mapDraw, active: true}
       }
-    });
-    measureFrom(start);
-    expect(toggleMapControl).toHaveBeenCalledWith('mapDraw', 0);
+    };
+    map.componentDidUpdate(prevProps, map.state);
+    expect(map.state.rulerDraft).toBeNull();
+    expect(addAnnotation).not.toHaveBeenCalled();
   });
 
   test('finishing with only the first point adds nothing', () => {

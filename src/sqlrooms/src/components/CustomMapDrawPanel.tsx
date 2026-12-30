@@ -7,6 +7,7 @@
 import React, {useCallback} from 'react';
 import {MapDrawPanelFactory} from '@kepler.gl/components';
 import type {MapDrawPanelProps} from '@kepler.gl/components';
+import {uiStateUpdaters} from '@kepler.gl/reducers';
 import {XIcon} from 'lucide-react';
 import {Button} from '@sqlrooms/ui';
 
@@ -18,7 +19,10 @@ export function CustomMapDrawPanelFactory(...deps: Parameters<typeof MapDrawPane
 
   const CustomMapDrawPanel: React.FC<MapDrawPanelProps> = React.memo(props => {
     const {mapControls, onToggleMapControl} = props;
-    const isActive = mapControls?.mapDraw?.active;
+    // The draw toolbar is hidden while a menu covers it, so its close button is too.
+    const isToolbarShown =
+      mapControls?.mapDraw?.active &&
+      !uiStateUpdaters.MUTUALLY_EXCLUSIVE_MAP_CONTROLS.some(id => mapControls?.[id]?.active);
 
     const onToggleMenuPanel = useCallback(
       () => onToggleMapControl('mapDraw'),
@@ -32,7 +36,7 @@ export function CustomMapDrawPanelFactory(...deps: Parameters<typeof MapDrawPane
     return (
       <div className="map-draw-controls" style={{position: 'relative'}}>
         <OriginalMapDrawPanel {...props} />
-        {isActive && (
+        {isToolbarShown && (
           <Button
             variant="ghost"
             size="xs"

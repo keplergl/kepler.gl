@@ -533,6 +533,14 @@ export default function MapContainerFactory(
       } else if (prevState.rulerDraft && !this.state.rulerDraft) {
         releaseRulerDraft(this._cancelRulerDraft);
       }
+      // Draw on Map's editor takes the clicks that would place ruler points.
+      if (
+        this.state.rulerDraft &&
+        !prevProps.mapControls?.mapDraw?.active &&
+        this.props.mapControls?.mapDraw?.active
+      ) {
+        this._cancelRulerDraft();
+      }
       if (this.state.coordinateMenu && this._coordinateMenuSuppressed()) {
         this.setState({coordinateMenu: null});
       }
@@ -875,11 +883,11 @@ export default function MapContainerFactory(
         return;
       }
       const {index, mapControls, uiStateActions} = this.props;
+      // Draw on Map's editor takes clicks itself, so measuring clicks would also draw.
+      // Turning annotations on already turns it off; toggling it again would bring it back.
       if (!mapControls?.annotation?.active) {
         uiStateActions.toggleMapControl('annotation', Number(index ?? 0));
-      }
-      // Draw on Map's editor takes clicks itself, so measuring clicks would also draw.
-      if (mapControls?.mapDraw?.active) {
+      } else if (mapControls?.mapDraw?.active) {
         uiStateActions.toggleMapControl('mapDraw', Number(index ?? 0));
       }
       claimRulerDraft(this._cancelRulerDraft);
