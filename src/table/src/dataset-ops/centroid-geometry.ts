@@ -84,6 +84,12 @@ function getExtent(positions: LngLat[], axis: 0 | 1): number {
   return max - min;
 }
 
+/** Whether continuous longitudes continue on both sides of 180, or of 180 plus full turns. */
+function extendsAcrossAntimeridian(positions: LngLat[]): boolean {
+  const [west, east] = getRange(positions, 0);
+  return Math.ceil((east + 180) / 360) - Math.floor((west + 180) / 360) > 1;
+}
+
 /**
  * Longitudes jump by about 360 where a path crosses the antimeridian. Make them continuous, so
  * the path can extend past 180. An edge longer than 180 is taken as a crossing.
@@ -92,9 +98,7 @@ function unwrapPath(path: LngLat[], isRing: boolean): LngLat[] {
   if (path.length < 2 || getExtent(path, 0) <= 180) {
     return path;
   }
-  // An edge of exactly 360 either crosses, or runs around the world like the edge of a polar cap
-  // along the pole. Try it as a crossing first.
-  for (const isFullTurnCrossing of [true, false]) {
+  const unwrap = (isFullTurnCrossing: boolean): LngLat[] | null => {
     let turns = 0;
     const getTurn = (from: LngLat, to: LngLat) => {
       const jump = to[0] - from[0];
@@ -106,11 +110,15 @@ function unwrapPath(path: LngLat[], isRing: boolean): LngLat[] {
       return [position[0] + turns * 360, position[1]];
     });
     const isClosed = !isRing || turns + getTurn(path[path.length - 1], path[0]) === 0;
-    if (isClosed && getExtent(unwrapped, 0) > 0) {
-      return unwrapped;
-    }
+    return isClosed && getExtent(unwrapped, 0) > 0 ? unwrapped : null;
+  };
+  // An edge of exactly 360 either crosses, or runs around the world like the edge of a polar cap
+  // along the pole. A ring that stays on one side of the antimeridian has no reason to cross it.
+  const crossing = unwrap(true);
+  if (crossing && (!isRing || extendsAcrossAntimeridian(crossing))) {
+    return crossing;
   }
-  return path;
+  return unwrap(false) ?? crossing ?? path;
 }
 
 /** Unwrap the shell, then move each hole by full turns to where the shell is. */
@@ -213,6 +221,10 @@ function getLineParts(line: LngLat[]): Part[] {
   return sum.weight > 0 ? [toPart(line, sum)] : [];
 }
 
+function normalizeLongitude(lng: number): number {
+  return Math.abs(lng) > 180 ? lng - 360 * Math.round(lng / 360) : lng;
+}
+
 /**
  * Place the parts next to each other on the globe by leaving out the widest stretch of longitude
  * that has none of them. Parts move as a whole and by full turns, so their shape is kept.
@@ -243,6 +255,10 @@ function arrangeParts(parts: Part[]): Part[] {
     }
     covered = Math.max(covered, part.east);
   });
+  if (widestGap <= 0) {
+    // The parts cover every longitude, so keep the ordinary layout from -180 to 180.
+    return parts.map(part => moveBy(part, normalizeLongitude(part.lng) - part.lng));
+  }
   return sorted.map((part, index) => (index < first ? moveBy(part, 360) : part));
 }
 
@@ -258,7 +274,7 @@ function getWeightedCentroid(parts: Part[]): LngLat {
     y += (part.lat - origin.lat) * part.weight;
   }
   const lng = origin.lng + x / weight;
-  return [Math.abs(lng) > 180 ? lng - 360 * Math.round(lng / 360) : lng, origin.lat + y / weight];
+  return [normalizeLongitude(lng), origin.lat + y / weight];
 }
 
 /**

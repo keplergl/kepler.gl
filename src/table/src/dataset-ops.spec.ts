@@ -2378,6 +2378,39 @@ describe('centroids engine', () => {
       ),
       [(40 * 180 - 4 * 183) / 36, 2]
     ],
+    // The band has an area of 7200 around 0; the notch removes 100 around 530 / 3
+    [
+      'a world-wide band with a notch at the antimeridian',
+      polygon(ring([-180, -10], [180, -10], [170, 0], [180, 10], [-180, 10])),
+      [(-100 * (530 / 3)) / 7100, 0]
+    ],
+    [
+      'a box with both 180 and -180 on its edge',
+      polygon(ring([176, 0], [180, 0], [-180, 2], [176, 2])),
+      [178, 1]
+    ],
+    // Lengths of 360 around 0 and 300 around -50 leave no empty longitude
+    [
+      'lines that cover every longitude',
+      {
+        type: 'MultiLineString',
+        coordinates: [
+          [
+            [-180, 0],
+            [-60, 0],
+            [60, 0],
+            [180, 0]
+          ],
+          [
+            [100, 1],
+            [0, 1],
+            [-100, 1],
+            [160, 1]
+          ]
+        ]
+      },
+      [(300 * -50) / 660, 300 / 660]
+    ],
     [
       'a line across the antimeridian',
       {
