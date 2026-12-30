@@ -18,7 +18,6 @@ import {
   FIELD_OPTS,
   DEFAULT_AGGREGATION,
   AGGREGATION_TYPES,
-  ALL_FIELD_TYPES,
   GEOJSON_FIELDS,
   GEOARROW_METADATA_KEY,
   SCALE_TYPES
@@ -109,35 +108,6 @@ export const getFilterDataFunc =
     getFilterValue(pt).every((val, i) => {
       return typeof val === 'number' ? val >= filterRange[i][0] && val <= filterRange[i][1] : false;
     });
-
-const NON_NUMERIC_FIELD_TYPES: Set<string> = new Set([
-  ALL_FIELD_TYPES.string,
-  ALL_FIELD_TYPES.boolean,
-  ALL_FIELD_TYPES.date
-]);
-
-/**
- * Wrap a per-bin accessor that may return a non-numeric value (e.g. a string
- * from "mode" aggregation) so that it returns a stable numeric index instead.
- * deck.gl 9's native CPU aggregation stores results in a Float32Array which
- * silently converts strings to NaN — this wrapper prevents that.
- */
-function wrapOrdinalAccessor(
-  accessor: (points: unknown[]) => unknown
-): (points: unknown[]) => number {
-  const valueToIndex = new Map<string, number>();
-  return (points: unknown[]) => {
-    const value = accessor(points);
-    if (value == null) return NaN;
-    const key = String(value);
-    let idx = valueToIndex.get(key);
-    if (idx === undefined) {
-      idx = valueToIndex.size;
-      valueToIndex.set(key, idx);
-    }
-    return idx;
-  };
-}
 
 const getLayerColorRange = (colorRange: ColorRange) => colorRange.colors.map(hexToRgb);
 
@@ -447,7 +417,8 @@ export default class AggregationLayer extends Layer {
             : undefined;
           const k = Array.isArray(colorRange?.colors) ? colorRange.colors.length : 0;
           this.updateLayerConfig({[domainKey]: naturalBreaks(values, k)});
-        } else {
+        } else if (scaleType !== SCALE_TYPES.ordinal) {
+          // Categories do not depend on the scale or palette, so keep the ordinal domain.
           let min = Infinity;
           let max = -Infinity;
           for (const b of bins) {
@@ -713,34 +684,15 @@ export default class AggregationLayer extends Layer {
     const filterData = this.getBinFilter(gpuFilter, dataContainer, this.gpuFilterGetIndex);
 
     const aggregatePoints = getValueAggrFunc(this.getPointData);
-    let getColorValue = aggregatePoints(
+    const getColorValue = aggregatePoints(
       this.config.colorField,
       this.config.visConfig.colorAggregation
     );
 
-    let getElevationValue = aggregatePoints(
+    const getElevationValue = aggregatePoints(
       this.config.sizeField,
       this.config.visConfig.sizeAggregation
     );
-
-    // deck.gl 9's native CPU aggregation stores getColorValue/getElevationValue
-    // results in a Float32Array. "mode" aggregation on non-numeric fields returns
-    // a string, which becomes NaN in Float32Array. Wrap with ordinal mapping to
-    // convert strings to stable numeric indices.
-    if (
-      this.config.colorField &&
-      this.config.visConfig.colorAggregation === AGGREGATION_TYPES.mode &&
-      NON_NUMERIC_FIELD_TYPES.has(this.config.colorField.type)
-    ) {
-      getColorValue = wrapOrdinalAccessor(getColorValue);
-    }
-    if (
-      this.config.sizeField &&
-      this.config.visConfig.sizeAggregation === AGGREGATION_TYPES.mode &&
-      NON_NUMERIC_FIELD_TYPES.has(this.config.sizeField.type)
-    ) {
-      getElevationValue = wrapOrdinalAccessor(getElevationValue);
-    }
 
     // Mask bins emptied by filtering with NaN: deck.gl skips them in cell
     // rendering and scale domains. Retained points may legitimately aggregate to 0.
@@ -819,7 +771,10 @@ export default class AggregationLayer extends Layer {
     const isCustomScale = colorScaleType === SCALE_TYPES.custom;
     const isJenksScale = colorScaleType === SCALE_TYPES.jenks;
     const colorMap = isCustomScale ? visConfig.colorRange.colorMap : undefined;
-    if ((isCustomScale && colorMap) || isJenksScale) {
+    // deck.gl also spreads ordinal values evenly over the palette, while the legend gives
+    // each category the next color. The Enhanced*Layer looks up the color index here too.
+    const isOrdinalScale = colorScaleType === SCALE_TYPES.ordinal;
+    if ((isCustomScale && colorMap) || isJenksScale || isOrdinalScale) {
       colorScaleType = SCALE_TYPES.quantize;
       customColorDomain = [0, visConfig.colorRange.colors.length - 1];
     }
@@ -833,9 +788,11 @@ export default class AggregationLayer extends Layer {
       colorMap,
       colorScaleType,
       jenksScale: isJenksScale,
+      ordinalScale: isOrdinalScale,
       ...(customColorDomain ? {colorDomain: customColorDomain} : {}),
-      upperPercentile: visConfig.percentile[1],
-      lowerPercentile: visConfig.percentile[0],
+      // A percentile of categories has no meaning.
+      upperPercentile: isOrdinalScale ? 100 : visConfig.percentile[1],
+      lowerPercentile: isOrdinalScale ? 0 : visConfig.percentile[0],
       colorAggregation: visConfig.colorAggregation,
 
       // elevation

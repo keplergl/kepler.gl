@@ -10,15 +10,21 @@ import HexagonLayer from './hexagon-layer';
 function renderCells(
   layer: GridLayer | HexagonLayer,
   latitudes: number[],
-  layerCallbacks: {onSetLayerDomain?: (domain: unknown) => void} = {onSetLayerDomain: jest.fn()}
+  layerCallbacks: {onSetLayerDomain?: (domain: unknown) => void} = {onSetLayerDomain: jest.fn()},
+  categories: string[] = []
 ) {
   const table = new KeplerTable({info: {id: 'points'}, color: [0, 0, 0]}).updateSchema({
     fields: [
       {name: 'lat', type: 'real'},
-      {name: 'lng', type: 'real'}
+      {name: 'lng', type: 'real'},
+      {name: 'category', type: 'string'}
     ],
-    rows: latitudes.map(lat => [lat, 0])
+    rows: latitudes.map((lat, i) => [lat, 0, categories[i] ?? null])
   });
+  if (categories.length) {
+    layer.updateLayerConfig({colorField: table.getColumnField('category')});
+    layer.updateLayerVisualChannel({dataContainer: table.dataContainer}, 'color');
+  }
   const data = layer.formatLayerData({points: table}, {}) as {
     data: {index: number}[];
     getPosition: (point: {index: number}) => number[];
@@ -50,7 +56,6 @@ function renderCells(
   const aggregator = deckLayerInstance.createAggregator('cpu');
   deckLayerInstance.state.aggregator = aggregator;
   const positions = Float64Array.from(data.data.flatMap(point => [...data.getPosition(point), 0]));
-  const counts = (indices: number[]) => indices.length;
   const weights = new Float32Array(latitudes.length);
   const attribute = (value: Float32Array | Float64Array, size: number) =>
     ({value, getAccessor: () => ({size})} as Attribute);
@@ -64,7 +69,7 @@ function renderCells(
     pointCount: latitudes.length,
     operations: ['COUNT', 'COUNT'],
     customOperations: [
-      counts,
+      indices => deckLayerInstance.props.getColorValue(indices.map(i => data.data[i])),
       indices => deckLayerInstance.props.getElevationValue(indices.map(i => data.data[i]))
     ],
     onUpdate: args => deckLayerInstance._onAggregationUpdate(args)
@@ -76,7 +81,13 @@ function renderCells(
       colorDomain: [number, number];
       elevationRange: [number, number];
       elevationDomain: [number, number];
-      data: {attributes: {getElevationValue: {value: Float32Array}}};
+      colorRange: number[][];
+      data: {
+        attributes: {
+          getColorValue: {value: Float32Array};
+          getElevationValue: {value: Float32Array};
+        };
+      };
     };
   };
 }
@@ -106,6 +117,41 @@ test.each([GridLayer, HexagonLayer])(
     const onSetLayerDomain = jest.fn();
     renderCells(layer, latitudes, {onSetLayerDomain});
     expect(onSetLayerDomain).toHaveBeenLastCalledWith(expect.objectContaining({domain: [1, 3]}));
+  }
+);
+
+test.each([GridLayer, HexagonLayer])(
+  '%p colors cells by category in the order of the legend',
+  LayerType => {
+    const layer = new LayerType({
+      dataId: 'points',
+      columns: {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}}
+    });
+    layer.config.visConfig.colorRange = {
+      ...layer.config.visConfig.colorRange,
+      colors: ['#000001', '#000002', '#000003', '#000004']
+    };
+    const onSetLayerDomain = jest.fn();
+    // The cells meet the categories out of order, and there are more categories than colors.
+    const categories = ['Shop', 'Cafe', 'Park', 'Hotel', 'Museum', 'Cafe', 'Cafe'];
+    const cells = renderCells(layer, [0, 1, 2, 3, 4, 5, 5], {onSetLayerDomain}, categories);
+
+    const {domain, aggregatedBins} = onSetLayerDomain.mock.calls.at(-1)[0];
+    expect(domain).toEqual(['Cafe', 'Hotel', 'Museum', 'Park', 'Shop']);
+
+    const bins = Object.values(aggregatedBins) as {value: string}[];
+    expect(bins.map(bin => bin.value).sort()).toEqual([...domain, 'Cafe'].sort());
+
+    // Read the color texture as the cell shader does.
+    const {colorDomain, colorRange, data} = cells.props;
+    const {colorRange: palette} = layer.config.visConfig;
+    const legend = layer.getColorScale('ordinal', domain, palette) as any;
+    bins.forEach((bin, i) => {
+      const value = data.attributes.getColorValue.value[i];
+      const ratio = (value - colorDomain[0]) / (colorDomain[1] - colorDomain[0]);
+      const pixel = Math.min(Math.floor(ratio * colorRange.length), colorRange.length - 1);
+      expect(colorRange[pixel]).toEqual(legend(bin.value));
+    });
   }
 );
 

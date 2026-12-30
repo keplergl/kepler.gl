@@ -5,6 +5,7 @@ import {HexagonLayer, HexagonLayerPickingInfo} from '@deck.gl/aggregation-layers
 import {DefaultProps, GetPickingInfoParams, Layer, PickingInfo, Viewport} from '@deck.gl/core';
 import {CULL_MODE} from '@kepler.gl/constants';
 import {enrichedAggregationUpdate, enrichedRenderLayers} from '../layer-utils/aggregation-utils';
+import {supportCategories} from '../layer-utils/category-aggregator';
 import {getHexbinCentroid} from '../layer-utils/aggregation-count-labels';
 import {
   makeGlobeCellLayerClass,
@@ -53,6 +54,11 @@ export default class ScaleEnhancedHexagonLayer extends HexagonLayer<any> {
     renderCountLabels: {type: 'function', value: null, compare: false, optional: true},
     countLabelConfig: {type: 'object', value: null, compare: true, optional: true}
   };
+
+  createAggregator(type: string) {
+    const aggregator = super.createAggregator(type);
+    return type === 'cpu' ? supportCategories(aggregator) : aggregator;
+  }
 
   // HACK: deck.gl 9's _onAggregationUpdate is private and its onSetColorDomain
   // callback only provides [min, max].  That is sufficient for quantize/linear
