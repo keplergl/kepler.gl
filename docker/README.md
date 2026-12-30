@@ -69,9 +69,11 @@ Serving the app itself at a browser-visible sub-path such as `https://host/keple
 
 `mapConfigUrl` / `KEPLER_MAP_CONFIG_URL` replaces only the sample-gallery catalogue (`samples.json`). It does not rewrite compile-time `DATA_URL` or `ASSETS_URL`. Each catalogue row must use absolute `dataUrl`, `configUrl`, `imageUrl` (and `keplergl` / `remoteDatasetConfigUrl` when present) — the app does not prefix those paths. `ASSETS_URL` is only the "Try sample data" tab thumbnail CDN. A fully self-hosted gallery works by pointing `mapConfigUrl` at your own catalogue; see `docker/samples.example.json`.
 
-See `docker/config.full-example.json` for every key supported today (credentials, `pageTitle`, `mapConfigUrl`, `mapUrl`, reducer `mapStyle`, KeplerGl `mapStyles` / `mapStylesReplaceDefault`, and serializable `applicationConfig` fields).
+See `docker/config.full-example.json` for every key supported today (credentials, `pageTitle`, `duckdb`, `mapConfigUrl`, `mapUrl`, reducer `mapStyle`, KeplerGl `mapStyles` / `mapStylesReplaceDefault`, and serializable `applicationConfig` fields).
 
-Not JSON-configurable (need a source build): `plugins`, `table`, `database`, `baseMapLibraryConfig` (functions). Map style `layerGroups[].filter` callbacks also cannot be expressed in JSON.
+Set `"duckdb": true` to store datasets in DuckDB and show the SQL panel by default. The browser then downloads DuckDB from jsDelivr, and its spatial extension from DuckDB's extension server, so both must be reachable. Visitors can override the mode with `?duckdb=true` or `?duckdb=false` in the URL.
+
+Not JSON-configurable (need a source build): `plugins`, `table`, `database` (other than through `duckdb`), `baseMapLibraryConfig` (functions). Map style `layerGroups[].filter` callbacks also cannot be expressed in JSON.
 
 ## Running with Docker Compose
 
