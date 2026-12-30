@@ -12,11 +12,15 @@ import UploadFileList, {
   isLargeDatasetUpload,
   UploadFileListItem
 } from './upload-file-list';
-import {FileLoading, FileLoadingProgress} from '@kepler.gl/types';
+import {FileLoading, FileLoadingProgress, ProtoDataset} from '@kepler.gl/types';
 
-import {GUIDES_FILE_FORMAT_DOC} from '@kepler.gl/constants';
+import {DATASET_FORMATS, GUIDES_FILE_FORMAT_DOC} from '@kepler.gl/constants';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {getAcceptedRemoteFileFormats, isRemoteDatasetUrl} from '@kepler.gl/processors';
+import {
+  FileCacheItem,
+  getAcceptedRemoteFileFormats,
+  isRemoteDatasetUrl
+} from '@kepler.gl/processors';
 import {media} from '@kepler.gl/styles';
 import {getApplicationConfig, getError} from '@kepler.gl/utils';
 import Markdown from 'markdown-to-jsx';
@@ -215,10 +219,13 @@ type FileUploadProps = {
   disableExtensionFilter?: boolean;
   /** Parsed files held until Add Data, used if this uploader remounts. */
   stagedToAdd?: Array<{
-    info?: {label?: string; format?: string};
+    info?: {id?: string; label?: string; format?: string};
     metadata?: {source?: string; size?: number};
     data?: unknown;
+    columnTypes?: FileCacheItem['columnTypes'];
   }> | null;
+  /** Parse a staged file again with these types, by column name. */
+  onChangeColumnTypes?: (datasetId: string, fieldTypes: Record<string, string>) => void;
   /** Stage a remote URL without downloading it. Add Data runs the remote load. */
   onAddRemoteDataset?: (remote: {url: string; format?: string}) => void;
   /** Keys of datasets the user unchecked. Omitted keys stay selected. */
@@ -269,11 +276,54 @@ function stagedByteSize(metadata?: {size?: number}): number | null {
   return typeof metadata?.size === 'number' ? metadata.size : null;
 }
 
-function rowsForLocalFile(staged: FileUploadProps['stagedToAdd'], fileName: string): number | null {
-  const match = (staged || []).find(
-    item => item?.info?.label === fileName && !item?.metadata?.source
-  );
-  return match ? countDatasetRows(match.data) : null;
+type StagedDataset = NonNullable<FileUploadProps['stagedToAdd']>[number];
+
+function findStagedFile(
+  staged: FileUploadProps['stagedToAdd'],
+  fileName: string
+): StagedDataset | undefined {
+  return (staged || []).find(item => item?.info?.label === fileName && !item?.metadata?.source);
+}
+
+/** Card props for a staged file whose column types can still be changed. */
+function columnTypesProps(
+  intl,
+  item: StagedDataset | undefined,
+  onChangeColumnTypes: FileUploadProps['onChangeColumnTypes']
+): Partial<UploadFileListItem> {
+  const id = item?.info?.id;
+  const columnTypes = item?.columnTypes;
+  if (!id || !columnTypes || !onChangeColumnTypes) {
+    return {};
+  }
+  if (columnTypes.requestId) {
+    return {
+      status: intl.formatMessage({id: 'fileUploader.loading'}),
+      percent: 0,
+      isSuccess: false
+    };
+  }
+  const {fields = []} = (item.data || {}) as Partial<ProtoDataset['data']>;
+  const columns = fields
+    // The geometry column of a feature collection can't have another type.
+    .filter(({name}) => item.info?.format !== DATASET_FORMATS.geojson || name !== '_geojson')
+    .map(({name, type, typeOverride}) => ({
+      name,
+      type,
+      detectedType: columnTypes.detected[name] ?? type,
+      samples: columnTypes.samples[name] ?? [],
+      invalidCount: typeOverride?.invalidCount ?? 0
+    }));
+  const invalidCount = columns.reduce((total, column) => total + column.invalidCount, 0);
+  return {
+    columns,
+    onChangeColumnTypes: fieldTypes => onChangeColumnTypes(id, fieldTypes),
+    columnTypesWarning:
+      columnTypes.error ||
+      (invalidCount
+        ? intl.formatMessage({id: 'fileUploader.unconvertedValues'}, {count: invalidCount})
+        : undefined)
+  };
 }
 
 function extensionOf(name: string): string {
@@ -498,6 +548,7 @@ function FileUploadFactory() {
         fileLoadingProgress,
         intl,
         stagedToAdd,
+        onChangeColumnTypes,
         deselectedDatasets: deselectedFromProps
       } = this.props;
       const deselected = deselectedFromProps || this.state.deselectedDatasets;
@@ -549,7 +600,8 @@ function FileUploadFactory() {
               isLarge: isLargeDatasetUpload({
                 rows: countDatasetRows(item.data),
                 bytes: stagedByteSize(item.metadata)
-              })
+              }),
+              ...columnTypesProps(intl, item, onChangeColumnTypes)
             },
             key,
             true
@@ -565,6 +617,7 @@ function FileUploadFactory() {
         }
         seen.add(file.name);
         const fileProgress = progress[file.name];
+        const staged = findStagedFile(stagedToAdd, file.name);
         const status = fileListStatus(
           intl,
           file,
@@ -580,9 +633,10 @@ function FileUploadFactory() {
               isLarge:
                 !status.isError &&
                 isLargeDatasetUpload({
-                  rows: rowsForLocalFile(stagedToAdd, file.name),
+                  rows: staged ? countDatasetRows(staged.data) : null,
                   bytes: file.size
-                })
+                }),
+              ...(status.isSuccess ? columnTypesProps(intl, staged, onChangeColumnTypes) : {})
             },
             file.name,
             !status.isError

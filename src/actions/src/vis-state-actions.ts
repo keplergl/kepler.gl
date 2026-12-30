@@ -2147,6 +2147,79 @@ export function appendStagedLoadedFiles(
   };
 }
 
+export type ChangeStagedColumnTypesUpdaterAction = {
+  datasetId: string;
+  fieldTypes: Record<string, string>;
+};
+/**
+ * Parse a staged file again with the given column types, before it is added to the map.
+ * Values that do not fit a chosen type become empty.
+ * @memberof visStateActions
+ * @param datasetId id of the staged dataset
+ * @param fieldTypes types by column name. Columns left out use their detected type
+ * @returns action
+ * @public
+ */
+export function changeStagedColumnTypes(
+  datasetId: string,
+  fieldTypes: Record<string, string>
+): Merge<
+  ChangeStagedColumnTypesUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES,
+    datasetId,
+    fieldTypes
+  };
+}
+
+export type ChangeStagedColumnTypesSuccessUpdaterAction = {
+  requestId: number;
+  result: FileCacheItem;
+};
+/**
+ * Replace a staged dataset once its file has been parsed with the chosen column types.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function changeStagedColumnTypesSuccess(
+  requestId: number,
+  result: FileCacheItem
+): Merge<
+  ChangeStagedColumnTypesSuccessUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES_SUCCESS}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES_SUCCESS,
+    requestId,
+    result
+  };
+}
+
+export type ChangeStagedColumnTypesErrorUpdaterAction = {
+  requestId: number;
+  error: Error;
+};
+/**
+ * Keep a staged dataset as it was when its file could not be parsed again.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function changeStagedColumnTypesError(
+  requestId: number,
+  error: Error
+): Merge<
+  ChangeStagedColumnTypesErrorUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES_ERROR}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES_ERROR,
+    requestId,
+    error
+  };
+}
+
 /**
  * Drop files staged for the Add Data button and stop an in-progress modal load.
  * @memberof visStateActions

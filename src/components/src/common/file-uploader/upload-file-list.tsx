@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {FC} from 'react';
+import React, {FC, useState} from 'react';
 import {useIntl} from 'react-intl';
 import styled, {keyframes} from 'styled-components';
 
 import {media} from '@kepler.gl/styles';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import Checkbox from '../checkbox';
-import {FileType, WarningSign} from '../icons';
+import {FileType, Gear, WarningSign} from '../icons';
 import TippyTooltip from '../tippy-tooltip';
+import ColumnTypeEditor, {UploadColumn} from './column-type-editor';
 
 function rowCountOf(record: Record<string, unknown>): number | null {
   const arrowTable = record.arrowTable as {numRows?: number} | undefined;
@@ -118,6 +119,11 @@ export type UploadFileListItem = {
   selected?: boolean;
   selectionLabel?: string;
   onToggle?: () => void;
+  /** Columns whose types can be changed before the file is added. */
+  columns?: UploadColumn[];
+  onChangeColumnTypes?: (fieldTypes: Record<string, string>) => void;
+  /** Problem with the chosen column types. The file can still be added. */
+  columnTypesWarning?: string;
 };
 
 type UploadFileListProps = {
@@ -269,6 +275,31 @@ const CardCheck = styled.div`
   }
 `;
 
+const ColumnTypesButton = styled.button.attrs({
+  type: 'button',
+  className: 'upload-file-list__column-types'
+})`
+  flex-shrink: 0;
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: ${props => props.theme.subtextColorLT};
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    color: ${props => props.theme.textColorLT};
+  }
+`;
+
+const CardWarning = styled.div.attrs({role: 'status'})`
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 14px;
+  color: #9a5b00;
+`;
+
 /** Names the checkbox for assistive tech without taking space in the card. */
 const CheckLabel = styled.span.attrs({
   className: 'upload-file-list__check-label'
@@ -319,6 +350,7 @@ const StatusSpinner = styled.span.attrs({
 
 const UploadFileList: FC<UploadFileListProps> = ({title, items}) => {
   const intl = useIntl();
+  const [editedItem, setEditedItem] = useState<string | null>(null);
   const largeDatasetLabel = intl.formatMessage({id: 'fileUploader.largeDataset'});
   const largeDatasetWarning = intl.formatMessage({id: 'fileUploader.largeDatasetWarning'});
 
@@ -329,58 +361,96 @@ const UploadFileList: FC<UploadFileListProps> = ({title, items}) => {
   return (
     <List>
       {title ? <ListTitle>{title}</ListTitle> : null}
-      {items.map((item, index) => (
-        <Card key={`${item.id || item.name}-${item.status}`} $isError={item.isError}>
-          {!item.isSuccess && !item.isError ? (
-            <Progress $percent={Math.round(item.percent * 100)} />
-          ) : null}
-          <CardBody>
-            <IconWrap>
-              <FileType ext={item.ext} height="36px" fontSize="8px" />
-            </IconWrap>
-            <CardText>
-              <CardNameRow>
-                <CardName title={item.name}>{item.name}</CardName>
-                {item.isLarge ? (
-                  <TippyTooltip
-                    placement="top"
-                    isLightTheme
-                    render={() => <LargeDatasetTooltip>{largeDatasetWarning}</LargeDatasetTooltip>}
-                  >
-                    <LargeDatasetTag
-                      aria-label={largeDatasetWarning}
-                      onClick={event => event.stopPropagation()}
-                    >
-                      <WarningSign height="12px" />
-                      {largeDatasetLabel}
-                    </LargeDatasetTag>
-                  </TippyTooltip>
-                ) : null}
-              </CardNameRow>
-              <CardStatus $isError={item.isError} title={item.status}>
-                {item.status}
-              </CardStatus>
-            </CardText>
+      {items.map((item, index) => {
+        const itemKey = item.id || item.name;
+        const canChangeTypes = Boolean(
+          item.isSuccess && item.columns?.length && item.onChangeColumnTypes
+        );
+        const isEditing = canChangeTypes && editedItem === itemKey;
+        const changeTypesLabel = intl.formatMessage(
+          {id: 'fileUploader.changeColumnTypes'},
+          {name: item.name}
+        );
+        return (
+          <Card key={`${itemKey}-${item.status}`} $isError={item.isError}>
             {!item.isSuccess && !item.isError ? (
-              <CardCheck>
-                <StatusSpinner />
-              </CardCheck>
-            ) : item.selectable ? (
-              <CardCheck title={item.selectionLabel} onClick={event => event.stopPropagation()}>
-                <Checkbox
-                  id={`upload-file-${index}`}
-                  type="checkbox"
-                  label={
-                    item.selectionLabel ? <CheckLabel>{item.selectionLabel}</CheckLabel> : undefined
-                  }
-                  checked={Boolean(item.selected)}
-                  onChange={() => item.onToggle?.()}
-                />
-              </CardCheck>
+              <Progress $percent={Math.round(item.percent * 100)} />
             ) : null}
-          </CardBody>
-        </Card>
-      ))}
+            <CardBody>
+              <IconWrap>
+                <FileType ext={item.ext} height="36px" fontSize="8px" />
+              </IconWrap>
+              <CardText>
+                <CardNameRow>
+                  <CardName title={item.name}>{item.name}</CardName>
+                  {item.isLarge ? (
+                    <TippyTooltip
+                      placement="top"
+                      isLightTheme
+                      render={() => (
+                        <LargeDatasetTooltip>{largeDatasetWarning}</LargeDatasetTooltip>
+                      )}
+                    >
+                      <LargeDatasetTag
+                        aria-label={largeDatasetWarning}
+                        onClick={event => event.stopPropagation()}
+                      >
+                        <WarningSign height="12px" />
+                        {largeDatasetLabel}
+                      </LargeDatasetTag>
+                    </TippyTooltip>
+                  ) : null}
+                </CardNameRow>
+                <CardStatus $isError={item.isError} title={item.status}>
+                  {item.status}
+                </CardStatus>
+                {item.columnTypesWarning ? (
+                  <CardWarning>{item.columnTypesWarning}</CardWarning>
+                ) : null}
+              </CardText>
+              {canChangeTypes ? (
+                <ColumnTypesButton
+                  title={changeTypesLabel}
+                  aria-label={changeTypesLabel}
+                  aria-expanded={isEditing}
+                  onClick={() => setEditedItem(isEditing ? null : itemKey)}
+                >
+                  <Gear height="16px" />
+                </ColumnTypesButton>
+              ) : null}
+              {!item.isSuccess && !item.isError ? (
+                <CardCheck>
+                  <StatusSpinner />
+                </CardCheck>
+              ) : item.selectable ? (
+                <CardCheck title={item.selectionLabel} onClick={event => event.stopPropagation()}>
+                  <Checkbox
+                    id={`upload-file-${index}`}
+                    type="checkbox"
+                    label={
+                      item.selectionLabel ? (
+                        <CheckLabel>{item.selectionLabel}</CheckLabel>
+                      ) : undefined
+                    }
+                    checked={Boolean(item.selected)}
+                    onChange={() => item.onToggle?.()}
+                  />
+                </CardCheck>
+              ) : null}
+            </CardBody>
+            {isEditing && item.columns ? (
+              <ColumnTypeEditor
+                columns={item.columns}
+                onApply={fieldTypes => {
+                  setEditedItem(null);
+                  item.onChangeColumnTypes?.(fieldTypes);
+                }}
+                onCancel={() => setEditedItem(null)}
+              />
+            ) : null}
+          </Card>
+        );
+      })}
     </List>
   );
 };

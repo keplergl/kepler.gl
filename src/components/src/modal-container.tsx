@@ -294,6 +294,10 @@ export default function ModalContainerFactory(
       this.props.visStateActions.appendStagedLoadedFiles([remoteDatasetFromUrl(url, format)]);
     };
 
+    _onChangeColumnTypes = (datasetId: string, fieldTypes: Record<string, string>) => {
+      this.props.visStateActions.changeStagedColumnTypes(datasetId, fieldTypes);
+    };
+
     _onConfirmAddData = ({
       autoCreateLayers,
       datasets,
@@ -605,6 +609,7 @@ export default function ModalContainerFactory(
                 onAddPastedData={this._onAddPastedData}
                 layerClasses={visState.layerClasses}
                 onAddRemoteDataset={this._onAddRemoteDataset}
+                onChangeColumnTypes={this._onChangeColumnTypes}
                 onConfirmAddData={this._onConfirmAddData}
                 stagedToAdd={visState.stagedToAdd}
                 onTilesetAdded={this._onTilesetAdded}

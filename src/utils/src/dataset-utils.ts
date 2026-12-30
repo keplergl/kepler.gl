@@ -269,6 +269,11 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
       return false;
     }
 
+    // the user chose this type, so the values may look like another one
+    if (f.typeOverride) {
+      return true;
+    }
+
     // check time format is correct based on first 10 not empty element
     if (f.type === ALL_FIELD_TYPES.timestamp) {
       const sample = (
@@ -313,11 +318,14 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
   const meta = getFieldsFromData(sampleData, fieldOrder);
   // without rows every field is analyzed as a string: keep a valid declared type instead
   const keepDeclaredType = sampleData.length === 0;
-  const updatedFields = fields.map((f, i) =>
-    keepDeclaredType && ALL_FIELD_TYPES[f.type]
+  const updatedFields = fields.map((f, i) => {
+    if (f.typeOverride && ALL_FIELD_TYPES[f.type] && f.analyzerType) {
+      return f;
+    }
+    return keepDeclaredType && ALL_FIELD_TYPES[f.type]
       ? {...f, format: f.format || '', analyzerType: f.analyzerType || f.type}
-      : {...f, type: meta[i].type, format: meta[i].format, analyzerType: meta[i].analyzerType}
-  );
+      : {...f, type: meta[i].type, format: meta[i].format, analyzerType: meta[i].analyzerType};
+  });
 
   return {
     fields: updatedFields,

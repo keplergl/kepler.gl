@@ -81,6 +81,20 @@ const ANALYZER_TYPE_BY_FIELD_TYPE: Record<string, string> = {
   [ALL_FIELD_TYPES.timestamp]: AnalyzerDataTypes.DATETIME
 };
 
+/**
+ * Unix timestamp format of a number: `x` for seconds and `X` for milliseconds.
+ * Null when the number is too small or too large to be a likely timestamp.
+ */
+export function getEpochFormat(value: number): 'x' | 'X' | null {
+  const format = Math.abs(value) >= MILLISECOND_EPOCH_THRESHOLD ? 'X' : 'x';
+  const milliseconds = format === 'x' ? value * 1000 : value;
+  return Number.isFinite(value) &&
+    Math.abs(value) >= MIN_ABSOLUTE_EPOCH &&
+    Math.abs(milliseconds) <= MAX_ABSOLUTE_EPOCH_MILLISECONDS
+    ? format
+    : null;
+}
+
 function analyzerMetadata(value: unknown): {type: string; format: string} | null {
   const metadata = Analyzer.computeColMeta([{value}])?.[0];
   return metadata ? {type: metadata.type, format: metadata.format || ''} : null;
@@ -214,13 +228,8 @@ function convertColumnValue(
         (typeof source === 'string' && DECIMAL_NUMBER.test(source.trim()));
       if (isNumeric) {
         const parsed = numericValue(source, false);
-        const numericFormat = Math.abs(parsed) >= MILLISECOND_EPOCH_THRESHOLD ? 'X' : 'x';
-        const milliseconds = numericFormat === 'x' ? parsed * 1000 : parsed;
-        if (
-          !Number.isFinite(parsed) ||
-          Math.abs(parsed) < MIN_ABSOLUTE_EPOCH ||
-          Math.abs(milliseconds) > MAX_ABSOLUTE_EPOCH_MILLISECONDS
-        ) {
+        const numericFormat = getEpochFormat(parsed);
+        if (!numericFormat) {
           return {rowIndex, value, reason: 'is not a plausible epoch timestamp'};
         }
         if (state.format && state.format !== numericFormat) {

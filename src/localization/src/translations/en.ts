@@ -1544,6 +1544,11 @@ ${'```'}
     largeDataset: 'Large',
     largeDatasetWarning:
       'This dataset is large. It can run out of memory, layer creation can take a long time, and rendering can be laggy.',
+    columnTypes: 'Column types',
+    changeColumnTypes: 'Change column types of {name}',
+    applyColumnTypes: 'Apply',
+    unconvertedValues:
+      '{count, plural, one {# value doesn’t fit its column type and will be empty} other {# values don’t fit their column type and will be empty}}',
     readyToAdd: '{size} - Ready to add file to map',
     readyToAddNoSize: 'Ready to add file to map',
     loadingProgress: 'Loading ({loaded} / {total})',

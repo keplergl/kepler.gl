@@ -44,6 +44,11 @@ export type ProtoDatasetField = {
   analyzerType?: string;
   id?: string;
   metadata?: Record<string, any>;
+  /** Set when the user chose the type before adding the file, so it is not detected again. */
+  typeOverride?: {
+    /** Values that did not fit the chosen type and were left empty. */
+    invalidCount: number;
+  };
 };
 
 export type GeoArrowBinaryData = Record<

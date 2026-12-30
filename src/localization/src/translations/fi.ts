@@ -1477,6 +1477,11 @@ export default {
     largeDataset: 'Suuri',
     largeDatasetWarning:
       'Tämä aineisto on suuri. Muisti voi loppua kesken, tasojen luonti voi kestää kauan ja renderöinti voi pätkiä.',
+    columnTypes: 'Sarakkeiden tyypit',
+    changeColumnTypes: 'Muuta tiedoston {name} sarakkeiden tyyppejä',
+    applyColumnTypes: 'Käytä',
+    unconvertedValues:
+      '{count, plural, one {# arvo ei vastaa sarakkeensa tyyppiä ja jää tyhjäksi} other {# arvoa ei vastaa sarakkeensa tyyppiä ja jää tyhjäksi}}',
     readyToAdd: '{size} - Tiedosto valmis lisättäväksi karttaan',
     readyToAddNoSize: 'Tiedosto valmis lisättäväksi karttaan',
     loadingProgress: 'Ladataan ({loaded} / {total})',

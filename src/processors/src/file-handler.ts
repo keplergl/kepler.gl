@@ -52,7 +52,7 @@ import {
 } from './data-processor';
 
 import {processObjectRows} from './object-rows';
-import {FileCacheItem, ValidKeplerGlMap} from './types';
+import {FileCacheItem, SourceFile, ValidKeplerGlMap} from './types';
 import {getKeplerLoaders, isKeplerFileFormatAccepted} from './loader-registry';
 import {
   createCompanionFetch,
@@ -141,6 +141,10 @@ export type ProcessFileDataContent = {
   skipArrowCompact?: boolean;
   /** Build cumulative Arrow snapshots that can be replayed after Add Data confirmation. */
   prepareProgressiveReplay?: boolean;
+  /** Keep this file with the dataset, so its column types can be changed before it is added. */
+  sourceFile?: SourceFile;
+  /** Types to use instead of the detected ones, by field name. */
+  fieldTypes?: Record<string, string>;
 };
 
 export {isArrowTable};
@@ -769,6 +773,57 @@ export async function readFileInBatches({
   );
 }
 
+const COLUMN_SAMPLE_SIZE = 3;
+const COLUMN_SAMPLE_ROWS = 1000;
+const COLUMN_SAMPLE_LENGTH = 60;
+
+/** Collect original values before parsing, which can drop leading zeros or replace text. */
+function getColumnSamples(records: unknown[]): Record<string, string[]> {
+  const samples: Record<string, string[]> = {};
+  for (const record of records.slice(0, COLUMN_SAMPLE_ROWS)) {
+    if (!isPlainObject(record)) continue;
+    for (const [name, value] of Object.entries(record)) {
+      samples[name] ??= [];
+      if (samples[name].length < COLUMN_SAMPLE_SIZE && value != null && value !== '') {
+        const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+        samples[name].push(text.slice(0, COLUMN_SAMPLE_LENGTH));
+      }
+    }
+  }
+  return samples;
+}
+
+/**
+ * Parse a staged file again with column types chosen by the user.
+ * Starting from the file recovers values the first parse converted, such as `007` read as 7.
+ */
+export async function reparseWithColumnTypes({
+  item,
+  fieldTypes,
+  loaders,
+  loadOptions
+}: {
+  item: FileCacheItem;
+  fieldTypes: Record<string, string>;
+  loaders?: Loader[];
+  loadOptions?: any;
+}): Promise<FileCacheItem> {
+  if (!item.columnTypes) {
+    throw new Error('The original file is not available');
+  }
+  const {source, detected, samples} = item.columnTypes;
+  const batches = await readFileInBatches({...source, loaders, loadOptions});
+  let content: ProcessFileDataContent | undefined;
+  for await (const batch of batches) {
+    content = batch as ProcessFileDataContent;
+  }
+  if (!content) {
+    throw new Error('The file is empty');
+  }
+  const [parsed] = await processFileData({content: {...content, fieldTypes}, fileCache: []});
+  return {...parsed, columnTypes: {source, detected, samples}};
+}
+
 export async function processFileData({
   content,
   fileCache
@@ -780,6 +835,9 @@ export async function processFileData({
   if (content.localPMTiles && data instanceof File) {
     return [...fileCache, await processLocalPMTiles(data, fileName)];
   }
+  const options = {fieldTypes: content.fieldTypes};
+  // Original records of a table whose column types are detected here.
+  let records: unknown[] | undefined;
   let format: string | undefined;
   let processor: ((data: any) => ProcessorResult | LoadedMap | null) | undefined;
   // Hash the source URL when present so two remote files that share a filename
@@ -799,8 +857,9 @@ export async function processFileData({
     // JSON and other tabular loaders retain their own inference behavior.
     const processTable =
       content.schema?.metadata?.['loaders.gl#format'] === 'csv'
-        ? rows => processObjectRows(rows, processCsvData)
-        : processRowObject;
+        ? rows =>
+            processObjectRows(rows, (values, header) => processCsvData(values, header, options))
+        : rows => processRowObject(rows, options);
     const geojsonData = getGeoJsonFromLoaderResult(data);
     if (isArrowData(data)) {
       format = DATASET_FORMATS.arrow;
@@ -813,10 +872,14 @@ export async function processFileData({
       // JSONLoader emits a jsonpath key even for a single, unstreamed Feature.
       const nativeJson = 'jsonpath' in content || content.mimeType === 'application/x-ndjson';
       const processFeatures = nativeJson ? processGeojson : processConvertedGeojson;
-      processor = () => processFeatures(geojsonData);
+      processor = () => processFeatures(geojsonData, options);
+      records = (isFeatureCollection(geojsonData) ? geojsonData.features : [geojsonData]).map(
+        feature => feature.properties
+      );
     } else if (isRowObject(data)) {
       format = DATASET_FORMATS.row;
       processor = processTable;
+      records = data as unknown[];
     } else if (isPlainObject(data)) {
       const tableRows = data.data;
       if (
@@ -825,10 +888,12 @@ export async function processFileData({
       ) {
         format = DATASET_FORMATS.row;
         processor = () => processTable(tableRows);
+        records = tableRows;
       }
     }
   }
   if (format && processor) {
+    const samples = content.sourceFile && records ? getColumnSamples(records) : undefined;
     // eslint-disable-next-line no-useless-catch
     let result;
     try {
@@ -902,6 +967,15 @@ export async function processFileData({
       {
         data: result,
         ...(progressiveData ? {progressiveData} : {}),
+        ...(content.sourceFile && samples && result
+          ? {
+              columnTypes: {
+                source: content.sourceFile,
+                detected: Object.fromEntries(result.fields.map(({name, type}) => [name, type])),
+                samples
+              }
+            }
+          : {}),
         info: {
           id,
           label: content.fileName,

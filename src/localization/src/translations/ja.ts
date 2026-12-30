@@ -1461,6 +1461,10 @@ export default {
     largeDataset: '大容量',
     largeDatasetWarning:
       'このデータセットは大容量です。メモリ不足になったり、レイヤの作成に時間がかかったり、描画が遅くなったりする可能性があります。',
+    columnTypes: '列の型',
+    changeColumnTypes: '{name} の列の型を変更',
+    applyColumnTypes: '適用',
+    unconvertedValues: '{count, plural, other {# 個の値が列の型に合わないため、空になります}}',
     readyToAdd: '{size} - ファイルを地図に追加できます',
     readyToAddNoSize: 'ファイルを地図に追加できます',
     loadingProgress: 'ロード中 ({loaded} / {total})',
