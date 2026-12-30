@@ -94,7 +94,7 @@
     "websocket-driver": "0.8.3"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "volta": {
     "node": "24.21.0",

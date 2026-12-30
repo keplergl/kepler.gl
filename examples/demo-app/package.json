@@ -93,7 +93,7 @@
     "zustand": "^5.0.14"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "volta": {
     "node": "24.21.0",
