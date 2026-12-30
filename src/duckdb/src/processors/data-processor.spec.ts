@@ -102,7 +102,7 @@ it('maps supported field types and applies overrides without mutating field desc
     ['boolean', 'BOOLEAN'],
     ['date', 'DATE'],
     ['integer', 'INTEGER'],
-    ['real', 'FLOAT'],
+    ['real', 'DOUBLE'],
     ['string', 'VARCHAR'],
     ['timestamp', 'TIMESTAMP'],
     ['geojson', 'GEOMETRY']
@@ -112,11 +112,39 @@ it('maps supported field types and applies overrides without mutating field desc
     expect(fieldTypeToColumnType(type)).toBe(columnType);
     expect(columnTypeToFieldType(columnType)).toBe(type);
   }
-  const result = await extendFieldsWithDuckDBColumnType(fields as any, {FLOAT: 'DOUBLE'});
+  const result = await extendFieldsWithDuckDBColumnType(fields as any, {INTEGER: 'BIGINT'});
   expect(result.map(field => (field as any).duckDBColumnType)).toEqual(
-    pairs.map(([, columnType]) => (columnType === 'FLOAT' ? 'DOUBLE' : columnType))
+    pairs.map(([, columnType]) => (columnType === 'INTEGER' ? 'BIGINT' : columnType))
   );
   expect(fields.every(field => !('duckDBColumnType' in field))).toBe(true);
+});
+
+it('reads both 32-bit and 64-bit column types as numeric fields', () => {
+  expect(['INTEGER', 'BIGINT'].map(columnTypeToFieldType)).toEqual(['integer', 'integer']);
+  expect(['FLOAT', 'DOUBLE'].map(columnTypeToFieldType)).toEqual(['real', 'real']);
+});
+
+it('detects CSV numbers with types that keep their values', async () => {
+  const {query} = configureSchema([
+    {name: 'latitude', type: 'DOUBLE'},
+    {name: 'tract', type: 'BIGINT'}
+  ]);
+  const rows = [
+    {latitude: '37.752', tract: '42003459202'},
+    {latitude: '', tract: 'null'}
+  ];
+  const result = await processCsvRowObject(rows);
+
+  const candidates = query.mock.calls[0][0].match(/auto_type_candidates = \[(.*)\]/)[1];
+  expect(candidates).toContain("'DOUBLE'");
+  expect(candidates).toContain("'BIGINT'");
+  // A 32-bit FLOAT candidate would store 37.752 as 37.75199890136719.
+  expect(candidates).not.toContain("'FLOAT'");
+  expect(result.fields.map(field => (field as any).duckDBColumnType)).toEqual(['DOUBLE', 'BIGINT']);
+  expect(result.rows).toEqual([
+    {latitude: '37.752', tract: '42003459202'},
+    {latitude: null, tract: null}
+  ]);
 });
 
 it.each(['h3', 'array', 'object', 'point'])('stores %s fields as text', type => {

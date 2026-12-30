@@ -138,6 +138,46 @@ const NON_TABULAR_DATASET_TYPES = new Set<string>([
   DatasetType.ZARR
 ]);
 
+const MIN_INT32 = -(2 ** 31);
+const MAX_INT32 = 2 ** 31 - 1;
+const INT64_LIMIT = 2 ** 63;
+
+/**
+ * Widen an integer column type when some values don't fit it. The type is detected from
+ * a sample, or from a field type that has no size, so any row can hold a larger integer,
+ * a fraction or scientific notation. DuckDB rejects or rounds those values.
+ * @param columnType DuckDB type of the column. Types other than INTEGER and BIGINT are kept.
+ * @param rows All rows of the table.
+ * @param getValue Reads the value of the column from a row.
+ */
+function widenIntegerColumnType(
+  columnType: string,
+  rows: ProcessorResult['rows'],
+  getValue: (row: unknown[] | Record<string, unknown>) => unknown
+): string {
+  if (columnType !== 'INTEGER' && columnType !== 'BIGINT') return columnType;
+
+  let widenedType = columnType;
+  for (const row of rows) {
+    const value = getValue(row);
+    const isText = typeof value === 'string' && value.trim() !== '';
+    const number = isText || typeof value === 'number' ? Number(value) : NaN;
+    // Skip empty values, and leave text that is not a number for DuckDB to report.
+    if (Number.isNaN(number)) continue;
+
+    if (
+      !Number.isInteger(number) ||
+      Math.abs(number) >= INT64_LIMIT ||
+      // DuckDB can't read text such as "1e3" or "2.0" as an integer.
+      (isText && /[.e]/i.test(value))
+    ) {
+      return 'DOUBLE';
+    }
+    if (number < MIN_INT32 || number > MAX_INT32) widenedType = 'BIGINT';
+  }
+  return widenedType;
+}
+
 type ImportDataToDuckProps = {
   data: ProcessorResult & {arrowSchema: arrow.Schema};
   db: DatabaseAdapter;
@@ -171,7 +211,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
     try {
       const {fields, rows} = data;
 
-      const columnTypes = fields.map(field => {
+      const columnTypes = fields.map((field, index) => {
         const explicitDuckDBColumnType = (field as typeof field & {duckDBColumnType?: string})
           .duckDBColumnType;
         // Saved projects store geometry as hex WKB or GeoJSON, not DuckDB's binary representation.
@@ -203,7 +243,9 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         }
 
         return {
-          duckDBColumnType,
+          duckDBColumnType: widenIntegerColumnType(duckDBColumnType, rows, row =>
+            Array.isArray(row) ? row[index] : row[field.name]
+          ),
           savedGeometry,
           normalizeTimestamp: savedArrowTimestamp || explicitDuckDBColumnType === undefined
         };

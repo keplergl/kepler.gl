@@ -71,6 +71,60 @@ test('KeplerGlDuckDbTable -> importRowData maps ordinary Kepler field types', as
   t.end();
 });
 
+test('KeplerGlDuckDbTable -> importRowData picks numeric column types that keep every value', async t => {
+  const columns = [
+    // [name, field type, detected DuckDB type, values, expected DuckDB type]
+    ['latitude', 'real', undefined, [37.752, null], 'DOUBLE'],
+    ['small', 'integer', undefined, [-2147483648, 2147483647, null], 'INTEGER'],
+    ['small_text', 'integer', 'INTEGER', ['1', null, '-5'], 'INTEGER'],
+    ['large', 'integer', undefined, [null, 1, 2147483648], 'BIGINT'],
+    ['large_negative', 'integer', undefined, [1, -2147483649], 'BIGINT'],
+    ['large_text', 'integer', 'INTEGER', ['1', null, '42003459202'], 'BIGINT'],
+    ['epoch', 'timestamp', 'INTEGER', ['0', '1136073600000', null], 'BIGINT'],
+    ['beyond_int64', 'integer', 'BIGINT', ['1', '123456789012345678901'], 'DOUBLE'],
+    ['late_fraction', 'real', 'INTEGER', [1, null, 2.5], 'DOUBLE'],
+    ['late_fraction_text', 'integer', 'BIGINT', ['3000000001', '2.5'], 'DOUBLE'],
+    ['scientific_text', 'integer', 'INTEGER', ['1', '1e3'], 'DOUBLE'],
+    ['empty', 'integer', undefined, [null, null], 'INTEGER'],
+    ['digits_as_text', 'string', 'VARCHAR', ['02134', '3000000001'], 'VARCHAR']
+  ];
+
+  for (const asObjects of [false, true]) {
+    for (const [name, type, duckDBColumnType, values, expected] of columns) {
+      const field = {name, type, format: type === 'timestamp' ? 'x' : ''};
+      if (duckDBColumnType) field.duckDBColumnType = duckDBColumnType;
+      let registered;
+      let query;
+      await importRowData(
+        {fields: [field], rows: values.map(value => (asObjects ? {[name]: value} : [value]))},
+        {
+          db: {
+            registerFileText: async (_name, contents) => {
+              registered = JSON.parse(contents);
+            }
+          },
+          c: {
+            query: async sql => {
+              query = sql;
+            }
+          }
+        }
+      );
+      const rowKind = asObjects ? 'object' : 'array';
+      t.ok(
+        query.includes(`'${name}': '${expected}'`),
+        `imports ${name} from ${rowKind} rows as ${expected}`
+      );
+      t.deepEqual(
+        registered.map(row => row[name]),
+        values,
+        `passes ${name} values and nulls from ${rowKind} rows unchanged`
+      );
+    }
+  }
+  t.end();
+});
+
 test('KeplerGlDuckDbTable -> reopened saved maps keep sub-millisecond timestamps', async t => {
   const first = '2024-01-01T00:00:00.123456Z';
   const second = '2024-01-01T00:00:00.123457Z';
