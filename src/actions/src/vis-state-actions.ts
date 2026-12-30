@@ -2162,6 +2162,8 @@ export function clearStagedLoadedFiles(): {type: typeof ActionTypes.CLEAR_STAGED
 export type LoadFileStepSuccessAction = {
   fileName: string;
   fileCache: FileCacheItem[];
+  /** Set when the result belongs to one load, so a newer load can ignore it. */
+  loadId?: number;
 };
 /**
  * called when successfully loaded one file, ready to move on to the next one
@@ -2171,15 +2173,17 @@ export type LoadFileStepSuccessAction = {
  */
 export function loadFileStepSuccess({
   fileName,
-  fileCache
-}: {
-  fileName: string;
-  fileCache: FileCacheItem[];
-}): Merge<LoadFileStepSuccessAction, {type: typeof ActionTypes.LOAD_FILE_STEP_SUCCESS}> {
+  fileCache,
+  loadId
+}: LoadFileStepSuccessAction): Merge<
+  LoadFileStepSuccessAction,
+  {type: typeof ActionTypes.LOAD_FILE_STEP_SUCCESS}
+> {
   return {
     type: ActionTypes.LOAD_FILE_STEP_SUCCESS,
     fileName,
-    fileCache
+    fileCache,
+    ...(loadId == null ? {} : {loadId})
   };
 }
 
@@ -2465,6 +2469,8 @@ export type NextFileBatchUpdaterAction = {
     onFinish: (result: any) => any;
     /** Carried across batches so progressive loads keep the original add-data options. */
     options?: LoadFilesOptions;
+    /** Set when the batch belongs to one load, so a canceled load can be ignored. */
+    loadId?: number;
   };
 };
 /**
@@ -2486,6 +2492,8 @@ export type ProcessFileContentUpdaterAction = {
   payload: {
     content: FileContent;
     fileCache: FileCacheItem[];
+    /** Set when the content belongs to one load, so a canceled load can be ignored. */
+    loadId?: number;
   };
 };
 /**

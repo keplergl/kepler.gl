@@ -7,12 +7,14 @@ import {applyMiddleware, createStore, Store} from 'redux';
 import {
   addDataToMap,
   addFilter,
+  clearStagedLoadedFiles,
   confirmReplaceDataset,
   createOrUpdateFilter,
   globeConfigChange,
   layerConfigChange,
   layerTextLabelChange,
   layerTypeChange,
+  loadFiles,
   mapStyleChange,
   replaceDataInMap,
   setFilter,
@@ -27,7 +29,8 @@ import {DEFAULT_BASEMAP_COLOR} from '@kepler.gl/deckgl-layers';
 import {createPointCountLabelField} from '@kepler.gl/layers';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
-import {drainTasksForTesting, taskMiddleware} from '@kepler.gl/tasks';
+import {drainTasksForTesting, succeedTaskInTest, taskMiddleware} from '@kepler.gl/tasks';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
 import {
   combinedLayerTypeChangeUpdater,
@@ -301,6 +304,81 @@ describe('combined updaters', () => {
       );
       expect(single.visState.splitMaps).toEqual([]);
       expect(single.mapState.mapSplitMode).toBe(MapSplitMode.SINGLE_MAP);
+    });
+  });
+
+  describe('an Arrow file shown while it loads', () => {
+    const {useArrowProgressiveLoading} = getApplicationConfig();
+    const reducer = coreReducerFactory() as any;
+    const gen = {next: () => Promise.resolve()};
+    const batch = (rows: number) => ({
+      done: false,
+      value: {fileName: 'one.arrow', data: Array(rows).fill(1)}
+    });
+    const table = [{info: {id: 'one', label: 'one', format: 'arrow'}, data: csvData()}];
+
+    beforeEach(() => {
+      drainTasksForTesting();
+      initApplicationConfig({useArrowProgressiveLoading: true});
+    });
+    afterEach(() => {
+      drainTasksForTesting();
+      initApplicationConfig({useArrowProgressiveLoading});
+    });
+
+    // Read one batch, which can be shown while the next one is read.
+    const readFirstBatch = () => {
+      let state = reducer(createState(), loadFiles([new File(['a'], 'one.arrow')]));
+      const [loadTask] = drainTasksForTesting();
+      state = reducer(state, succeedTaskInTest(loadTask, gen));
+      const [readTask] = drainTasksForTesting();
+      state = reducer(state, succeedTaskInTest(readTask, batch(1)));
+      const [showTask, nextReadTask] = drainTasksForTesting();
+      return {
+        state,
+        show: succeedTaskInTest(showTask, table),
+        nextBatch: succeedTaskInTest(nextReadTask, batch(2))
+      };
+    };
+    const expectIgnored = (state: KeplerGlState, action: unknown) => {
+      expect(reducer(state, action) === state).toBe(true);
+      expect(drainTasksForTesting()).toHaveLength(0);
+    };
+    const expectTableCreated = () =>
+      expect(drainTasksForTesting().map(task => String(task.label))).toContainEqual(
+        expect.stringContaining('CREATE_TABLE_TASK')
+      );
+
+    test('keeps showing batches after the first one is on the map', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const shown = reducer(state, show);
+      expectTableCreated();
+
+      const reading = reducer(shown, nextBatch);
+      const [showTask, ...rest] = drainTasksForTesting();
+      expect(rest).toHaveLength(1);
+      reducer(reading, succeedTaskInTest(showTask, table));
+      expectTableCreated();
+    });
+
+    test('shows nothing from a load that was canceled', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const canceled = reducer(state, clearStagedLoadedFiles());
+      expectIgnored(canceled, show);
+      expectIgnored(canceled, nextBatch);
+    });
+
+    test('stops when it is canceled or replaced after the first batch', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const shown = reducer(state, show);
+      const canceled = reducer(shown, clearStagedLoadedFiles());
+      const replaced = reducer(shown, loadFiles([new File(['a'], 'one.arrow')]));
+      drainTasksForTesting();
+
+      [canceled, replaced].forEach(next => {
+        expectIgnored(next, show);
+        expectIgnored(next, nextBatch);
+      });
     });
   });
 

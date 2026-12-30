@@ -107,6 +107,8 @@ export interface VisState {
   splitMapsToBeMerged: SplitMap[];
   fileLoading: FileLoading | false;
   fileLoadingProgress: FileLoadingProgress;
+  /** Load last added to the map. An Arrow file can still be streaming; never saved. */
+  shownLoadId?: number;
   /** Parsed files held until the Add Data button commits them. */
   stagedToAdd: any[] | null;
   loadingIndicatorValue: number;

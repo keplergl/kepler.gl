@@ -1265,6 +1265,155 @@ describe('vis state updaters', () => {
       ).toBe(canceled);
     });
 
+    describe('results that arrive after the load was canceled', () => {
+      const deferred = {deferAddToMap: true};
+      const content = (fileName: string) => ({fileName, header: [], data: [fileName]});
+      const cached = (label: string) => [{info: {id: label, label}, data: {fields: [], rows: []}}];
+      const labels = (state: VisState) =>
+        state.fileLoading && state.fileLoading.fileCache.map(item => item.info.label);
+      const nextTask = () => {
+        const tasks = drainTasksForTesting();
+        expect(tasks).toHaveLength(1);
+        return tasks[0];
+      };
+      const expectIgnored = (state: VisState, action: unknown) => {
+        expect(reduce(state, action) === state).toBe(true);
+        expect(drainTasksForTesting()).toHaveLength(0);
+      };
+
+      beforeEach(() => {
+        drainTasksForTesting();
+      });
+
+      // The action each step of reading `name` ends with, and the error it can end with.
+      const readSlowly = (name: string) => {
+        const loading = load(createState(), [name], deferred);
+        const gen = {next: () => Promise.resolve()};
+        const error = new Error('broken');
+
+        const loadTask = nextTask();
+        const batch = succeedTaskInTest(loadTask, gen);
+        reduce(loading, batch);
+        const batchTask = nextTask();
+        const process = succeedTaskInTest(batchTask, {value: undefined, done: true});
+        process.payload.content = content(name);
+        reduce(loading, process);
+        const processTask = nextTask();
+        return {
+          loading,
+          results: {
+            batch,
+            process,
+            step: succeedTaskInTest(processTask, cached(`stale ${name}`)),
+            'load error': errorTaskInTest(loadTask, error),
+            'batch error': errorTaskInTest(batchTask, error),
+            'process error': errorTaskInTest(processTask, error)
+          }
+        };
+      };
+
+      const cancelThenLoad = (loading: VisState, name: string) => {
+        const canceled = reduce(loading, VisStateActions.clearStagedLoadedFiles());
+        const current = reduce(
+          canceled,
+          VisStateActions.loadFiles([file(name)], undefined, deferred)
+        );
+        drainTasksForTesting();
+        return current;
+      };
+
+      test.each(['right.csv', 'wrong.csv'])('do not change a new load of %s', name => {
+        const {loading, results} = readSlowly('wrong.csv');
+        const current = cancelThenLoad(loading, name);
+
+        Object.values(results).forEach(action => {
+          expectIgnored(current, action);
+        });
+      });
+
+      test('the new load finishes with its own file', () => {
+        const {loading, results} = readSlowly('wrong.csv');
+        let state = cancelThenLoad(loading, 'right.csv');
+        const {loadId} = state.fileLoading as any;
+
+        state = reduce(state, results.step);
+        expect(labels(state)).toEqual([]);
+        state = reduce(
+          state,
+          VisStateActions.loadFileStepSuccess({
+            fileName: 'right.csv',
+            fileCache: cached('right.csv') as any,
+            loadId
+          })
+        );
+        state = reduce(state, succeedTaskInTest(nextTask(), undefined));
+        const finish = succeedTaskInTest(nextTask(), undefined);
+        expect(finish).toMatchObject({loadId, result: [{info: {id: 'right.csv'}}]});
+      });
+
+      test('do nothing when no other load started', () => {
+        const {loading, results} = readSlowly('wrong.csv');
+        const canceled = reduce(loading, VisStateActions.clearStagedLoadedFiles());
+
+        Object.values(results).forEach(action => {
+          expectIgnored(canceled, action);
+        });
+      });
+
+      test('a single shapefile from a zip is ignored too', () => {
+        const loading = load(createState(), ['places.zip'], deferred);
+        const expand = succeedTaskInTest(nextTask(), {
+          kind: 'shapefile',
+          shapefile: file('places.shp'),
+          companions: []
+        });
+        reduce(loading, expand);
+        const loadTask = nextTask();
+        const current = cancelThenLoad(loading, 'places.zip');
+
+        const batch = succeedTaskInTest(loadTask, {next: () => Promise.resolve()});
+        expectIgnored(current, batch);
+        expectIgnored(current, errorTaskInTest(loadTask, new Error('broken')));
+      });
+
+      test('files appended to a deferred load keep the result that was in flight', () => {
+        const {loading, results} = readSlowly('one.csv');
+        const appended = reduce(
+          loading,
+          VisStateActions.loadFiles([file('two.csv')], undefined, deferred)
+        );
+
+        const next = reduce(appended, results.step);
+        expect(labels(next)).toEqual(['stale one.csv']);
+        expect(Array.from((next.fileLoading as any).filesToLoad)).toHaveLength(1);
+        expect(next.fileLoadingProgress['one.csv'].message).toBe('Done');
+      });
+
+      test('an action without a load id still applies to the current load', () => {
+        const current = load(createState(), ['one.csv'], deferred);
+        drainTasksForTesting();
+
+        const stepped = reduce(
+          current,
+          VisStateActions.loadFileStepSuccess({
+            fileName: 'one.csv',
+            fileCache: cached('one.csv') as any
+          })
+        );
+        expect(labels(stepped)).toEqual(['one.csv']);
+
+        const processing = reduce(
+          current,
+          VisStateActions.processFileContent({content: content('one.csv'), fileCache: []})
+        );
+        expect(processing.fileLoadingProgress['one.csv'].message).toBe('processing...');
+
+        const error = new Error('broken');
+        const failed = reduce(current, VisStateActions.loadFilesErr('one.csv', error));
+        expect(failed.fileLoadingProgress['one.csv'].error).toBe(error);
+      });
+    });
+
     test.each([
       ['reading', VisStateActions.nextFileBatch],
       ['processing', VisStateActions.processFileContent]

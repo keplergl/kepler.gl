@@ -12,6 +12,7 @@ import {
   updateVisDataUpdater as visStateUpdateVisDataUpdater,
   setMapInfoUpdater,
   layerTypeChangeUpdater,
+  isStaleFileLoad,
   toggleSplitMapUpdater as visStateToggleSplitMapUpdater
 } from './vis-state-updaters';
 import type {DatasetReplacementOptions} from './vis-state-updaters';
@@ -260,7 +261,7 @@ export const loadFilesSuccessUpdater = (
   state: KeplerGlState,
   action: ProgressiveLoadFilesSuccessAction
 ): KeplerGlState => {
-  if (isStaleFileLoadFinish(state.visState.fileLoading, action.loadId)) {
+  if (isStaleFileLoad(state.visState, action.loadId)) {
     return state;
   }
   const progressiveSteps = Object.prototype.hasOwnProperty.call(action, 'progressiveSteps')
@@ -282,7 +283,8 @@ export const loadFilesSuccessUpdater = (
       merge_({
         fileLoading: false,
         fileLoadingProgress: {},
-        stagedToAdd: null
+        stagedToAdd: null,
+        ...(action.loadId == null ? {} : {shownLoadId: action.loadId})
       })
     )
   ])(state);
@@ -302,14 +304,6 @@ function keptLoadErrors(progress: Record<string, {error?: unknown}> = {}) {
   return Object.fromEntries(Object.entries(progress).filter(([, value]) => value?.error));
 }
 
-/** A finish from the 200ms pause is stale once that load was canceled or replaced. */
-function isStaleFileLoadFinish(fileLoading: {loadId?: number} | false, loadId?: number): boolean {
-  if (loadId == null) {
-    return false;
-  }
-  return !fileLoading || fileLoading.loadId !== loadId;
-}
-
 /**
  * Finish a deferred file load: keep the parsed cache, clear the loading flag,
  * and leave the Add Data modal open until the user confirms.
@@ -320,7 +314,7 @@ export const stageLoadedFilesUpdater = (
   state: KeplerGlState,
   action: StageLoadedFilesUpdaterAction
 ): KeplerGlState => {
-  if (isStaleFileLoadFinish(state.visState.fileLoading, action.loadId)) {
+  if (isStaleFileLoad(state.visState, action.loadId)) {
     return state;
   }
   const modalOpen = state.uiState.currentModal === ADD_DATA_ID;
