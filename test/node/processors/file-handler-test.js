@@ -646,6 +646,47 @@ test('#file-handler -> worker fallback accepts points and lines from another Arr
   t.end();
 });
 
+test('#file-handler -> padded offsets do not reach workers or fallback as extra polygons', async t => {
+  const listOf = type => new arrow.List(new arrow.Field('item', type, false));
+  const xy = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), false));
+  const polygon = x => [
+    [
+      [x, 10],
+      [x + 1, 10],
+      [x + 1, 11],
+      [x, 10]
+    ]
+  ];
+  const table = new arrow.Table({
+    geometry: arrow.vectorFromArray([polygon(20), polygon(30)], listOf(listOf(xy)))
+  });
+  table.schema.fields[0].metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.POLYGON);
+  // Arrow files pad buffers to 8 bytes, which adds a zero after 3 offsets.
+  const processed = processArrowBatches(arrow.tableFromIPC(arrow.tableToIPC(table)).batches);
+  t.equal(processed.cols[0].data[0].valueOffsets.length, 4, 'fixture has a padded offset');
+
+  let chunkData;
+  const parsed = await parseGeoArrowBatchesOnWorkers(processed, {
+    parseOnWorker: async input => {
+      chunkData = input.chunkData;
+      throw new Error('worker unavailable');
+    }
+  });
+
+  t.deepEqual(Array.from(chunkData.buffers[0]), [0, 1, 2], 'worker gets one offset per polygon');
+  t.deepEqual(
+    Array.from(chunkData.children[0].buffers[0]),
+    [0, 4, 8],
+    'worker gets one offset per ring'
+  );
+  t.deepEqual(
+    Array.from(parsed[0][0].binaryGeometries[0].polygons.polygonIndices.value),
+    [0, 4, 8],
+    'fallback reads only the two polygons'
+  );
+  t.end();
+});
+
 test('#file-handler -> parseGeoArrowBatchesOnWorkers combines compacted worker chunks', async t => {
   const pointType = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), false));
   const batchA = new arrow.Table({

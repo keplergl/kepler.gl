@@ -17,7 +17,8 @@ import {
   getApplicationConfig,
   getError,
   isArrowTable,
-  convertStructToFixedSizeList
+  convertStructToFixedSizeList,
+  trimGeoArrowPadding
 } from '@kepler.gl/utils';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {
@@ -280,7 +281,7 @@ export async function parseGeoArrowBatchesOnWorkers(
       const geometryChunk =
         encoding === GEOARROW_EXTENSIONS.POINT
           ? convertStructToFixedSizeList(geoColumn.data[chunkIndex])
-          : geoColumn.data[chunkIndex];
+          : trimGeoArrowPadding(geoColumn.data[chunkIndex]);
       const chunkCopy = hardClone(geometryChunk, true);
       const chunkOffset = geoColumn.data
         .slice(0, chunkIndex)
