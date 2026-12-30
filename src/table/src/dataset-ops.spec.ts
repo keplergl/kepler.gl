@@ -2290,6 +2290,12 @@ describe('centroids engine', () => {
   const polygon = (...coordinates: number[][][]) => ({type: 'Polygon', coordinates});
   // About 3 m, and exact when added to a whole number of degrees.
   const tiny = 2 ** -15;
+  // A box with a vertex about every 7 degrees along its parallels, and none at longitude 0.
+  const denseBox = (west: number, south: number, east: number, north: number) => {
+    const steps = 2 * Math.ceil((east - west) / 14) + 1;
+    const lngs = Array.from({length: steps + 1}, (_, i) => west + ((east - west) * i) / steps);
+    return ring(...lngs.map(lng => [lng, south]), ...lngs.reverse().map(lng => [lng, north]));
+  };
 
   const centroidsOf = (values: unknown[], type: string = ALL_FIELD_TYPES.geojson) =>
     centroidsDataset(
@@ -2336,6 +2342,126 @@ describe('centroids engine', () => {
       [-178, 1]
     ],
     ['a world-wide box', polygon(ring([-180, -80], [180, -80], [180, 80], [-180, 80])), [0, 0]],
+    ['a world-wide band with many vertices', polygon(denseBox(-180, -60, 180, 60)), [0, 0]],
+    [
+      'a polar cap closed along the pole',
+      polygon(
+        ring([-180, -90], [-180, -72], [-100, -72], [-30, -72], [50, -72], [180, -72], [180, -90])
+      ),
+      [0, -81]
+    ],
+    [
+      'parts split at the antimeridian beside a part across Greenwich',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [denseBox(30, 50, 180, 70)],
+          [ring([-180, 60], [-170, 60], [-170, 70], [-180, 70])],
+          [ring([-8, 50], [2, 50], [2, 60], [-8, 60])]
+        ]
+      },
+      [(3000 * 105 + 100 * 185 + 100 * -3) / 3200, (3000 * 60 + 100 * 65 + 100 * 55) / 3200]
+    ],
+    [
+      'a box with vertices on both sides of the antimeridian',
+      polygon(
+        ring([178, 0], [180, 0], [-180, 0], [-176, 0], [-176, 2], [-180, 2], [180, 2], [178, 2])
+      ),
+      [-179, 1]
+    ],
+    // 40 - 4 = 36 of area; the hole is centered at -177, which is 183 eastward
+    [
+      'a hole on the other side of the antimeridian',
+      polygon(
+        ring([175, 0], [-175, 0], [-175, 4], [175, 4]),
+        ring([-178, 1], [-176, 1], [-176, 3], [-178, 3])
+      ),
+      [(40 * 180 - 4 * 183) / 36, 2]
+    ],
+    // The band has an area of 7200 around 0; the notch removes 100 around 530 / 3
+    [
+      'a world-wide band with a notch at the antimeridian',
+      polygon(ring([-180, -10], [180, -10], [170, 0], [180, 10], [-180, 10])),
+      [(-100 * (530 / 3)) / 7100, 0]
+    ],
+    [
+      'a box with both 180 and -180 on its edge',
+      polygon(ring([176, 0], [180, 0], [-180, 2], [176, 2])),
+      [178, 1]
+    ],
+    // The widest empty longitudes are not at the antimeridian, but no part reaches it
+    [
+      'distant parts that do not meet at the antimeridian',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [ring([-5, 42], [7, 42], [7, 50], [-5, 50])],
+          [ring([164, -22], [166, -22], [166, -20], [164, -20])],
+          [ring([-150, -18], [-149, -18], [-149, -16], [-150, -16])]
+        ]
+      },
+      [(96 * 1 + 4 * 165 + 2 * -149.5) / 102, (96 * 46 + 4 * -21 + 2 * -17) / 102]
+    ],
+    [
+      'points around the world',
+      {
+        type: 'MultiPoint',
+        coordinates: [
+          [-160, 20],
+          [-74, 40],
+          [0, 50],
+          [140, 35],
+          [150, -35]
+        ]
+      },
+      [56 / 5, 22]
+    ],
+    // Lengths of 360 around 0 and 300 around -50 leave no empty longitude
+    [
+      'lines that cover every longitude',
+      {
+        type: 'MultiLineString',
+        coordinates: [
+          [
+            [-180, 0],
+            [-60, 0],
+            [60, 0],
+            [180, 0]
+          ],
+          [
+            [100, 1],
+            [0, 1],
+            [-100, 1],
+            [160, 1]
+          ]
+        ]
+      },
+      [(300 * -50) / 660, 300 / 660]
+    ],
+    [
+      'a line across the antimeridian',
+      {
+        type: 'LineString',
+        coordinates: [
+          [170, 0],
+          [-170, 0],
+          [-160, 0]
+        ]
+      },
+      [-175, 0]
+    ],
+    [
+      'points around the antimeridian',
+      {
+        type: 'MultiPoint',
+        coordinates: [
+          [170, 0],
+          [-170, 0],
+          [-150, 6]
+        ]
+      },
+      [-170, 2]
+    ],
     ['a collapsed polygon', polygon(ring([0, 0], [4, 4], [2, 2])), [2, 2]],
     ['a repeated position', polygon(ring([3, 4], [3, 4], [3, 4])), [3, 4]],
     [
