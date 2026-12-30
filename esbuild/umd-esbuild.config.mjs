@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import esbuild from 'esbuild';
+import {cogDecodersPlugin} from './cog-decoders-plugin.mjs';
 import {nativeWebMMuxerPlugin} from './native-webm-muxer.mjs';
 import {replace} from 'esbuild-plugin-replace';
 import {umdWrapper} from 'esbuild-plugin-umd-wrapper';
@@ -143,6 +144,7 @@ const config = {
   },
 
   plugins: [
+    cogDecodersPlugin,
     nativeWebMMuxerPlugin,
     jsxRuntimeShimPlugin,
     audioRecorderStubPlugin,

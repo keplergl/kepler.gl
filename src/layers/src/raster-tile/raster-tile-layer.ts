@@ -29,19 +29,34 @@ import {
 } from '@kepler.gl/types';
 
 import {notNullorUndefined, withPublicTitilerCorsCacheKey} from '@kepler.gl/common-utils';
-import {Datasets, KeplerTable as KeplerDataset, VectorTileMetadata} from '@kepler.gl/table';
+import {
+  Datasets,
+  KeplerTable as KeplerDataset,
+  openCOG,
+  VectorTileMetadata
+} from '@kepler.gl/table';
 import {RasterElevationSource} from '@kepler.gl/utils';
 import type {Feature, Polygon} from 'geojson';
 
 import {
   rasterVisConfigs,
   PRESET_OPTIONS,
+  CATEGORICAL_COLORMAP_ID,
   DATA_SOURCE_COLOR_DEFAULTS,
   HIGH_BIT_COLOR_DEFAULTS
 } from './config';
 import {getRasterElevationSource, isRasterElevationAvailable} from './dem-terrain';
-import {getModules} from './gpu-utils';
-import {getSTACImageRequests, loadImages, loadTerrain} from './image';
+import type {COGSource} from '@developmentseed/deck.gl-geotiff';
+import {loadCOGRuntime, type COGRuntime} from './cog-runtime';
+import {
+  getDirectCOGBands,
+  getDirectCOGOpacity,
+  loadDirectCOGTile,
+  renderDirectCOGTile,
+  toIdentifiableTiles
+} from './direct-cog';
+import {generateCategoricalColormapTexture, getModules} from './gpu-utils';
+import {getSTACImageRequests, loadImages, loadTerrain, memoizedLoadColormap} from './image';
 import RasterIcon from './raster-tile-icon';
 import {
   computeRasterZonalStats,
@@ -74,6 +89,7 @@ import {
   getSingleBandPresetOptions,
   getImageMinMax,
   getMinMaxFromTile2DHeaders,
+  isColormapAllowed,
   isRescalingAllowed
 } from './raster-tile-utils';
 import {
@@ -87,7 +103,8 @@ import {
   Tile2DHeader,
   PresetOption,
   ExtendedKeplerSTAC,
-  CompleteSTACObject
+  CompleteSTACObject,
+  ColormapImageData
 } from './types';
 
 import {FindDefaultLayerPropsReturnValue} from '../layer-utils';
@@ -301,6 +318,10 @@ export default class RasterTileLayer extends KeplerLayer {
   /** STAC object used by the last render, for Titiler identify / crop */
   _stac: (CompleteSTACObject & ExtendedKeplerSTAC) | null = null;
   _useSTACSearching = false;
+  /** Opened file of a dataset that is read without a tile server */
+  _cog: {url: string; source: COGSource | null; runtime: COGRuntime | null} | null = null;
+  /** Colormap of a dataset that is read without a tile server */
+  _cogColormap: {key: string; image: ColormapImageData | null; loading: boolean} | null = null;
 
   getDataSourceParams: (
     stac: CompleteSTACObject,
@@ -1012,6 +1033,49 @@ export default class RasterTileLayer extends KeplerLayer {
       renderBandIndexes
     };
 
+    const styleProps = {
+      renderBandIndexes,
+      opacity,
+      linearRescaling,
+      linearRescalingFactor,
+      nonLinearRescaling,
+      useBandStatistics,
+      minPixelValue,
+      maxPixelValue,
+      gammaContrastFactor,
+      sigmoidalContrastFactor,
+      sigmoidalBiasFactor,
+      saturationValue,
+      bandCombination,
+      filterEnabled,
+      filterRange,
+      valueThreshold: valueThresholdEnabled ? valueThreshold ?? undefined : undefined,
+      dataType,
+      minCategoricalBandValue,
+      maxCategoricalBandValue,
+      hasCategoricalColorMap: Boolean(categoricalColorMap),
+      hasShadowEffect
+    };
+    const onTilesLoaded = tiles => {
+      this.onViewportLoad(tiles);
+      if (
+        needsViewportRange &&
+        (minPixelValue !== this.minViewportPixelValue ||
+          maxPixelValue !== this.maxViewportPixelValue)
+      ) {
+        this.onRedrawNeeded?.();
+      }
+    };
+
+    if (stac.directCOG) {
+      return this.renderDirectCOG({
+        layerProps: {id, idx, pickable, visible},
+        custom: getTileDataCustomProps,
+        styleProps,
+        onTilesLoaded
+      });
+    }
+
     const tileLayer = new TileLayer<any, RenderSubLayersProps>({
       id,
       idx,
@@ -1021,16 +1085,7 @@ export default class RasterTileLayer extends KeplerLayer {
       tileSize: 512 / devicePixelRatio,
       zoomOffset: visConfig.zoomOffset || 0,
       getTileData: (args: any) => this.getTileData({...args, ...getTileDataCustomProps}),
-      onViewportLoad: tiles => {
-        this.onViewportLoad(tiles);
-        if (
-          needsViewportRange &&
-          (minPixelValue !== this.minViewportPixelValue ||
-            maxPixelValue !== this.maxViewportPixelValue)
-        ) {
-          this.onRedrawNeeded?.();
-        }
-      },
+      onViewportLoad: onTilesLoaded,
       onClick: pickable
         ? info => {
             void this._onClickIdentify(layerCallbacks, info);
@@ -1069,33 +1124,139 @@ export default class RasterTileLayer extends KeplerLayer {
             refinementStrategy: 'no-overlap'
           }
         : {}),
-      renderBandIndexes,
-      opacity,
-      linearRescaling,
-      linearRescalingFactor,
-      nonLinearRescaling,
-      useBandStatistics,
-      minPixelValue,
-      maxPixelValue,
-      gammaContrastFactor,
-      sigmoidalContrastFactor,
-      sigmoidalBiasFactor,
-      saturationValue,
-      bandCombination,
-      filterEnabled,
-      filterRange,
-      valueThreshold: valueThresholdEnabled ? valueThreshold ?? undefined : undefined,
-      dataType,
-      minCategoricalBandValue,
-      maxCategoricalBandValue,
-      hasCategoricalColorMap: Boolean(categoricalColorMap),
-      hasShadowEffect,
+      ...styleProps,
       onRedrawNeeded: layerCallbacks?.onRedrawNeeded,
       showTileBorders: visConfig.showTileBorders,
       showTileDebugInfo: visConfig.showTileDebugInfo
     });
 
     return [tileLayer];
+  }
+
+  /** Open the file once and redraw when it is ready. */
+  private getCOG(url: string) {
+    if (this._cog?.url !== url) {
+      const cog: NonNullable<RasterTileLayer['_cog']> = {url, source: null, runtime: null};
+      this._cog = cog;
+      Promise.all([loadCOGRuntime(), openCOG(url)])
+        .then(async ([runtime, geotiff]) => {
+          cog.source = await runtime.COGSource.open(geotiff);
+          cog.runtime = runtime;
+          this.onRedrawNeeded?.();
+        })
+        .catch(error => {
+          // eslint-disable-next-line no-console
+          console.warn(`Failed to open COG ${url}:`, error);
+        });
+    }
+    return this._cog;
+  }
+
+  /** Colormap for the current style. Keeps the previous one while the next is loading. */
+  private getCOGColormap({
+    colormapId,
+    categoricalColorMap,
+    minCategoricalBandValue,
+    maxCategoricalBandValue
+  }: GetTileDataCustomProps) {
+    const isCategorical = colormapId === CATEGORICAL_COLORMAP_ID;
+    const key = isCategorical
+      ? JSON.stringify([categoricalColorMap, minCategoricalBandValue, maxCategoricalBandValue])
+      : colormapId;
+    if (this._cogColormap?.key !== key) {
+      const colormap: NonNullable<RasterTileLayer['_cogColormap']> = {
+        key,
+        image: this._cogColormap?.image || null,
+        loading: !isCategorical
+      };
+      this._cogColormap = colormap;
+      if (isCategorical) {
+        colormap.image = generateCategoricalColormapTexture({
+          colorMap: categoricalColorMap,
+          minValue: minCategoricalBandValue,
+          maxValue: maxCategoricalBandValue
+        });
+      } else {
+        Promise.resolve(memoizedLoadColormap(colormapId))
+          .then(image => {
+            colormap.image = image;
+          })
+          .catch(() => {
+            colormap.image = null;
+          })
+          .finally(() => {
+            colormap.loading = false;
+            this.onRedrawNeeded?.();
+          });
+      }
+    }
+    return this._cogColormap;
+  }
+
+  /**
+   * Read tiles straight from a Cloud Optimized GeoTIFF, on the file's own grid and in its own
+   * projection. Terrain and STAC search need a tile server, so they do not apply here.
+   */
+  private renderDirectCOG({
+    layerProps,
+    custom,
+    styleProps,
+    onTilesLoaded
+  }: {
+    layerProps: {id: string; idx: number; pickable: boolean; visible: boolean};
+    custom: GetTileDataCustomProps;
+    styleProps: Omit<Parameters<typeof renderDirectCOGTile>[1], 'colormap'>;
+    onTilesLoaded: (tiles: any[]) => void;
+  }): any[] {
+    const {stac, loadAssetIds, loadBandIndexes} = custom;
+    const asset = (stac.assets as Record<string, any> | undefined)?.[loadAssetIds[0]];
+    const bands = getDirectCOGBands(loadBandIndexes, styleProps.renderBandIndexes);
+
+    // Pixel values come from loaded tiles. There is no tile server to ask.
+    this._stac = null;
+    this._identifyContext = {
+      ...this._identifyContext,
+      loadAssetIds: bands.map(band => asset?.['eo:bands']?.[band]?.name || `Band ${band + 1}`),
+      loadBandIndexes: bands,
+      renderBandIndexes: null
+    };
+
+    const usesColormap = isColormapAllowed(styleProps.bandCombination);
+    const colormap = usesColormap ? this.getCOGColormap(custom) : null;
+    const cog = asset?.href ? this.getCOG(asset.href) : null;
+    if (!cog?.source || !cog.runtime || (colormap?.loading && !colormap.image)) {
+      return [];
+    }
+
+    const {source, runtime} = cog;
+    const tileStyle = {...styleProps, colormap: colormap?.image || null};
+    return [
+      new runtime.DirectCOGLayer({
+        ...layerProps,
+        opacity: getDirectCOGOpacity(styleProps.opacity),
+        source,
+        pool: runtime.decoderPool,
+        getTileData: async (image, options) => {
+          tilesBeingLoaded++;
+          try {
+            // The layer accepts an empty tile, but its types do not say so.
+            return (await loadDirectCOGTile(image, {
+              ...options,
+              bands,
+              getMinMax: images => this.getMinMaxPixelValues(images)
+            })) as NonNullable<Awaited<ReturnType<typeof loadDirectCOGTile>>>;
+          } finally {
+            tilesBeingLoaded--;
+          }
+        },
+        renderTile: tile => renderDirectCOGTile(tile, tileStyle),
+        onViewportLoad: tiles => onTilesLoaded(toIdentifiableTiles(tiles as any[], source)),
+        updateTriggers: {
+          getTileData: bands,
+          renderTile: [JSON.stringify(styleProps), colormap?.key, colormap?.image]
+        }
+      })
+    ];
   }
 
   private renderPMTilesLayer(opts): TileLayer<any>[] {

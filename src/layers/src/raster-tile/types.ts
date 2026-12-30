@@ -121,6 +121,8 @@ export type ExtendedKeplerSTAC = {
   rasterServerServerErrorsToRetry?: number[];
   /** Optional per-layer override for max concurrent requests per server */
   rasterServerMaxPerServerRequests?: number;
+  /** Read tiles from the GeoTIFF itself instead of a tile server */
+  directCOG?: boolean;
 };
 
 /**

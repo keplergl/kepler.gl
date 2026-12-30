@@ -45,6 +45,16 @@ const config = {
         presets: [['@babel/preset-env', {targets: {node: 'current'}}]]
       }
     ],
+    // This file locates its worker with `import.meta.url`.
+    '[\\\\/]@developmentseed[\\\\/]geotiff[\\\\/]dist[\\\\/]pool[\\\\/]pool\\.js$': [
+      'babel-jest',
+      {
+        configFile: false,
+        babelrc: false,
+        presets: [['@babel/preset-env', {targets: {node: 'current'}}]],
+        plugins: [`${__dirname}/test/helpers/babel-import-meta.js`]
+      }
+    ],
     '\\.(?:[jt]sx?|mjs)$': 'babel-jest'
   },
   // Per https://jestjs.io/docs/configuration#transformignorepatterns-arraystring, transformIgnorePatterns ignores
@@ -53,8 +63,9 @@ const config = {
   // - SQLRooms and cuid2/hashes: ESM dependencies used by the adapter hydration tests.
   // - tiny-sdf: https://github.com/visgl/deck.gl/issues/7735
   // - zarrita/@zarrita/@developmentseed: ESM-only, used by the Zarr layer.
+  // - @developmentseed/@cogeotiff/@chunkd/flatbush: ESM-only, used by direct COG rendering.
   transformIgnorePatterns: [
-    '/node_modules\\/(?!(.*@mapbox\\/tiny-sdf\\.*|@loaders\\.gl|@deck\\.gl|@deck\\.gl-community|@luma\\.gl|@hubble\\.gl|@flowmap\\.gl|@math\\.gl|d3-.*|delaunator|robust-predicates|@sqlrooms|@paralleldrive/cuid2|@noble/hashes|kdbush|meshoptimizer|preact|maplibregl-mapbox-request-transformer|react-date-picker|react-time-picker|react-calendar|react-clock|react-fit|@wojtekmaj\\/date-utils|get-user-locale|make-event-props|update-input-width|detect-element-overflow|memoize|mimic-function|zarrita|@zarrita|numcodecs|@developmentseed))',
+    '/node_modules\\/(?!(.*@mapbox\\/tiny-sdf\\.*|@loaders\\.gl|@deck\\.gl|@deck\\.gl-community|@luma\\.gl|@hubble\\.gl|@flowmap\\.gl|@math\\.gl|d3-.*|delaunator|robust-predicates|@sqlrooms|@paralleldrive/cuid2|@noble/hashes|kdbush|meshoptimizer|preact|maplibregl-mapbox-request-transformer|react-date-picker|react-time-picker|react-calendar|react-clock|react-fit|@wojtekmaj\\/date-utils|get-user-locale|make-event-props|update-input-width|detect-element-overflow|memoize|mimic-function|zarrita|@zarrita|numcodecs|@developmentseed|@cogeotiff|@chunkd|flatbush))',
     '\\.pnp\\.[^\\/]+$'
   ]
 };

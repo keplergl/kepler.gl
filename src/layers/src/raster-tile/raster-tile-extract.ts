@@ -6,6 +6,7 @@ import type {TypedArray} from '@loaders.gl/loader-utils';
 
 import {withPublicTitilerCorsCacheKey} from '@kepler.gl/common-utils';
 
+import type {TileGeoreference} from './direct-cog';
 import {
   RasterIdentifyContext,
   getTilePixelSize,
@@ -22,6 +23,7 @@ type TileLike = {
   index?: {x: number; y: number; z: number};
   bbox?: {west: number; south: number; east: number; north: number};
   data?: any;
+  georeference?: TileGeoreference;
 };
 
 function polygonBbox(polygon: Feature<Polygon>): [number, number, number, number] | null {
@@ -216,7 +218,9 @@ export async function mosaicTilesToPng(
   }
 
   const liveTiles = tiles.filter(tile => tile?.data && tile.index) as TileLike[];
-  if (!liveTiles.length) {
+  // The mosaic places tiles by their Web Mercator index. Tiles on another grid would land in the
+  // wrong place, so report that there is no image.
+  if (!liveTiles.length || liveTiles.some(tile => tile.georeference)) {
     return null;
   }
   const z = Math.max(...liveTiles.map(tile => tile.index?.z ?? 0));

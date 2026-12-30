@@ -223,11 +223,15 @@ export type RasterTileRemoteMetadata = {
 
 export enum RasterTileType {
   STAC = 'stac',
-  PMTILES = 'pmtiles'
+  PMTILES = 'pmtiles',
+  /** A Cloud Optimized GeoTIFF read by the browser, without a tile server. */
+  COG = 'cog'
 }
 
 export type RasterTileMetadataSourceType = {
   pmtilesType?: PMTilesType;
+  /** `metadataUrl` is a Cloud Optimized GeoTIFF to read without a tile server. */
+  directCOG?: boolean;
 };
 
 /**

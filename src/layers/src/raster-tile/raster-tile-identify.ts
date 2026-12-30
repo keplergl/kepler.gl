@@ -6,6 +6,7 @@ import {point as turfPoint} from '@turf/helpers';
 import type {Feature, FeatureCollection, Polygon} from 'geojson';
 import type {TypedArray} from '@loaders.gl/loader-utils';
 
+import type {TileGeoreference} from './direct-cog';
 import {BandCombination} from './types';
 import {PRESET_OPTIONS} from './config';
 
@@ -42,6 +43,8 @@ type TileLike = {
   index?: TileIndex;
   bbox?: {west: number; south: number; east: number; north: number};
   data?: any;
+  /** Set for tiles on the grid of their own file instead of the Web Mercator grid. */
+  georeference?: TileGeoreference;
 };
 
 const MAX_ZONAL_PIXELS = 2_000_000;
@@ -146,6 +149,12 @@ export function getTilePixelSize(tile: TileLike | null | undefined): {
   return null;
 }
 
+function getTileUV(tile: TileLike, index: TileIndex, lng: number, lat: number): [number, number] {
+  return tile.georeference
+    ? tile.georeference.lngLatToUV(lng, lat)
+    : lngLatToTileUV(lng, lat, index);
+}
+
 export function findBestTileAtLngLat(
   tiles: Array<TileLike | null | undefined>,
   lng: number,
@@ -159,8 +168,9 @@ export function findBestTileAtLngLat(
     if (!tile?.data || !index) {
       continue;
     }
-    const [u, v] = lngLatToTileUV(lng, lat, index);
-    if (u < 0 || v < 0 || u >= 1 || v >= 1) {
+    const [u, v] = getTileUV(tile, index, lng, lat);
+    // Written so that a point outside of a projection (NaN) is not a match.
+    if (!(u >= 0 && v >= 0 && u < 1 && v < 1)) {
       continue;
     }
     if (index.z >= bestZoom) {
@@ -328,7 +338,7 @@ export function sampleRasterTileAtLngLat(
     return null;
   }
 
-  const [u, v] = lngLatToTileUV(lng, lat, index);
+  const [u, v] = getTileUV(tile, index, lng, lat);
   const col = Math.min(size.width - 1, Math.max(0, Math.floor(u * size.width)));
   const row = Math.min(size.height - 1, Math.max(0, Math.floor(v * size.height)));
 
@@ -544,8 +554,11 @@ export function computeRasterZonalStats(
   }
 
   const scanTiles = liveTiles.filter(tile => getTilePixelSize(tile));
+  // Tiles on their own grid are not nested like Web Mercator ones, and those on screen do not overlap.
   const tileIndices = new Map(
-    scanTiles.map(tile => [tileKey(tile.index as TileIndex), tile.index as TileIndex])
+    scanTiles
+      .filter(tile => !tile.georeference)
+      .map(tile => [tileKey(tile.index as TileIndex), tile.index as TileIndex])
   );
   const children = new Map<string, TileIndex[]>();
   const minZoom = scanTiles.reduce(
@@ -615,7 +628,9 @@ export function computeRasterZonalStats(
         if (covered?.[row * size.width + col]) {
           continue;
         }
-        const [lng, lat] = tilePixelToLngLat(col, row, size.width, size.height, index);
+        const [lng, lat] = tile.georeference
+          ? tile.georeference.pixelToLngLat(col, row)
+          : tilePixelToLngLat(col, row, size.width, size.height, index);
         if (!isInsidePolygon(lng, lat, polygon, bbox, isRectangle)) {
           continue;
         }
