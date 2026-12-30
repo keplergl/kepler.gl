@@ -15,6 +15,27 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.50] - Dec 30 2026
+
+- 10fb2b944 fix(layers): ignore padding in GeoArrow offset buffers (#5126)
+- fc3c4e7b4 fix(filters): update time filters when rows are added or removed (#5125)
+- ec2bb655b fix(duckdb): keep number precision when importing rows (#5124)
+- 9dea3bb22 fix(filters): keep filtering a dataset after its rows are replaced (#5121)
+- d8c974f57 chore(deps-dev): Bump minimatch in /bindings/python (#5123)
+- f1cb9603f chore(deps): Bump ua-parser-js in /examples/demo-app (#5122)
+- dace58df1 fix(reducers): replace a dataset with new rows of another loaded dataset (#5120)
+- 7de52301e fix(duckdb): keep GeoArrow geometry types (#5119)
+- 5e2807707 fix(duckdb): keep one SQL table per dataset and drop it on removal (#5118)
+- 8330397e3 feat(processors): load GeoParquet files with native encodings (#5115)
+- c6173df5f fix(processors): load Parquet files with the GEOMETRY logical type (#5114)
+- ffd379aa2 docs(agents): define what safe to merge means (#5116)
+- 46411d564 fix(utils): remove Node's assert so incomplete datasets load in Vite apps (#5111)
+- 51c6416a1 fix(duckdb): load raster, WMS, image and other tiled datasets (#5108)
+- e769313d8 fix(duckdb): load GeoJSON and Arrow files added by URL (#5109)
+- 5aa74c953 fix(schemas): leave the geocoder pin out of saved maps (#5110)
+- 2b36ac968 perf(layers): load the icon files once instead of once per icon layer (#5107)
+- 0eb903d09 fix(layers): hide the line hover highlight on split maps where the layer is off (#5106)
+
 ## [3.3.0-alpha.49] - Dec 29 2026
 
 - fa21d8de2 chore(plugins): require keplergl 0.5.0 in the kepler-gl plugin (#5102)
