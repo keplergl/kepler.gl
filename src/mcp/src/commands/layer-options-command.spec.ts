@@ -8,6 +8,7 @@ import {DatasetType} from '@kepler.gl/constants';
 import {INITIAL_VIS_STATE, visStateReducer} from '@kepler.gl/reducers';
 import {processGeojson} from '@kepler.gl/processors';
 import {getLayerOptionsCommand, getSetLayerOptionsCommand} from './layer-options-command';
+import {getSetTooltipFieldsCommand, getTooltipFieldsCommand} from './tooltip-fields-command';
 import {getLayerLabelsCommand, getSetLayerLabelsCommand} from './layer-labels-command';
 import type {KeplerContext, RoomCommandResult} from './types';
 
@@ -63,7 +64,7 @@ describe('field-bound layer labels', () => {
     };
   }
 
-  it('keeps and restyles a grouped label but does not create one', async () => {
+  it('restyles a grouped label with its formats and creates new ones', async () => {
     const {write, read, state, dataset, dispatch, layer} = await labelsContext();
     const [month, count] = dataset.fields;
     const group = [{field: month}, {field: count, format: '.1f'}];
@@ -79,9 +80,35 @@ describe('field-bound layer labels', () => {
     expect(state().layers[0].config.textLabel[1]).toMatchObject({field: group, size: 24});
 
     expect(await write({layerId: 'layer', labels: [{field: ['count', 'month']}]})).toMatchObject({
-      success: false,
-      error: expect.stringContaining('already on the layer')
+      success: true,
+      data: {labels: [{field: ['count', 'month']}]}
     });
+    expect(state().layers[0].config.textLabel[0].field).toEqual([{field: count}, {field: month}]);
+    dispatch.mockClear();
+    for (const field of [
+      ['count', 'count'],
+      ['count', 'missing']
+    ])
+      expect(await write({layerId: 'layer', labels: [{field}]})).toMatchObject({success: false});
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rotates point labels by a numeric field only', async () => {
+    const {write, read, state, dispatch} = await labelsContext();
+    const rotate = (angleField: string | null) =>
+      write({layerId: 'layer', labels: [{field: 'month', angleField}]});
+    expect((await read()).data.angleFields).toEqual(['count']);
+    expect(await rotate('count')).toMatchObject({success: true});
+    expect(state().layers[0].config.textLabel[0].angleField).toBe('count');
+    dispatch.mockClear();
+    expect(await rotate('month')).toMatchObject({success: false});
+    const icon = await labelsContext('icon');
+    expect(
+      await icon.write({layerId: 'layer', labels: [{field: 'month', angleField: 'count'}]})
+    ).toMatchObject({success: false, error: expect.stringContaining('point layer')});
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await rotate(null)).toMatchObject({success: true});
+    expect(state().layers[0].config.textLabel[0].angleField).toBeNull();
   });
 
   it('binds actual fields, preserves omitted styles, orders labels and clears them', async () => {
@@ -676,4 +703,312 @@ test('experimental H3 hillshade accepts only numeric fields and can be cleared',
   expect(state().layers[0].config.visConfig).toMatchObject({hillshadeField: 'z', enable3d: false});
   expect(await set({layerId, options: {hillshadeField: ''}})).toMatchObject({success: true});
   expect(state().layers[0].config.visConfig.hillshadeField).toBe('');
+});
+
+describe('settings driven by a field', () => {
+  async function fieldContext(type: string, metadata = {}) {
+    const context = setup(type, metadata);
+    await context.dataset.importData({
+      data: {
+        fields: [
+          {name: 'kind', type: 'string'},
+          {name: 'count', type: 'integer'},
+          {name: 'share', type: 'real'}
+        ],
+        rows: [
+          ['park', 10, 0.2],
+          ['road', 20, 0.8]
+        ]
+      } as any
+    });
+    return {
+      ...context,
+      config: () => context.state().layers[0].config as any,
+      settings: async () =>
+        (
+          (await getLayerOptionsCommand(context.ctx).execute({} as any, {
+            layerId: 'layer'
+          })) as RoomCommandResult<any>
+        ).data
+    };
+  }
+
+  it.each([
+    ['geojson', 'heightField'],
+    ['geojson', 'radiusField'],
+    ['point', 'sizeField'],
+    ['arc', 'sizeField'],
+    ['heatmap', 'weightField'],
+    ['hexagonId', 'coverageField']
+  ])('binds, discovers and clears %s %s', async (type, key) => {
+    const {set, config, settings} = await fieldContext(type);
+    expect((await settings()).settings[key]).toEqual({
+      type: 'select',
+      value: null,
+      clearable: true,
+      options: ['count', 'share']
+    });
+    expect(await set({layerId: 'layer', options: {[key]: 'count', opacity: 0.4}})).toMatchObject({
+      success: true,
+      data: {options: {[key]: 'count', opacity: 0.4}}
+    });
+    expect(config()[key].name).toBe('count');
+    expect(config().visConfig.opacity).toBe(0.4);
+    expect((await settings()).settings[key].value).toBe('count');
+    for (const name of ['kind', 'missing'])
+      expect(await set({layerId: 'layer', options: {[key]: name}})).toMatchObject({
+        success: false,
+        error: expect.stringContaining('must name a numeric field')
+      });
+    expect(await set({layerId: 'layer', options: {[key]: null}})).toMatchObject({success: true});
+    expect(config()[key]).toBeNull();
+  });
+
+  it('does not offer fields that a layer never draws', async () => {
+    const {set, settings} = await fieldContext('3D');
+    expect((await settings()).settings.sizeField).toBeUndefined();
+    expect(await set({layerId: 'layer', options: {sizeField: 'count'}})).toMatchObject({
+      success: false
+    });
+  });
+
+  it('scales point opacity by a field and resets it', async () => {
+    const {set, config, settings, dispatch} = await fieldContext('point');
+    for (const options of [
+      {fillOpacityField: 'kind'},
+      {fillOpacityScale: 'identity'},
+      {fillOpacityField: 'count', fillOpacityRange: [0, 2]},
+      {fillOpacityField: 'count', fillOpacityScale: 'log'},
+      {drawOrderField: 'kind'}
+    ])
+      expect(await set({layerId: 'layer', options})).toMatchObject({success: false});
+    expect(dispatch).not.toHaveBeenCalled();
+    await set({layerId: 'layer', options: {fillOpacityField: 'count'}});
+    expect(config().visConfig).toMatchObject({
+      fillOpacityField: 'count',
+      fillOpacityScale: 'linear',
+      fillOpacityRange: [0, 1]
+    });
+    await set({layerId: 'layer', options: {fillOpacityRange: [0.2, 0.9]}});
+    expect((await settings()).settings).toMatchObject({
+      fillOpacityField: {value: 'count', options: ['count', 'share']},
+      fillOpacityRange: {value: [0.2, 0.9]},
+      drawOrderField: {options: ['', 'count', 'share']}
+    });
+    expect(await set({layerId: 'layer', options: {fillOpacityField: null}})).toMatchObject({
+      success: true
+    });
+    expect(config().visConfig.fillOpacityField).toBeUndefined();
+    expect(config().visConfig.fillOpacityRange).toBeUndefined();
+  });
+
+  it('assigns fill patterns to field values and returns to automatic ones', async () => {
+    const {set, config, settings, dispatch} = await fieldContext('geojson');
+    const fillPatterns = [
+      {values: ['park'], pattern: 'dots'},
+      {values: ['road'], pattern: 'crossHatch'}
+    ];
+    for (const input of [
+      {fillPatterns},
+      {options: {fillPatternField: 'count'}, fillPatterns},
+      {options: {fillPatternField: 'kind'}, fillPatterns: [{values: ['sea'], pattern: 'dots'}]},
+      {options: {fillPatternField: 'kind'}, fillPatterns: [{values: ['park'], pattern: 'nope'}]},
+      {
+        options: {fillPatternField: 'kind'},
+        fillPatterns: [fillPatterns[0], {values: ['park'], pattern: 'crossHatch'}]
+      }
+    ])
+      expect(await set({layerId: 'layer', ...input})).toMatchObject({success: false});
+    expect(dispatch).not.toHaveBeenCalled();
+
+    expect(
+      await set({
+        layerId: 'layer',
+        options: {fillPatternField: 'kind', opacity: 0.5},
+        fillPatterns
+      })
+    ).toMatchObject({success: true, data: {options: {fillPatternField: 'kind'}, fillPatterns}});
+    expect(config()).toMatchObject({
+      fillPatternField: {name: 'kind'},
+      fillPatternScale: 'customOrdinal',
+      visConfig: {opacity: 0.5}
+    });
+    expect((await settings()).fillPatterns).toEqual(fillPatterns);
+
+    expect(await set({layerId: 'layer', fillPatterns: []})).toMatchObject({success: true});
+    expect(config().fillPatternScale).toBe('ordinal');
+    expect(config().visConfig.fillPatternRange.patternMap).toBeNull();
+  });
+
+  it('picks a 3D model for each value and drops the models with their field', async () => {
+    const {set, config, settings, dispatch} = await fieldContext('3D');
+    const [model] = (await settings()).galleryModelIds;
+    const models = [
+      {values: ['park'], model, scale: 2},
+      {values: ['road'], url: 'https://example.com/car.glb', angles: [0, 0, 90]}
+    ];
+    for (const invalid of [
+      [{values: ['park'], model: 'missing'}],
+      [{values: ['park']}],
+      [{values: ['sea'], model}]
+    ])
+      expect(
+        await set({layerId: 'layer', options: {modelField: 'kind'}, models: invalid})
+      ).toMatchObject({success: false});
+    expect(await set({layerId: 'layer', models})).toMatchObject({
+      success: false,
+      error: expect.stringContaining('modelField')
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+
+    expect(await set({layerId: 'layer', options: {modelField: 'kind'}, models})).toMatchObject({
+      success: true
+    });
+    expect(config().modelField.name).toBe('kind');
+    expect((await settings()).models).toEqual([models[0], {...models[1], model: 'custom'}]);
+    await set({layerId: 'layer', options: {modelField: null}});
+    expect(config().modelField).toBeNull();
+    expect((await settings()).models).toEqual([]);
+  });
+});
+
+it('warps a bitmap, rejects folded grids and resets the warp', async () => {
+  const {set, state, dispatch, layer} = setup('bitmap');
+  const grid = Array.from({length: 9}, (_, i) => [(i % 3) / 2, Math.floor(i / 3) / 2]);
+  grid[4] = [0.6, 0.45];
+  const folded = grid.map((point, i) => (i === 4 ? [1.5, 0.5] : point));
+  for (const warp of [folded, grid.slice(1)])
+    expect(await set({layerId: layer.id, warp})).toMatchObject({success: false});
+  expect(await setup('point').set({layerId: 'layer', warp: grid})).toMatchObject({success: false});
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(await set({layerId: layer.id, warp: grid})).toMatchObject({success: true});
+  expect(state().layers[0].config.visConfig.warpGrid).toEqual({points: grid});
+  expect(await set({layerId: layer.id, warp: null})).toMatchObject({success: true});
+  expect(state().layers[0].config.visConfig.warpGrid).toEqual({});
+});
+
+describe('raster options', () => {
+  const band = (name: string, common_name: string) => ({
+    name,
+    common_name,
+    center_wavelength: 0.5,
+    full_width_half_max: 0.1
+  });
+  const bands = [band('B02', 'blue'), band('B03', 'green'), band('B04', 'red')];
+  const stac = {
+    type: 'Feature',
+    stac_version: '1.0.0',
+    stac_extensions: ['https://stac-extensions.github.io/eo/v1.0.0/schema.json'],
+    id: 'scene',
+    properties: {'eo:bands': bands},
+    assets: Object.fromEntries(
+      bands.map(item => [
+        item.name,
+        {href: `https://example.com/${item.name}.tif`, 'eo:bands': [item]}
+      ])
+    )
+  };
+
+  it('discovers and applies a single band, a colormap and a value cutoff', async () => {
+    const {ctx, set, state, dispatch} = setup('rasterTile', stac);
+    const {settings} = (
+      (await getLayerOptionsCommand(ctx).execute({} as any, {
+        layerId: 'layer'
+      })) as RoomCommandResult<any>
+    ).data;
+    expect(settings.singleBandName.options).toEqual(['B02', 'B03', 'B04']);
+    expect(settings.preset.options).toContain('singleBand');
+    const colormapId = settings.colormapId.options[1];
+    for (const options of [
+      {preset: 'missing'},
+      {singleBandName: 'B99'},
+      {colormapId: 'missing'},
+      {valueThreshold: '12'}
+    ])
+      expect(await set({layerId: 'layer', options})).toMatchObject({success: false});
+    expect(dispatch).not.toHaveBeenCalled();
+
+    expect(
+      await set({
+        layerId: 'layer',
+        options: {
+          preset: 'singleBand',
+          singleBandName: 'B03',
+          colormapId,
+          valueThresholdEnabled: true,
+          valueThreshold: 12.5
+        }
+      })
+    ).toMatchObject({success: true});
+    expect(state().layers[0].config.visConfig).toMatchObject({
+      preset: 'singleBand',
+      singleBandName: 'B03',
+      colormapId,
+      valueThreshold: 12.5,
+      dynamicColor: true
+    });
+    expect(await set({layerId: 'layer', options: {valueThreshold: null}})).toMatchObject({
+      success: true
+    });
+    expect(state().layers[0].config.visConfig.valueThreshold).toBeNull();
+  });
+});
+
+describe('tooltip fields of one layer', () => {
+  async function tooltipContext(type = 'point') {
+    const context = setup(type);
+    await context.dataset.importData({
+      data: {
+        fields: [
+          {name: 'month', type: 'string'},
+          {name: 'count', type: 'integer'}
+        ],
+        rows: [['January', 10]]
+      } as any
+    });
+    const run = async (command, input) =>
+      (await command.execute({} as any, input)) as RoomCommandResult<any>;
+    return {
+      ...context,
+      read: input => run(getTooltipFieldsCommand(context.ctx), input),
+      write: input => run(getSetTooltipFieldsCommand(context.ctx), input)
+    };
+  }
+
+  it('overrides the dataset fields and returns to them', async () => {
+    const {read, write, state} = await tooltipContext();
+    await write({dataId: 'data', fields: ['month']});
+    expect(await read({layerId: 'layer'})).toMatchObject({
+      data: {usesDatasetFields: true, fields: [{name: 'month'}]}
+    });
+    expect(await write({layerId: 'layer', fields: ['count', 'month']})).toMatchObject({
+      success: true,
+      data: {usesDatasetFields: false, fields: [{name: 'count'}, {name: 'month'}]}
+    });
+    expect(state().layers[0].config.tooltipFields).toEqual(['count', 'month']);
+    expect((await read({dataId: 'data'})).data.fields).toMatchObject([{name: 'month'}]);
+    await write({layerId: 'layer', fields: []});
+    expect(state().layers[0].config.tooltipFields).toEqual([]);
+    expect(await write({layerId: 'layer', fields: null})).toMatchObject({
+      data: {usesDatasetFields: true, fields: [{name: 'month'}]}
+    });
+    expect(state().layers[0].config.tooltipFields).toBeUndefined();
+  });
+
+  it('rejects unclear targets, unknown fields and layers without field tooltips', async () => {
+    const {write, dispatch} = await tooltipContext();
+    for (const input of [
+      {fields: ['month']},
+      {dataId: 'data', layerId: 'layer', fields: ['month']},
+      {dataId: 'data', fields: null},
+      {layerId: 'missing', fields: ['month']},
+      {layerId: 'layer', fields: ['missing']}
+    ])
+      expect(await write(input)).toMatchObject({success: false});
+    expect(dispatch).not.toHaveBeenCalled();
+    const heatmap = await tooltipContext('heatmap');
+    expect(await heatmap.write({layerId: 'layer', fields: ['month']})).toMatchObject({
+      success: false
+    });
+  });
 });

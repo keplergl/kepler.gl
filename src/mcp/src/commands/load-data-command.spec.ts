@@ -347,6 +347,35 @@ describe('map.load-data', () => {
     expect(dispatch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['vector-tile', 'vectorTile', ['real', 'integer', 'boolean', 'string', 'timestamp']],
+    ['raster-tile', 'rasterTile', ['real', 'integer', 'boolean']]
+  ])('keeps a local %s archive as tiles', async (type, layerType, supportedFilterTypes) => {
+    const {ctx, getDispatched} = makeCtx();
+    global.fetch = jest.fn().mockResolvedValue({ok: true, blob: async () => new Blob(['tiles'])});
+    (readFileInBatches as jest.Mock).mockResolvedValue({
+      next: jest
+        .fn()
+        .mockResolvedValueOnce({value: {data: [], fileName: 'a.pmtiles'}, done: false})
+        .mockResolvedValueOnce({done: true})
+    });
+    (processFileData as jest.Mock).mockResolvedValue([
+      {
+        info: {id: 'a', label: 'a.pmtiles', type},
+        data: {fields: [], rows: []},
+        metadata: {localPMTilesFile: new Blob(['tiles'])}
+      }
+    ]);
+    const result = await getLoadDataCommand(ctx as any).execute({} as any, {
+      url: 'https://example.com/a.pmtiles'
+    });
+    expect(result).toMatchObject({success: true, data: {layerType}});
+    expect(getDispatched().payload.datasets[0]).toMatchObject({
+      supportedFilterTypes,
+      disableDataOperation: true
+    });
+  });
+
   it('reports a failed transfer without changing the map', async () => {
     const {ctx, getDispatched} = makeCtx();
     global.fetch = jest.fn().mockResolvedValue({

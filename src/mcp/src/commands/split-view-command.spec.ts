@@ -5,7 +5,7 @@ import {getSplitViewCommand} from './split-view-command';
 import {ActionTypes, registerEntry, setMapSplitMode} from '@kepler.gl/actions';
 import {MapSplitMode} from '@kepler.gl/constants';
 import {LayerClasses} from '@kepler.gl/layers';
-import {combinedUpdaters, keplerGlReducer} from '@kepler.gl/reducers';
+import {combinedUpdaters, keplerGlReducer, mapStateUpdaters} from '@kepler.gl/reducers';
 import type {KeplerGlState} from '@kepler.gl/reducers';
 import type {KeplerContext} from './types';
 
@@ -150,5 +150,49 @@ describe('map.split-view', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Unknown layer id/);
+  });
+
+  it('opens a swipe comparison at a divider position and switches to dual maps', async () => {
+    const entry = keplerGlReducer(undefined, registerEntry({id: 'map'})).map as KeplerGlState;
+    let state: KeplerGlState = {
+      ...entry,
+      visState: {...entry.visState, layers: [new LayerClasses.point({id: 'a', isVisible: true})]}
+    };
+    const dispatch = jest.fn(action => {
+      state =
+        action.type === ActionTypes.SET_MAP_SPLIT_MODE
+          ? combinedUpdaters.setMapSplitModeUpdater(state, action)
+          : {
+              ...state,
+              mapState: mapStateUpdaters.setSwipeComparePercentageUpdater(state.mapState, action)
+            };
+    });
+    const command = getSplitViewCommand({
+      getVisState: () => state.visState,
+      getMapState: () => state.mapState,
+      dispatch
+    } as unknown as KeplerContext);
+    const run = async input => (await command.execute({} as any, input)) as CommandResult;
+    for (const input of [
+      {action: 'enable', swipePercentage: 30},
+      {action: 'enable', mode: 'dual', swipePercentage: 30},
+      {action: 'enable', mode: 'swipe', swipePercentage: 130},
+      {action: 'enable', mode: 'slide'}
+    ])
+      expect(await run(input)).toMatchObject({success: false});
+    expect(dispatch).not.toHaveBeenCalled();
+
+    expect(await run({action: 'enable', mode: 'swipe', swipePercentage: 30})).toMatchObject({
+      success: true
+    });
+    expect(state.mapState).toMatchObject({
+      mapSplitMode: MapSplitMode.SWIPE_COMPARE,
+      swipeComparePercentage: 30
+    });
+    expect(state.visState.splitMaps).toHaveLength(2);
+    await run({action: 'enable', swipePercentage: 70});
+    expect(state.mapState.swipeComparePercentage).toBe(70);
+    await run({action: 'enable', mode: 'dual'});
+    expect(state.mapState.mapSplitMode).toBe(MapSplitMode.DUAL_MAP);
   });
 });

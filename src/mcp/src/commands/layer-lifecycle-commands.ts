@@ -2,7 +2,13 @@
 // Copyright contributors to the kepler.gl project
 
 import {z} from 'zod';
-import {removeDataset, removeLayer, reorderLayer} from '@kepler.gl/actions';
+import {
+  layerConfigChange,
+  removeDataset,
+  removeLayer,
+  reorderLayer,
+  updateLayerGroup
+} from '@kepler.gl/actions';
 import {
   getFlatLayerOrder,
   getLayerGroupFromLayerOrder,
@@ -234,6 +240,60 @@ export function getUngroupLayersCommand(ctx: KeplerContext): RoomCommand {
           success: true,
           commandId: id,
           data: {groupId, layerIds: getFlatLayerOrder(group.layerOrder)}
+        };
+      } catch (error) {
+        return {success: false, commandId: id, error: String(error)};
+      }
+    }
+  };
+}
+
+const visibilitySchema = z
+  .object({
+    visible: z.boolean(),
+    layerIds: z.array(z.string().min(1)).default([]),
+    groupIds: z
+      .array(groupIdSchema)
+      .default([])
+      .describe('Layer groups to show or hide as a whole, as in the layer panel.')
+  })
+  .strict();
+
+export function getSetLayerVisibilityCommand(ctx: KeplerContext): RoomCommand {
+  const id = 'map.set-layer-visibility';
+  return {
+    id,
+    name: 'Show or hide layers',
+    group: 'Map',
+    description:
+      'Show or hide layers or layer groups by ID, keeping their settings and data. ' +
+      'In split view this applies to both panels; use map.split-view to assign layers to one panel.',
+    metadata: {readOnly: false, idempotent: true, riskLevel: 'low'},
+    inputSchema: visibilitySchema,
+    execute: (_execution, input) => {
+      try {
+        const {visible, layerIds, groupIds} = visibilitySchema.parse(input);
+        if (!layerIds.length && !groupIds.length) throw new Error('Provide layerIds or groupIds.');
+        const findLayer = (layerId: string) =>
+          ctx.getVisState().layers.find(layer => layer.id === layerId);
+        const {layerOrder} = ctx.getVisState();
+        for (const layerId of layerIds)
+          if (!findLayer(layerId)) throw new Error(`Layer "${layerId}" not found.`);
+        for (const groupId of groupIds)
+          if (!getLayerGroupFromLayerOrder(layerOrder, groupId))
+            throw new Error(`Group "${groupId}" not found.`);
+        for (const groupId of groupIds)
+          ctx.dispatch(updateLayerGroup({id: groupId, options: {isVisible: visible}}));
+        for (const layerId of layerIds)
+          ctx.dispatch(layerConfigChange(findLayer(layerId)!, {isVisible: visible}));
+        return {
+          success: true,
+          commandId: id,
+          data: {
+            layers: ctx
+              .getVisState()
+              .layers.map(({id: layerId, config}) => ({layerId, visible: config.isVisible}))
+          }
         };
       } catch (error) {
         return {success: false, commandId: id, error: String(error)};
