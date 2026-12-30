@@ -12,6 +12,9 @@ import {hasSurfaceInView, stabilizeHeightMap} from './stable-height-map';
 /** Saved vis config property that turns projection on for a layer. */
 export const PROJECT_ON_TILES = 'projectOnTiles';
 
+/** Id of a deck layer that is projected onto a surface, from its flat id. */
+export const getProjectedLayerId = (id: string): string => `${id}-on-tiles`;
+
 class StableTerrainExtension extends TerrainExtension {
   static extensionName = 'StableTerrainExtension';
 
@@ -141,13 +144,21 @@ function getSurfaceSymbolModule(size: string) {
         order: 1,
         injection: 'surfaceSymbolPosition = geometry.position.xyz;'
       },
-      // The circle radius is not declared until main.
+      // The circle radius is not declared until main. A shadow map is seen from the light, so depth
+      // toward the camera means nothing there. luma.gl defines MODULE_SHADOW only in shaders with
+      // that module.
       'vs:#main-end': `
-        vec3 surfaceToCamera = normalize(project.cameraPosition - surfaceSymbolPosition);
-        vec4 surfaceSymbolClip = project_common_position_to_clipspace(
-          vec4(surfaceSymbolPosition + surfaceToCamera * project_pixel_size(${size}), 1.0)
-        );
-        gl_Position.z = surfaceSymbolClip.z / surfaceSymbolClip.w * gl_Position.w;
+        bool surfaceSymbolFacesCamera = true;
+#ifdef MODULE_SHADOW
+        surfaceSymbolFacesCamera = !bool(shadow.drawShadowMap);
+#endif
+        if (surfaceSymbolFacesCamera) {
+          vec3 surfaceToCamera = normalize(project.cameraPosition - surfaceSymbolPosition);
+          vec4 surfaceSymbolClip = project_common_position_to_clipspace(
+            vec4(surfaceSymbolPosition + surfaceToCamera * project_pixel_size(${size}), 1.0)
+          );
+          gl_Position.z = surfaceSymbolClip.z / surfaceSymbolClip.w * gl_Position.w;
+        }
       `
     }
   };
@@ -265,10 +276,22 @@ export function projectDeckLayersOnTiles(rendered: any, zoom = 0): any {
   // Only composite layers read this. Kepler passes a new object on every render, which on a draped
   // primitive layer would redraw the texture of every tile.
   const subLayerProps = rendered.isComposite ? props._subLayerProps : null;
+  const id = getProjectedLayerId(rendered.id);
+  const {onFilteredItemsChange} = props;
   return rendered.clone({
     // deck.gl initializes extensions only when a layer is created, so a projected
     // layer cannot reuse the state of the flat one.
-    id: `${rendered.id}-on-tiles`,
+    id,
+    // Kepler looks counts up by the ids of the flat layers.
+    ...(onFilteredItemsChange
+      ? {
+          onFilteredItemsChange: (event: {id: string; count: number}) =>
+            onFilteredItemsChange({
+              ...event,
+              id: event.id.startsWith(id) ? rendered.id + event.id.slice(id.length) : event.id
+            })
+        }
+      : {}),
     extensions: withProjectionExtensions(props.extensions),
     // Step the zoom: every change redraws the draped textures.
     drapeScreenZoom: Math.round(zoom * 2) / 2,

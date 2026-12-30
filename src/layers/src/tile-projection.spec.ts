@@ -6,6 +6,7 @@ import {_TerrainExtension as TerrainExtension, DataFilterExtension} from '@deck.
 import {GeoJsonLayer, PathLayer, ScatterplotLayer} from '@deck.gl/layers';
 import {Matrix4} from '@math.gl/core';
 
+import {LayerClasses} from './index';
 import {hasSurfaceInView} from './stable-height-map';
 import {getTileSurfaceBounds, projectDeckLayersOnTiles, withoutStaleDrape} from './tile-projection';
 
@@ -52,12 +53,34 @@ describe('projectDeckLayersOnTiles', () => {
     expect(render()).toBe(render());
   });
 
+  // Kepler sums the counts of sublayers by the ids they have when drawn flat.
+  test('reports filtered counts under the ids of the flat layers', () => {
+    const onFilteredItemsChange = jest.fn();
+    const {id, props} = projectDeckLayersOnTiles(
+      new GeoJsonLayer({id: 'geo', data: [], onFilteredItemsChange} as any)
+    );
+    props.onFilteredItemsChange({id: `${id}-polygons-fill`, count: 3});
+    expect(onFilteredItemsChange).toHaveBeenCalledWith({id: 'geo-polygons-fill', count: 3});
+  });
+
   // deck.gl offsets later layers toward the camera, which hides points from picking.
   test('does not offset depth by layer order', () => {
     const {getPolygonOffset} = projectDeckLayersOnTiles(
       new ScatterplotLayer({id: 'points', data: []})
     ).props;
     expect(getPolygonOffset({layerIndex: 7})).toEqual([0, 0]);
+  });
+});
+
+describe('hovering a projected layer', () => {
+  test.each(['point', 'line', 'geojson'])('matches the %s layer that owns it', type => {
+    const layer = new LayerClasses[type]({id: 'a', dataId: 'a'});
+    const {props} = projectDeckLayersOnTiles(new ScatterplotLayer({id: 'a', data: []}));
+    const object = {index: 0};
+    expect(layer.hasHoveredObject({picked: true, layer: {props}, object})).toBe(object);
+
+    const other = new LayerClasses[type]({id: 'b', dataId: 'b'});
+    expect(other.isLayerHovered({picked: true, layer: {props}, object})).toBe(false);
   });
 });
 

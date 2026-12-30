@@ -126,6 +126,7 @@ describe('hasSurfaceInView', () => {
       id: 'terrain-effect',
       heightMap,
       isPicking: false,
+      getShaderModuleProps: () => ({terrain: {useTerrainHeightMap: true}}),
       _updateHeightMap: updateHeightMap,
       _updateTerrainCovers: jest.fn(),
       preRender({pass, surfaces = [], lifted = [], draped = []}: any) {
@@ -135,9 +136,14 @@ describe('hasSurfaceInView', () => {
         this._updateTerrainCovers(surfaces, draped, camera(), {});
       }
     };
-    const deck = {effectManager: {getEffects: () => [effect]}};
+    const collision: any = {id: 'collision-filter-effect', lastViewport: 'last'};
+    const setNeedsRedraw = jest.fn();
+    const deck = {
+      effectManager: {getEffects: () => [effect, collision]},
+      layerManager: {setNeedsRedraw}
+    };
     stabilizeHeightMap(deck);
-    return {deck, effect, updateHeightMap};
+    return {deck, effect, collision, setNeedsRedraw, updateHeightMap};
   }
 
   test('updates the height map once for draped layers, with or without lifted ones', () => {
@@ -160,6 +166,30 @@ describe('hasSurfaceInView', () => {
     expect(hasSurfaceInView(deck)).toBe(false);
     effect.preRender({pass: 'picking:hover', draped: [{}]});
     expect(hasSurfaceInView(deck)).toBe(false);
+  });
+
+  // A reloading tileset renders no tiles for a while.
+  test('puts lifted objects back on the ground while no surface is drawn', () => {
+    const {effect, collision, setNeedsRedraw} = setup();
+    const isLifted = () => effect.getShaderModuleProps({}, {}).terrain.useTerrainHeightMap;
+    effect.preRender({pass: 'screen', surfaces: [{}], lifted: [{}]});
+    expect(isLifted()).toBe(true);
+
+    collision.lastViewport = 'last';
+    setNeedsRedraw.mockClear();
+    effect.preRender({pass: 'screen', lifted: [{}]});
+    expect(isLifted()).toBe(false);
+    // Shadow and collision maps are drawn first, so they need another frame.
+    expect(collision.lastViewport).toBeUndefined();
+    expect(setNeedsRedraw).toHaveBeenCalledTimes(1);
+
+    effect.preRender({pass: 'picking:hover', surfaces: [{}], lifted: [{}]});
+    expect(isLifted()).toBe(false);
+    effect.preRender({pass: 'screen', lifted: [{}]});
+    expect(setNeedsRedraw).toHaveBeenCalledTimes(1);
+
+    effect.preRender({pass: 'screen', surfaces: [{}], lifted: [{}]});
+    expect(isLifted()).toBe(true);
   });
 
   test('reports no surface when the height map is empty, and nothing when it is unknown', () => {

@@ -26,7 +26,7 @@ function render(
     mapState = {},
     splitMaps = [] as any[],
     mapIndex = 0,
-    layerOrder = ['line', 'tiles'],
+    layerOrder = ['line', 'tiles'] as any[],
     surfaceData = TILE_DATA as any
   } = {}
 ) {
@@ -49,7 +49,7 @@ function render(
   );
   const lineDeck = deckLayers.find(layer => layer.id.startsWith('line'));
   return {
-    projected: lineDeck.props.extensions.some(e => e instanceof TerrainExtension),
+    projected: lineDeck?.props.extensions.some(e => e instanceof TerrainExtension),
     operation: deckLayers.find(layer => layer.id.startsWith('tiles'))?.props.operation,
     drawOrder: deckLayers.map(layer => layer.id.split('-')[0])
   };
@@ -96,6 +96,15 @@ describe('projecting layers onto 3D tiles', () => {
     expect(render(failed).projected).toBe(false);
 
     expect(render(setup(), {mapState: {globe: {enabled: true}}}).projected).toBe(false);
+  });
+
+  test('stays flat when a hidden group contains the only surface or projected layer', () => {
+    const group = (id, isVisible) => ({id: 'g', label: 'g', isVisible, layerOrder: [id]});
+    expect(render(setup(), {layerOrder: ['line', group('tiles', true)]}).projected).toBe(true);
+    expect(render(setup(), {layerOrder: ['line', group('tiles', false)]}).projected).toBe(false);
+    // The hidden projected layer is not drawn, so the tiles need not become a surface.
+    const deckLayers = render(setup(), {layerOrder: [group('line', false), 'tiles']});
+    expect(deckLayers).toMatchObject({projected: undefined, operation: 'draw'});
   });
 
   test('decides per map in split view', () => {

@@ -96,19 +96,34 @@ export function hasSurfaceInView(deck: any): boolean | undefined {
  * Track whether a surface is drawn, and keep the height map current for draped layers too. deck.gl
  * only updates it for lifted ones.
  */
-function trackSurface(effect: any) {
+function trackSurface(effect: any, deck: any) {
   if (typeof effect._updateTerrainCovers !== 'function' || !effect._updateHeightMap) {
     return;
   }
+  const getShaderModuleProps = effect.getShaderModuleProps.bind(effect);
+  // Without a surface deck.gl keeps the old height map, and lifted objects would float over nothing.
+  effect.getShaderModuleProps = (layer: any, moduleProps: any) => {
+    const props = getShaderModuleProps(layer, moduleProps);
+    return props.terrain?.useTerrainHeightMap && !surfaceInView.get(effect)
+      ? {...props, terrain: {...props.terrain, useTerrainHeightMap: false}}
+      : props;
+  };
   const preRender = effect.preRender.bind(effect);
   const updateCovers = effect._updateTerrainCovers.bind(effect);
   surfaceInView.set(effect, false);
   effect.preRender = (opts: any) => {
     // Picking reuses the height map of the last drawn frame.
-    if (!opts.pickZ && !opts.pass.startsWith('picking')) {
-      surfaceInView.set(effect, false);
+    if (opts.pickZ || opts.pass.startsWith('picking')) {
+      return preRender(opts);
     }
-    return preRender(opts);
+    const wasInView = surfaceInView.get(effect);
+    surfaceInView.set(effect, false);
+    const result = preRender(opts);
+    if (surfaceInView.get(effect) !== wasInView) {
+      // The shadow and collision maps of this frame were drawn before the surface changed.
+      refreshCollisionMap(deck);
+    }
+    return result;
   };
   // Called only when there are surface layers.
   effect._updateTerrainCovers = (surfaces: any[], draped: any[], viewport: any, opts: any) => {
@@ -192,7 +207,7 @@ export function stabilizeHeightMap(deck: any): void {
     return;
   }
   stabilized.add(heightMap);
-  trackSurface(effect);
+  trackSurface(effect, deck);
   applyShadowsAfterTerrain(deck);
   bindDisabledShadowMap(effect);
 

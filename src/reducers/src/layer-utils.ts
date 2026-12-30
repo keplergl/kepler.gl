@@ -510,6 +510,7 @@ function shouldProjectOnTiles(
   layers: Layer[],
   layerData: any[],
   layersForDeck: LayersToRender,
+  layerOrder: LayerOrder,
   mapLayers: SplitMapLayers | null | undefined,
   mapState: any,
   animationTimeMs?: number | null
@@ -517,8 +518,11 @@ function shouldProjectOnTiles(
   if (!getApplicationConfig().enableTileProjection || mapState?.globe?.enabled) {
     return false;
   }
+  const hiddenByGroup = getLayersHiddenByGroup(layerOrder, animationTimeMs);
   const isDrawn = (layer: Layer) =>
-    layersForDeck[layer.id] && isLayerVisible(layer, mapLayers, animationTimeMs);
+    layersForDeck[layer.id] &&
+    !hiddenByGroup.has(layer.id) &&
+    isLayerVisible(layer, mapLayers, animationTimeMs);
   return (
     layers.some(layer => layer.config.visConfig.projectOnTiles && isDrawn(layer)) &&
     layers.some(
@@ -799,6 +803,7 @@ export function computeDeckLayers(
       layers,
       layerData,
       currentLayersForDeck,
+      layerOrder,
       mapLayers,
       mapState,
       animationTimeMs
