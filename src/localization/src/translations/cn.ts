@@ -100,6 +100,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: '侧边栏',
     panels: {
       layer: '图层',
       filter: '过滤器',

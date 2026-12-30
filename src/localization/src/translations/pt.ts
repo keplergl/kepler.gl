@@ -100,6 +100,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'Painel lateral',
     panels: {
       layer: 'Camadas',
       filter: 'Filtros',

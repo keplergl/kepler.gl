@@ -100,6 +100,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'サイドパネル',
     panels: {
       layer: 'レイヤ',
       filter: 'フィルター',

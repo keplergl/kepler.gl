@@ -3123,6 +3123,8 @@ test('Components -> LayerConfigurator -> collapsed Heatmap surface toggle group'
     const assertCollapsedSkipped = async message => {
       tabStart.focus();
       await user.tab();
+      t.ok(header.contains(document.activeElement), 'the collapsed group can be reached by Tab');
+      await user.tab();
       t.notOk(group.contains(document.activeElement), message);
     };
     try {

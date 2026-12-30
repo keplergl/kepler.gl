@@ -231,13 +231,6 @@ const ContourOutlineColorRow = styled(SidePanelSection)`
   }
 `;
 
-// Keep keyboard behavior scoped to the optional point effects.
-const PointVisualControls = styled(ConfigGroupCollapsibleContent)`
-  .layer-config-group.collapsed & {
-    visibility: hidden;
-  }
-`;
-
 const PointEffectControls = styled.fieldset`
   border: 0;
   margin: 0;
@@ -1188,7 +1181,7 @@ export default function LayerConfiguratorFactory(
           ) : null}
           {layer.type === LAYER_TYPES.point ? (
             <LayerConfigGroup label="layerVisConfigs.point.visual" collapsible>
-              <PointVisualControls>
+              <ConfigGroupCollapsibleContent>
                 <PointEffectControls disabled={!layer.config.visConfig.glowEnabled}>
                   <legend>
                     <VisConfigSwitch
@@ -1300,7 +1293,7 @@ export default function LayerConfiguratorFactory(
                     {...visConfiguratorProps}
                   />
                 </PointEffectControls>
-              </PointVisualControls>
+              </ConfigGroupCollapsibleContent>
             </LayerConfigGroup>
           ) : null}
         </StyledLayerVisualConfigurator>

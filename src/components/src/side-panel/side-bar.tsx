@@ -2,12 +2,13 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {Component, createRef} from 'react';
+import {useIntl} from 'react-intl';
 import styled from 'styled-components';
 import {ArrowRight} from '../common/icons';
 
 export type CollapseButtonProps = {
   isOpen: boolean;
-  onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onClick: (e: React.MouseEvent<HTMLElement>) => void;
 };
 
 export type SideBarProps = {
@@ -60,8 +61,10 @@ const SideBarInner = styled.div`
     ${props => props.theme.sidePanelBorderColor};
 `;
 
-const StyledCollapseButton = styled.div`
+const StyledCollapseButton = styled.button.attrs({type: 'button'})`
   align-items: center;
+  border: 0;
+  padding: 0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
   justify-content: center;
   background-color: ${props => props.theme.sideBarCloseBtnBgd};
@@ -79,14 +82,34 @@ const StyledCollapseButton = styled.div`
     box-shadow: none;
     background-color: ${props => props.theme.sideBarCloseBtnBgdHover};
   }
+
+  &&:focus-visible {
+    outline: 2px solid ${props => props.theme.textColorHl};
+    outline-offset: 2px;
+  }
 `;
 
 export const CollapseButtonFactory = () => {
-  const CollapseButton = ({onClick, isOpen}: CollapseButtonProps) => (
-    <StyledCollapseButton className="side-bar__close" onClick={onClick}>
-      <ArrowRight height="12px" style={{transform: `rotate(${isOpen ? 180 : 0}deg)`}} />
-    </StyledCollapseButton>
-  );
+  const CollapseButton = ({onClick, isOpen}: CollapseButtonProps) => {
+    const intl = useIntl();
+    return (
+      <StyledCollapseButton
+        className="side-bar__close"
+        aria-label={intl.formatMessage({
+          id: 'sidebar.togglePanel',
+          defaultMessage: 'Side panel'
+        })}
+        aria-expanded={isOpen}
+        onClick={onClick}
+      >
+        <ArrowRight
+          height="12px"
+          style={{transform: `rotate(${isOpen ? 180 : 0}deg)`}}
+          aria-hidden="true"
+        />
+      </StyledCollapseButton>
+    );
+  };
   return CollapseButton;
 };
 

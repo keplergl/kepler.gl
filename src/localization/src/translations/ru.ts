@@ -100,6 +100,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'Боковая панель',
     panels: {
       layer: 'Слои',
       filter: 'Фильтры',

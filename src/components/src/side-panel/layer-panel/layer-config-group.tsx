@@ -4,7 +4,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import classnames from 'classnames';
-import {FormattedMessage} from 'react-intl';
+import {FormattedMessage, useIntl} from 'react-intl';
 import Switch from '../../common/switch';
 import InfoHelperFactory from '../../common/info-helper';
 import {VertThreeDots} from '../../common/icons';
@@ -37,6 +37,19 @@ export const StyledLayerConfigGroupAction = styled.div`
   display: flex;
   align-items: center;
   color: ${props => props.theme.textColor};
+`;
+
+const CollapseToggle = styled.button.attrs({type: 'button'})`
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: inherit;
+
+  &&:focus-visible {
+    outline: 2px solid ${props => props.theme.textColorHl};
+  }
 `;
 
 export const ConfigGroupCollapsibleContent = styled.div.attrs({
@@ -73,6 +86,9 @@ export const StyledLayerConfigGroup = styled.div`
       .layer-config-group__content__collapsible {
         overflow: hidden;
         max-height: 0;
+        /* Keep hidden settings out of the tab order */
+        visibility: hidden;
+        transition: max-height 0.3s ease-out, visibility 0s 0.3s;
       }
     }
   }
@@ -169,6 +185,7 @@ function LayerConfigGroupFactory(
     expandKey,
     IconComponent = VertThreeDots
   }) => {
+    const intl = useIntl();
     const [collapsed, toggleCollapsed] = useState(!expanded);
     const onToggleCollapsed = useCallback(() => {
       collapsible && toggleCollapsed(!collapsed);
@@ -193,7 +210,19 @@ function LayerConfigGroupFactory(
                 onChange={() => onChange?.({[property]: !layer?.config.visConfig[property]})}
               />
             ) : null}
-            {collapsible ? <IconComponent height="18px" /> : null}
+            {collapsible ? (
+              // The click bubbles to the header, which toggles the group for pointer and keyboard
+              <CollapseToggle
+                aria-label={intl.formatMessage({
+                  id: label || 'misc.empty',
+                  defaultMessage: label
+                })}
+                aria-expanded={!collapsed}
+                disabled={disabled}
+              >
+                <IconComponent height="18px" />
+              </CollapseToggle>
+            ) : null}
           </StyledLayerConfigGroupAction>
         </StyledConfigGroupHeader>
         <ConfigGroupContent
