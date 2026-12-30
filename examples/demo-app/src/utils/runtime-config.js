@@ -69,6 +69,7 @@ const CREDENTIAL_TO_CLOUD_KEY = {
 export function applyDemoApplicationDefaults() {
   initApplicationConfig({
     enableZarrLayer: true,
+    enableValueEditing: true,
     rasterElevationSource: MAPTERHORN_ELEVATION_SOURCE,
     customIcons: [
       {
