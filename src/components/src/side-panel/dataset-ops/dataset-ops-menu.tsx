@@ -7,7 +7,7 @@ import styled from 'styled-components';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {DatasetType} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
-import {isTabularDatasetForOps} from '@kepler.gl/table';
+import {isCentroidGeometryField, isTabularDatasetForOps} from '@kepler.gl/table';
 import {
   VisStateActions,
   ActionHandler,
@@ -16,6 +16,7 @@ import {
 } from '@kepler.gl/actions';
 
 import {
+  Centroids,
   Clock,
   Edit,
   Grouping,
@@ -47,11 +48,13 @@ export type DatasetOpsMenuProps = {
     type?: string;
     disableDataOperation?: boolean;
     metadata?: {derivedDataset?: unknown};
+    fields?: {type?: string}[];
   };
   addGroupBy?: ActionHandler<typeof VisStateActions.addGroupBy>;
   addJoin?: ActionHandler<typeof VisStateActions.addJoin>;
   addSpatialJoin?: ActionHandler<typeof VisStateActions.addSpatialJoin>;
   addSuitability?: ActionHandler<typeof VisStateActions.addSuitability>;
+  addCentroids?: ActionHandler<typeof VisStateActions.addCentroids>;
   replaceDataset?: ActionHandler<typeof openReplaceDatasetModal>;
   showDeleteDataset?: boolean;
   removeDataset?: ActionHandler<typeof openDeleteModal>;
@@ -68,6 +71,7 @@ export function DatasetOpsMenu({
   addJoin,
   addSpatialJoin,
   addSuitability,
+  addCentroids,
   replaceDataset,
   showDeleteDataset,
   removeDataset,
@@ -84,6 +88,8 @@ export function DatasetOpsMenu({
     opsEnabled && Boolean(replaceDataset) && tabular && !dataset.metadata?.derivedDataset;
   const showOps =
     opsEnabled && tabular && Boolean(addGroupBy || addJoin || addSpatialJoin || addSuitability);
+  const showCentroids =
+    opsEnabled && tabular && Boolean(addCentroids && dataset.fields?.some(isCentroidGeometryField));
   const showRemove = Boolean(showDeleteDataset && removeDataset);
   const showRefresh =
     dataset.type === DatasetType.EXTERNALLY_HOSTED && Boolean(onToggleRefreshSettings);
@@ -98,7 +104,7 @@ export function DatasetOpsMenu({
     [datasetId]
   );
 
-  if (!showOps && !showReplace && !showRemove && !showRefresh && !onRename) {
+  if (!showOps && !showCentroids && !showReplace && !showRemove && !showRefresh && !onRename) {
     return null;
   }
 
@@ -168,6 +174,15 @@ export function DatasetOpsMenu({
       Icon: Suitability,
       iconHeight: '14px',
       onClick: () => onSelect(addSuitability)
+    });
+  }
+  if (showCentroids) {
+    opItems.push({
+      className: 'dataset-ops-menu__centroids',
+      labelId: 'datasetOps.centroids',
+      Icon: Centroids,
+      iconHeight: '14px',
+      onClick: () => onSelect(addCentroids)
     });
   }
 

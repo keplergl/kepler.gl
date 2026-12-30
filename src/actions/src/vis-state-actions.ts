@@ -5,7 +5,7 @@
 import {default as ActionTypes} from './action-types';
 import {FileCacheItem, ZipArchiveExpansion} from '@kepler.gl/processors';
 import {Layer, LayerBaseConfig} from '@kepler.gl/layers';
-import {GroupByOp, JoinOp, KeplerTable, SuitabilityOp} from '@kepler.gl/table';
+import {CentroidsOp, GroupByOp, JoinOp, KeplerTable, SuitabilityOp} from '@kepler.gl/table';
 import {
   AddDataToMapOptions,
   AddDataToMapPayload,
@@ -2834,6 +2834,48 @@ export function runSuitability(
 ): Merge<RunSuitabilityUpdaterAction, {type: typeof ActionTypes.RUN_SUITABILITY}> {
   return {
     type: ActionTypes.RUN_SUITABILITY,
+    id
+  };
+}
+
+export type AddCentroidsUpdaterAction = {
+  dataId: string;
+};
+
+export function addCentroids(
+  dataId: string
+): Merge<AddCentroidsUpdaterAction, {type: typeof ActionTypes.ADD_CENTROIDS}> {
+  return {
+    type: ActionTypes.ADD_CENTROIDS,
+    dataId
+  };
+}
+
+export type SetCentroidsConfigUpdaterAction = {
+  id: string;
+  config: Partial<CentroidsOp>;
+};
+
+export function setCentroidsConfig(
+  id: string,
+  config: Partial<CentroidsOp>
+): Merge<SetCentroidsConfigUpdaterAction, {type: typeof ActionTypes.SET_CENTROIDS_CONFIG}> {
+  return {
+    type: ActionTypes.SET_CENTROIDS_CONFIG,
+    id,
+    config
+  };
+}
+
+export type RunCentroidsUpdaterAction = {
+  id: string;
+};
+
+export function runCentroids(
+  id: string
+): Merge<RunCentroidsUpdaterAction, {type: typeof ActionTypes.RUN_CENTROIDS}> {
+  return {
+    type: ActionTypes.RUN_CENTROIDS,
     id
   };
 }

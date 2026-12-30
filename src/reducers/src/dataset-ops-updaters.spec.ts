@@ -731,6 +731,109 @@ describe('suitability vis-state', () => {
   });
 });
 
+describe('centroids vis-state', () => {
+  beforeEach(() => {
+    drainTasksForTesting();
+  });
+
+  function zoneState(): VisState {
+    const zones = makeTable(
+      'zones',
+      [
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real},
+        {name: 'geom', type: ALL_FIELD_TYPES.geojson}
+      ],
+      [
+        [
+          50,
+          60,
+          {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [0, 0],
+                [10, 0],
+                [10, 10],
+                [0, 10],
+                [0, 0]
+              ]
+            ]
+          }
+        ],
+        [51, 61, null]
+      ]
+    );
+    return {...INITIAL_VIS_STATE, datasets: {zones}};
+  }
+
+  test('addCentroids selects the geometry column and closes other open operations', () => {
+    let state = reduceVisState(zoneState(), VisStateActions.addSuitability('zones'));
+    state = reduceVisState(state, VisStateActions.addCentroids('zones'));
+
+    expect(state.suitabilities[0].isConfigActive).toBe(false);
+    expect(state.centroids[0]).toMatchObject({fieldName: 'geom', isConfigActive: true});
+    expect(state.centroids[0].resultLabel).toMatch(/^centroids-\d{2}$/);
+
+    state = reduceVisState(state, VisStateActions.addGroupBy('zones'));
+    expect(state.centroids[0].isConfigActive).toBe(false);
+  });
+
+  test('runCentroids adds a dataset drawn as points at the centroids', () => {
+    const initial = zoneState();
+    let state = reduceVisState(initial, VisStateActions.addCentroids('zones'));
+    const op = state.centroids[0];
+    state = reduceVisState(state, VisStateActions.runCentroids(op.id));
+    state = flushCreateTableTasks(state);
+
+    const result = state.datasets[op.resultId];
+    expect(result.metadata.derivedDataset).toEqual({
+      type: 'centroids',
+      sourceDataIds: ['zones'],
+      operationId: op.id
+    });
+    expect([0, 1].map(i => result.dataContainer.rowAsArray(i))).toEqual([
+      [5, 5, 50, 60],
+      [null, null, 51, 61]
+    ]);
+    expect(state.centroids).toHaveLength(0);
+    expect(state.datasets.zones).toBe(initial.datasets.zones);
+
+    // The source has its own point columns, but the first layer is for the centroids.
+    const layer = state.layers.find(item => item.config.dataId === op.resultId);
+    expect(layer).toMatchObject({type: 'point', config: {isVisible: true}});
+    expect(layer?.config.columns.lat.value).toBe('centroid_lat');
+    expect(layer?.config.columns.lng.value).toBe('centroid_lng');
+  });
+
+  test('running without a geometry column surfaces an error instead of a dataset', () => {
+    const table = makeTable('table', [{name: 'a', type: ALL_FIELD_TYPES.integer}], [[1]]);
+    let state = reduceVisState(
+      {...INITIAL_VIS_STATE, datasets: {table}},
+      VisStateActions.addCentroids('table')
+    );
+    const op = state.centroids[0];
+    state = reduceVisState(state, VisStateActions.runCentroids(op.id));
+
+    expect(state.centroids[0].error).toBe('Select a geometry column');
+    expect(state.datasets[op.resultId]).toBeUndefined();
+  });
+
+  test('cancelling or deleting the source dataset drops the open operation', () => {
+    const state = reduceVisState(zoneState(), VisStateActions.addCentroids('zones'));
+    const cancelled = reduceVisState(state, VisStateActions.removeDatasetOp(state.centroids[0].id));
+    expect(cancelled.centroids).toHaveLength(0);
+    const removed = reduceVisState(state, VisStateActions.removeDataset('zones'));
+    expect(removed.centroids).toHaveLength(0);
+  });
+
+  test('an open operation stays out of saved maps', () => {
+    const state = reduceVisState(zoneState(), VisStateActions.addCentroids('zones'));
+    const saved = SchemaManager.save({visState: state, mapState: {}, mapStyle: {}, uiState: {}});
+    expect(saved.config.config.visState).not.toHaveProperty('centroids');
+  });
+});
+
 describe('native GeoArrow attribute joins', () => {
   const metadataKey = 'ARROW:extension:name';
   const point = (x: number) => ({type: 'Point', coordinates: [x, x + 1]});
@@ -790,6 +893,39 @@ describe('native GeoArrow attribute joins', () => {
       keys
     );
   }
+
+  test('converts native polygons to centroids and keeps a selected geometry column', async () => {
+    const square = [
+      [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+        [0, 0]
+      ]
+    ];
+    const zones = await nativeSource('zones', 'geoarrow.polygon', list(list(pointType)), [
+      square,
+      null
+    ]);
+    let state: VisState = {...INITIAL_VIS_STATE, datasets: {zones}};
+    state = reduceVisState(state, VisStateActions.addCentroids('zones'));
+    const op = state.centroids[0];
+    expect(op.fieldName).toBe('geometry');
+    state = reduceVisState(
+      state,
+      VisStateActions.setCentroidsConfig(op.id, {columns: ['key', 'geometry']})
+    );
+    state = reduceVisState(state, VisStateActions.runCentroids(op.id));
+    state = flushCreateTableTasks(state);
+
+    const result = state.datasets[op.resultId] as KeplerTable;
+    expect([0, 1].map(i => result.dataContainer.rowAsArray(i).slice(0, 3))).toEqual([
+      [5, 5, '0'],
+      [null, null, '1']
+    ]);
+    expect(features(result, 3)[0].geometry).toEqual({type: 'Polygon', coordinates: square});
+  });
 
   function join(left: KeplerTable, right: KeplerTable, config: Record<string, any> = {}) {
     let state: VisState = {...INITIAL_VIS_STATE, datasets: {[left.id]: left, [right.id]: right}};

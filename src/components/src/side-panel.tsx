@@ -143,7 +143,8 @@ export default function SidePanelFactory(
       width,
       groupBys,
       joins,
-      suitabilities
+      suitabilities,
+      centroids
     } = props;
     const {openDeleteModal, toggleModal, toggleSidePanel} = uiStateActions;
     const {activeSidePanel} = uiState;
@@ -198,7 +199,7 @@ export default function SidePanelFactory(
       any
     >;
     const PanelComponent = currentPanel?.component;
-    const datasetOpOpen = hasActiveDatasetOp(groupBys, joins, suitabilities);
+    const datasetOpOpen = hasActiveDatasetOp(groupBys, joins, suitabilities, centroids);
 
     return (
       <Sidebar
@@ -241,6 +242,7 @@ export default function SidePanelFactory(
                 groupBys={groupBys}
                 joins={joins}
                 suitabilities={suitabilities}
+                centroids={centroids}
                 visStateActions={visStateActions}
               />
             ) : (

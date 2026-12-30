@@ -160,6 +160,7 @@ function FilterManagerFactory(
           addJoin={visStateActions.addJoin}
           addSpatialJoin={visStateActions.addSpatialJoin}
           addSuitability={visStateActions.addSuitability}
+          addCentroids={visStateActions.addCentroids}
         />
         <FilterList
           filtersByIndex={filtersByIndex}

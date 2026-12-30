@@ -759,6 +759,11 @@ export default {
       countUnique: 'Únics',
       merge: 'Fusió'
     },
+    centroids: 'Polígons a centroides',
+    centroidsHelp:
+      'Crea un punt per fila al centroide de la seva geometria. El resultat s’afegeix com a conjunt de dades nou amb columnes de latitud i longitud.',
+    centroidsGeometryHelp:
+      'Columna amb les formes que es convertiran. Els polígons fan servir el centre d’àrea, que pot quedar fora d’una forma còncava. Les files sense una geometria vàlida conserven coordenades buides.',
     suitability: 'Anàlisi d’idoneïtat',
     suitabilityHelp:
       'Classifica les files segons una combinació ponderada de columnes numèriques. El resultat s’afegeix com a conjunt de dades nou amb una columna de puntuació. La capa nova s’acoloreix segons aquesta columna quan és possible.',

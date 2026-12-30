@@ -8,7 +8,7 @@ import {FIELD_DISPLAY_FORMAT, isArrowVector} from '@kepler.gl/utils';
 
 import {copyFieldAs, makeResultProtoDataset, uniqueColumnName} from './proto-dataset';
 import {getDatasetMapKey} from './structured-key';
-import {findFieldByName, rowCount, rowValue} from './table-helpers';
+import {findFieldByName, needsGeometryConversion, rowCount, rowValue} from './table-helpers';
 import {DatasetOpsTable, JoinDatasetConfig} from './types';
 
 // Native coordinates need their encoding before they leave Arrow containers.
@@ -21,12 +21,6 @@ const NATIVE_COORDINATE_DEPTH: Record<string, number> = {
   [GEOARROW_EXTENSIONS.MULTILINESTRING]: 2,
   [GEOARROW_EXTENSIONS.MULTIPOLYGON]: 3
 };
-
-function needsGeometryConversion(field: Field): boolean {
-  if (field.type !== ALL_FIELD_TYPES.geoarrow) return false;
-  const encoding = field.metadata?.get?.(GEOARROW_METADATA_KEY);
-  return Boolean(encoding) && encoding !== GEOARROW_EXTENSIONS.WKB && encoding !== 'geoarrow.wkt';
-}
 
 function validNativeCoordinates(value: unknown, depth: number): boolean {
   if (!isArrowVector(value) || (depth === 0 && (value.length < 2 || value.length > 4))) {
