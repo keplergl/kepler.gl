@@ -39,9 +39,28 @@ describe('getSidePanelTheme', () => {
     });
   });
 
+  test('keeps primary, secondary and highlighted text distinct on the dark side panel', () => {
+    const panelTheme = getSidePanelTheme(theme);
+    const pairs = [
+      [panelTheme.textColor, panelTheme.labelColor],
+      [panelTheme.inputColor, panelTheme.inputPlaceholderColor],
+      [panelTheme.secondaryInputColor, panelTheme.inputPlaceholderColor],
+      [panelTheme.selectColor, panelTheme.selectColorPlaceHolder],
+      [panelTheme.textColorHl, panelTheme.textColor]
+    ];
+    pairs.forEach(([a, b]) => {
+      expect(contrast(a, b)).toBeGreaterThanOrEqual(1.5);
+    });
+  });
+
   test('keeps a color set by a custom theme', () => {
-    const panelTheme = getSidePanelTheme({...theme, labelColor: '#123456'});
+    const panelTheme = getSidePanelTheme({
+      ...theme,
+      labelColor: '#123456',
+      textColor: '#654321'
+    });
     expect(panelTheme.labelColor).toBe('#123456');
+    expect(panelTheme.textColor).toBe('#654321');
     expect(panelTheme.subtextColor).not.toBe(theme.subtextColor);
   });
 

@@ -112,7 +112,8 @@ const ValueReadout = styled.span`
   text-overflow: ellipsis;
   white-space: nowrap;
   color: ${props => props.theme.textColor};
-  visibility: var(--slider-value-visibility, visible);
+  /* Inherit by default so that a collapsed group also hides the value from screen readers */
+  visibility: var(--slider-value-visibility, inherit);
 `;
 
 const Pencil = styled.span`
