@@ -146,6 +146,33 @@ async function readLastBatch(file, options = {}) {
   return last;
 }
 
+test('#loader-registry -> loads compressed and uncompressed Arrow files', async t => {
+  for (const [fixture, fileName] of [
+    ['points-uncompressed.arrow', 'points.arrow'],
+    ['points-lz4.arrow', 'points.arrow'],
+    ['points-zstd.arrow', 'points.arrow'],
+    ['points-lz4.arrow', 'points.feather']
+  ]) {
+    const file = new File([readFileSync(`test/fixtures/arrow/${fixture}`)], fileName);
+    const content = await readLastBatch(file);
+    const [{data}] = await processFileData({content, fileCache: []});
+    const readRow = index =>
+      data.cols.map(column => {
+        const value = column.get(index);
+        return value?.toArray ? Array.from(value) : value;
+      });
+
+    t.equal(data.cols[0].length, 400, `${fixture} as ${fileName} should load both record batches`);
+    t.deepEqual(readRow(0), [[-122, 37], 0n, null, 'cafe'], 'should read the first row');
+    t.deepEqual(
+      readRow(399),
+      [[-121.601, 37.399], 399n, 'place 399', 'park'],
+      'should read the last row'
+    );
+  }
+  t.end();
+});
+
 // Minimal v3 archive with an empty root directory and uncompressed JSON metadata.
 function pmtilesFile(tileType, maxZoom = 10) {
   const header = Buffer.alloc(127);

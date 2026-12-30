@@ -51,6 +51,8 @@ All `@deck.gl/*`, `@loaders.gl/*`, and `@luma.gl/*` packages are pinned via reso
 
 kepler.gl is now built and tested with `apache-arrow` 21.2.0. The published packages still accept older versions, so your package manager chooses the version.
 
+Loading Arrow files compressed with LZ4 or ZSTD requires `apache-arrow` 21.1 or later, with one copy shared by kepler.gl and `@loaders.gl/arrow`. kepler.gl keeps any codecs your app has already added to Arrow's `compressionRegistry`.
+
 `@duckdb/duckdb-wasm` requires `apache-arrow` 17, so an app that uses `@kepler.gl/duckdb` can end up with two copies. To install one copy, pin it in your app's `package.json`, using `overrides` for npm or `resolutions` for Yarn:
 
 ```json

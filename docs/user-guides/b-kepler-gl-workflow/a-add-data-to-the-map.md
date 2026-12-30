@@ -302,6 +302,8 @@ kepler.gl accepts `.fgb` files. Features are converted to GeoJSON and visualized
 
 [GeoArrow](https://geoarrow.org/) file, a binary data format which can be visualized with the [PolygonLayer](https://docs.kepler.gl/docs/user-guides/c-types-of-layers/e-polygon).
 
+kepler.gl accepts `.arrow` and `.feather` files, uncompressed or compressed with LZ4 or ZSTD.
+
 ### kepler.gl JSON
 
 JSON file exported from kepler.gl. See "[Export Map as JSON](https://docs.kepler.gl/docs/user-guides/k-save-and-export#export-map-as-json)".

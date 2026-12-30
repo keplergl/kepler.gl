@@ -4,6 +4,7 @@
 import test from 'tape';
 import * as arrow from 'apache-arrow';
 import Console from 'global/console';
+import {readFileSync} from 'node:fs';
 
 import {
   SUPPORTED_DUCKDB_DROP_EXTENSIONS,
@@ -23,11 +24,46 @@ import {
   splitSqlStatements,
   removeSQLComments,
   sanitizeDuckDBTableName,
-  quoteTableName
+  quoteTableName,
+  tableFromFile
 } from '../../../src/duckdb/src/table/duckdb-table-utils';
 import {KeplerGlDuckDbTable} from '../../../src/duckdb/src/table/duckdb-table';
 
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
+
+test('tableFromFile -> inserts compressed and uncompressed Arrow files', async t => {
+  const originalDatabase = getApplicationConfig().database;
+  let inserted;
+  const connection = {
+    query: async () => {},
+    insertArrowTable: async table => {
+      inserted = table;
+    },
+    close: async () => {}
+  };
+  initApplicationConfig({database: {connect: async () => connection}});
+
+  try {
+    for (const name of ['points-uncompressed.arrow', 'points-lz4.arrow', 'points-zstd.arrow']) {
+      inserted = null;
+      const error = await tableFromFile(
+        new File([readFileSync(`test/fixtures/arrow/${name}`)], name)
+      );
+      t.equal(error, null, `${name} should be read without an error`);
+
+      // The DuckDB adapter serializes the table again.
+      const table = arrow.tableFromIPC(arrow.tableToIPC(inserted, 'stream'));
+      t.equal(table.numRows, 400, `${name} should insert both record batches`);
+      const last = table.get(399);
+      t.deepEqual(Array.from(last.geometry), [-121.601, 37.399], 'should keep the geometry');
+      t.deepEqual([last.id, last.name, last.category], [399n, 'place 399', 'park']);
+    }
+  } finally {
+    initApplicationConfig({database: originalDatabase});
+  }
+  t.end();
+});
 
 test('restoreArrowTable -> numeric names preserve column order and supplied schema', t => {
   const columns = [
