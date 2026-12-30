@@ -94,7 +94,7 @@ Use the SAME colorBy / colorType for the layers being compared, so the compariso
           if (action !== 'enable' || !isSwipe) {
             throw new Error('swipePercentage requires mode "swipe".');
           }
-          if (!(swipePercentage >= 0 && swipePercentage <= 100)) {
+          if (!Number.isFinite(swipePercentage) || swipePercentage < 0 || swipePercentage > 100) {
             throw new Error('swipePercentage must be between 0 and 100.');
           }
         }

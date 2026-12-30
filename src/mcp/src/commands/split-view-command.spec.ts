@@ -177,6 +177,11 @@ describe('map.split-view', () => {
       {action: 'enable', swipePercentage: 30},
       {action: 'enable', mode: 'dual', swipePercentage: 30},
       {action: 'enable', mode: 'swipe', swipePercentage: 130},
+      ...[null, true, [30], '30', NaN].map(swipePercentage => ({
+        action: 'enable',
+        mode: 'swipe',
+        swipePercentage
+      })),
       {action: 'enable', mode: 'slide'}
     ])
       expect(await run(input)).toMatchObject({success: false});

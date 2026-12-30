@@ -9,7 +9,12 @@ import {
   setPolygonFilterLayer,
   setSelectedFeature
 } from '@kepler.gl/actions';
-import {EDITOR_AVAILABLE_LAYERS, FILTER_TYPES} from '@kepler.gl/constants';
+import {
+  ALL_FIELD_TYPES,
+  DatasetType,
+  EDITOR_AVAILABLE_LAYERS,
+  FILTER_TYPES
+} from '@kepler.gl/constants';
 import type KeplerTable from '@kepler.gl/table';
 import type {Feature, Filter} from '@kepler.gl/types';
 import {getVisibleCounts} from './time-filter-state';
@@ -60,6 +65,18 @@ const inputSchema = z
   })
   .strict();
 type FilterInput = z.infer<typeof inputSchema>;
+type FilterProps = Pick<Filter, 'type' | 'domain' | 'fieldType'>;
+type FilterSource = {dataset?: KeplerTable; fieldName?: string};
+
+/** Vector tiles store boolean filters as the number range 0 to 1. */
+function isTileBoolean({type, fieldType}: FilterProps) {
+  return type === FILTER_TYPES.range && fieldType === ALL_FIELD_TYPES.boolean;
+}
+
+function describeValue(filter: Filter) {
+  const {value} = filter;
+  return isTileBoolean(filter) && value?.[0] === value?.[1] ? Boolean(value?.[0]) : value;
+}
 
 function describeFilter(ctx: KeplerContext, filter: Filter) {
   const isPolygon = filter.type === FILTER_TYPES.polygon;
@@ -72,7 +89,7 @@ function describeFilter(ctx: KeplerContext, filter: Filter) {
       ? {layerIds: filter.layerId ?? [], polygon: filter.value?.geometry?.coordinates?.[0]}
       : {
           fields: filter.name,
-          value: filter.value,
+          value: describeValue(filter),
           domain: domain?.slice(0, MAX_LISTED_VALUES),
           ...(domain && domain.length > MAX_LISTED_VALUES ? {domainSize: domain.length} : {})
         }),
@@ -91,12 +108,40 @@ function getFilterField(dataset: KeplerTable | undefined, args: FilterInput) {
   const supportedTypes = dataset.supportedFilterTypes;
   if (!props?.type || (supportedTypes && !supportedTypes.includes(field.type)))
     throw new Error(`Field "${field.name}" of type ${field.type} cannot be filtered here.`);
-  return props as unknown as Pick<Filter, 'type' | 'domain'>;
+  return props as unknown as FilterProps;
 }
 
-function getFilterValue({type, domain}: Pick<Filter, 'type' | 'domain'>, value: unknown) {
-  const limits = Array.isArray(domain) ? domain : [];
+/**
+ * Changes that apply a value. The domain of a tile field may only cover sampled values, so it
+ * grows to include the requested ones, as it does when a saved map is opened.
+ */
+function getValueChanges(
+  props: FilterProps,
+  sources: FilterSource[],
+  value: unknown
+): [string, unknown][] {
+  const {type, domain} = props;
+  const tiles = sources.filter(({dataset}) => dataset?.type === DatasetType.VECTOR_TILE);
+  let limits: any[] = Array.isArray(domain) ? domain : [];
+  if (isTileBoolean(props)) {
+    if (typeof value !== 'boolean') throw new Error('value must be true or false.');
+    return [['value', value ? [1, 1] : [0, 0]]];
+  }
   if (type === FILTER_TYPES.range) {
+    // A tile field can lack a real domain: its ends are unknown, or only a placeholder for the
+    // slider. Read the field, because the domain of a filter grows with the requested values.
+    const fields = tiles.map(({dataset, fieldName}) =>
+      dataset?.fields.find(({name}) => name === fieldName)
+    );
+    limits = [0, 1].map(end =>
+      Number.isFinite(limits[end]) &&
+      !fields.some(
+        field =>
+          field?.metadata?.emptyTileSample || !Number.isFinite(field?.filterProps?.domain?.[end])
+      )
+        ? limits[end]
+        : undefined
+    );
     if (!Array.isArray(value) || value.length !== 2 || value.some(v => typeof v === 'string'))
       throw new Error('value must be [min, max] for a number field.');
     const [min, max] = value.map((end, index) => end ?? limits[index]);
@@ -106,25 +151,35 @@ function getFilterValue({type, domain}: Pick<Filter, 'type' | 'domain'>, value: 
       throw new Error(
         `value must be ordered and overlap the data range ${JSON.stringify(limits)}.`
       );
-    return [Math.max(min, limits[0] ?? min), Math.min(max, limits[1] ?? max)];
+    const applied = [Math.max(min, limits[0] ?? min), Math.min(max, limits[1] ?? max)];
+    if (limits.every(end => end !== undefined)) return [['value', applied]];
+    const ends = [...((domain ?? []) as number[]), ...applied].filter(Number.isFinite);
+    return [
+      ['domain', [Math.min(...ends), Math.max(...ends)]],
+      ['value', applied]
+    ];
   }
   if (type === FILTER_TYPES.select) {
     if (typeof value !== 'boolean') throw new Error('value must be true or false.');
-    return value;
+    return [['value', value]];
   }
   if (type !== FILTER_TYPES.multiSelect)
     throw new Error('The value of this filter is not editable.');
   if (!Array.isArray(value) || value.includes(null))
     throw new Error('value must be a list of field values.');
   const known = new Set(limits);
-  const missing = value.filter(item => !known.has(item));
-  if (missing.length)
+  const missing = [...new Set(value)].filter(item => !known.has(item));
+  const canExtend = tiles.length > 0 && missing.every(item => typeof item === 'string');
+  if (missing.length && !canExtend)
     throw new Error(
       `Values ${JSON.stringify(missing)} not found. Values include ${JSON.stringify(
         limits.slice(0, 20)
       )}.`
     );
-  return [...new Set(value)];
+  return [
+    ...(missing.length ? [['domain', [...limits, ...missing]] as [string, unknown]] : []),
+    ['value', [...new Set(value)]]
+  ];
 }
 
 function getPolygonLayers(ctx: KeplerContext, layerIds: string[]) {
@@ -186,9 +241,15 @@ function createFilter(ctx: KeplerContext, args: FilterInput): string {
   } else {
     if (!args.dataId || !args.field || args.value === undefined)
       throw new Error('Provide dataId, field and value, or polygon and layerIds.');
-    const props = getFilterField(ctx.getVisState().datasets[args.dataId], args);
-    const value = getFilterValue(props, args.value);
-    ctx.dispatch(createOrUpdateFilter(undefined, args.dataId, args.field, value));
+    const dataset = ctx.getVisState().datasets[args.dataId];
+    const changes = getValueChanges(
+      getFilterField(dataset, args),
+      [{dataset, fieldName: args.field}],
+      args.value
+    );
+    const index = ctx.getVisState().filters.length;
+    ctx.dispatch(createOrUpdateFilter(undefined, args.dataId, args.field));
+    for (const [prop, value] of changes) ctx.dispatch(setFilter(index, prop, value));
   }
   const created = ctx.getVisState().filters.find(({id}) => !previous.has(id));
   if (!created) throw new Error('The filter could not be created.');
@@ -202,7 +263,14 @@ function getFilterChanges(ctx: KeplerContext, filter: Filter, args: FilterInput)
   if (isPolygon ? args.value !== undefined : args.polygon || args.layerIds)
     throw new Error(`This is a ${isPolygon ? 'polygon' : 'field'} filter.`);
   const changes: [string, unknown][] = [];
-  if (args.value !== undefined) changes.push(['value', getFilterValue(filter, args.value)]);
+  if (args.value !== undefined) {
+    const {datasets} = ctx.getVisState();
+    const sources = filter.dataId.map((dataId, index) => ({
+      dataset: datasets[dataId],
+      fieldName: filter.name[index]
+    }));
+    changes.push(...getValueChanges(filter, sources, args.value));
+  }
   if (args.polygon) changes.push(['value', getPolygonFeature(args.polygon, filter.value)]);
   if (args.layerIds)
     changes.push(['layerId', getPolygonLayers(ctx, args.layerIds).map(({id}) => id)]);

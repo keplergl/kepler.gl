@@ -7,28 +7,30 @@ import KeplerTable from '@kepler.gl/table';
 import {getFilterCommand} from './filter-command';
 import type {KeplerContext, RoomCommandResult} from './types';
 
-async function setup(tableOptions = {}) {
+async function setup(tableOptions = {}, data?: any) {
   const dataset = new KeplerTable({
     info: {id: 'trips'},
     color: [255, 0, 0],
     ...tableOptions
   } as any);
   await dataset.importData({
-    data: {
-      fields: [
-        {name: 'lat', type: 'real'},
-        {name: 'lng', type: 'real'},
-        {name: 'count', type: 'integer'},
-        {name: 'kind', type: 'string'},
-        {name: 'open', type: 'boolean'},
-        {name: 'time', type: 'timestamp'}
-      ],
-      rows: [
-        [1, 1, 10, 'park', true, '2026-01-01T00:00:00Z'],
-        [2, 2, 20, 'road', false, '2026-01-02T00:00:00Z'],
-        [30, 30, 30, 'park', true, '2026-01-03T00:00:00Z']
-      ]
-    } as any
+    data:
+      data ??
+      ({
+        fields: [
+          {name: 'lat', type: 'real'},
+          {name: 'lng', type: 'real'},
+          {name: 'count', type: 'integer'},
+          {name: 'kind', type: 'string'},
+          {name: 'open', type: 'boolean'},
+          {name: 'time', type: 'timestamp'}
+        ],
+        rows: [
+          [1, 1, 10, 'park', true, '2026-01-01T00:00:00Z'],
+          [2, 2, 20, 'road', false, '2026-01-02T00:00:00Z'],
+          [30, 30, 30, 'park', true, '2026-01-03T00:00:00Z']
+        ]
+      } as any)
   });
   const columns = {lat: {value: 'lat', fieldIdx: 0}, lng: {value: 'lng', fieldIdx: 1}};
   const layers = ['points', 'icons'].map(
@@ -171,4 +173,74 @@ it('allows only the filters that tile datasets support', async () => {
   expect(await run({...filter, field: 'kind', value: ['park']})).toMatchObject({success: false});
   expect(state().filters).toEqual([]);
   expect(await run(filter)).toMatchObject({success: true, data: {visibleCounts: {trips: null}}});
+});
+
+describe('vector tile fields', () => {
+  const range = {type: 'range', gpu: true};
+  const tileFields = [
+    {name: 'open', type: 'boolean', filterProps: {...range, domain: [0, 1], value: [0, 1]}},
+    {
+      name: 'empty',
+      type: 'real',
+      metadata: {emptyTileSample: true},
+      filterProps: {...range, domain: [0, 1], value: [0, 1]}
+    },
+    {name: 'unknown', type: 'real', filterProps: {...range, domain: [NaN, NaN], value: [NaN, NaN]}},
+    {name: 'known', type: 'real', filterProps: {...range, domain: [0, 50], value: [0, 50]}},
+    {name: 'kind', type: 'string', filterProps: {type: 'multiSelect', domain: ['park'], value: []}},
+    {name: 'unlisted', type: 'string', filterProps: {type: 'multiSelect', value: []}}
+  ].map((field, fieldIdx) => ({
+    ...field,
+    id: field.name,
+    fieldIdx,
+    filterProps: {...field.filterProps, fieldType: field.type}
+  }));
+  const tileSetup = async () => {
+    return setup(
+      {
+        info: {id: 'trips', type: 'vector-tile'},
+        supportedFilterTypes: ['real', 'integer', 'boolean', 'string', 'timestamp'],
+        disableDataOperation: true
+      },
+      {fields: tileFields, rows: []}
+    );
+  };
+
+  it.each([
+    ['open', true, [1, 1], false, [0, 0]],
+    ['empty', [100, 200], [100, 200], [0.5, 300], [0.5, 300]],
+    ['unknown', [10, 20], [10, 20], [5, 30], [5, 30]],
+    ['known', [10, 200], [10, 50], [null, 20], [0, 20]],
+    ['kind', ['road'], ['road'], ['park', 'sea'], ['park', 'sea']],
+    ['unlisted', ['road'], ['road'], ['sea'], ['sea']]
+  ])('creates and updates a filter on %s', async (field, value, applied, next, nextApplied) => {
+    const {run, state} = await tileSetup();
+    const created = await run({action: 'create', dataId: 'trips', field, value});
+    expect(created).toMatchObject({success: true});
+    expect(state().filters[0].value).toEqual(applied);
+    if (typeof value === 'boolean') expect(created.data.value).toBe(value);
+    const {filterId} = created.data;
+    expect(await run({action: 'update', filterId, value: next})).toMatchObject({success: true});
+    expect(state().filters[0].value).toEqual(nextApplied);
+  });
+
+  it('widens the domain for requested values and rejects unusable ones', async () => {
+    const {run, state} = await tileSetup();
+    const create = input => run({action: 'create', dataId: 'trips', ...input});
+    for (const input of [
+      {field: 'open', value: [0, 1]},
+      {field: 'empty', value: [100, null]},
+      {field: 'unknown', value: [null, 20]},
+      {field: 'known', value: [100, 200]},
+      {field: 'kind', value: [5]}
+    ])
+      expect(await create(input)).toMatchObject({success: false});
+    expect(state().filters).toEqual([]);
+    await create({field: 'empty', value: [100, 200]});
+    await create({field: 'kind', value: ['road']});
+    expect(state().filters.map(({domain}) => domain)).toEqual([
+      [0, 200],
+      ['park', 'road']
+    ]);
+  });
 });

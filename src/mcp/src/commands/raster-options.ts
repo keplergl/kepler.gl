@@ -3,6 +3,7 @@
 
 import {PMTilesType} from '@kepler.gl/constants';
 import {
+  CATEGORICAL_COLORMAP_ID,
   DATA_SOURCE_COLOR_DEFAULTS,
   filterAvailablePresets,
   getEOBands,
@@ -24,7 +25,11 @@ export function getRasterChoices(layer: Layer, dataset?: KeplerTable): Record<st
   };
   return {
     preset: filterAvailablePresets(stac, PRESET_OPTIONS) ?? [],
-    colormapId: colormapId.options.map(({id}) => id),
+    colormapId: [
+      ...colormapId.options.map(({id}) => id),
+      // The palette of a categorical raster, as in the layer panel.
+      ...(layer.config.visConfig.colorRange?.colorMap ? [CATEGORICAL_COLORMAP_ID] : [])
+    ],
     singleBandName: (getEOBands(stac) ?? [])
       .map(({name, common_name: commonName}) => name || commonName)
       .filter((name): name is string => Boolean(name))

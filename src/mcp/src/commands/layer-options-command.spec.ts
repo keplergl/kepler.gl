@@ -952,6 +952,25 @@ describe('raster options', () => {
     });
     expect(state().layers[0].config.visConfig.valueThreshold).toBeNull();
   });
+
+  it('offers the categorical colormap only when the raster has a palette', async () => {
+    const {ctx, layer, set, state} = setup('rasterTile', stac);
+    const colormapId = '_categorical';
+    const choices = async () =>
+      (
+        (await getLayerOptionsCommand(ctx).execute({} as any, {
+          layerId: 'layer'
+        })) as RoomCommandResult<any>
+      ).data.settings.colormapId.options;
+    expect(await choices()).not.toContain(colormapId);
+    expect(await set({layerId: 'layer', options: {colormapId}})).toMatchObject({success: false});
+    layer.updateLayerVisConfig({
+      colorRange: {...layer.config.visConfig.colorRange, colorMap: [[1, '#ff0000']]}
+    });
+    expect(await choices()).toContain(colormapId);
+    expect(await set({layerId: 'layer', options: {colormapId}})).toMatchObject({success: true});
+    expect(state().layers[0].config.visConfig.colormapId).toBe(colormapId);
+  });
 });
 
 describe('tooltip fields of one layer', () => {
