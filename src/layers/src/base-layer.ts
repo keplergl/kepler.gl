@@ -40,6 +40,7 @@ import {getSatisfiedColumnMode, FindDefaultLayerPropsReturnValue} from './layer-
 import {
   CHANNEL_SCALES,
   CHANNEL_SCALE_SUPPORTED_FIELDS,
+  CULL_MODE,
   DEFAULT_COLOR_UI,
   DEFAULT_HIGHLIGHT_COLOR,
   DEFAULT_LAYER_LABEL,
@@ -243,6 +244,19 @@ const collisionFilterExtension = new KeplerCollisionFilterExtension();
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const defaultDataAccessor = dc => d => d;
 const identity = d => d;
+
+const negativeHeights = new WeakMap<object, {data: unknown; found: boolean}>();
+
+/** Layers create new accessors with new data, so this reads the heights once, not on every frame. */
+function hasNegativeHeight(data: unknown, getElevation: unknown): boolean {
+  if (typeof getElevation !== 'function') return Number(getElevation) < 0;
+  const cached = negativeHeights.get(getElevation);
+  if (cached && cached.data === data) return cached.found;
+  const found = Array.isArray(data) && data.some(d => getElevation(d) < 0);
+  negativeHeights.set(getElevation, {data, found});
+  return found;
+}
+
 // Can't use fiedValueAccesor because need the raw data to render tooltip
 // SHAN: Revisit here
 export const defaultGetFieldValue = (field, d) => field.valueAccessor(d);
@@ -1938,6 +1952,20 @@ class Layer implements KeplerLayer {
       // layer should be visible and, if splitMap, shown in one of the panels
       visible: this.config.isVisible && visible
     };
+  }
+
+  /**
+   * Hide the far walls of 3D shapes, so each shape blends once at the layer opacity.
+   * The walls of a shape with a negative height face the other way, and hiding would remove
+   * the near ones. Keep every wall when the layer has such a shape.
+   */
+  protected getExtrudedParameters<T extends object>(
+    parameters: T,
+    {data, getElevation}: {data?: unknown; getElevation?: unknown}
+  ): T & {cullMode?: typeof CULL_MODE.BACK} {
+    return this.config.visConfig.enable3d && !hasNegativeHeight(data, getElevation)
+      ? {...parameters, cullMode: CULL_MODE.BACK}
+      : parameters;
   }
 
   getDefaultHoverLayerProps() {

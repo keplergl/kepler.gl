@@ -675,10 +675,13 @@ export default class HexagonIdLayer extends Layer {
         ...(offsetActive
           ? {
               getOffsetPosition,
-              getElevation: visConfig.enable3d ? data.getElevation : 0,
-              parameters: {...defaultLayerProps.parameters, depthMask: true}
+              getElevation: visConfig.enable3d ? data.getElevation : 0
             }
           : {}),
+        parameters: this.getExtrudedParameters(
+          {...defaultLayerProps.parameters, ...(offsetActive ? {depthMask: true} : {})},
+          data
+        ),
         ...brushingProps,
         extensions,
         ...(shade && slopes
