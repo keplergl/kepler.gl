@@ -9,6 +9,11 @@ import {DatabaseAdapter, DatabaseConnection} from '@kepler.gl/utils';
 
 import {logElapsedTime} from '../utils/perf';
 
+/**
+ * Exchanges Arrow IPC bytes with DuckDB instead of Arrow objects. DuckDB-wasm may load
+ * another apache-arrow version than kepler.gl, and Arrow JS can't serialize a table built
+ * by another copy: it writes an empty stream, and the insert succeeds without a table.
+ */
 class Connection implements DatabaseConnection {
   private connection: AsyncDuckDBConnection;
 
@@ -17,11 +22,41 @@ class Connection implements DatabaseConnection {
   }
 
   async query(statement: string): Promise<arrow.Table> {
-    return this.connection.query(statement);
+    const ipc = await this.connection.useUnsafe((bindings, connectionId) => {
+      // AsyncDuckDBConnection.query logs the statement, runQuery doesn't.
+      bindings.logger.log({
+        timestamp: new Date(),
+        level: duckdb.LogLevel.INFO,
+        origin: duckdb.LogOrigin.ASYNC_DUCKDB,
+        topic: duckdb.LogTopic.QUERY,
+        event: duckdb.LogEvent.RUN,
+        value: statement
+      });
+      return bindings.runQuery(connectionId, statement);
+    });
+    return arrow.tableFromIPC(ipc);
   }
 
   async insertArrowTable(arrowTable: arrow.Table, params: {name: string}): Promise<void> {
+    // Compare constructors, as `instanceof` also accepts other copies since Arrow 21.2.
+    if (arrowTable.constructor === arrow.Table) {
+      await this.connection.insertArrowFromIPCStream(
+        arrow.tableToIPC(arrowTable, 'stream'),
+        params
+      );
+      return;
+    }
+
+    // A table that DuckDB returned to the application directly uses DuckDB's Arrow copy.
     await this.connection.insertArrowTable(arrowTable, params);
+    const created = await this.query(
+      `SELECT 1 FROM duckdb_tables() WHERE table_name = '${params.name.replace(/'/g, "''")}'`
+    );
+    if (!created.numRows) {
+      throw new Error(
+        `DuckDB didn't create the table "${params.name}": the data was built by an incompatible copy of apache-arrow`
+      );
+    }
   }
 
   async close() {
