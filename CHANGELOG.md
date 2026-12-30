@@ -15,6 +15,15 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.51] - Dec 30 2026
+
+- 1087b08eb fix(layers): color Hexagon, Grid and Cluster cells by category (#5141)
+- 50c6b7fd8 fix(layers): draw 3D cells and polygons at the layer opacity (#5142)
+- f12026ee2 fix(export): hide scrollbars in the legend of exported images (#5143)
+- e0fe06964 chore(deps): require Node 22 for the website and demo apps (#5130)
+- 7585142fb chore(deps): update vulnerable transitive dependencies (#5129)
+- b3d62b1dd fix(duckdb): import CSV files with line breaks in cells (#5128)
+
 ## [3.3.0-alpha.50] - Dec 30 2026
 
 - 10fb2b944 fix(layers): ignore padding in GeoArrow offset buffers (#5126)
