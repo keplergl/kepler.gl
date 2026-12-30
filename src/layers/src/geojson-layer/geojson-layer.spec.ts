@@ -906,7 +906,7 @@ describe('GeoJsonLayer source revisions', () => {
     }
   );
 
-  test('hides the far walls of 3D polygons, but not when an Arrow file sets their winding', () => {
+  test('hides the far walls of 3D polygons, unless their walls can face the other way', () => {
     const wkb = convertGeometryToWKB({type: 'Polygon', coordinates: polygon(0).coordinates});
     const column = arrow.vectorFromArray([new Uint8Array(wkb)], new arrow.Binary());
     const cullMode = (dataset: KeplerTable, enable3d: boolean) => {
@@ -923,6 +923,10 @@ describe('GeoJsonLayer source revisions', () => {
     };
     expect(cullMode(rowTable(polygon(0)), true)).toBe('back');
     expect(cullMode(rowTable(polygon(0)), false)).toBeUndefined();
+    const raised = (elevation: number) =>
+      rowTable({type: 'Feature', geometry: polygon(0), properties: {elevation}});
+    expect(cullMode(raised(5), true)).toBe('back');
+    expect(cullMode(raised(-5), true)).toBeUndefined();
     expect(cullMode(arrowTable(column, GEOARROW_EXTENSIONS.WKB), true)).toBeUndefined();
   });
 

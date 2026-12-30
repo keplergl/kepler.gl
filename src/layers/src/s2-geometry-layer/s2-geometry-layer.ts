@@ -7,7 +7,6 @@ import type {Layer as DeckLayer} from '@deck.gl/core';
 import type {Feature, MultiPolygon, Polygon} from 'geojson';
 import {polygonFromRing} from '../selection-utils';
 import {
-  CULL_MODE,
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
   LAYER_VIS_CONFIGS,
@@ -431,9 +430,7 @@ export default class S2GeometryLayer extends Layer {
         // Elevation
         elevationScale: visConfig.elevationScale * eleZoomFactor,
         extruded: visConfig.enable3d,
-        ...(visConfig.enable3d
-          ? {parameters: {...defaultLayerProps.parameters, cullMode: CULL_MODE.BACK}}
-          : {}),
+        parameters: this.getExtrudedParameters(defaultLayerProps.parameters, data),
 
         wireframe: visConfig.wireframe,
 

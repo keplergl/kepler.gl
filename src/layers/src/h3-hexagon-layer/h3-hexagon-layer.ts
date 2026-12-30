@@ -31,7 +31,6 @@ import H3HexagonLayerIcon from './h3-hexagon-layer-icon';
 import {
   ALL_FIELD_TYPES,
   CHANNEL_SCALES,
-  CULL_MODE,
   HIGHLIGH_COLOR_3D,
   DEFAULT_COLOR_UI,
   DEFAULT_TEXT_LABEL,
@@ -679,11 +678,10 @@ export default class HexagonIdLayer extends Layer {
               getElevation: visConfig.enable3d ? data.getElevation : 0
             }
           : {}),
-        parameters: {
-          ...defaultLayerProps.parameters,
-          ...(offsetActive ? {depthMask: true} : {}),
-          ...(visConfig.enable3d ? {cullMode: CULL_MODE.BACK} : {})
-        },
+        parameters: this.getExtrudedParameters(
+          {...defaultLayerProps.parameters, ...(offsetActive ? {depthMask: true} : {})},
+          data
+        ),
         ...brushingProps,
         extensions,
         ...(shade && slopes
