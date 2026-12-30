@@ -6,6 +6,8 @@ import type {Geometry} from 'geojson';
 type LngLat = [number, number];
 type GeometryParts = {polygons: LngLat[][][]; lines: LngLat[][]; points: LngLat[]};
 type WeightedSum = {weight: number; x: number; y: number};
+/** A polygon, line or point reduced to its centroid, weight and longitude range. */
+type Part = {weight: number; lng: number; lat: number; west: number; east: number};
 
 // An area this small relative to the bounding box is rounding noise from a collapsed polygon.
 const MIN_RELATIVE_AREA = 1e-12;
@@ -66,31 +68,65 @@ function collectParts(geometry: Geometry | null | undefined, parts: GeometryPart
   }
 }
 
-function getExtent(positions: LngLat[], axis: 0 | 1, map = (value: number) => value) {
+function getRange(positions: LngLat[], axis: 0 | 1): [number, number] {
   let min = Infinity;
   let max = -Infinity;
   for (const position of positions) {
-    const value = map(position[axis]);
+    const value = position[axis];
     if (value < min) min = value;
     if (value > max) max = value;
   }
+  return [min, max];
+}
+
+function getExtent(positions: LngLat[], axis: 0 | 1): number {
+  const [min, max] = getRange(positions, axis);
   return max - min;
 }
 
-const toEastLongitude = (lng: number) => (lng < 0 ? lng + 360 : lng);
-
 /**
- * Longitudes on both sides of the antimeridian are far apart as numbers. When measuring them
- * eastward from Greenwich gives a narrower shape, the shape crosses the antimeridian.
+ * Longitudes jump by about 360 where a path crosses the antimeridian. Make them continuous, so
+ * the path can extend past 180. An edge longer than 180 is taken as a crossing.
  */
-function crossesAntimeridian(positions: LngLat[]): boolean {
-  const width = getExtent(positions, 0);
-  if (width <= 180) {
-    return false;
+function unwrapPath(path: LngLat[], isRing: boolean): LngLat[] {
+  if (path.length < 2 || getExtent(path, 0) <= 180) {
+    return path;
   }
-  const eastWidth = getExtent(positions, 0, toEastLongitude);
-  // A world-wide box from -180 to 180 collapses to zero width, but does not cross.
-  return eastWidth > 0 && eastWidth < width;
+  // An edge of exactly 360 either crosses, or runs around the world like the edge of a polar cap
+  // along the pole. Try it as a crossing first.
+  for (const isFullTurnCrossing of [true, false]) {
+    let turns = 0;
+    const getTurn = (from: LngLat, to: LngLat) => {
+      const jump = to[0] - from[0];
+      const isCrossing = Math.abs(jump) > 180 && (isFullTurnCrossing || Math.abs(jump) !== 360);
+      return isCrossing ? -Math.sign(jump) : 0;
+    };
+    const unwrapped = path.map((position, index): LngLat => {
+      turns += index ? getTurn(path[index - 1], position) : 0;
+      return [position[0] + turns * 360, position[1]];
+    });
+    const isClosed = !isRing || turns + getTurn(path[path.length - 1], path[0]) === 0;
+    if (isClosed && getExtent(unwrapped, 0) > 0) {
+      return unwrapped;
+    }
+  }
+  return path;
+}
+
+/** Unwrap the shell, then move each hole by full turns to where the shell is. */
+function unwrapPolygon(rings: LngLat[][]): LngLat[][] {
+  const [shell = [], ...holes] = rings.map(ring => unwrapPath(ring, true));
+  const getCenter = (ring: LngLat[]) => {
+    const [west, east] = getRange(ring, 0);
+    return (west + east) / 2;
+  };
+  return [
+    shell,
+    ...holes.map(hole => {
+      const turns = hole.length ? Math.round((getCenter(shell) - getCenter(hole)) / 360) : 0;
+      return turns ? hole.map(([lng, lat]): LngLat => [lng + turns * 360, lat]) : hole;
+    })
+  ];
 }
 
 function getRingSum(ring: LngLat[], [originX, originY]: LngLat): WeightedSum {
@@ -123,98 +159,132 @@ function getRingSum(ring: LngLat[], [originX, originY]: LngLat): WeightedSum {
   };
 }
 
-function getAreaSum(polygons: LngLat[][][], origin: LngLat): WeightedSum {
+function getAreaSum(rings: LngLat[][], origin: LngLat): WeightedSum {
   const total = {weight: 0, x: 0, y: 0};
-  for (const rings of polygons) {
-    rings.forEach((ring, index) => {
-      const sum = getRingSum(ring, origin);
-      const sign = index === 0 ? 1 : -1;
-      total.weight += sum.weight * sign;
-      total.x += sum.x * sign;
-      total.y += sum.y * sign;
-    });
+  rings.forEach((ring, index) => {
+    const sum = getRingSum(ring, origin);
+    const sign = index === 0 ? 1 : -1;
+    total.weight += sum.weight * sign;
+    total.x += sum.x * sign;
+    total.y += sum.y * sign;
+  });
+  return total;
+}
+
+function getLengthSum(line: LngLat[], [originX, originY]: LngLat): WeightedSum {
+  const total = {weight: 0, x: 0, y: 0};
+  for (let i = 1; i < line.length; i++) {
+    const [x0, y0] = line[i - 1];
+    const [x1, y1] = line[i];
+    const length = Math.hypot(x1 - x0, y1 - y0);
+    total.weight += length;
+    total.x += ((x0 + x1) / 2 - originX) * length;
+    total.y += ((y0 + y1) / 2 - originY) * length;
   }
   return total;
 }
 
-/** Compare the area with the polygon's own bounds, so distant parts do not affect the result. */
-function hasArea(rings: LngLat[][]): boolean {
+function toPart(positions: LngLat[], {weight, x, y}: WeightedSum): Part {
+  const [west, east] = getRange(positions, 0);
+  // Sums are relative to the first position to keep precision for small shapes.
+  const [originX, originY] = positions[0];
+  return {weight, lng: originX + x / weight, lat: originY + y / weight, west, east};
+}
+
+/** Returns no part for a polygon without area. */
+function getPolygonParts(polygon: LngLat[][]): Part[] {
+  const rings = unwrapPolygon(polygon);
   const shell = rings[0];
-  if (!shell?.length) {
-    return false;
+  if (!shell.length) {
+    return [];
   }
+  const sum = getAreaSum(rings, shell[0]);
+  // Compare with the polygon's own bounds, so distant parts do not affect the result.
   const boundsArea = getExtent(shell, 0) * getExtent(shell, 1);
-  return getAreaSum([rings], shell[0]).weight > boundsArea * MIN_RELATIVE_AREA;
+  return sum.weight > boundsArea * MIN_RELATIVE_AREA ? [toPart(shell, sum)] : [];
 }
 
-function hasLength(line: LngLat[]): boolean {
-  return line.some(([lng, lat]) => lng !== line[0][0] || lat !== line[0][1]);
+/** Returns no part for a line without length. */
+function getLineParts(line: LngLat[]): Part[] {
+  if (!line.length) {
+    return [];
+  }
+  const sum = getLengthSum(line, line[0]);
+  return sum.weight > 0 ? [toPart(line, sum)] : [];
 }
 
-function getLengthSum(lines: LngLat[][], [originX, originY]: LngLat): WeightedSum {
-  const total = {weight: 0, x: 0, y: 0};
-  for (const line of lines) {
-    for (let i = 1; i < line.length; i++) {
-      const [x0, y0] = line[i - 1];
-      const [x1, y1] = line[i];
-      const length = Math.hypot(x1 - x0, y1 - y0);
-      total.weight += length;
-      total.x += ((x0 + x1) / 2 - originX) * length;
-      total.y += ((y0 + y1) / 2 - originY) * length;
+/**
+ * Place the parts next to each other on the globe by leaving out the widest stretch of longitude
+ * that has none of them. Parts move as a whole and by full turns, so their shape is kept.
+ */
+function arrangeParts(parts: Part[]): Part[] {
+  if (parts.length < 2) {
+    return parts;
+  }
+  const moveBy = (part: Part, offset: number): Part => ({
+    ...part,
+    lng: part.lng + offset,
+    west: part.west + offset,
+    east: part.east + offset
+  });
+  const sorted = parts
+    .map(part => moveBy(part, -360 * Math.floor((part.west + 180) / 360)))
+    .sort((a, b) => a.west - b.west);
+
+  // Start with the gap across the antimeridian, which needs no change and wins a tie.
+  let covered = sorted.reduce((east, part) => Math.max(east, part.east), -Infinity) - 360;
+  let widestGap = -Infinity;
+  let first = 0;
+  sorted.forEach((part, index) => {
+    const gap = part.west - covered;
+    if (index === 0 || (gap > 0 && gap > widestGap)) {
+      widestGap = gap;
+      first = index;
     }
-  }
-  return total;
+    covered = Math.max(covered, part.east);
+  });
+  return sorted.map((part, index) => (index < first ? moveBy(part, 360) : part));
 }
 
-function getPointSum(points: LngLat[], [originX, originY]: LngLat): WeightedSum {
-  const total = {weight: points.length, x: 0, y: 0};
-  for (const [x, y] of points) {
-    total.x += x - originX;
-    total.y += y - originY;
+function getWeightedCentroid(parts: Part[]): LngLat {
+  const arranged = arrangeParts(parts);
+  const origin = arranged[0];
+  let weight = 0;
+  let x = 0;
+  let y = 0;
+  for (const part of arranged) {
+    weight += part.weight;
+    x += (part.lng - origin.lng) * part.weight;
+    y += (part.lat - origin.lat) * part.weight;
   }
-  return total;
-}
-
-function getWeightedCentroid(
-  positions: LngLat[],
-  getSum: (origin: LngLat) => WeightedSum
-): LngLat | null {
-  if (!positions.length) {
-    return null;
-  }
-  if (crossesAntimeridian(positions)) {
-    // Positions are copies, so the source geometry is not changed.
-    for (const position of positions) {
-      position[0] = toEastLongitude(position[0]);
-    }
-  }
-  // Sum relative to a nearby origin to keep precision for small shapes.
-  const origin: LngLat = [positions[0][0], positions[0][1]];
-  const {weight, x, y} = getSum(origin);
-  const lng = origin[0] + x / weight;
-  const lat = origin[1] + y / weight;
-  return [lng > 180 ? lng - 360 : lng < -180 ? lng + 360 : lng, lat];
+  const lng = origin.lng + x / weight;
+  return [Math.abs(lng) > 180 ? lng - 360 * Math.round(lng / 360) : lng, origin.lat + y / weight];
 }
 
 /**
  * Planar centroid of a GeoJSON geometry in degrees. Like PostGIS `ST_Centroid`, only the parts
  * with the highest dimension count: polygons are weighted by area, then lines by length, then
  * points equally. Collapsed polygons count as their outline. Ignored parts do not affect the
- * antimeridian check either.
+ * antimeridian handling either.
  */
 export function getGeometryCentroid(geometry: Geometry | null | undefined): LngLat | null {
-  const parts: GeometryParts = {polygons: [], lines: [], points: []};
-  collectParts(geometry, parts);
+  const {polygons, lines, points}: GeometryParts = {polygons: [], lines: [], points: []};
+  collectParts(geometry, {polygons, lines, points});
 
-  const polygons = parts.polygons.filter(hasArea);
-  if (polygons.length) {
-    return getWeightedCentroid(polygons.flat(2), origin => getAreaSum(polygons, origin));
+  const polygonParts = polygons.flatMap(getPolygonParts);
+  if (polygonParts.length) {
+    return getWeightedCentroid(polygonParts);
   }
-  const outlines = [...parts.polygons.flat(), ...parts.lines];
-  const lines = outlines.filter(hasLength);
-  if (lines.length) {
-    return getWeightedCentroid(lines.flat(), origin => getLengthSum(lines, origin));
+  const outlines = polygons.flat();
+  const lineParts = [
+    ...outlines.map(ring => unwrapPath(ring, true)),
+    ...lines.map(line => unwrapPath(line, false))
+  ].flatMap(getLineParts);
+  if (lineParts.length) {
+    return getWeightedCentroid(lineParts);
   }
-  const points = [...outlines.flat(), ...parts.points];
-  return getWeightedCentroid(points, origin => getPointSum(points, origin));
+  const pointParts = [...outlines.flat(), ...lines.flat(), ...points].map(
+    ([lng, lat]): Part => ({weight: 1, lng, lat, west: lng, east: lng})
+  );
+  return pointParts.length ? getWeightedCentroid(pointParts) : null;
 }
