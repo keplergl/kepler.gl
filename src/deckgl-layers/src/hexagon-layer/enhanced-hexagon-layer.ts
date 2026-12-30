@@ -3,7 +3,9 @@
 
 import {HexagonLayer, HexagonLayerPickingInfo} from '@deck.gl/aggregation-layers';
 import {DefaultProps, GetPickingInfoParams, Layer, PickingInfo, Viewport} from '@deck.gl/core';
+import {CULL_MODE} from '@kepler.gl/constants';
 import {enrichedAggregationUpdate, enrichedRenderLayers} from '../layer-utils/aggregation-utils';
+import {supportCategories} from '../layer-utils/category-aggregator';
 import {getHexbinCentroid} from '../layer-utils/aggregation-count-labels';
 import {
   makeGlobeCellLayerClass,
@@ -53,6 +55,11 @@ export default class ScaleEnhancedHexagonLayer extends HexagonLayer<any> {
     countLabelConfig: {type: 'object', value: null, compare: true, optional: true}
   };
 
+  createAggregator(type: string) {
+    const aggregator = super.createAggregator(type);
+    return type === 'cpu' ? supportCategories(aggregator) : aggregator;
+  }
+
   // HACK: deck.gl 9's _onAggregationUpdate is private and its onSetColorDomain
   // callback only provides [min, max].  That is sufficient for quantize/linear
   // scales but d3.scaleQuantile needs the *full sorted array* of bin values to
@@ -100,6 +107,15 @@ export default class ScaleEnhancedHexagonLayer extends HexagonLayer<any> {
       };
     }
     return resolved;
+  }
+
+  // Without culling, the far walls of a column also blend, so 3D cells look more opaque than
+  // the layer opacity. Cull per layer: deck-wide culling would hide text, icons and arcs.
+  getSubLayerProps(sublayerProps: any = {}): any {
+    const props = super.getSubLayerProps(sublayerProps);
+    return sublayerProps.id === 'cells' && this.props.extruded
+      ? {...props, parameters: {...props.parameters, cullMode: CULL_MODE.BACK}}
+      : props;
   }
 
   getPickingInfo(params: GetPickingInfoParams): PickingInfo {
