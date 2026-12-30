@@ -104,6 +104,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'اللوحة الجانبية',
     panels: {
       layer: 'الطبقات',
       filter: 'المرشّحات',

@@ -53,6 +53,7 @@ import {
 
 import {LayerHistoryMapRoot, withLayerEditHistory} from './layer-history-shortcuts';
 import SidePanelFactory from './side-panel';
+import {getSidePanelTheme} from './side-panel/side-panel-theme';
 import MapContainerFactory, {MapContainerProps} from './map-container';
 import MapsLayoutFactory from './maps-layout';
 import {MapViewStateContextProvider} from './map-view-state-context';
@@ -666,6 +667,8 @@ function KeplerGlFactory(
       }
     );
 
+    sidePanelThemeSelector = createSelector(this.availableThemeSelector, getSidePanelTheme);
+
     datasetsSelector = props => props.visState.datasets;
     filteredDatasetsSelector = createSelector(this.datasetsSelector, getVisibleDatasets);
 
@@ -823,7 +826,11 @@ function KeplerGlFactory(
                         >
                           <MapViewStateContextProvider mapState={this.props.mapState}>
                             <DndContext visState={visState}>
-                              {!uiState.readOnly && !readOnly && <SidePanel {...sideFields} />}
+                              {!uiState.readOnly && !readOnly && (
+                                <ThemeProvider theme={this.sidePanelThemeSelector(this.props)}>
+                                  <SidePanel {...sideFields} />
+                                </ThemeProvider>
+                              )}
                               <MapsLayout
                                 provideViewState={false}
                                 className="maps"

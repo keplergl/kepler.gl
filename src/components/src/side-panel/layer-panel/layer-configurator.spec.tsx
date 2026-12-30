@@ -411,7 +411,8 @@ test.each([
 
     const inputFor = (label: string) =>
       within(screen.getByText(label).closest('.side-panel-section') as HTMLElement).getByRole(
-        'spinbutton'
+        'spinbutton',
+        {hidden: true}
       );
     const source = inputFor('Source Opacity');
     const target = inputFor('Target Opacity');
@@ -419,7 +420,8 @@ test.each([
     const colorGroup = colorLabel.closest('.layer-config-group');
     const collapsibleContent = source.closest('.layer-config-group__content__collapsible');
     expect(colorGroup).toHaveClass('collapsed');
-    // jsdom does not apply the styled collapse animation; verify the controls are inside it.
+    expect(source).not.toBeVisible();
+    expect(target).not.toBeVisible();
     expect(collapsibleContent).not.toBeNull();
     expect(collapsibleContent?.closest('.layer-config-group')).toBe(colorGroup);
     expect(target.closest('.layer-config-group__content__collapsible')).toBe(collapsibleContent);
@@ -2033,9 +2035,9 @@ describe('bitmap Fit to view', () => {
     const group = boundsLabel.closest('.layer-config-group');
     const west = within(
       screen.getByText('West').closest('.side-panel-section') as HTMLElement
-    ).getByRole('spinbutton');
+    ).getByRole('spinbutton', {hidden: true});
     expect(group).toHaveClass('collapsed');
-    // jsdom does not apply the styled collapse; verify the inputs are inside it.
+    expect(west).not.toBeVisible();
     const collapsible = west.closest('.layer-config-group__content__collapsible');
     expect(collapsible?.closest('.layer-config-group')).toBe(group);
     expect(
@@ -2044,6 +2046,7 @@ describe('bitmap Fit to view', () => {
 
     fireEvent.click(boundsLabel);
     expect(group).not.toHaveClass('collapsed');
+    expect(west).toBeVisible();
     fireEvent.change(west, {target: {value: '-122.5'}});
     fireEvent.blur(west);
     expect(update).toHaveBeenLastCalledWith({boundsWest: -122.5});

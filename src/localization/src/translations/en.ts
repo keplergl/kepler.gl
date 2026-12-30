@@ -104,6 +104,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'Side panel',
     panels: {
       layer: 'Layers',
       filter: 'Filters',

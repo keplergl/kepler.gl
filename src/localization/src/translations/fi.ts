@@ -100,6 +100,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'Sivupaneeli',
     panels: {
       layer: 'Tasot',
       filter: 'Suodattimet',
