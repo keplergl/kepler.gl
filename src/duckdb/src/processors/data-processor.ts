@@ -205,8 +205,8 @@ export function consolidateFieldTypes(fields, schema) {
 function toCSVRow(row: unknown[]): string {
   return `${row
     .map(r => {
-      const rToStr = notNullorUndefined(r) ? String(r).replace(/"/g, '\\"') : '';
-      return rToStr.includes(',') ? `"${rToStr}"` : rToStr;
+      const rToStr = notNullorUndefined(r) ? String(r) : '';
+      return /[",\r\n]/.test(rToStr) ? `"${rToStr.replace(/"/g, '""')}"` : rToStr;
     })
     .join(',')}\n`;
 }
