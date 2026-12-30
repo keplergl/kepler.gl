@@ -86,6 +86,7 @@ function CentroidsPanelFactory(FieldSelector: ReturnType<typeof FieldSelectorFac
                   <DatasetOpsAggRow key={field.name}>
                     <input
                       type="checkbox"
+                      aria-label={field.displayName || field.name}
                       checked={checked}
                       onChange={() =>
                         setCentroidsConfig(op.id, {

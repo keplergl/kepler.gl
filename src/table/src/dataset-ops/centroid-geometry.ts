@@ -11,7 +11,7 @@ type WeightedSum = {weight: number; x: number; y: number};
 const MIN_RELATIVE_AREA = 1e-12;
 
 /** GeoJSON layers also draw numeric strings, so accept them here. Null and blanks are missing. */
-function toOrdinate(value: unknown): number {
+export function toOrdinate(value: unknown): number {
   return typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
     ? Number(value)
     : NaN;
@@ -94,16 +94,21 @@ function crossesAntimeridian(positions: LngLat[]): boolean {
 }
 
 function getRingSum(ring: LngLat[], [originX, originY]: LngLat): WeightedSum {
+  if (!ring.length) {
+    return {weight: 0, x: 0, y: 0};
+  }
+  // Measure from the ring's own first position. A distant origin loses the area of a small ring.
+  const [ringX, ringY] = ring[0];
   let area = 0;
   let x = 0;
   let y = 0;
   for (let i = 0; i < ring.length; i++) {
     // Wrapping to the first position also closes unclosed rings.
     const next = ring[(i + 1) % ring.length];
-    const x0 = ring[i][0] - originX;
-    const y0 = ring[i][1] - originY;
-    const x1 = next[0] - originX;
-    const y1 = next[1] - originY;
+    const x0 = ring[i][0] - ringX;
+    const y0 = ring[i][1] - ringY;
+    const x1 = next[0] - ringX;
+    const y1 = next[1] - ringY;
     const cross = x0 * y1 - x1 * y0;
     area += cross / 2;
     x += ((x0 + x1) * cross) / 6;
@@ -111,7 +116,11 @@ function getRingSum(ring: LngLat[], [originX, originY]: LngLat): WeightedSum {
   }
   // Exports do not follow a consistent winding order, so orient every ring the same way.
   const sign = area < 0 ? -1 : 1;
-  return {weight: area * sign, x: x * sign, y: y * sign};
+  return {
+    weight: area * sign,
+    x: (x + (ringX - originX) * area) * sign,
+    y: (y + (ringY - originY) * area) * sign
+  };
 }
 
 function getAreaSum(polygons: LngLat[][][], origin: LngLat): WeightedSum {
@@ -126,6 +135,20 @@ function getAreaSum(polygons: LngLat[][][], origin: LngLat): WeightedSum {
     });
   }
   return total;
+}
+
+/** Compare the area with the polygon's own bounds, so distant parts do not affect the result. */
+function hasArea(rings: LngLat[][]): boolean {
+  const shell = rings[0];
+  if (!shell?.length) {
+    return false;
+  }
+  const boundsArea = getExtent(shell, 0) * getExtent(shell, 1);
+  return getAreaSum([rings], shell[0]).weight > boundsArea * MIN_RELATIVE_AREA;
+}
+
+function hasLength(line: LngLat[]): boolean {
+  return line.some(([lng, lat]) => lng !== line[0][0] || lat !== line[0][1]);
 }
 
 function getLengthSum(lines: LngLat[][], [originX, originY]: LngLat): WeightedSum {
@@ -143,44 +166,55 @@ function getLengthSum(lines: LngLat[][], [originX, originY]: LngLat): WeightedSu
   return total;
 }
 
-/**
- * Planar centroid of a GeoJSON geometry in degrees. Like PostGIS `ST_Centroid`, only the parts
- * with the highest dimension count: polygons are weighted by area, then lines by length, then
- * points equally. Collapsed polygons fall back to their outline.
- */
-export function getGeometryCentroid(geometry: Geometry | null | undefined): LngLat | null {
-  const parts: GeometryParts = {polygons: [], lines: [], points: []};
-  collectParts(geometry, parts);
+function getPointSum(points: LngLat[], [originX, originY]: LngLat): WeightedSum {
+  const total = {weight: points.length, x: 0, y: 0};
+  for (const [x, y] of points) {
+    total.x += x - originX;
+    total.y += y - originY;
+  }
+  return total;
+}
 
-  const rings = parts.polygons.flat();
-  const positions = [...rings.flat(), ...parts.lines.flat(), ...parts.points];
+function getWeightedCentroid(
+  positions: LngLat[],
+  getSum: (origin: LngLat) => WeightedSum
+): LngLat | null {
   if (!positions.length) {
     return null;
   }
-
   if (crossesAntimeridian(positions)) {
     // Positions are copies, so the source geometry is not changed.
     for (const position of positions) {
       position[0] = toEastLongitude(position[0]);
     }
   }
-
   // Sum relative to a nearby origin to keep precision for small shapes.
   const origin: LngLat = [positions[0][0], positions[0][1]];
-  const minArea = getExtent(positions, 0) * getExtent(positions, 1) * MIN_RELATIVE_AREA;
-  let sum = getAreaSum(parts.polygons, origin);
-  if (!(sum.weight > minArea)) {
-    sum = getLengthSum([...rings, ...parts.lines], origin);
-  }
-  if (!(sum.weight > 0)) {
-    sum = {weight: positions.length, x: 0, y: 0};
-    for (const [lng, lat] of positions) {
-      sum.x += lng - origin[0];
-      sum.y += lat - origin[1];
-    }
-  }
-
-  const lng = origin[0] + sum.x / sum.weight;
-  const lat = origin[1] + sum.y / sum.weight;
+  const {weight, x, y} = getSum(origin);
+  const lng = origin[0] + x / weight;
+  const lat = origin[1] + y / weight;
   return [lng > 180 ? lng - 360 : lng < -180 ? lng + 360 : lng, lat];
+}
+
+/**
+ * Planar centroid of a GeoJSON geometry in degrees. Like PostGIS `ST_Centroid`, only the parts
+ * with the highest dimension count: polygons are weighted by area, then lines by length, then
+ * points equally. Collapsed polygons count as their outline. Ignored parts do not affect the
+ * antimeridian check either.
+ */
+export function getGeometryCentroid(geometry: Geometry | null | undefined): LngLat | null {
+  const parts: GeometryParts = {polygons: [], lines: [], points: []};
+  collectParts(geometry, parts);
+
+  const polygons = parts.polygons.filter(hasArea);
+  if (polygons.length) {
+    return getWeightedCentroid(polygons.flat(2), origin => getAreaSum(polygons, origin));
+  }
+  const outlines = [...parts.polygons.flat(), ...parts.lines];
+  const lines = outlines.filter(hasLength);
+  if (lines.length) {
+    return getWeightedCentroid(lines.flat(), origin => getLengthSum(lines, origin));
+  }
+  const points = [...outlines.flat(), ...parts.points];
+  return getWeightedCentroid(points, origin => getPointSum(points, origin));
 }

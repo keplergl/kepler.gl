@@ -695,7 +695,7 @@ describe('CentroidsPanel', () => {
       '.dataset-ops-collapsible__select-all'
     ) as HTMLElement;
 
-    fireEvent.click(container.querySelectorAll('input[type="checkbox"]')[0]);
+    fireEvent.click(within(container).getByRole('checkbox', {name: 'name'}));
     expect(checked()).toEqual([false, false, true]);
     fireEvent.click(selectAll);
     expect(checked()).toEqual([true, true, true]);

@@ -2288,6 +2288,8 @@ describe('centroids engine', () => {
   const ring = (...positions: number[][]) => [...positions, positions[0]];
   const square = ring([0, 0], [10, 0], [10, 10], [0, 10]);
   const polygon = (...coordinates: number[][][]) => ({type: 'Polygon', coordinates});
+  // About 3 m, and exact when added to a whole number of degrees.
+  const tiny = 2 ** -15;
 
   const centroidsOf = (values: unknown[], type: string = ALL_FIELD_TYPES.geojson) =>
     centroidsDataset(
@@ -2357,6 +2359,39 @@ describe('centroids engine', () => {
       },
       [5, 5]
     ],
+    [
+      'a wide polygon, whatever the ignored point beside it',
+      {
+        type: 'GeometryCollection',
+        geometries: [
+          polygon(ring([-100, 0], [60, 0], [60, 10], [-100, 10])),
+          {type: 'Point', coordinates: [175, 0]}
+        ]
+      },
+      [-20, 5]
+    ],
+    [
+      'a tiny polygon far from an ignored point',
+      {
+        type: 'GeometryCollection',
+        geometries: [
+          polygon(ring([0, 0], [tiny, 0], [0, tiny])),
+          {type: 'Point', coordinates: [100, 70]}
+        ]
+      },
+      [tiny / 3, tiny / 3]
+    ],
+    [
+      'tiny polygons far from each other',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [ring([0, 0], [tiny, 0], [0, tiny])],
+          [ring([100, 70], [100 + tiny, 70], [100, 70 + tiny])]
+        ]
+      },
+      [50 + tiny / 3, 35 + tiny / 3]
+    ],
     ['a feature', {type: 'Feature', properties: {}, geometry: polygon(square)}, [5, 5]],
     ['WKT', 'POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))', [5, 5]],
     ['WKB', new Uint8Array(convertGeometryToWKB(polygon(square) as any)), [5, 5]]
@@ -2384,9 +2419,12 @@ describe('centroids engine', () => {
         'not geometry',
         {type: 'Polygon', coordinates: []},
         {type: 'Point', coordinates: [null, null]},
+        [null, null],
+        ['', ''],
+        '[null, null]',
         {type: 'GeometryCollection', geometries: []}
       ])
-    ).toEqual([[5, 5], ...Array(6).fill([null, null])]);
+    ).toEqual([[5, 5], ...Array(9).fill([null, null])]);
   });
 
   const zones = () =>
