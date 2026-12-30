@@ -688,8 +688,8 @@ test('duckdb-utils -> quoteTableName', t => {
   );
   t.equal(
     quoteTableName('bad."format'),
-    'bad."format',
-    'should preserve name with dots and quotes (trust user intent)'
+    '"bad.""format"',
+    'should quote name with an unclosed quote'
   );
 
   // Test edge cases
@@ -708,6 +708,38 @@ test('duckdb-utils -> quoteTableName', t => {
     quoteTableName('"single.quoted.name"'),
     '"single.quoted.name"',
     'should preserve single quoted name with dots as simple identifier'
+  );
+
+  t.end();
+});
+
+test('duckdb-utils -> quoteTableName with file names that contain quotes', t => {
+  const cases = [
+    ["Bob's data.csv", '"Bob\'s data.csv"'],
+    ['my "best" file.csv', '"my ""best"" file.csv"'],
+    ['size 5.5".csv', '"size 5.5"".csv"'],
+    ['"best" file.csv', '"""best"" file.csv"'],
+    // Starts and ends with a quote, but the quotes inside are not escaped.
+    ['"a" and "b"', '"""a"" and ""b"""'],
+    ['"', '""""'],
+    // Unquoted parts have to be valid identifiers.
+    ['my file."csv"', '"my file.""csv"""'],
+    ['"a".', '"""a""."'],
+    ['"a"..b', '"""a""..b"']
+  ];
+  cases.forEach(([name, expected]) => {
+    t.equal(quoteTableName(name), expected, `should quote ${name}`);
+    t.equal(quoteTableName(expected), expected, `should keep ${expected} unchanged`);
+  });
+
+  ['"my ""best"" file.csv"', '"main"."my ""best"" file.csv"', 'main."data.csv"'].forEach(name => {
+    t.equal(quoteTableName(name), name, `should keep valid name ${name} unchanged`);
+  });
+
+  t.equal(
+    castDuckDBTypesForKepler('my "best" file.csv', [{name: 'id', type: 'INTEGER'}]),
+    'SELECT "id" FROM "my ""best"" file.csv"',
+    'should quote the file name in the select query'
   );
 
   t.end();

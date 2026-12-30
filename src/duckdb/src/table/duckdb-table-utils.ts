@@ -86,21 +86,21 @@ export function getDuckDBColumnTypesMap(columns: DuckDBColumnDesc[]) {
   }, {} as Record<string, string>);
 }
 
+// A quoted identifier, with "" as the escaped quote, or an unquoted one.
+const IDENTIFIER = '(?:"(?:[^"]|"")+"|[A-Za-z_\\u0080-\\uffff][\\w$\\u0080-\\uffff]*)';
+const QUALIFIED_NAME = new RegExp(`^${IDENTIFIER}(?:\\.${IDENTIFIER})*$`);
+
 /**
  * Quotes a table name for safe SQL usage.
  * Always quotes to handle all edge cases (spaces, special characters, reserved words).
- * For fully qualified names (containing dots), preserves the existing structure.
+ * A name that is already a quoted identifier, or a dot-separated list of identifiers with
+ * at least one quoted part, is returned unchanged. A file name that reads as one, such as
+ * "a"."b", can't be told apart from a qualified name.
  * @param tableName The table name to quote.
  * @returns The table name, properly quoted.
  */
 export function quoteTableName(tableName: string): string {
-  // Return as-is if:
-  // 1. It's already a properly quoted simple identifier (starts and ends with quotes)
-  // 2. It contains both dots and quotes (assume it's a qualified name)
-  if (
-    (tableName.startsWith('"') && tableName.endsWith('"')) ||
-    (tableName.includes('.') && tableName.includes('"'))
-  ) {
+  if (tableName.includes('"') && QUALIFIED_NAME.test(tableName)) {
     return tableName;
   }
 
