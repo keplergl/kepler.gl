@@ -4618,16 +4618,23 @@ function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
       return filter;
     }
     const domainSteps = mergeFilterDomain(filter, state.datasets);
-    return domainSteps
-      ? {
-          ...filter,
-          domain: domainSteps.domain,
-          step: domainSteps.step,
-          ...getNewEndTimes(filter, state.datasets[dataId]),
-          // A line chart is reused while its bins are the same, even if the values changed.
-          ...(filter.lineChart ? {lineChart: undefined} : {})
-        }
-      : filter;
+    return domainSteps ? {...filter, domain: domainSteps.domain, step: domainSteps.step} : filter;
+  });
+  return reapplyFiltersToEditedRows({...state, filters}, dataId);
+}
+
+/** Apply the filters of a dataset to its current rows and redraw their plots, keeping domains. */
+function reapplyFiltersToEditedRows(state: VisState, dataId: string): VisState {
+  const filters = state.filters.map(filter => {
+    if (!filter.dataId.includes(dataId)) {
+      return filter;
+    }
+    const changes = {
+      ...getNewEndTimes(filter, state.datasets[dataId]),
+      // A line chart is reused while its bins are the same, even if the values changed.
+      ...(filter.lineChart ? {lineChart: undefined} : {})
+    };
+    return Object.keys(changes).length ? {...filter, ...changes} : filter;
   });
   const nextState = reapplyFiltersAndLayerData({...state, filters}, dataId);
   return {
@@ -4805,7 +4812,7 @@ export function addToDatasetUpdater(
     ...state.datasets,
     [dataId]: copyTableAndUpdate(dataset, {})
   };
-  return reapplyFiltersAndLayerData({...state, datasets}, dataId);
+  return reapplyFiltersToEditedRows({...state, datasets}, dataId);
 }
 
 /**
@@ -4837,7 +4844,7 @@ export function removeFromDatasetUpdater(
     ...state.datasets,
     [dataId]: copyTableAndUpdate(dataset, {})
   };
-  return reapplyFiltersAndLayerData({...state, datasets}, dataId);
+  return reapplyFiltersToEditedRows({...state, datasets}, dataId);
 }
 
 /**
