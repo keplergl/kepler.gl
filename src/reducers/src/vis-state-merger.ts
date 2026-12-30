@@ -82,7 +82,7 @@ import {
 import {KeplerTable, Datasets, assignGpuChannels, resetFilterGpuMode} from '@kepler.gl/table';
 
 import {useCpuForBarRange} from './chart-cross-filter';
-import {getLayerOrderFromLayers} from './layer-utils';
+import {getFlatLayerOrder, getLayerOrderFromLayers} from './layer-utils';
 import {combineZoomOpacityControllers} from './interaction-utils';
 
 /**
@@ -356,7 +356,7 @@ export function mergeLayers<S extends VisState>(
     preserveLayerOrder
   );
 
-  let mergedState: S = {
+  const mergedState: S = {
     ...state,
     layers: newLayers,
     layerOrder: newLayerOrder,
@@ -364,13 +364,15 @@ export function mergeLayers<S extends VisState>(
     layerToBeMerged: [...state.layerToBeMerged, ...unmerged]
   };
 
-  // Apply pending layerOrder with groups if layers are now available
-  if (mergedState.layerOrderToBeMerged && mergedState.layers.length > 0) {
-    const savedOrder = mergedState.layerOrderToBeMerged;
-    mergedState = mergeLayerOrder(mergedState, savedOrder);
-    // Keep savedLayerOrder available for future deferred layers
-    if (mergedState.layerToBeMerged.length > 0) {
-      mergedState = {...mergedState, layerOrderToBeMerged: savedOrder};
+  // Apply the pending layerOrder only when a layer it lists has just arrived.
+  // Otherwise it would undo the changes made to the groups since the map was loaded.
+  const pendingOrder = mergedState.layerOrderToBeMerged;
+  if (pendingOrder) {
+    const pendingIds = new Set(getFlatLayerOrder(pendingOrder));
+    // Layers of a replaced dataset keep their place in layerOrder while they are merged back
+    getFlatLayerOrder(state.layerOrder).forEach(id => pendingIds.delete(id));
+    if (mergedLayer.some(l => pendingIds.has(l.id))) {
+      return mergeLayerOrder(mergedState, pendingOrder);
     }
   }
 
@@ -444,10 +446,33 @@ export function insertLayerAtRightOrder(
 }
 
 /**
+ * Get the part of the current layerOrder that a saved one doesn't list.
+ * Unlisted layers of a group that the saved order also has move out of that group.
+ */
+function getUnlistedLayerOrder(currentOrder: LayerOrder, savedOrder: LayerOrder): LayerOrder {
+  const savedIds = new Set<string>();
+  const collectSavedIds = (order: LayerOrder) =>
+    order.forEach(entry => {
+      savedIds.add(typeof entry === 'string' ? entry : entry.id);
+      if (typeof entry !== 'string') collectSavedIds(entry.layerOrder);
+    });
+  collectSavedIds(savedOrder);
+
+  const getUnlisted = (order: LayerOrder): LayerOrder =>
+    order.flatMap(entry => {
+      if (typeof entry === 'string') return savedIds.has(entry) ? [] : [entry];
+      const layerOrder = getUnlisted(entry.layerOrder);
+      return savedIds.has(entry.id) ? layerOrder : [{...entry, layerOrder}];
+    });
+  return getUnlisted(currentOrder);
+}
+
+/**
  * Merge saved layerOrder with current state to restore layer groups.
  * Called after layers have been merged. If the saved config contains a layerOrder
  * with groups, this replaces the flat layerOrder with the saved hierarchical one,
  * filtering out any layer IDs that don't exist in the current state.
+ * The saved order stays pending while layers it lists wait for their dataset.
  */
 export function mergeLayerOrder<S extends VisState>(
   state: S,
@@ -463,6 +488,14 @@ export function mergeLayerOrder<S extends VisState>(
   if (!hasGroups) {
     // No groups - the layer merger already handled ordering via preserveLayerOrder
     return state;
+  }
+
+  // Put a loaded config in front of the layers and groups already on the map
+  if (fromConfig) {
+    savedLayerOrder = [
+      ...savedLayerOrder,
+      ...getUnlistedLayerOrder(state.layerOrder, savedLayerOrder)
+    ];
   }
 
   // If layers haven't been merged yet, store for later
@@ -514,10 +547,13 @@ export function mergeLayerOrder<S extends VisState>(
   // Add any missing layers at the top
   const missingLayers = state.layers.filter(l => !layerIdsInRestored.has(l.id)).map(l => l.id);
 
+  const savedLayerIds = new Set(getFlatLayerOrder(savedLayerOrder));
+  const isWaitingForLayers = state.layerToBeMerged?.some(l => savedLayerIds.has(l.id));
+
   return {
     ...state,
     layerOrder: [...missingLayers, ...restoredLayerOrder],
-    layerOrderToBeMerged: null
+    layerOrderToBeMerged: isWaitingForLayers ? savedLayerOrder : null
   };
 }
 
