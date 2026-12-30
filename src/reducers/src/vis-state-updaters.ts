@@ -10,6 +10,7 @@ import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import get from 'es-toolkit/compat/get';
 import isEqual from 'es-toolkit/compat/isEqual';
 import pick from 'es-toolkit/compat/pick';
+import partition from 'es-toolkit/compat/partition';
 import uniq from 'es-toolkit/compat/uniq';
 import xor from 'es-toolkit/compat/xor';
 import Task, {disableStackCapturing, withTask} from '@kepler.gl/tasks';
@@ -189,6 +190,7 @@ import {
   VIS_STATE_MERGERS,
   createLayerFromConfig,
   isSavedLayerConfigV1,
+  mergeFilters,
   parseLayerConfig,
   serializeFilter,
   serializeLayer,
@@ -4590,16 +4592,44 @@ export function refreshDatasetSuccessUpdater(
     return rebindLayersAndFiltersAfterSchemaChange(nextPickingState, dataId, datasets);
   }
 
+  return reapplyFiltersToNewRows({...nextPickingState, datasets}, dataId);
+}
+
+/** A time filter keeps the end time of every row, so it has to read them again from new rows. */
+function getNewEndTimes(filter: Filter, dataset: KeplerTable): Partial<TimeRangeFilter> {
+  const {endName, endMappedValue} = filter as TimeRangeFilter;
+  const index = filter.dataId.indexOf(dataset.id);
+  const endField = toArray(endName)[index];
+  if (!endField) {
+    return {};
+  }
+  const nextEndMappedValue = [...toArray(endMappedValue)];
+  const endTimes = getMappedValue(dataset.getColumnFilterProps(endField));
+  nextEndMappedValue[index] = endTimes as (number | null)[] | undefined;
+  return {endMappedValue: nextEndMappedValue};
+}
+
+/** Apply the filters of a dataset to its new rows, which can have another domain. */
+function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
   // Rebuild domains from all datasets in a synced filter, keeping its selection
   // and settings. Revalidating a saved filter would reset its GPU mode.
   const filters = state.filters.map(filter => {
     if (!filter.dataId.includes(dataId) || filter.type === FILTER_TYPES.polygon) {
       return filter;
     }
-    const domainSteps = mergeFilterDomain(filter, datasets);
-    return domainSteps ? {...filter, domain: domainSteps.domain, step: domainSteps.step} : filter;
+    const domainSteps = mergeFilterDomain(filter, state.datasets);
+    return domainSteps
+      ? {
+          ...filter,
+          domain: domainSteps.domain,
+          step: domainSteps.step,
+          ...getNewEndTimes(filter, state.datasets[dataId]),
+          // A line chart is reused while its bins are the same, even if the values changed.
+          ...(filter.lineChart ? {lineChart: undefined} : {})
+        }
+      : filter;
   });
-  const nextState = reapplyFiltersAndLayerData({...nextPickingState, datasets, filters}, dataId);
+  const nextState = reapplyFiltersAndLayerData({...state, filters}, dataId);
   return {
     ...nextState,
     filters: nextState.filters.map(filter =>
@@ -4613,6 +4643,58 @@ export function refreshDatasetSuccessUpdater(
         : filter
     )
   };
+}
+
+/**
+ * Apply the filters of a loaded dataset to the table that took its place.
+ * Filters are matched to their columns by name. One that no longer fits waits to be merged,
+ * the same as a filter of the dataset being replaced. A filter the user has not finished, with
+ * no column in one of its datasets, stays in the list: it would never find a column to merge.
+ */
+function rebindFiltersToReplacedTable(
+  state: VisState,
+  dataId: string,
+  schemaUnchanged: boolean
+): VisState {
+  const filters = state.filters.filter(filter => filter.dataId.includes(dataId));
+  if (!filters.length) {
+    return state;
+  }
+  if (schemaUnchanged) {
+    return reapplyFiltersToNewRows(state, dataId);
+  }
+
+  const [unfinished, finished] = partition(
+    filters,
+    filter =>
+      filter.type !== FILTER_TYPES.polygon && filter.dataId.some((_, index) => !filter.name[index])
+  );
+  const reboundUnfinished = unfinished.map(filter => {
+    const index = filter.dataId.indexOf(dataId);
+    return filter.name[index]
+      ? _updateFilterDataIdAtValueIndex(filter, index, dataId, state.datasets, state.filters)
+      : filter;
+  });
+  const merged = mergeFilters(
+    {
+      ...state,
+      filters: state.filters.flatMap(filter =>
+        finished.includes(filter)
+          ? []
+          : [reboundUnfinished.find(({id}) => id === filter.id) ?? filter]
+      )
+    },
+    finished as Parameters<typeof mergeFilters>[1]
+  );
+  // mergeFilters only applies the filters it accepts. Update the datasets that shared the others.
+  const dropped = finished.filter(({id}) => !merged.filters.some(filter => filter.id === id));
+  const affectedIds = [...unfinished, ...dropped]
+    .flatMap(filter => filter.dataId)
+    .filter(id => merged.datasets[id]);
+  return uniq([dataId, ...affectedIds]).reduce(reapplyFiltersToNewRows, {
+    ...merged,
+    filters: state.filters.flatMap(({id}) => merged.filters.find(filter => filter.id === id) ?? [])
+  });
 }
 
 function reapplyFiltersAndLayerData(state: VisState, dataId: string): VisState {
@@ -4994,6 +5076,8 @@ export const createNewDatasetSuccessUpdater = (
     }
   }
 
+  // Loaded datasets that got a new table, and whether its columns are the same.
+  const replacedTargets: Record<string, boolean> = {};
   const newDataEntries = results.reduce((accu, result, idx) => {
     if (result.status === 'fulfilled') {
       let dataset = result.value;
@@ -5011,6 +5095,8 @@ export const createNewDatasetSuccessUpdater = (
         if (target && target.id !== replacement.datasetToReplaceId) {
           // Replacing into another loaded table used to update its rows while
           // retaining its settings. Read them at commit to preserve newer edits.
+          const schemaUnchanged = fieldNamesEqual(target.fields, dataset.fields);
+          replacedTargets[dataset.id] = schemaUnchanged;
           dataset = copyTableAndUpdate(dataset, {
             ...pick(target, [
               'label',
@@ -5023,7 +5109,7 @@ export const createNewDatasetSuccessUpdater = (
               'hiddenColumns',
               'getFileProcessor'
             ]),
-            fields: fieldNamesEqual(target.fields, dataset.fields)
+            fields: schemaUnchanged
               ? target.fields.map(({filterProps: _filterProps, ...field}, index) => ({
                   ...field,
                   valueAccessor: getFieldValueAccessor(field, index, dataset.dataContainer)
@@ -5086,10 +5172,10 @@ export const createNewDatasetSuccessUpdater = (
   let updatedState = state;
   // A replacement that accepts no datasets must leave the existing map and pending config alone.
   if (!replacement || newDataIds.length) {
-    const mergedState = {
-      ...state,
-      datasets: mergeDatasetsByOrder(state, newDataEntries)
-    };
+    const mergedState = Object.entries(replacedTargets).reduce(
+      (accu, [id, schemaUnchanged]) => rebindFiltersToReplacedTable(accu, id, schemaUnchanged),
+      {...state, datasets: mergeDatasetsByOrder(state, newDataEntries)}
+    );
     const layerMergers = state.mergers.filter(m => m.waitForLayerData);
     const datasetMergers = state.mergers.filter(m => !layerMergers.includes(m));
 
