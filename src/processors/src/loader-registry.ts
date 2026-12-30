@@ -2,9 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import {toArrayBufferIterator, type Loader} from '@loaders.gl/loader-utils';
+import type {ParquetArrowLoaderOptions} from '@loaders.gl/parquet';
 import {REMOTE_FILE_FORMATS, type RemoteFileFormat} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
+import {tableFromIPC} from 'apache-arrow';
 
+import {loadParquetWasm} from './export/geoparquet-writer';
 import {KeplerCSVLoader} from './kepler-csv-loader';
 import {KeplerExcelLoader} from './kepler-excel-loader';
 
@@ -142,7 +145,18 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     id: 'parquet',
     extensions: ['parquet'],
     mimeTypes: ['application/vnd.apache.parquet'],
-    load: async () => (await import('@loaders.gl/parquet')).ParquetArrowLoader
+    load: async () => ({
+      ...(await import('@loaders.gl/parquet')).ParquetArrowLoader,
+      // Drop the default wasmUrl, which points to parquet-wasm 0.6.1.
+      options: {parquet: {}},
+      // loaders.gl 4.x reads with parquet-wasm 0.6, which fails on the GEOMETRY logical type, and
+      // its schema conversion throws on large strings (keplergl/kepler.gl#5112).
+      parse: async (arrayBuffer: ArrayBuffer, options?: ParquetArrowLoaderOptions) => {
+        const {readParquet} = await loadParquetWasm(options?.parquet?.wasmUrl);
+        const table = readParquet(new Uint8Array(arrayBuffer), options?.parquet);
+        return {shape: 'arrow-table', data: tableFromIPC(table.intoIPCStream())};
+      }
+    })
   },
   {
     id: 'shapefile',

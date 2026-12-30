@@ -12,6 +12,8 @@ You will need local data (i.e. data upload for your machine) or data accessible 
 
 Any dataset already added to kepler can be accessed via SQL editor by selecting it via its name in kepler. For instance, if your dataset is named `world-cities.csv`, you can select the entire dataset by writing `SELECT * FROM 'world-cities.csv'`.
 
+If several datasets have the same name, the first one keeps it and the others get a numeric suffix, such as `world-cities.csv_1`. The schema panel lists the names to use. When the first dataset is removed or replaced, the next one takes over the name. Removing a dataset from the map also drops its table.
+
 The data does not need to be pre-loaded to kepler -- you may also select data remotely via SQL. The following example loads earthquake data from our sample data repository:
 
 ```

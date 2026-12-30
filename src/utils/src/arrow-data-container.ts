@@ -119,6 +119,51 @@ export function convertStructToFixedSizeList(coords: arrow.Data): arrow.Data<arr
   });
 }
 
+/**
+ * Convert native geometries with separated coordinates (structs of x and y) to
+ * the interleaved layout the renderers read. Handles any level of list nesting,
+ * from points to multipolygons. Interleaved input is returned unchanged.
+ */
+export function interleaveGeoArrowCoordinates(geometry: arrow.Data): arrow.Data {
+  if (arrow.DataType.isStruct(geometry.type)) {
+    return convertStructToFixedSizeList(geometry);
+  }
+  if (!arrow.DataType.isList(geometry.type)) {
+    return geometry;
+  }
+  const child = geometry.children[0];
+  const interleaved = interleaveGeoArrowCoordinates(child);
+  if (interleaved === child) {
+    return geometry;
+  }
+  const {name, nullable, metadata} = geometry.type.children[0];
+  return geometry.clone(
+    new arrow.List(new arrow.Field(name, interleaved.type, nullable, metadata)),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    [interleaved]
+  );
+}
+
+/**
+ * Limit the buffers of a native GeoArrow geometry to its logical length, at every
+ * level of nesting. Arrow files and builders pad buffers with zeros. loaders.gl
+ * counts rings and lines by buffer length, so it reads the padding as extra
+ * geometries, and deck.gl then triangulates each of them as the whole dataset.
+ * Values are not copied.
+ */
+export function trimGeoArrowPadding(geometry: arrow.Data): arrow.Data {
+  // Slicing limits the offsets of a list, but leaves its child as it is.
+  const trimmed = geometry.slice(0, geometry.length);
+  return arrow.DataType.isList(geometry.type)
+    ? trimmed.clone(undefined, undefined, undefined, undefined, undefined, [
+        trimGeoArrowPadding(geometry.children[0])
+      ])
+    : trimmed;
+}
+
 /** Build an Arrow vector while letting Arrow infer the physical type from converted values. */
 export function createArrowVector(values: unknown[]): arrow.Vector {
   return arrow.vectorFromArray(values as any[]);

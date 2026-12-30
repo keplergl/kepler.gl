@@ -17,7 +17,8 @@ import {
   getApplicationConfig,
   getError,
   isArrowTable,
-  convertStructToFixedSizeList
+  convertStructToFixedSizeList,
+  trimGeoArrowPadding
 } from '@kepler.gl/utils';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {
@@ -41,6 +42,7 @@ import {getFieldsFromTile, KeplerTable, parseVectorMetadata} from '@kepler.gl/ta
 import type * as GeoJSON from 'geojson';
 
 import {
+  interleaveGeoParquetColumns,
   processArrowBatches,
   processConvertedGeojson,
   processCsvData,
@@ -279,7 +281,7 @@ export async function parseGeoArrowBatchesOnWorkers(
       const geometryChunk =
         encoding === GEOARROW_EXTENSIONS.POINT
           ? convertStructToFixedSizeList(geoColumn.data[chunkIndex])
-          : geoColumn.data[chunkIndex];
+          : trimGeoArrowPadding(geoColumn.data[chunkIndex]);
       const chunkCopy = hardClone(geometryChunk, true);
       const chunkOffset = geoColumn.data
         .slice(0, chunkIndex)
@@ -849,7 +851,9 @@ export async function processFileData({
       // geometry conversion and triangulation can still run in parallel, then
       // combine their output to match the single compacted table chunk.
       if (!latestOnly && Array.isArray(data) && data.length > targetChunkCount) {
-        const sourceTable = new arrow.Table(data as arrow.RecordBatch[]);
+        const sourceTable = interleaveGeoParquetColumns(
+          new arrow.Table(data as arrow.RecordBatch[])
+        );
         const cols = [...Array(sourceTable.numCols).keys()].map(i => sourceTable.getChildAt(i));
         workerSource = {...result, cols};
       }

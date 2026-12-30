@@ -33,7 +33,9 @@ enum COLUMN_TYPES {
   GEOMETRY = 'GEOMETRY',
   BOOLEAN = 'BOOLEAN',
   INTEGER = 'INTEGER',
+  BIGINT = 'BIGINT',
   FLOAT = 'FLOAT',
+  DOUBLE = 'DOUBLE',
   TIME = 'TIME',
   DATE = 'DATE',
   TIMESTAMP = 'TIMESTAMP',
@@ -44,7 +46,8 @@ export const COLUMN_TYPES_PRIORITIES = [
   'GEOMETRY',
   'BOOLEAN',
   'INTEGER',
-  'FLOAT',
+  'BIGINT',
+  'DOUBLE',
   'TIME',
   'DATE',
   'TIMESTAMP',
@@ -58,8 +61,10 @@ export function columnTypeToFieldType(columnType: string): string | null {
     case COLUMN_TYPES.DATE:
       return ALL_FIELD_TYPES.date;
     case COLUMN_TYPES.INTEGER:
+    case COLUMN_TYPES.BIGINT:
       return ALL_FIELD_TYPES.integer;
     case COLUMN_TYPES.FLOAT:
+    case COLUMN_TYPES.DOUBLE:
       return ALL_FIELD_TYPES.real;
     case COLUMN_TYPES.VARCHAR:
       return ALL_FIELD_TYPES.string;
@@ -83,7 +88,8 @@ export function fieldTypeToColumnType(fieldType: string): string | null {
     case ALL_FIELD_TYPES.integer:
       return COLUMN_TYPES.INTEGER;
     case ALL_FIELD_TYPES.real:
-      return COLUMN_TYPES.FLOAT;
+      // DuckDB's FLOAT is 32-bit and changes most decimal values.
+      return COLUMN_TYPES.DOUBLE;
     // Stored as text, the same as DuckDB detects them in an uploaded CSV.
     case ALL_FIELD_TYPES.h3:
     case ALL_FIELD_TYPES.array:
@@ -228,10 +234,11 @@ async function sniffCsvSchema(sample: RowData) {
   await db.registerFileText(`${fileName}-${generateHashId}.csv`, csvContent);
 
   // https://duckdb.org/docs/data/csv/auto_detection.html
+  // Without BIGINT and DOUBLE, large integers and decimals are detected as 32-bit FLOAT.
   const result = await c.query(`
         FROM sniff_csv('${fileName}-${generateHashId}.csv', 
         sample_size = 500,
-        auto_type_candidates = ['FLOAT', 'INTEGER', 'TIMESTAMP', 'DATE', 'TIME', 'VARCHAR', 'BOOLEAN']);
+        auto_type_candidates = ['DOUBLE', 'BIGINT', 'INTEGER', 'TIMESTAMP', 'DATE', 'TIME', 'VARCHAR', 'BOOLEAN']);
     `);
 
   const schemaResult = result.toArray().map(row => row.toJSON());

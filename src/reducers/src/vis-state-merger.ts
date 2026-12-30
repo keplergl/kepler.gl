@@ -71,6 +71,7 @@ import {
   LayerColumn,
   LayerTextLabel,
   ParsedFilter,
+  TimeRangeFilter,
   NestedPartial,
   SavedAnimationConfig,
   LayerOrder,
@@ -134,6 +135,18 @@ export function mergeFilters<S extends VisState>(
   );
 }
 
+function removeDatasetFromSavedFilter(filter: Filter, dataId: string): Filter {
+  const withoutDataset = <T>(values: T): T =>
+    Array.isArray(values) ? (values.filter((_, i) => filter.dataId[i] !== dataId) as T) : values;
+  const {endName} = filter as TimeRangeFilter;
+  return {
+    ...filter,
+    dataId: withoutDataset(filter.dataId),
+    name: withoutDataset(filter.name),
+    ...(endName ? {endName: withoutDataset(endName)} : {})
+  } as Filter;
+}
+
 // replace dataId in saved Filter
 export function replaceFilterDatasetIds(
   savedFilter: Filter[],
@@ -141,8 +154,13 @@ export function replaceFilterDatasetIds(
   dataIdToUse: string
 ) {
   const replaced: Filter[] = [];
-  savedFilter.forEach(filter => {
-    if (filter.dataId.includes(dataId)) {
+  savedFilter.forEach(savedItem => {
+    if (savedItem.dataId.includes(dataId)) {
+      // A synced filter can already filter the other dataset. Keep the column it uses there.
+      const filter =
+        dataId !== dataIdToUse && savedItem.dataId.includes(dataIdToUse)
+          ? removeDatasetFromSavedFilter(savedItem, dataId)
+          : savedItem;
       const newDataId = filter.dataId.map(d => (d === dataId ? dataIdToUse : d));
       let plotType;
       // TODO: more generic approach to save plotType.colorsByDataId

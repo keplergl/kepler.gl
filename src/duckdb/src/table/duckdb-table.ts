@@ -60,6 +60,13 @@ import {
   setGeoArrowWKBExtension,
   restoreUnsupportedExtensions
 } from '../table/duckdb-table-utils';
+import {
+  claimSqlTable,
+  lockSqlTables,
+  releaseSqlTable,
+  SqlTable,
+  unlinkSqlTable
+} from './duckdb-table-registry';
 
 // TODO use files from disk or url directly, without parsing by loaders and then ingection into DeckDb
 
@@ -131,6 +138,46 @@ const NON_TABULAR_DATASET_TYPES = new Set<string>([
   DatasetType.ZARR
 ]);
 
+const MIN_INT32 = -(2 ** 31);
+const MAX_INT32 = 2 ** 31 - 1;
+const INT64_LIMIT = 2 ** 63;
+
+/**
+ * Widen an integer column type when some values don't fit it. The type is detected from
+ * a sample, or from a field type that has no size, so any row can hold a larger integer,
+ * a fraction or scientific notation. DuckDB rejects or rounds those values.
+ * @param columnType DuckDB type of the column. Types other than INTEGER and BIGINT are kept.
+ * @param rows All rows of the table.
+ * @param getValue Reads the value of the column from a row.
+ */
+function widenIntegerColumnType(
+  columnType: string,
+  rows: ProcessorResult['rows'],
+  getValue: (row: unknown[] | Record<string, unknown>) => unknown
+): string {
+  if (columnType !== 'INTEGER' && columnType !== 'BIGINT') return columnType;
+
+  let widenedType = columnType;
+  for (const row of rows) {
+    const value = getValue(row);
+    const isText = typeof value === 'string' && value.trim() !== '';
+    const number = isText || typeof value === 'number' ? Number(value) : NaN;
+    // Skip empty values, and leave text that is not a number for DuckDB to report.
+    if (Number.isNaN(number)) continue;
+
+    if (
+      !Number.isInteger(number) ||
+      Math.abs(number) >= INT64_LIMIT ||
+      // DuckDB can't read text such as "1e3" or "2.0" as an integer.
+      (isText && /[.e]/i.test(value))
+    ) {
+      return 'DOUBLE';
+    }
+    if (number < MIN_INT32 || number > MAX_INT32) widenedType = 'BIGINT';
+  }
+  return widenedType;
+}
+
 type ImportDataToDuckProps = {
   data: ProcessorResult & {arrowSchema: arrow.Schema};
   db: DatabaseAdapter;
@@ -150,6 +197,9 @@ export class KeplerGlDuckDbTable extends KeplerTable {
   declare type: string;
   declare metadata: Record<string, any>;
 
+  /** The table that holds this dataset in DuckDB. Its name can differ from the label. */
+  protected sqlTable?: SqlTable;
+
   constructor(props) {
     super(props);
   }
@@ -161,7 +211,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
     try {
       const {fields, rows} = data;
 
-      const columnTypes = fields.map(field => {
+      const columnTypes = fields.map((field, index) => {
         const explicitDuckDBColumnType = (field as typeof field & {duckDBColumnType?: string})
           .duckDBColumnType;
         // Saved projects store geometry as hex WKB or GeoJSON, not DuckDB's binary representation.
@@ -193,7 +243,9 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         }
 
         return {
-          duckDBColumnType,
+          duckDBColumnType: widenIntegerColumnType(duckDBColumnType, rows, row =>
+            Array.isArray(row) ? row[index] : row[field.name]
+          ),
           savedGeometry,
           normalizeTimestamp: savedArrowTimestamp || explicitDuckDBColumnType === undefined
         };
@@ -261,7 +313,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         : '*';
       const spatialSetup = hasSavedGeometry ? 'INSTALL spatial; LOAD spatial;' : '';
       const createTableSql = `${spatialSetup}
-        CREATE TABLE ${quoteTableName(this.label)} AS
+        CREATE TABLE ${quoteTableName(this.sqlTable?.entry.name ?? this.label)} AS
         SELECT ${projection}
         FROM read_json('${this.id.replace(/'/g, "''")}',
                        columns = {${columns}});
@@ -279,7 +331,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       await db.registerFileText(this.id, JSON.stringify(rows));
 
       // Identifiers need double quotes; file paths stay single-quoted string literals.
-      const tableName = quoteTableName(this.label);
+      const tableName = quoteTableName(this.sqlTable?.entry.name ?? this.label);
       const createTableSql = `
         install spatial;
         load spatial;
@@ -320,7 +372,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         load spatial;
       `;
       await c.query(setupSql);
-      await c.insertArrowTable(arrowTable, {name: this.label});
+      await c.insertArrowTable(arrowTable, {name: this.sqlTable?.entry.name ?? this.label});
 
       // restore unsupported extensions that throw exceptions in DuckDb
       restoreUnsupportedExtensions(arrowTable, adjustedMetadata);
@@ -349,10 +401,19 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       console.error('The database is not configured properly.');
       return {fields: [], cols: []};
     }
-    const c = await db.connect();
+    const unlock = await lockSqlTables(db);
+    const isNewTable = !this.sqlTable;
+    let c: DatabaseConnection | undefined;
 
     try {
-      const tableName = data.duckdbTableName ?? this.label;
+      c = await db.connect();
+      this.sqlTable = await claimSqlTable(
+        db,
+        c,
+        {datasetId: this.id, label: this.label, duckdbTableName: data.duckdbTableName},
+        this.sqlTable
+      );
+      const tableName = this.sqlTable.entry.name;
       // An explicit duckdbTableName reuses an existing table (for example, a SQL query result).
       // Preserve it; only replace tables that Kepler will populate from imported data below.
       if (!data.duckdbTableName) await dropTableIfExists(c, tableName);
@@ -430,8 +491,16 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       }
 
       return {fields, cols};
+    } catch (error) {
+      // The dataset is not added to the map, so nothing else would free its table.
+      if (c && isNewTable && this.sqlTable) await unlinkSqlTable(c, this.sqlTable);
+      throw error;
     } finally {
-      await c.close();
+      try {
+        await c?.close();
+      } finally {
+        unlock();
+      }
     }
   }
 
@@ -455,6 +524,11 @@ export class KeplerGlDuckDbTable extends KeplerTable {
     const {cols} = await this.createTableAndGetArrow(data);
 
     return super.update({cols, rows: [], fields: []});
+  }
+
+  /** Drop the dataset's SQL table, unless another dataset uses it. */
+  async dispose(): Promise<void> {
+    if (this.sqlTable) await releaseSqlTable(this.sqlTable);
   }
 
   /**
@@ -512,30 +586,47 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 }
 
 /**
+ * Native GeoArrow encodings, in the order they are guessed from the column type.
+ * MultiPoint has the same structure as LineString, and MultiLineString as Polygon,
+ * so those two are only recognized by their saved extension name.
+ */
+const NATIVE_GEOARROW_TYPES: [string, (type: arrow.DataType) => boolean][] = [
+  [GEOARROW_EXTENSIONS.POINT, isGeoArrowPoint],
+  [GEOARROW_EXTENSIONS.LINESTRING, isGeoArrowLineString],
+  [GEOARROW_EXTENSIONS.POLYGON, isGeoArrowPolygon],
+  [GEOARROW_EXTENSIONS.MULTIPOINT, isGeoArrowMultiPoint],
+  [GEOARROW_EXTENSIONS.MULTILINESTRING, isGeoArrowMultiLineString],
+  [GEOARROW_EXTENSIONS.MULTIPOLYGON, isGeoArrowMultiPolygon]
+];
+
+/**
  * Try to restore geoarrow metadata lost during DuckDb ingestion.
- * Note that this function can generate wrong geometry types.
+ * A saved extension name is used when it fits the column type. Otherwise the type is guessed
+ * from the structure, which reads MultiPoint as LineString and MultiLineString as Polygon.
  * @param arrowTable Arrow table to update.
- * @param geoarrowMetadata A map with field names that usually used to store geoarrow geometry.
+ * @param geoarrowMetadata A map of field names to their saved or suggested geoarrow extension names.
  */
 export const restoreGeoarrowMetadata = (
   arrowTable: arrow.Table,
   geoarrowMetadata: Record<string, string>
 ) => {
   arrowTable.schema.fields.forEach(f => {
-    if (arrow.DataType.isBinary(f.type) && geoarrowMetadata[f.name]) {
-      f.metadata.set(GEOARROW_METADATA_KEY, geoarrowMetadata[f.name]);
-    } else if (isGeoArrowPoint(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.POINT);
-    } else if (isGeoArrowLineString(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.LINESTRING);
-    } else if (isGeoArrowPolygon(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.POLYGON);
-    } else if (isGeoArrowMultiPoint(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.MULTIPOINT);
-    } else if (isGeoArrowMultiLineString(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.MULTILINESTRING);
-    } else if (isGeoArrowMultiPolygon(f.type)) {
-      f.metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.MULTIPOLYGON);
+    const savedExtension = geoarrowMetadata[f.name];
+
+    if (arrow.DataType.isBinary(f.type)) {
+      const isNative = NATIVE_GEOARROW_TYPES.some(([name]) => name === savedExtension);
+      if (savedExtension && !isNative) {
+        f.metadata.set(GEOARROW_METADATA_KEY, savedExtension);
+      }
+      return;
+    }
+
+    const matches = NATIVE_GEOARROW_TYPES.filter(([, isType]) => isType(f.type)).map(
+      ([name]) => name
+    );
+    const extension = matches.includes(savedExtension) ? savedExtension : matches[0];
+    if (extension) {
+      f.metadata.set(GEOARROW_METADATA_KEY, extension);
     }
   });
 };

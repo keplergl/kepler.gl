@@ -646,6 +646,47 @@ test('#file-handler -> worker fallback accepts points and lines from another Arr
   t.end();
 });
 
+test('#file-handler -> padded offsets do not reach workers or fallback as extra polygons', async t => {
+  const listOf = type => new arrow.List(new arrow.Field('item', type, false));
+  const xy = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), false));
+  const polygon = x => [
+    [
+      [x, 10],
+      [x + 1, 10],
+      [x + 1, 11],
+      [x, 10]
+    ]
+  ];
+  const table = new arrow.Table({
+    geometry: arrow.vectorFromArray([polygon(20), polygon(30)], listOf(listOf(xy)))
+  });
+  table.schema.fields[0].metadata.set(GEOARROW_METADATA_KEY, GEOARROW_EXTENSIONS.POLYGON);
+  // Arrow files pad buffers to 8 bytes, which adds a zero after 3 offsets.
+  const processed = processArrowBatches(arrow.tableFromIPC(arrow.tableToIPC(table)).batches);
+  t.equal(processed.cols[0].data[0].valueOffsets.length, 4, 'fixture has a padded offset');
+
+  let chunkData;
+  const parsed = await parseGeoArrowBatchesOnWorkers(processed, {
+    parseOnWorker: async input => {
+      chunkData = input.chunkData;
+      throw new Error('worker unavailable');
+    }
+  });
+
+  t.deepEqual(Array.from(chunkData.buffers[0]), [0, 1, 2], 'worker gets one offset per polygon');
+  t.deepEqual(
+    Array.from(chunkData.children[0].buffers[0]),
+    [0, 4, 8],
+    'worker gets one offset per ring'
+  );
+  t.deepEqual(
+    Array.from(parsed[0][0].binaryGeometries[0].polygons.polygonIndices.value),
+    [0, 4, 8],
+    'fallback reads only the two polygons'
+  );
+  t.end();
+});
+
 test('#file-handler -> parseGeoArrowBatchesOnWorkers combines compacted worker chunks', async t => {
   const pointType = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), false));
   const batchA = new arrow.Table({
@@ -983,6 +1024,55 @@ test('#file-handler -> failed latest worker batch preserves incremental row ids'
         Array.from(latest.binaryGeometries[0].points.globalFeatureIds.value),
         [1],
         'fallback keeps the original global row offset'
+      );
+    }
+  );
+  t.end();
+});
+
+test('#file-handler -> native GeoParquet row groups reach workers interleaved', async t => {
+  const point = new arrow.Struct(
+    ['x', 'y'].map(name => new arrow.Field(name, new arrow.Float64()))
+  );
+  const type = new arrow.List(new arrow.Field('element', point));
+  const geo = JSON.stringify({columns: {geometry: {encoding: 'linestring'}}});
+  const schema = new arrow.Schema(
+    [new arrow.Field('geometry', type, true)],
+    new Map([['geo', geo]])
+  );
+  const data = [10, 50].map(x => {
+    const line = [
+      {x, y: 20},
+      {x: x + 20, y: 40}
+    ];
+    const table = new arrow.Table({geometry: arrow.vectorFromArray([line], type)});
+    return new arrow.RecordBatch(schema, table.batches[0].data);
+  });
+  let jobs = 0;
+  await withGeoArrowWorker(
+    input => {
+      jobs++;
+      return parseGeoArrowWorkerInput(input);
+    },
+    async () => {
+      const [file] = await processFileData({
+        content: {fileName: 'lines.parquet', data},
+        fileCache: []
+      });
+      const {layer} = await layerFromFile(file);
+      t.equal(jobs, 2, 'one worker job per row group');
+      t.deepEqual(
+        layer.dataToFeature.flatMap(({lines}) => Array.from(lines.positions.value)),
+        [10, 20, 30, 40, 50, 20, 70, 40],
+        'both row groups keep their coordinates'
+      );
+      t.deepEqual(
+        layer.centroids,
+        [
+          [20, 30],
+          [60, 30]
+        ],
+        'centroids match their rows'
       );
     }
   );

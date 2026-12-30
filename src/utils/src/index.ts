@@ -235,6 +235,8 @@ export {
   ArrowDataContainer,
   createArrowVector,
   convertStructToFixedSizeList,
+  interleaveGeoArrowCoordinates,
+  trimGeoArrowPadding,
   compactArrowTable,
   arrowDataTypeToAnalyzerDataType,
   arrowDataTypeToFieldType,

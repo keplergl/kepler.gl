@@ -14,6 +14,7 @@ import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import * as arrow from 'apache-arrow';
 import {Response} from 'node-fetch';
 import {
+  processArrowBatches,
   processCsvData,
   processFileData,
   processGeojson,
@@ -1563,6 +1564,71 @@ describe('GeoJsonLayer native GeoArrow centroid row alignment', () => {
         expect(layer.centroids).toEqual(
           [null, [11, 11], null, null, null, null, [31, 31], null].slice(0, column.length)
         );
+      }
+    }
+  );
+});
+
+describe('GeoJsonLayer padded GeoArrow buffers', () => {
+  const xy = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), false));
+  const listOf = (type: arrow.DataType) => new arrow.List(new arrow.Field('item', type, false));
+  const square = (x: number) => [
+    [x, 10],
+    [x + 1, 10],
+    [x + 1, 11],
+    [x, 11],
+    [x, 10]
+  ];
+  const tableOf = (encoding: string, type: arrow.DataType, values: unknown[]) => {
+    const table = new arrow.Table({geometry: arrow.vectorFromArray(values as any[], type)});
+    table.schema.fields[0].metadata.set(GEOARROW_METADATA_KEY, encoding);
+    return table;
+  };
+
+  test.each([
+    [GEOARROW_EXTENSIONS.LINESTRING, listOf(xy), square],
+    [GEOARROW_EXTENSIONS.MULTILINESTRING, listOf(listOf(xy)), x => [square(x)]],
+    [GEOARROW_EXTENSIONS.POLYGON, listOf(listOf(xy)), x => [square(x)]],
+    [GEOARROW_EXTENSIONS.MULTIPOLYGON, listOf(listOf(listOf(xy))), x => [[square(x)]]]
+  ] as [string, arrow.DataType, (x: number) => unknown][])(
+    'reads only the rows of %s from compacted batches and padded files',
+    async (encoding, type, getGeometry) => {
+      const [first, last] = [20, 30].map(x => tableOf(encoding, type, [getGeometry(x)]));
+      const both = tableOf(encoding, type, [getGeometry(20), getGeometry(30)]);
+      const sources = [
+        // Several batches are rebuilt into one, whose buffers are padded to 64 bytes.
+        first.concat(last),
+        // Arrow files pad buffers to 8 bytes.
+        arrow.tableFromIPC(arrow.tableToIPC(both))
+      ];
+
+      for (const source of sources) {
+        const data = processArrowBatches(source.batches)!;
+        const chunk = data.cols![0].data[0];
+        expect(data.cols![0].data).toHaveLength(1);
+        // Without padding this test would pass for the wrong reason.
+        expect(chunk.valueOffsets.length).toBeGreaterThan(chunk.length + 1);
+
+        const dataset = new KeplerTable({info: {id: 'padded'}, color: [0, 0, 0]});
+        await dataset.importData({data});
+        const layer = new GeoJsonLayer({
+          dataId: dataset.id,
+          columns: {geojson: {value: 'geometry', fieldIdx: 0}}
+        });
+        layer.updateLayerMeta(dataset);
+
+        expect(layer.dataToFeature).toHaveLength(1);
+        const {lines, polygons} = layer.dataToFeature[0] as any;
+        const isPolygon = Boolean(layer.meta.featureTypes?.polygon);
+        // deck.gl reads an end of 0 as the end of the data, so each padded offset
+        // would become a geometry with every vertex in the dataset.
+        expect(Array.from((isPolygon ? polygons.polygonIndices : lines.pathIndices).value)).toEqual(
+          [0, 5, 10]
+        );
+        // Two triangles for each square, prepared here instead of by deck.gl.
+        if (isPolygon) expect(polygons.triangles.value).toHaveLength(12);
+        expect(layer.meta.bounds).toEqual([20, 10, 31, 11]);
+        expect(layer.centroids).toHaveLength(2);
       }
     }
   );
