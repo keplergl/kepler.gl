@@ -316,12 +316,16 @@ function parseRowsBySampledFields(
   rows: unknown[][],
   fields: Field[],
   sample: readonly Record<string, unknown>[],
-  options: ProcessFieldsOptions = {}
+  options: ProcessFieldsOptions = {},
+  hasFeatureColumn = false
 ): unknown[][] {
-  const geojsonFieldIdx = fields.findIndex(f => f.name === '_geojson');
+  // The feature column added for GeoJSON holds the geometry of each row, so its type can't change.
+  // In other files `_geojson` is an ordinary column, and stops holding features when it changes.
+  const geojsonFieldIdx = fields.findIndex(
+    f => f.name === '_geojson' && (hasFeatureColumn || !getTypeOverride(f, options))
+  );
   fields.forEach((field, i) => {
     const typeOverride = getTypeOverride(field, options);
-    // The feature column holds the geometry of each row, so its type can't change.
     if (typeOverride && i !== geojsonFieldIdx) {
       parseColumnAsType(rows, geojsonFieldIdx, field, i, typeOverride);
       return;
@@ -406,7 +410,8 @@ function processRowsWithHeader(
   rows: unknown[][],
   headerRow: string[],
   isCsv: boolean,
-  options?: ProcessFieldsOptions
+  options?: ProcessFieldsOptions,
+  hasFeatureColumn = false
 ): ProcessorResult {
   // Sampling uses names as object keys, so make them unique before inferring types.
   headerRow = renameDuplicateFields(headerRow).fieldByIndex;
@@ -426,7 +431,7 @@ function processRowsWithHeader(
       }
     }
   }
-  const parsedRows = parseRowsBySampledFields(rows, fields, sample, options);
+  const parsedRows = parseRowsBySampledFields(rows, fields, sample, options, hasFeatureColumn);
 
   return {fields, rows: parsedRows};
 }
@@ -625,7 +630,7 @@ export function processConvertedGeojson(
   options?: ProcessFieldsOptions
 ): ProcessorResult {
   return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
-    processRowsWithHeader(rows, keys, false, options)
+    processRowsWithHeader(rows, keys, false, options, true)
   );
 }
 
@@ -661,7 +666,7 @@ function processNativeGeojsonRows(
     field.analyzerType = AnalyzerDATA_TYPES.STRING;
     field.format = '';
   }
-  return {fields, rows: parseRowsBySampledFields(rows, fields, sample, options)};
+  return {fields, rows: parseRowsBySampledFields(rows, fields, sample, options, true)};
 }
 
 function getGeojsonRows(rawData: unknown) {

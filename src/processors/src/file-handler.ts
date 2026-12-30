@@ -779,7 +779,8 @@ const COLUMN_SAMPLE_LENGTH = 60;
 
 /** Collect original values before parsing, which can drop leading zeros or replace text. */
 function getColumnSamples(records: unknown[]): Record<string, string[]> {
-  const samples: Record<string, string[]> = {};
+  // A column can be named after an Object.prototype member, such as `constructor`.
+  const samples: Record<string, string[]> = Object.create(null);
   for (const record of records.slice(0, COLUMN_SAMPLE_ROWS)) {
     if (!isPlainObject(record)) continue;
     for (const [name, value] of Object.entries(record)) {

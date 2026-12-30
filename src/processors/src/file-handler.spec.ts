@@ -6,7 +6,12 @@ import {GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 
-import {processArrowBatches, processCsvData, processGeojson} from './data-processor';
+import {
+  processArrowBatches,
+  processCsvData,
+  processGeojson,
+  processRowObject
+} from './data-processor';
 import {
   getGeoJsonFromLoaderResult,
   isFeature,
@@ -203,5 +208,18 @@ describe('chosen column types', () => {
     ]);
     expect(rows[0][1]).toBe('7');
     expect(rows[0][0].properties.code).toBe('7');
+  });
+
+  test('changes a _geojson column that is not the feature column of a GeoJSON file', () => {
+    const csv = processCsvData([['1'], ['2']], ['_geojson'], {fieldTypes: {_geojson: 'string'}})!;
+    expect(csv.fields[0].type).toBe('string');
+    expect(csv.rows).toEqual([['1'], ['2']]);
+
+    const point = {type: 'Feature', geometry: null, properties: {code: '7'}};
+    const {fields, rows} = processRowObject([{code: '7', _geojson: point}], {
+      fieldTypes: {code: 'integer', _geojson: 'string'}
+    })!;
+    expect(fields.map(({type}) => type)).toEqual(['integer', 'string']);
+    expect(rows).toEqual([[7, '{"type":"Feature","geometry":null,"properties":{"code":"7"}}']]);
   });
 });

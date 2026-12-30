@@ -6,6 +6,7 @@ import {useIntl} from 'react-intl';
 import styled from 'styled-components';
 
 import {EDITABLE_FIELD_TYPES} from '@kepler.gl/table';
+import {hasOwnProperty} from '@kepler.gl/utils';
 import {ItemSelector} from '../item-selector/item-selector';
 import {Button} from '../styled-components';
 
@@ -100,7 +101,7 @@ const ColumnTypeEditor: FC<ColumnTypeEditorProps> = ({columns, onApply, onCancel
   const editorId = useId();
   const escapeFromDropdown = useRef(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
-  const typeOf = (column: UploadColumn) => draft[column.name] ?? column.type;
+  const typeOf = ({name, type}: UploadColumn) => (hasOwnProperty(draft, name) ? draft[name] : type);
 
   const apply = () =>
     onApply(
@@ -149,6 +150,9 @@ const ColumnTypeEditor: FC<ColumnTypeEditorProps> = ({columns, onApply, onCancel
                   </ColumnWarning>
                 ) : null}
               </ColumnText>
+              <span id={`${editorId}-${index}-type`} hidden>
+                {selected?.label}
+              </span>
               <ItemSelector
                 intl={intl}
                 aria-labelledby={`${editorId}-${index} ${editorId}-${index}-type`}

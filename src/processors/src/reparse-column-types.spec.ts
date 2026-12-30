@@ -56,6 +56,22 @@ describe('reparseWithColumnTypes', () => {
     expect(data.rows.map(row => row[1])).toEqual(['1', '2']);
   });
 
+  test('reads columns named after built-in object members', async () => {
+    const item = await stage(
+      new File(['constructor,toString,__proto__\n007,1,\n008,2,\n'], 'names.csv')
+    );
+    const {detected, samples} = item.columnTypes!;
+    expect(detected.constructor).toBe('integer');
+    expect(samples.constructor).toEqual(['007', '008']);
+    expect(samples.toString).toEqual(['1', '2']);
+
+    const {data} = await reparseWithColumnTypes({item, fieldTypes: {constructor: 'string'} as any});
+    expect(data.rows.map(row => row.slice(0, 2))).toEqual([
+      ['007', 1],
+      ['008', 2]
+    ]);
+  });
+
   test('fails when the original file was not kept', async () => {
     await expect(
       reparseWithColumnTypes({item: {data: {}, info: {label: 'a', format: 'row'}}, fieldTypes: {}})
