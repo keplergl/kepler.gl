@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {ZarrSource} from '@developmentseed/deck.gl-zarr';
 import type * as zarr from 'zarrita';
 
 import {
@@ -264,12 +265,9 @@ export function getZarrSelection({
 /**
  * Id for the deck sublayer, keyed on the selection.
  *
- * deck.gl's `TileLayer` caches tile data by tile index and only refetches when
- * its own `getTileData` update trigger changes, which `RasterTileLayer` does not
- * forward — it forwards `renderTile`, and that only recolors data already in the
- * cache. So there is no way to invalidate fetched chunks in place. Changing the
- * id makes deck replace the layer instead, which is what lets a dimension or
- * time change actually load the new slice.
+ * `ZarrLayer` refetches by itself when the selection changes, but it drops the
+ * old slice's tiles first. A separate id per selection lets the last loaded
+ * slice stay on screen, as its own layer, until the new one has tiles.
  */
 export function getZarrSublayerId(layerId: string, selection: Record<string, number>): string {
   const key = getZarrSelectionKey(selection);
@@ -295,10 +293,10 @@ export default class ZarrLayer extends Layer {
   declare config: ZarrLayerConfig;
   declare visConfigSettings: ZarrLayerVisConfigSettings;
 
-  /** Key of the currently opened store node, so it is opened once per source. */
-  private _nodeKey: string | null = null;
-  private _node: zarr.Array<zarr.DataType> | zarr.Group<zarr.Readable> | null = null;
-  private _nodeError: Error | null = null;
+  /** Key of the currently opened source, so each one is opened once. */
+  private _sourceKey: string | null = null;
+  private _source: ZarrSource | null = null;
+  private _sourceError: Error | null = null;
   private _runtime: ZarrRuntime | null = null;
 
   private async _loadRuntime(): Promise<ZarrRuntime> {
@@ -562,23 +560,23 @@ export default class ZarrLayer extends Layer {
   }
 
   /**
-   * Opening a Zarr store is async but `renderLayer` is not, so the node is
-   * opened once per source and the map is asked to redraw when it lands.
+   * Opening a Zarr store is async but `renderLayer` is not, so it is
+   * opened once per variable and the map is asked to redraw when it lands.
    */
-  private _getNode(
+  private _getSource(
     metadata: ZarrDatasetMetadata,
     variable: ZarrVariableInfo | null,
     onReady?: () => void
-  ): zarr.Array<zarr.DataType> | zarr.Group<zarr.Readable> | null {
+  ): ZarrSource | null {
     // Keyed on the variable rather than the node, because a pyramid's variables
     // share one node and each still needs its own sampled range.
     const key = `${metadata.url}#${variable?.path ?? ''}`;
-    if (this._nodeKey === key) {
-      return this._node;
+    if (this._sourceKey === key) {
+      return this._source;
     }
-    this._nodeKey = key;
-    this._node = null;
-    this._nodeError = null;
+    this._sourceKey = key;
+    this._source = null;
+    this._sourceError = null;
     this._sampledRange = null;
     this._rangeRedrawPending = false;
     this._getTileData = this._createTileDataLoader();
@@ -590,20 +588,25 @@ export default class ZarrLayer extends Layer {
       openZarrNode(metadata.url, variable?.nodePath ?? variable?.path),
       this._loadRuntime()
     ])
-      .then(([node]) => {
-        if (this._nodeKey !== key) {
+      .then(([node, {DeckZarrSource}]) =>
+        // Stores that do not declare the GeoZarr conventions get attributes
+        // derived at metadata time; passing them keeps the renderer agnostic.
+        DeckZarrSource.open(node, {geoZarrMetadata: variable?.geoAttrs})
+      )
+      .then(source => {
+        if (this._sourceKey !== key) {
           return;
         }
-        this._node = node;
+        this._source = source;
         onReady?.();
       })
       .catch((error: unknown) => {
-        if (this._nodeKey !== key) {
+        if (this._sourceKey !== key) {
           return;
         }
-        this._nodeError = error instanceof Error ? error : new Error(String(error));
+        this._sourceError = error instanceof Error ? error : new Error(String(error));
         // eslint-disable-next-line no-console
-        console.warn(`Failed to open Zarr store ${metadata.url}:`, this._nodeError);
+        console.warn(`Failed to open Zarr store ${metadata.url}:`, this._sourceError);
         onReady?.();
       });
 
@@ -624,8 +627,8 @@ export default class ZarrLayer extends Layer {
       return [];
     }
 
-    const node = this._getNode(metadata, variable, layerCallbacks?.onRedrawNeeded);
-    if (!node || !this._runtime) {
+    const source = this._getSource(metadata, variable, layerCallbacks?.onRedrawNeeded);
+    if (!source || !this._runtime) {
       return [];
     }
 
@@ -656,11 +659,8 @@ export default class ZarrLayer extends Layer {
 
     this._onRedrawNeeded = layerCallbacks?.onRedrawNeeded;
     const common = {
-      node,
+      source,
       idx: defaultLayerProps.idx,
-      // Stores that do not declare the GeoZarr conventions get attributes
-      // derived at metadata time; passing them keeps the renderer agnostic.
-      metadata: variable?.geoAttrs,
       opacity: visConfig.opacity,
       visible: defaultLayerProps.visible,
       parameters: defaultLayerProps.parameters,

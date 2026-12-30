@@ -168,7 +168,7 @@ async function run() {
   const [rendered] = layer.renderLayer(options);
   assert.ok(rendered, 'lazy renderer must be ready when it asks for a redraw');
   assert.deepEqual(rendered.props.selection, {month: 0});
-  const tile = await rendered.props.getTileData(rendered.props.node, {
+  const tile = await rendered.props.getTileData(rendered.props.source.levels[0], {
     sliceSpec: [0, null, null],
     width: 2,
     height: 2

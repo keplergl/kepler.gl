@@ -35,9 +35,12 @@
     "@deck.gl/geo-layers": "^9.4.1",
     "@deck.gl/layers": "^9.4.1",
     "@deck.gl/mesh-layers": "^9.4.1",
-    "@developmentseed/deck.gl-zarr": "0.7.0",
-    "@developmentseed/geozarr": "0.7.0",
-    "@developmentseed/morecantile": "0.7.0",
+    "@developmentseed/deck.gl-geotiff": "0.10.0",
+    "@developmentseed/deck.gl-raster": "0.10.0",
+    "@developmentseed/deck.gl-zarr": "0.10.0",
+    "@developmentseed/geotiff": "0.10.0",
+    "@developmentseed/geozarr": "0.10.0",
+    "@developmentseed/morecantile": "0.10.0",
     "@flowmap.gl/data": "^9.5.0",
     "@flowmap.gl/layers": "^9.5.0",
     "@kepler.gl/common-utils": "3.3.0-alpha.51",
@@ -103,7 +106,7 @@
     "styled-components": "6.4.3",
     "type-analyzer": "0.4.0",
     "viewport-mercator-project": "^6.0.0",
-    "zarrita": "^0.7.3"
+    "zarrita": "^0.7.5"
   },
   "nyc": {
     "sourceMap": false,

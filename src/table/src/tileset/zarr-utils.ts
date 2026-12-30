@@ -1171,7 +1171,6 @@ async function resolveZarrEpsg(epsg: number, signal?: AbortSignal) {
   throwIfAborted(signal);
   const code = `EPSG:${epsg}`;
   const cached = PROJECTION_REGISTRY.get(code);
-  if (cached) return cached;
 
   // The library resolver does not accept a signal. Fetch the same definition
   // here so cancelling a dataset also cancels the request and response body.
@@ -1183,11 +1182,21 @@ async function resolveZarrEpsg(epsg: number, signal?: AbortSignal) {
     CRS_LOOKUP_TIMEOUT_MS
   );
   try {
+    if (cached) {
+      // The renderer may still be fetching this definition, without a signal.
+      return await Promise.race([
+        cached,
+        new Promise<never>((_, reject) => {
+          const {signal: lookup} = controller;
+          lookup.addEventListener('abort', () => reject(lookup.reason), {once: true});
+        })
+      ]);
+    }
     const response = await fetch(`https://epsg.io/${epsg}.json`, {signal: controller.signal});
     if (!response.ok) throw new Error(`Failed to resolve ${code}`);
     const definition = parseWkt(await response.json());
     throwIfAborted(controller.signal);
-    PROJECTION_REGISTRY.set(code, definition);
+    PROJECTION_REGISTRY.set(code, Promise.resolve(definition));
     return definition;
   } finally {
     clearTimeout(timeout);
