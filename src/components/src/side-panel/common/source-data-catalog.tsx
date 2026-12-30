@@ -50,6 +50,7 @@ export type SourceDataCatalogProps = {
   addJoin?: ActionHandler<typeof VisStateActions.addJoin>;
   addSpatialJoin?: ActionHandler<typeof VisStateActions.addSpatialJoin>;
   addSuitability?: ActionHandler<typeof VisStateActions.addSuitability>;
+  addCentroids?: ActionHandler<typeof VisStateActions.addCentroids>;
   renameDataset?: ActionHandler<typeof VisStateActions.renameDataset>;
   replaceDataset?: ReplaceDatasetHandler;
 };
@@ -73,6 +74,7 @@ function SourceDataCatalogFactory(
     addJoin,
     addSpatialJoin,
     addSuitability,
+    addCentroids,
     renameDataset,
     replaceDataset
   }: SourceDataCatalogProps) => {
@@ -102,6 +104,7 @@ function SourceDataCatalogFactory(
                 addJoin={addJoin}
                 addSpatialJoin={addSpatialJoin}
                 addSuitability={addSuitability}
+                addCentroids={addCentroids}
                 renameDataset={renameDataset}
                 replaceDataset={replaceDataset}
                 refreshSettingsOpen={showRefreshSettings}

@@ -3,7 +3,7 @@
 
 import React from 'react';
 import styled from 'styled-components';
-import {GroupByOp, JoinOp, SuitabilityOp} from '@kepler.gl/table';
+import {CentroidsOp, GroupByOp, JoinOp, SuitabilityOp} from '@kepler.gl/table';
 import {Datasets} from '@kepler.gl/table';
 import {VisStateActions} from '@kepler.gl/actions';
 import {getApplicationConfig} from '@kepler.gl/utils';
@@ -12,6 +12,7 @@ import GroupByPanelFactory from './group-by-panel';
 import JoinPanelFactory from './join-panel';
 import SpatialJoinPanelFactory from './spatial-join-panel';
 import SuitabilityPanelFactory from './suitability-panel';
+import CentroidsPanelFactory from './centroids-panel';
 
 const Panels = styled.div.attrs({
   className: 'dataset-ops-panels'
@@ -27,7 +28,8 @@ DatasetOpsPanelsFactory.deps = [
   GroupByPanelFactory,
   JoinPanelFactory,
   SpatialJoinPanelFactory,
-  SuitabilityPanelFactory
+  SuitabilityPanelFactory,
+  CentroidsPanelFactory
 ];
 
 export type DatasetOpsPanelsProps = {
@@ -35,18 +37,21 @@ export type DatasetOpsPanelsProps = {
   groupBys?: GroupByOp[];
   joins?: JoinOp[];
   suitabilities?: SuitabilityOp[];
+  centroids?: CentroidsOp[];
   visStateActions: typeof VisStateActions;
 };
 
 export function hasActiveDatasetOp(
   groupBys: GroupByOp[] = [],
   joins: JoinOp[] = [],
-  suitabilities: SuitabilityOp[] = []
+  suitabilities: SuitabilityOp[] = [],
+  centroids: CentroidsOp[] = []
 ): boolean {
   return Boolean(
     groupBys.some(op => op.isConfigActive) ||
       joins.some(op => op.isConfigActive) ||
-      suitabilities.some(op => op.isConfigActive)
+      suitabilities.some(op => op.isConfigActive) ||
+      centroids.some(op => op.isConfigActive)
   );
 }
 
@@ -54,13 +59,15 @@ function DatasetOpsPanelsFactory(
   GroupByPanel: ReturnType<typeof GroupByPanelFactory>,
   JoinPanel: ReturnType<typeof JoinPanelFactory>,
   SpatialJoinPanel: ReturnType<typeof SpatialJoinPanelFactory>,
-  SuitabilityPanel: ReturnType<typeof SuitabilityPanelFactory>
+  SuitabilityPanel: ReturnType<typeof SuitabilityPanelFactory>,
+  CentroidsPanel: ReturnType<typeof CentroidsPanelFactory>
 ) {
   const DatasetOpsPanels: React.FC<DatasetOpsPanelsProps> = ({
     datasets,
     groupBys = [],
     joins = [],
     suitabilities = [],
+    centroids = [],
     visStateActions
   }) => {
     if (getApplicationConfig().enableDatasetOps === false) {
@@ -71,7 +78,8 @@ function DatasetOpsPanelsFactory(
     const activeJoin = joins.find(op => op.isConfigActive && op.implementation !== 'spatial');
     const activeSpatial = joins.find(op => op.isConfigActive && op.implementation === 'spatial');
     const activeSuitability = suitabilities.find(op => op.isConfigActive);
-    if (!activeGroupBy && !activeJoin && !activeSpatial && !activeSuitability) {
+    const activeCentroids = centroids.find(op => op.isConfigActive);
+    if (!activeGroupBy && !activeJoin && !activeSpatial && !activeSuitability && !activeCentroids) {
       return null;
     }
 
@@ -110,6 +118,15 @@ function DatasetOpsPanelsFactory(
             datasets={datasets}
             setSuitabilityConfig={visStateActions.setSuitabilityConfig}
             runSuitability={visStateActions.runSuitability}
+            removeDatasetOp={visStateActions.removeDatasetOp}
+          />
+        ) : null}
+        {activeCentroids ? (
+          <CentroidsPanel
+            op={activeCentroids}
+            datasets={datasets}
+            setCentroidsConfig={visStateActions.setCentroidsConfig}
+            runCentroids={visStateActions.runCentroids}
             removeDatasetOp={visStateActions.removeDatasetOp}
           />
         ) : null}

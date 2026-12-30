@@ -8,6 +8,7 @@ Open the **⋯** menu on a local dataset in the Layers catalog to:
 - **Join** two tables on a shared key (left, inner, or full)
 - **Spatial join** a **target dataset** to a **join dataset** with a spatial join operation (intersects, equals, crosses, overlaps, within, touches)
 - **Suitability analysis** rank rows by a weighted combination of numeric columns
+- **Polygons to centroids** create a point for each row at the centroid of its geometry
 
 Operations run entirely in the browser. They are available for local (and remote file) tables, and are hidden for vector tiles, raster tiles, WMS, and 3D tiles.
 
@@ -89,6 +90,29 @@ A row scores blank when any selected column is missing a value, so partial rows 
 | Raw | Leave the column unchanged |
 
 If a column has no range or no deviation, it is left unchanged. The score is then the weighted sum of those standardized values.
+
+## Polygons to centroids
+
+Create one point per row at the centroid of its geometry. The result is a new table with `centroid_lat` and `centroid_lng` columns, drawn with a Point layer. The menu item appears when the dataset has a geometry column.
+
+The panel is arranged like this:
+
+1. **Geometry Column** — the column to convert
+2. **Columns to include** — source columns to keep; the converted geometry is left out unless you select it
+3. **Result name**
+
+| Geometry | Centroid |
+| --- | --- |
+| Polygon, MultiPolygon | Center of area, with holes subtracted |
+| LineString, MultiLineString | Center weighted by length |
+| Point, MultiPoint | Average position |
+| GeometryCollection | Uses its polygons, or its lines if it has no polygons, or its points |
+
+Centroids are calculated on longitude and latitude as planar coordinates. The centroid of a concave shape can fall outside it. A shape wider than 180° of longitude is treated as crossing the antimeridian when that makes it narrower.
+
+Rows without a valid geometry are kept with empty coordinates.
+
+Point, Heatmap, Grid, and other layers that read a geometry column directly place polygons at the average of their vertices, so those points can differ from the ones created here.
 
 ## Saving maps
 

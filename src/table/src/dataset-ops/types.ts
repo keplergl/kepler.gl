@@ -19,7 +19,7 @@ export const DATASET_OPS_AGGREGATIONS = {
 export type DatasetOpAggregation =
   (typeof DATASET_OPS_AGGREGATIONS)[keyof typeof DATASET_OPS_AGGREGATIONS];
 
-export type DerivedDatasetType = 'groupBy' | 'join' | 'spatialJoin' | 'suitability';
+export type DerivedDatasetType = 'groupBy' | 'join' | 'spatialJoin' | 'suitability' | 'centroids';
 
 export type DerivedDatasetMetadata = {
   type: DerivedDatasetType;
@@ -191,6 +191,27 @@ export type SuitabilityOp = {
   error?: string | null;
 };
 
+export type CentroidsDatasetConfig = {
+  /** Geometry column to convert. */
+  fieldName: string;
+  /** Source columns to keep. Defaults to every column except the converted geometry. */
+  columns?: string[];
+  label?: string;
+  resultId?: string;
+  operationId?: string;
+};
+
+export type CentroidsOp = {
+  id: string;
+  dataId: string;
+  fieldName: string | null;
+  columns?: string[];
+  resultId: string;
+  resultLabel: string;
+  isConfigActive: boolean;
+  error?: string | null;
+};
+
 export type DatasetOpsEngine = {
   groupByDataset: (dataset: DatasetOpsTable, config: GroupByDatasetConfig) => ProtoDataset;
   joinDatasets: (
@@ -204,4 +225,5 @@ export type DatasetOpsEngine = {
     config: SpatialJoinDatasetConfig
   ) => ProtoDataset;
   suitabilityDataset: (dataset: DatasetOpsTable, config: SuitabilityDatasetConfig) => ProtoDataset;
+  centroidsDataset: (dataset: DatasetOpsTable, config: CentroidsDatasetConfig) => ProtoDataset;
 };

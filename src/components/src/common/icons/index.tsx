@@ -21,6 +21,7 @@ export {default as BaseMap} from './base-map';
 export {default as Bug} from './bug';
 export {default as Cancel} from './cancel';
 export {default as Checkmark} from './checkmark';
+export {default as Centroids} from './centroids';
 export {default as Clipboard} from './clipboard';
 export {default as Clock} from './clock';
 export {default as Close} from './close';

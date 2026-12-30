@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {DatasetType} from '@kepler.gl/constants';
+import {
+  ALL_FIELD_TYPES,
+  DatasetType,
+  GEOARROW_EXTENSIONS,
+  GEOARROW_METADATA_KEY
+} from '@kepler.gl/constants';
 import {Field} from '@kepler.gl/types';
 
 import {DatasetOpsTable} from './types';
@@ -47,4 +52,11 @@ export function rowValue(dataset: DatasetOpsTable, rowIndex: number, field: Fiel
 
 export function rowCount(dataset: DatasetOpsTable): number {
   return dataset.dataContainer.numRows();
+}
+
+/** Native GeoArrow coordinates cannot be read without their encoding, unlike WKB and WKT. */
+export function needsGeometryConversion(field: Field): boolean {
+  if (field.type !== ALL_FIELD_TYPES.geoarrow) return false;
+  const encoding = field.metadata?.get?.(GEOARROW_METADATA_KEY);
+  return Boolean(encoding) && encoding !== GEOARROW_EXTENSIONS.WKB && encoding !== 'geoarrow.wkt';
 }

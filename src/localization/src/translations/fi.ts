@@ -747,6 +747,11 @@ export default {
       countUnique: 'Yksilölliset',
       merge: 'Yhdistä'
     },
+    centroids: 'Monikulmiot keskipisteiksi',
+    centroidsHelp:
+      'Luo jokaiselle riville pisteen sen geometrian painopisteeseen. Tulos lisätään uutena aineistona, jossa on leveys- ja pituusastesarakkeet.',
+    centroidsGeometryHelp:
+      'Sarake, jonka muodot muunnetaan. Monikulmioista käytetään pinta-alan painopistettä, joka voi jäädä koveran muodon ulkopuolelle. Rivit, joilla ei ole kelvollista geometriaa, säilyvät tyhjin koordinaatein.',
     suitability: 'Soveltuvuusanalyysi',
     suitabilityHelp:
       'Järjestä rivit numeeristen sarakkeiden painotetun yhdistelmän mukaan. Tulos lisätään uutena aineistona, jossa on pistemääräsarake. Uusi taso väritetään tämän sarakkeen mukaan, jos mahdollista.',

@@ -3,7 +3,7 @@
 
 import React, {useState} from 'react';
 import {fireEvent, within} from '@testing-library/react';
-import {Datasets, GroupByOp, SuitabilityOp} from '@kepler.gl/table';
+import {CentroidsOp, Datasets, GroupByOp, SuitabilityOp} from '@kepler.gl/table';
 import {Field} from '@kepler.gl/types';
 import {initApplicationConfig} from '@kepler.gl/utils';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
@@ -11,6 +11,7 @@ import {DatasetOpsMenu} from './dataset-ops-menu';
 import GroupByPanelFactory from './group-by-panel';
 import DatasetOpPanel, {CollapsibleSection, fieldNameFromSelector} from './dataset-op-panel';
 import SuitabilityPanelFactory from './suitability-panel';
+import CentroidsPanelFactory from './centroids-panel';
 
 jest.mock('../../common/item-selector/item-selector', () => ({
   __esModule: true,
@@ -159,6 +160,30 @@ describe('DatasetOpsMenu', () => {
     fireEvent.click(container.querySelector('.dataset-ops-menu__toggle') as HTMLElement);
     fireEvent.click(document.querySelector('.dataset-ops-menu__suitability') as HTMLButtonElement);
     expect(addSuitability).toHaveBeenCalledWith('cities');
+  });
+
+  test.each([
+    ['geojson', true],
+    ['geoarrow', true],
+    ['string', false]
+  ])('offers centroids for a dataset with a %s column: %s', (type, offered) => {
+    const addCentroids = jest.fn();
+    const {container} = renderWithTheme(
+      <DatasetOpsMenu
+        datasetId="zones"
+        dataset={{type: 'local', fields: [{type: 'integer'}, {type}]}}
+        addGroupBy={jest.fn()}
+        addCentroids={addCentroids}
+      />
+    );
+
+    fireEvent.click(container.querySelector('.dataset-ops-menu__toggle') as HTMLElement);
+    const item = document.querySelector('.dataset-ops-menu__centroids');
+    expect(Boolean(item)).toBe(offered);
+    if (item) {
+      fireEvent.click(item);
+      expect(addCentroids).toHaveBeenCalledWith('zones');
+    }
   });
 
   test('moves remove dataset into the more settings menu', () => {
@@ -600,6 +625,86 @@ describe('SuitabilityPanel', () => {
 
     fireEvent.click(picker.querySelectorAll('input[type="checkbox"]')[0]);
     expect(setSuitabilityConfig).toHaveBeenCalledWith('op-1', {columns: ['access', 'cost']});
+  });
+});
+
+describe('CentroidsPanel', () => {
+  const CentroidsPanel = CentroidsPanelFactory(MockFieldSelector as any);
+  const datasets = {
+    zones: {
+      id: 'zones',
+      label: 'zones',
+      fields: [
+        {name: 'name', type: 'string'},
+        {name: 'geom', type: 'geojson'},
+        {name: 'buffer', type: 'geojson'}
+      ]
+    }
+  } as unknown as Datasets;
+
+  function setup(overrides: Partial<CentroidsOp> = {}) {
+    const run = jest.fn();
+    const remove = jest.fn();
+    function Harness() {
+      const [op, setOp] = useState<CentroidsOp>({
+        id: 'op-1',
+        dataId: 'zones',
+        fieldName: 'geom',
+        resultId: 'out',
+        resultLabel: 'centroids-01',
+        isConfigActive: true,
+        ...overrides
+      });
+      return (
+        <CentroidsPanel
+          op={op}
+          datasets={datasets}
+          setCentroidsConfig={(_, config) => setOp(previous => ({...previous, ...config}))}
+          runCentroids={run}
+          removeDatasetOp={remove}
+        />
+      );
+    }
+    const {container} = renderWithTheme(<Harness />);
+    const checked = () => {
+      const inputs = container.querySelectorAll('input[type="checkbox"]');
+      return Array.from(inputs as NodeListOf<HTMLInputElement>).map(input => input.checked);
+    };
+    const runButton = container.querySelector('.dataset-ops-panel__run') as HTMLButtonElement;
+    return {container, checked, runButton, run};
+  }
+
+  test('offers geometry columns and leaves the chosen one out of the result', () => {
+    const {container, checked, runButton, run} = setup();
+    const select = container.querySelector('select') as HTMLSelectElement;
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['', 'geom', 'buffer']);
+
+    fireEvent.click(container.querySelector('.dataset-ops-collapsible__header') as HTMLElement);
+    expect(checked()).toEqual([true, false, true]);
+    fireEvent.change(select, {target: {value: 'buffer'}});
+    expect(checked()).toEqual([true, true, false]);
+
+    fireEvent.click(runButton);
+    expect(run).toHaveBeenCalledWith('op-1');
+  });
+
+  test('toggles one column or all of them', () => {
+    const {container, checked} = setup();
+    fireEvent.click(container.querySelector('.dataset-ops-collapsible__header') as HTMLElement);
+    const selectAll = container.querySelector(
+      '.dataset-ops-collapsible__select-all'
+    ) as HTMLElement;
+
+    fireEvent.click(container.querySelectorAll('input[type="checkbox"]')[0]);
+    expect(checked()).toEqual([false, false, true]);
+    fireEvent.click(selectAll);
+    expect(checked()).toEqual([true, true, true]);
+    fireEvent.click(selectAll);
+    expect(checked()).toEqual([false, false, false]);
+  });
+
+  test('cannot run without a geometry column', () => {
+    expect(setup({fieldName: null}).runButton.disabled).toBe(true);
   });
 });
 

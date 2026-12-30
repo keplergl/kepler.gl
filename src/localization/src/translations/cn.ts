@@ -702,6 +702,10 @@ export default {
       countUnique: '唯一值数',
       merge: '合并'
     },
+    centroids: '多边形转质心',
+    centroidsHelp: '在每行几何图形的质心处创建一个点。结果将添加为包含纬度和经度列的新数据集。',
+    centroidsGeometryHelp:
+      '包含要转换的形状的列。多边形使用面积质心，对于凹形，质心可能落在形状之外。没有有效几何图形的行会保留，但坐标为空。',
     suitability: '适宜性分析',
     suitabilityHelp:
       '根据数值列的加权组合对行进行排名。结果将添加为包含得分列的新数据集。新图层会尽可能按该列着色。',

@@ -743,6 +743,11 @@ export default {
       countUnique: 'Unique',
       merge: 'Merge'
     },
+    centroids: 'Polygons to Centroids',
+    centroidsHelp:
+      'Create a point for each row at the centroid of its geometry. The result is added as a new dataset with latitude and longitude columns.',
+    centroidsGeometryHelp:
+      'Column with the shapes to convert. Polygons use their center of area, which can fall outside a concave shape. Rows without a valid geometry keep empty coordinates.',
     suitability: 'Suitability Analysis',
     suitabilityHelp:
       'Rank rows by a weighted combination of numeric columns. The result is added as a new dataset with a score column. The new layer is colored by that column when possible.',

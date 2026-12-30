@@ -140,6 +140,7 @@ function DatasetLayerSectionFactory(
           addJoin={visStateActions.addJoin}
           addSpatialJoin={visStateActions.addSpatialJoin}
           addSuitability={visStateActions.addSuitability}
+          addCentroids={visStateActions.addCentroids}
         />
         <LayerList
           datasets={datasets}
