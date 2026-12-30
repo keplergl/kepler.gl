@@ -15,6 +15,7 @@ import {
   isGeoJsonFeatureArray,
   processFileData
 } from './file-handler';
+import {KeplerCSVLoader} from './kepler-csv-loader';
 
 // Check the narrowed type at compile time and the predicate at runtime.
 function expectGuardAccepts<T>(guard: (input: unknown) => input is T, input: NoInfer<T>) {
@@ -143,5 +144,88 @@ describe('GeoParquet native encodings', () => {
     const table = new arrow.Table({constructor: arrow.vectorFromArray([1, 2], new arrow.Int32())});
     const [field] = processArrowBatches(table.batches)!.fields;
     expect(field.type).toBe('integer');
+  });
+});
+
+describe('CSV delimiter detection', () => {
+  type CsvOptions = Parameters<NonNullable<typeof KeplerCSVLoader.parseText>>[1];
+
+  async function readBatches(chunks: Uint8Array[], options?: CsvOptions) {
+    const rows: Record<string, string>[] = [];
+    for await (const batch of KeplerCSVLoader.parseInBatches!(chunks, options)) {
+      rows.push(...batch.data);
+    }
+    return rows;
+  }
+
+  // Every entry point has to agree on the columns.
+  async function expectRows(text: string, expected: object[], options?: CsvOptions) {
+    const bytes = new TextEncoder().encode(text);
+    // A chunk boundary after every byte also splits the header and multi-byte characters.
+    const singleBytes = Array.from(bytes, byte => Uint8Array.of(byte));
+    expect(await readBatches([bytes], options)).toEqual(expected);
+    expect(await readBatches(singleBytes, options)).toEqual(expected);
+    expect((await KeplerCSVLoader.parse(bytes.buffer, options)).data).toEqual(expected);
+    expect((await KeplerCSVLoader.parseText!(text, options)).data).toEqual(expected);
+  }
+
+  test.each([
+    ['semicolons in a cell', ',', 'a;b;c;d;e;f', 'a;b;c;d;e;f'],
+    ['semicolons in a quoted cell', ',', '"a;b;c;d;e;f"', 'a;b;c;d;e;f'],
+    ['pipe-separated tags', ',', 'a|b|c|d|e|f', 'a|b|c|d|e|f'],
+    [
+      'commas in a TSV address',
+      '\t',
+      '1 Main St, Apt 2, Rome, NY, US',
+      '1 Main St, Apt 2, Rome, NY, US'
+    ]
+  ])('keeps the header columns with %s', async (_, delimiter, cell, value) => {
+    const text = [
+      ['lat', 'lng', 'name'],
+      ['1', '2', cell],
+      ['3', '4', cell]
+    ]
+      .map(row => row.join(delimiter))
+      .join('\n');
+    await expectRows(text, [
+      {name: value, lat: '1', lng: '2'},
+      {name: value, lat: '3', lng: '4'}
+    ]);
+  });
+
+  test.each([',', '\t', ';', '|'])('reads files separated by %j', async delimiter => {
+    const expected = [{name: 'é', lat: '1', lng: '2'}];
+    const join = (header: string[], newline = '\n') =>
+      [header, ['é', '1', '2']].map(row => row.join(delimiter)).join(newline);
+    const header = ['name', 'lat', 'lng'];
+    await expectRows(join(header), expected);
+    await expectRows(join(['"name"', '"lat"', '"lng"']), expected);
+
+    // File import also accepts CRLF and skips blank lines before the header.
+    const encoder = new TextEncoder();
+    expect(await readBatches([encoder.encode(join(header, '\r\n'))])).toEqual(expected);
+    expect(await readBatches([encoder.encode(`\n \n${join(header)}`)])).toEqual(expected);
+  });
+
+  test('ignores delimiters, escaped quotes and line breaks inside quoted header names', async () => {
+    await expectRows('"a,b,c,d ""x"", e\nf";lat\n1;2', [{'a,b,c,d "x", e\nf': '1', lat: '2'}]);
+  });
+
+  test('detects the delimiter after a byte order mark', async () => {
+    const bytes = new TextEncoder().encode('\uFEFF"a,b,c";lat\n1;2');
+    const expected = [{'a,b,c': '1', lat: '2'}];
+    expect(await readBatches([bytes.slice(0, 2), bytes.slice(2)])).toEqual(expected);
+    expect((await KeplerCSVLoader.parse(bytes.buffer)).data).toEqual(expected);
+  });
+
+  test('uses an explicit delimiter from the caller', async () => {
+    const options = {csv: {delimiter: ';'}};
+    await expectRows('a,b,c;d\n1;2', [{'a,b,c': '1', d: '2'}], options);
+  });
+
+  test('reads single-column and empty files', async () => {
+    await expectRows('tags\na;b;c;d\ne;f;g;h', [{tags: 'a;b;c;d'}, {tags: 'e;f;g;h'}]);
+    expect(await readBatches([])).toEqual([]);
+    expect(await readBatches([new Uint8Array()])).toEqual([]);
   });
 });
