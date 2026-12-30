@@ -108,7 +108,7 @@ The panel is arranged like this:
 | Point, MultiPoint | Average position |
 | GeometryCollection | Uses its polygons, or its lines if it has no polygons, or its points |
 
-Centroids are calculated on longitude and latitude as planar coordinates. The centroid of a concave shape can fall outside it. An edge longer than 180° of longitude is treated as crossing the antimeridian, unless it runs around the whole world. The parts of a multi-part geometry are placed next to each other across the antimeridian when that makes the geometry narrower.
+Centroids are calculated on longitude and latitude as planar coordinates. The centroid of a concave shape can fall outside it. An edge longer than 180° of longitude is treated as crossing the antimeridian, unless it runs around the whole world. The parts of a multi-part geometry are placed next to each other across the antimeridian when they meet there, or when the whole geometry then fits within 180° of longitude. Other distant parts, such as overseas territories, keep their longitudes.
 
 Rows without a valid geometry are kept with empty coordinates.
 

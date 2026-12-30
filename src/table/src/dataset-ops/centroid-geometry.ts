@@ -226,8 +226,9 @@ function normalizeLongitude(lng: number): number {
 }
 
 /**
- * Place the parts next to each other on the globe by leaving out the widest stretch of longitude
- * that has none of them. Parts move as a whole and by full turns, so their shape is kept.
+ * Move whole parts by full turns so that parts on both sides of the antimeridian are next to each
+ * other. This applies when parts meet at the antimeridian, or when all parts then fit within half
+ * of the globe. Otherwise distant parts, like overseas territories, stay between -180 and 180.
  */
 function arrangeParts(parts: Part[]): Part[] {
   if (parts.length < 2) {
@@ -242,24 +243,25 @@ function arrangeParts(parts: Part[]): Part[] {
   const sorted = parts
     .map(part => moveBy(part, -360 * Math.floor((part.west + 180) / 360)))
     .sort((a, b) => a.west - b.west);
+  const east = sorted.reduce((max, part) => Math.max(max, part.east), -Infinity);
 
   // Start with the gap across the antimeridian, which needs no change and wins a tie.
-  let covered = sorted.reduce((east, part) => Math.max(east, part.east), -Infinity) - 360;
-  let widestGap = -Infinity;
+  let covered = east - 360;
+  let widestGap = sorted[0].west - covered;
   let first = 0;
+  const isMeeting = east > 180 || widestGap <= 0;
   sorted.forEach((part, index) => {
     const gap = part.west - covered;
-    if (index === 0 || (gap > 0 && gap > widestGap)) {
+    if (gap > widestGap) {
       widestGap = gap;
       first = index;
     }
     covered = Math.max(covered, part.east);
   });
-  if (widestGap <= 0) {
-    // The parts cover every longitude, so keep the ordinary layout from -180 to 180.
-    return parts.map(part => moveBy(part, normalizeLongitude(part.lng) - part.lng));
+  if (widestGap >= 180 || (isMeeting && widestGap > 0)) {
+    return sorted.map((part, index) => (index < first ? moveBy(part, 360) : part));
   }
-  return sorted.map((part, index) => (index < first ? moveBy(part, 360) : part));
+  return parts.map(part => moveBy(part, normalizeLongitude(part.lng) - part.lng));
 }
 
 function getWeightedCentroid(parts: Part[]): LngLat {

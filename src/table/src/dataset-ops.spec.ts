@@ -2389,6 +2389,33 @@ describe('centroids engine', () => {
       polygon(ring([176, 0], [180, 0], [-180, 2], [176, 2])),
       [178, 1]
     ],
+    // The widest empty longitudes are not at the antimeridian, but no part reaches it
+    [
+      'distant parts that do not meet at the antimeridian',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [ring([-5, 42], [7, 42], [7, 50], [-5, 50])],
+          [ring([164, -22], [166, -22], [166, -20], [164, -20])],
+          [ring([-150, -18], [-149, -18], [-149, -16], [-150, -16])]
+        ]
+      },
+      [(96 * 1 + 4 * 165 + 2 * -149.5) / 102, (96 * 46 + 4 * -21 + 2 * -17) / 102]
+    ],
+    [
+      'points around the world',
+      {
+        type: 'MultiPoint',
+        coordinates: [
+          [-160, 20],
+          [-74, 40],
+          [0, 50],
+          [140, 35],
+          [150, -35]
+        ]
+      },
+      [56 / 5, 22]
+    ],
     // Lengths of 360 around 0 and 300 around -50 leave no empty longitude
     [
       'lines that cover every longitude',
