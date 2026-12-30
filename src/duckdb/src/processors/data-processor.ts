@@ -205,8 +205,8 @@ export function consolidateFieldTypes(fields, schema) {
 function toCSVRow(row: unknown[]): string {
   return `${row
     .map(r => {
-      const rToStr = notNullorUndefined(r) ? String(r).replace(/"/g, '\\"') : '';
-      return rToStr.includes(',') ? `"${rToStr}"` : rToStr;
+      const rToStr = notNullorUndefined(r) ? String(r) : '';
+      return /[",\r\n]/.test(rToStr) ? `"${rToStr.replace(/"/g, '""')}"` : rToStr;
     })
     .join(',')}\n`;
 }
@@ -235,9 +235,11 @@ async function sniffCsvSchema(sample: RowData) {
 
   // https://duckdb.org/docs/data/csv/auto_detection.html
   // Without BIGINT and DOUBLE, large integers and decimals are detected as 32-bit FLOAT.
+  // Without new_line, a CRLF inside a header is taken for the row separator and detection fails.
   const result = await c.query(`
         FROM sniff_csv('${fileName}-${generateHashId}.csv', 
         sample_size = 500,
+        new_line = '\\n',
         auto_type_candidates = ['DOUBLE', 'BIGINT', 'INTEGER', 'TIMESTAMP', 'DATE', 'TIME', 'VARCHAR', 'BOOLEAN']);
     `);
 
