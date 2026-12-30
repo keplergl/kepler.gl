@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import {ascending} from 'd3-array';
+
 import type {AggregatedBin, ColorMap} from '@kepler.gl/types';
 import {naturalBreaks} from '@kepler.gl/utils';
 import {appendAggregationCountLabels} from './aggregation-count-labels';
@@ -49,9 +51,9 @@ export function buildAggregatedBinMap(
 ): Record<number, AggregatedBin> {
   const bins: Record<number, AggregatedBin> = {};
   for (let i = 0; i < binCount; i++) {
-    const val = binValues[i];
-    const count = aggregator?.getBin?.(i)?.count ?? 0;
-    bins[i] = {i, value: val, counts: count};
+    const bin = aggregator?.getBin?.(i);
+    // The aggregator returns the category itself, and binValues only its index.
+    bins[i] = {i, value: bin?.value?.[0] ?? binValues[i], counts: bin?.count ?? 0};
   }
   return bins;
 }
@@ -115,6 +117,38 @@ export function classifyBinsByCustomBreaks(
   stateColors.attribute = classifiedAttr;
 }
 
+/**
+ * Find the category of every bin. Returns the sorted categories, which is the domain of an
+ * ordinal scale, and the position of each bin in that domain (NaN for an empty bin).
+ * Bin values are typed as numbers, but the mode of a text field is text.
+ */
+function getOrdinalBins(aggregatedBins: Record<number, AggregatedBin>): {
+  domain: number[];
+  positions: Float32Array;
+} {
+  const values = Object.values(aggregatedBins).map(bin => bin.value);
+  // An emptied bin has the value NaN.
+  const isEmpty = (value: unknown) => typeof value === 'number' && !Number.isFinite(value);
+  const domain = [...new Set(values.filter(value => !isEmpty(value)))].sort(ascending);
+  const positionByValue = new Map(domain.map((value, position) => [value, position]));
+  return {domain, positions: Float32Array.from(values, v => positionByValue.get(v) ?? NaN)};
+}
+
+/**
+ * Give each category its own color, and start over when there are more categories than colors.
+ * d3.scaleOrdinal, which draws the legend, does the same. deck.gl's ordinal scale instead
+ * stretches the categories over the whole palette.
+ */
+function classifyOrdinalBins(stateColors: any, positions: Float32Array, numColors: number): void {
+  const attribute = {
+    value: positions.map(position => position % numColors),
+    type: 'float32',
+    size: 1
+  };
+  stateColors.input = attribute;
+  stateColors.attribute = attribute;
+}
+
 // ---------------------------------------------------------------------------
 // Shared _onAggregationUpdate / renderLayers logic for ScaleEnhanced* layers
 // ---------------------------------------------------------------------------
@@ -154,7 +188,7 @@ export function enrichedAggregationUpdate(layer: any, ParentClass: any, channel:
   const binValues = result?.value as Float32Array | undefined;
   if (!binValues || aggregator.binCount <= 0) return;
 
-  const rawColorBinValues = Float32Array.from(binValues.subarray(0, aggregator.binCount));
+  let rawColorBinValues = Float32Array.from(binValues.subarray(0, aggregator.binCount));
   const domain = aggregator.getResultDomain(0);
   const aggregatedBins = buildAggregatedBinMap(binValues, aggregator.binCount, aggregator);
 
@@ -164,7 +198,13 @@ export function enrichedAggregationUpdate(layer: any, ParentClass: any, channel:
 
   let enrichedDomain = domain;
   let jenksColorMapCache: JenksColorMapCache | null = null;
-  if (props.colorScaleType === 'quantile') {
+  if (props.ordinalScale) {
+    const ordinalBins = getOrdinalBins(aggregatedBins);
+    enrichedDomain = ordinalBins.domain;
+    // The colors follow the category positions, also when the palette changes later.
+    rawColorBinValues = ordinalBins.positions;
+    classifyOrdinalBins(layer.state.colors, rawColorBinValues, props.colorRange.length);
+  } else if (props.colorScaleType === 'quantile') {
     enrichedDomain = Array.from(binValues)
       .slice(0, aggregator.binCount)
       .filter(Number.isFinite)
@@ -202,7 +242,9 @@ export function enrichedRenderLayers(layer: any, ParentClass: any): any {
   const props = layer.getCurrentLayer().props;
   const {colors, rawColorBinValues, aggregator, jenksColorMapCache} = layer.state;
   if (colors && rawColorBinValues && aggregator?.binCount > 0) {
-    if (props.colorMap) {
+    if (props.ordinalScale) {
+      classifyOrdinalBins(colors, rawColorBinValues, props.colorRange.length);
+    } else if (props.colorMap) {
       classifyBinsByCustomBreaks(colors, aggregator.binCount, props.colorMap, rawColorBinValues);
     } else if (props.jenksScale) {
       const k = Array.isArray(props.colorRange) ? props.colorRange.length : 0;
