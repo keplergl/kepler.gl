@@ -449,11 +449,8 @@ const MapLegendPanelComponent = ({
 
   const onClick = useCallback(() => {
     onClickControlBtn?.();
-    if (mapControls?.mapDraw?.active) {
-      onToggleMapControl('mapDraw');
-    }
     onToggleMapControl('mapLegend');
-  }, [onClickControlBtn, onToggleMapControl, mapControls]);
+  }, [onClickControlBtn, onToggleMapControl]);
   const onCloseClick = useCallback(
     e => {
       e.preventDefault();

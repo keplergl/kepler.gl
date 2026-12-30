@@ -18,7 +18,7 @@ Draw on Map lets you sketch points, lines, polygons, rectangles, circles, and la
 
 Click the **Draw on Map** button in the map controls (top right of the map). A menu of drawing tools appears.
 
-Press **Escape** while a draw tool is active to return to **Select**. Opening the annotations panel or measuring a distance turns drawing off. Opening the view, split map, or language menu does not.
+Press **Escape** while a draw tool is active to return to **Select**. Opening the annotations panel or measuring a distance turns drawing off. Opening the legend or the view, split map, or language menu does not.
 
 ## Drawing tools
 
