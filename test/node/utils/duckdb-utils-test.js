@@ -732,7 +732,13 @@ test('duckdb-utils -> quoteTableName with file names that contain quotes', t => 
     t.equal(quoteTableName(expected), expected, `should keep ${expected} unchanged`);
   });
 
-  ['"my ""best"" file.csv"', '"main"."my ""best"" file.csv"', 'main."data.csv"'].forEach(name => {
+  [
+    '"my ""best"" file.csv"',
+    '"main"."my ""best"" file.csv"',
+    'main."data.csv"',
+    // SQL allows spaces around the dots.
+    'main . "data.csv"'
+  ].forEach(name => {
     t.equal(quoteTableName(name), name, `should keep valid name ${name} unchanged`);
   });
 

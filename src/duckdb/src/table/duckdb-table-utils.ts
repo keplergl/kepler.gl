@@ -88,7 +88,7 @@ export function getDuckDBColumnTypesMap(columns: DuckDBColumnDesc[]) {
 
 // A quoted identifier, with "" as the escaped quote, or an unquoted one.
 const IDENTIFIER = '(?:"(?:[^"]|"")+"|[A-Za-z_\\u0080-\\uffff][\\w$\\u0080-\\uffff]*)';
-const QUALIFIED_NAME = new RegExp(`^${IDENTIFIER}(?:\\.${IDENTIFIER})*$`);
+const QUALIFIED_NAME = new RegExp(`^${IDENTIFIER}(?:\\s*\\.\\s*${IDENTIFIER})*$`);
 
 /**
  * Quotes a table name for safe SQL usage.
