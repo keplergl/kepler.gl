@@ -115,6 +115,60 @@ describe('vis state updaters', () => {
     drainTasksForTesting();
   });
 
+  describe('layer type change', () => {
+    test.each(['heatmap', 'hexagon', 'grid', 'cluster'])(
+      'keeps the polygon filter when a point layer becomes a %s',
+      newType => {
+        const {state} = withPolygonFilter();
+        expect(filteredRows(state)).toEqual({a: [0, 1]});
+
+        const next = reduce(state, VisStateActions.layerTypeChange(state.layers[0], newType));
+
+        const [changed, other] = next.layers;
+        expect(changed.type).toBe(newType);
+        expect(next.filters[0].layerId).toEqual([changed.id]);
+        expect(filteredRows(next)).toEqual({[changed.id]: [0, 1]});
+        expect(other).toBe(state.layers[1]);
+      }
+    );
+
+    test('filters by both ends once a point layer that becomes a line has its columns', () => {
+      // The last row starts inside the polygon and ends outside of it.
+      const ends = ['lat2,lng2', '37.1,-122.1', '37.2,-122.2', '37.3,-122.3', '10,10'];
+      const csv = `${CSV}\n37.4,-122.4,4,2024-01-04 00:00:00`
+        .split('\n')
+        .map((row, i) => `${row},${ends[i]}`);
+      let state = withDataset(createState(), 'points', csv.join('\n'));
+      const sketch = polygon('area');
+      state = reduce(state, VisStateActions.setFeatures([sketch]));
+      state = reduce(state, VisStateActions.setPolygonFilterLayer(state.layers[0], sketch));
+      expect(filteredRows(state)).toEqual({a: [0, 1, 3]});
+
+      state = reduce(state, VisStateActions.layerTypeChange(state.layers[0], 'line'));
+      const [line] = state.layers;
+      const column = (name: string) => ({
+        value: name,
+        fieldIdx: state.datasets.points.getColumnFieldIdx(name)
+      });
+      const next = reduce(
+        state,
+        VisStateActions.layerConfigChange(line, {
+          columns: {
+            ...line.config.columns,
+            lat0: column('lat'),
+            lng0: column('lng'),
+            lat1: column('lat2'),
+            lng1: column('lng2')
+          }
+        })
+      );
+
+      expect(next.layers[0].hasAllColumns()).toBe(true);
+      expect(filteredRows(next)).toEqual({[line.id]: [0, 1]});
+      expect(next.layerData[0].data).toHaveLength(2);
+    });
+  });
+
   describe('layer validity', () => {
     test('hides an invalid layer and computes its data again when it is revalidated', () => {
       const state = createState();

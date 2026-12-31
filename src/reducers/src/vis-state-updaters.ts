@@ -783,11 +783,15 @@ export function layerConfigChangeUpdater(
       : stateWithDataId;
   }
 
+  // A type change can leave columns to pick. No row passes a polygon filter until then.
+  const isWaitingForColumns =
+    !oldLayer.hasAllColumns() &&
+    !state.datasets[oldLayer.config.dataId as string]?.filteredIndexByLayer?.[oldLayer.id]?.length;
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
   let newState = state;
   const {dataId} = newLayer.config;
   const polygon =
-    getApplicationConfig().enablePolygonFilteredLayerDomains &&
+    (getApplicationConfig().enablePolygonFilteredLayerDomains || isWaitingForColumns) &&
     dataId &&
     (props.includes('columns') || props.includes('columnMode')) &&
     state.filters.find(
@@ -1266,6 +1270,42 @@ function maybeFitManualLayerBounds(
 }
 
 /**
+ * Polygon filters target layers by id. Point them at the layer that replaces `state.layers[idx]`,
+ * and filter its dataset again: which rows are inside depends on the layer type.
+ */
+function movePolygonFiltersToLayer(state: VisState, idx: number, newLayer: Layer): VisState {
+  const oldId = state.layers[idx]?.id;
+  const isTargeted = (filter: Filter) =>
+    filter.type === FILTER_TYPES.polygon && filter.layerId?.includes(oldId);
+  const {dataId} = newLayer.config;
+  const dataset = dataId ? state.datasets[dataId] : undefined;
+  if (!oldId || !dataId || !dataset || !state.filters.some(isTargeted)) {
+    return state;
+  }
+
+  // These polygon predicates read parsed geometry or cached centroids from the layer.
+  if (
+    newLayer.hasAllColumns() &&
+    (polygonFilterDependsOnLayerMeta(newLayer) || newLayer.type === LAYER_TYPES.hexagonId)
+  ) {
+    newLayer.updateLayerMeta(dataset, newLayer.getPositionAccessor(dataset.dataContainer, dataset));
+  }
+
+  const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
+  const filters = state.filters.map(filter =>
+    isTargeted(filter)
+      ? {...filter, layerId: filter.layerId?.map(id => (id === oldId ? newLayer.id : id))}
+      : filter
+  );
+  const datasets = applyFiltersToDatasets([dataId], state.datasets, filters, layers);
+  const {filters: filtersWithPlots} = updateFilterPlotsAfterFiltering(
+    {...state, layers, filters, datasets},
+    [dataId]
+  );
+  return {...state, filters: filtersWithPlots, datasets};
+}
+
+/**
  * Update layer type. Previews layer config will be copied if applicable.
  * @memberof visStateUpdaters
  * @public
@@ -1285,6 +1325,7 @@ export function layerTypeChangeUpdater(
     Console.error(`${newType} is not a valid layer type`);
     return state;
   }
+  let stateWithFilters = state;
   let newLayer = new state.layerClasses[newType]({
     // keep old layer lable and isConfigActive
     label: oldLayer.config.label,
@@ -1364,13 +1405,14 @@ export function layerTypeChangeUpdater(
         });
       }
     }
-    newLayer.updateLayerDomain(state.datasets);
+    stateWithFilters = movePolygonFiltersToLayer(state, idx, newLayer);
+    newLayer.updateLayerDomain(stateWithFilters.datasets);
   }
 
   const {clicked, hoverInfo} = state;
 
   let newState = {
-    ...state,
+    ...stateWithFilters,
     clicked: isPickFromLayer(oldLayer, clicked) ? undefined : clicked,
     hoverInfo: isPickFromLayer(oldLayer, hoverInfo) ? undefined : hoverInfo
   };
