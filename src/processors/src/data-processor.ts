@@ -54,25 +54,73 @@ function getRowParser(delimiter: string): (raw: string) => string[][] {
   return dsvFormat(delimiter).parseRows;
 }
 
+const DELIMITER_SAMPLE_ROWS = 10;
+const DELIMITER_SAMPLE_LENGTH = 1e6;
+
+type DelimiterCount = {count: number; isValid: boolean};
+
 /**
- * Detect the delimiter used in a DSV string by checking the first line.
- * Returns the delimiter that produces the most columns (minimum 2).
- * Falls back to comma if no delimiter produces multiple columns.
+ * Count a delimiter in the first non-blank records, ignoring quoted text.
+ * A record is invalid if its quotes do not fit the delimiter.
+ */
+function countDelimiter(text: string, delimiter: string, maxRecords: number): DelimiterCount[] {
+  const records: DelimiterCount[] = [];
+  let record = {count: 0, isValid: true};
+  let isBlank = true;
+  let isQuoted = false;
+  let isValueStart = true;
+  let isAfterQuote = false;
+
+  for (let i = text[0] === '\uFEFF' ? 1 : 0; i < text.length; i++) {
+    const char = text[i];
+    if (isQuoted) {
+      isQuoted = char !== '"';
+      isAfterQuote = !isQuoted;
+    } else if (char === '\n' || char === '\r') {
+      if (!isBlank && records.push(record) === maxRecords) return records;
+      record = {count: 0, isValid: true};
+      isBlank = true;
+      isValueStart = true;
+      isAfterQuote = false;
+    } else {
+      // Outside quoted text, a quote opens a value or continues an escaped quote.
+      isQuoted = char === '"' && (isValueStart || isAfterQuote);
+      isValueStart = char === delimiter;
+      if (isValueStart) record.count++;
+      else if (isAfterQuote && !isQuoted) record.isValid = false;
+      isAfterQuote = false;
+      // A tab can separate empty values.
+      if (char.trim() || char === '\t') isBlank = false;
+    }
+  }
+  if (isQuoted) record.isValid = false;
+  if (!isBlank) records.push(record);
+  return records;
+}
+
+/**
+ * Detect the delimiter used in a DSV string from its header.
+ * If the header contains several delimiters, prefers those that fit its quotes,
+ * then the one that splits most of the first rows into as many columns as the
+ * header, then the one that produces the most columns.
+ * Falls back to comma if the header contains no delimiter.
  */
 export function detectDelimiter(rawData: string): string {
-  const newlineIdx = rawData.indexOf('\n');
-  const firstLine = newlineIdx === -1 ? rawData : rawData.slice(0, newlineIdx);
-  if (!firstLine) return ',';
-
+  const sample = rawData.slice(0, DELIMITER_SAMPLE_LENGTH);
   let bestDelimiter = ',';
-  let bestCount = 1;
+  let bestScore = [0, 0, 0];
 
   for (const delimiter of SUPPORTED_DELIMITERS) {
-    const parsed = getRowParser(delimiter)(firstLine);
-    const count = parsed[0]?.length || 0;
-    if (count > bestCount) {
-      bestCount = count;
-      bestDelimiter = delimiter;
+    const [header, ...rows] = countDelimiter(sample, delimiter, DELIMITER_SAMPLE_ROWS + 1);
+    if (header?.count) {
+      const matches = rows.filter(row => row.isValid && row.count === header.count).length;
+      // Compare shares: line breaks in quoted cells give other delimiters more rows.
+      const score = [Number(header.isValid), matches / (rows.length || 1), header.count];
+      const firstDifference = score.findIndex((value, i) => value !== bestScore[i]);
+      if (score[firstDifference] > bestScore[firstDifference]) {
+        bestDelimiter = delimiter;
+        bestScore = score;
+      }
     }
   }
 

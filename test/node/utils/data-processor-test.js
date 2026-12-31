@@ -582,6 +582,100 @@ test('Processor -> detectDelimiter -> ambiguous cases', t => {
   t.end();
 });
 
+test('Processor -> processCsvData -> quoted headers', t => {
+  for (const delimiter of [',', '\t', ';', '|']) {
+    const join = rows => rows.map(row => row.join(delimiter)).join('\n');
+    const quoted = processCsvData(
+      join([
+        ['"name"', '"lat"', '"lng"'],
+        ['a', '1', '2']
+      ])
+    );
+    t.deepEqual(
+      quoted.fields.map(f => f.name),
+      ['name', 'lat', 'lng'],
+      `should split a fully quoted header on ${JSON.stringify(delimiter)}`
+    );
+    t.deepEqual(quoted.rows, [['a', 1, 2]], 'should split the rows too');
+
+    const multiline = processCsvData(
+      join([
+        ['"say ""a,b;c|d""\n(x\ty)"', 'lat'],
+        ['a', '1']
+      ])
+    );
+    t.deepEqual(
+      multiline.fields.map(f => f.name),
+      ['say "a,b;c|d"\n(x\ty)', 'lat'],
+      'should ignore delimiters, quotes and line breaks inside a quoted name'
+    );
+    t.deepEqual(multiline.rows, [['a', 1]], 'should read the rows below a multiline header');
+  }
+
+  t.end();
+});
+
+test('Processor -> processCsvData -> header names with other delimiters', t => {
+  for (const [delimiter, header] of [
+    ['\t', ['name', 'lat, deg', 'area, km2']],
+    [';', ['name', 'lat, deg', 'area, km2, est']],
+    [',', ['a;b;c;d', 'lat', 'area']]
+  ]) {
+    // A few cells also contain the other delimiter.
+    const rows = [
+      ['x', '1', '2'],
+      ['y, z', '3', '4'],
+      ['w', '5', '6']
+    ];
+    const quote = value => (value.includes(delimiter) ? `"${value}"` : value);
+    const text = [header, ...rows].map(row => row.map(quote).join(delimiter)).join('\n');
+    const result = processCsvData(text);
+    t.deepEqual(
+      result.fields.map(f => f.name),
+      header,
+      `should keep the columns separated by ${JSON.stringify(delimiter)}`
+    );
+    t.deepEqual(
+      result.rows,
+      rows.map(([name, ...values]) => [name, ...values.map(Number)]),
+      'should keep the cells'
+    );
+  }
+
+  t.equal(
+    detectDelimiter('tags\na;b;c;d\ne;f;g;h'),
+    ',',
+    'should not use a delimiter that a single-column header does not contain'
+  );
+
+  t.end();
+});
+
+test('Processor -> detectDelimiter -> unquoted quotes and unnamed columns', t => {
+  t.equal(
+    detectDelimiter('Length,"inches\tlat\tlng\nP1\t40\t5'),
+    '\t',
+    'should read a quote within a tab-separated name as text'
+  );
+  t.equal(
+    detectDelimiter('"name";"lat, deg";"area, km2"'),
+    ';',
+    'should not split on a delimiter inside quoted names'
+  );
+  t.equal(
+    detectDelimiter('id|lat, deg|note\n1|2|"a, b\nc, d\ne, f"'),
+    '|',
+    'should not count the lines of a quoted cell as rows'
+  );
+  t.equal(
+    detectDelimiter('\t\nAlice, Smith, Jr\t12'),
+    '\t',
+    'should detect tab from a header of unnamed columns'
+  );
+
+  t.end();
+});
+
 test('Processor -> detectDelimiter -> trailing and leading whitespace', t => {
   t.equal(
     detectDelimiter('  a\tb\tc  \n  1\t2\t3  '),
