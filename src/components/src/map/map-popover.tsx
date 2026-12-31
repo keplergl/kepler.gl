@@ -3,8 +3,10 @@
 
 import React, {useState, useCallback, useContext} from 'react';
 import styled from 'styled-components';
+import classnames from 'classnames';
 import MapPopoverContentFactory from './map-popover-content';
 import {Pin, ArrowLeft, ArrowRight, CursorPoint, Edit} from '../common/icons';
+import {Button} from '../common/styled-components';
 import {injectIntl, IntlShape} from 'react-intl';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {RootContext} from '../context';
@@ -141,19 +143,6 @@ const StyledIcon = styled.div`
 
   &:hover {
     cursor: pointer;
-    color: ${props => props.theme.linkBtnColor};
-  }
-`;
-
-const StyledIconButton = styled.button<{$active: boolean}>`
-  display: flex;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  color: ${props => (props.$active ? props.theme.linkBtnActColor : props.theme.activeColor)};
-
-  &:hover {
     color: ${props => props.theme.linkBtnColor};
   }
 `;
@@ -366,8 +355,7 @@ export default function MapPopoverFactory(
     featureCollection,
     charts,
     datasets,
-    onUpdateDatasetRows,
-    intl
+    onUpdateDatasetRows
   }) => {
     const [horizontalPlacement, setHorizontalPlacement] = useState('start');
     const moveLeft = () => setHorizontalPlacement('end');
@@ -439,17 +427,17 @@ export default function MapPopoverFactory(
                   <Pin height="16px" />
                 </StyledIcon>
                 {editableRow ? (
-                  <StyledIconButton
+                  <Button
+                    small
+                    secondary
                     type="button"
-                    className="popover-edit"
-                    $active={isEditing}
+                    className={classnames('popover-edit', {active: isEditing})}
                     aria-pressed={isEditing}
-                    aria-label={intl.formatMessage({id: 'mapPopover.editValues'})}
-                    title={intl.formatMessage({id: 'mapPopover.editValues'})}
                     onClick={() => setIsEditing(!isEditing)}
                   >
-                    <Edit height="16px" />
-                  </StyledIconButton>
+                    <Edit height="14px" aria-hidden="true" />
+                    <FormattedMessage id="mapPopover.editValues" />
+                  </Button>
                 ) : null}
                 {horizontalPlacement === 'end' && (
                   <StyledIcon className="popover-arrow-right" onClick={moveRight}>

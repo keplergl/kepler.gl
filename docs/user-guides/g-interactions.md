@@ -55,7 +55,7 @@ Tip: click a point to pin the tooltip info to the map. To unpin the tooltip, pre
 
 Editing is on by default. Applications turn it off with `initApplicationConfig({enableValueEditing: false})`.
 
-Pin a tooltip and click the pencil to edit the fields it shows. Press Enter or click elsewhere to save a value, or Escape to discard it. Clear the input to empty the cell. Colors, sizes and filters update right away, and undo restores the previous value.
+Pin a tooltip and click **Edit values** to edit the fields it shows. Press Enter or click elsewhere to save a value, or Escape to discard it. Clear the input to empty the cell. Colors, sizes and filters update right away, and undo restores the previous value.
 
 Edits change the data in the map, not the original file. They are included when you save or export the map with its data.
 
