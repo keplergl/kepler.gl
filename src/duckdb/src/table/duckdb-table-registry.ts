@@ -10,6 +10,8 @@ type SqlTableEntry = {
   /** Dataset label the name was made from. Undefined for a table Kepler did not create. */
   label?: string;
   datasetId?: string;
+  /** Id of the DuckDB table that holds the dataset's rows in the order the map has them. */
+  tableId?: number;
   users: Set<SqlTable>;
   /** Users that refer to the table by its exact name. It can't be renamed while there are any. */
   pins: Set<SqlTable>;
@@ -31,6 +33,27 @@ function getEntries(db: DatabaseAdapter): Map<string, SqlTableEntry> {
     registries.set(db, entries);
   }
   return entries;
+}
+
+/**
+ * DuckDB's id of a table. It changes when the table is replaced or when its name or columns
+ * change, and stays the same when only rows change. Undefined if it can't be read, because
+ * datasets must load without it.
+ */
+export async function getSqlTableId(
+  c: DatabaseConnection,
+  name: string
+): Promise<number | undefined> {
+  try {
+    const result = await c.query(
+      `SELECT table_oid::INTEGER AS id FROM duckdb_tables()
+       WHERE database_name = current_database() AND schema_name = current_schema()
+         AND lower(table_name) = lower('${name.replace(/'/g, "''")}')`
+    );
+    return result.getChild('id')?.get(0) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** DuckDB identifiers are case-insensitive. */
@@ -165,12 +188,16 @@ async function passLabelOn(
   );
   if (!next?.label) return;
   try {
+    const tableId = next.tableId === undefined ? undefined : await getSqlTableId(c, next.name);
     await c.query(
       `ALTER TABLE ${quoteTableName(next.name)} RENAME TO ${quoteTableName(next.label)};`
     );
     entries.delete(toKey(next.name));
     next.name = next.label;
     entries.set(labelKey, next);
+    if (tableId !== undefined && tableId === next.tableId) {
+      next.tableId = await getSqlTableId(c, next.name);
+    }
   } catch (error) {
     // For example, a view depends on the table. It stays available under its current name.
     console.error('Renaming table failed', next.name, error);

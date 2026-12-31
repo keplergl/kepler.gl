@@ -21,7 +21,7 @@ import {
   processArrowBatches
 } from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
-import {Field} from '@kepler.gl/types';
+import {Field, ProtoDataset} from '@kepler.gl/types';
 import {
   getApplicationConfig,
   DatabaseAdapter,
@@ -61,8 +61,10 @@ import {
   setGeoArrowWKBExtension,
   restoreUnsupportedExtensions
 } from '../table/duckdb-table-utils';
+import {calculateColumnWithDuckDb, withDuckDBSourceTypes} from './calculated-column';
 import {
   claimSqlTable,
+  getSqlTableId,
   lockSqlTables,
   releaseSqlTable,
   SqlTable,
@@ -561,6 +563,11 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         console.error('Unrecognized format', format);
       }
 
+      // A table that Kepler did not fill can have any rows.
+      this.sqlTable.entry.tableId = data.duckdbTableName
+        ? undefined
+        : await getSqlTableId(c, tableName);
+
       let fields: Field[] = [];
       let cols: arrow.Vector[] = [];
 
@@ -595,6 +602,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
               : field
           );
         }
+        fields = withDuckDBSourceTypes(fields, duckDbColumns);
         cols = [...Array(compactedResult.numCols).keys()]
           .map(i => compactedResult.getChildAt(i))
           .filter(col => col) as arrow.Vector[];
@@ -642,6 +650,24 @@ export class KeplerGlDuckDbTable extends KeplerTable {
   /** Drop the dataset's SQL table, unless another dataset uses it. */
   async dispose(): Promise<void> {
     if (this.sqlTable) await releaseSqlTable(this.sqlTable);
+  }
+
+  async calculateColumn(
+    name: string,
+    expression: string,
+    apply: (data: ProtoDataset['data']) => void
+  ): Promise<void> {
+    const db = getApplicationConfig().database;
+    if (!db) throw new Error('The database is not configured properly.');
+    await calculateColumnWithDuckDb({
+      db,
+      dataset: this,
+      name,
+      expression,
+      alias: this.sqlTable?.entry.name ?? this.label,
+      sqlTable: this.sqlTable,
+      apply
+    });
   }
 
   /**

@@ -1047,6 +1047,12 @@ export default {
         '* A exportação de dados para conjuntos de dados em mosaico não é suportada'
     },
     dataTable: {
+      addColumn: 'Adicionar coluna',
+      columnName: 'Nome da coluna',
+      sqlExpression: 'Expressão SQL',
+      sqlExpressionHelp:
+        'Qualquer expressão SQL do DuckDB que retorne um valor por linha, por exemplo price / area',
+      calculating: 'Calculando...',
       show: 'Mostrar',
       allData: 'Todos os dados',
       filteredData: 'Dados filtrados',

@@ -1043,6 +1043,12 @@ export default {
         "* L'exportació de dades per a conjunts de dades en mosaic no és compatible"
     },
     dataTable: {
+      addColumn: 'Afegeix una columna',
+      columnName: 'Nom de la columna',
+      sqlExpression: 'Expressió SQL',
+      sqlExpressionHelp:
+        'Qualsevol expressió SQL de DuckDB que retorni un valor per fila, per exemple price / area',
+      calculating: 'S’està calculant...',
       show: 'Mostra',
       allData: 'Totes les dades',
       filteredData: 'Dades filtrades',

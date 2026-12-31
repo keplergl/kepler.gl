@@ -1037,6 +1037,11 @@ export default {
       tiledDatasetWarning: '* تصدير البيانات غير مدعوم لمجموعات البيانات المقسّمة إلى بلاطات'
     },
     dataTable: {
+      addColumn: 'إضافة عمود',
+      columnName: 'اسم العمود',
+      sqlExpression: 'تعبير SQL',
+      sqlExpressionHelp: 'أي تعبير SQL في DuckDB يُرجع قيمة واحدة لكل صف، مثل price / area',
+      calculating: 'جارٍ الحساب...',
       show: 'إظهار',
       allData: 'كل البيانات',
       filteredData: 'البيانات المصفّاة',
