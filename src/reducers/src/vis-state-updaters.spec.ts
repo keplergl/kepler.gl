@@ -3,7 +3,7 @@
 
 import copy from 'copy-to-clipboard';
 
-import {VisStateActions} from '@kepler.gl/actions';
+import {receiveMapConfig, VisStateActions} from '@kepler.gl/actions';
 import {createBarChart, createLayerChart, LayerChartType} from '@kepler.gl/charts';
 import {
   ANIMATION_WINDOW,
@@ -345,7 +345,7 @@ describe('vis state updaters', () => {
   });
 
   describe('layer order and groups', () => {
-    const group = (id: string, layerOrder: string[]): LayerOrderGroup => ({
+    const group = (id: string, layerOrder: VisState['layerOrder']): LayerOrderGroup => ({
       id,
       label: id,
       isVisible: true,
@@ -405,6 +405,87 @@ describe('vis state updaters', () => {
         })
       );
       expect(order(next)).toEqual(['b', 'a', 'g[]']);
+    });
+
+    describe('deleting a group', () => {
+      /** Layers inside `layerOrder` groups, with one polygon filter on `targets`. */
+      const withGroupedFilter = (targets: string[], ...layerOrder: VisState['layerOrder']) => {
+        const sketch = polygon('area');
+        let state = reduce(grouped(...layerOrder), VisStateActions.setFeatures([sketch]));
+        for (const id of targets) {
+          state = reduce(
+            state,
+            VisStateActions.setPolygonFilterLayer(
+              state.layers.find(layer => layer.id === id) as VisState['layers'][0],
+              state.filters[0]?.value ?? sketch
+            )
+          );
+        }
+        expect(state.filters.map(({layerId}) => layerId)).toEqual([targets]);
+        return state;
+      };
+      const removeGroup = (state: VisState) =>
+        reduce(state, VisStateActions.removeLayerGroup({id: 'g'}));
+      const saveAndReload = (state: VisState) => {
+        const {schema} = state;
+        const saved = JSON.parse(JSON.stringify(schema.getConfigToSave({visState: state})));
+        // A config that replaces the map would also drop the datasets loaded here.
+        return reduce(
+          {...INITIAL_VIS_STATE, datasets: createState().datasets} as VisState,
+          receiveMapConfig(schema.parseSavedConfig(saved) as any, {keepExistingConfig: true})
+        );
+      };
+
+      test('keeps the polygon of a filter on its layer as a sketch that can be saved', () => {
+        const next = removeGroup(withGroupedFilter(['a'], group('g', ['a']), 'b'));
+
+        expect(order(next)).toEqual(['b']);
+        expect(next.layers.map(({id}) => id)).toEqual(['b']);
+        const reloaded = saveAndReload(next);
+        expect(reloaded.layers.map(({id}) => id)).toEqual(['b']);
+        for (const state of [next, reloaded]) {
+          expect(state.filters).toEqual([]);
+          expect(state.editor.features).toHaveLength(1);
+          expect(state.editor.features[0]).toMatchObject({
+            id: 'area',
+            geometry: polygon('area').geometry
+          });
+          expect(getFilterIdInFeature(state.editor.features[0] as any)).toBeFalsy();
+        }
+      });
+
+      test('keeps a shared filter on the layer outside the group', () => {
+        const state = withGroupedFilter(['a', 'b'], group('g', ['a']), 'b');
+        expect(filteredRows(state)).toEqual({a: [0, 1], b: [0, 1]});
+
+        const next = removeGroup(state);
+        expect(order(next)).toEqual(['b']);
+        expect(next.filters.map(({layerId}) => layerId)).toEqual([['b']]);
+        expect(filteredRows(next)).toEqual({b: [0, 1]});
+        expect(next.editor.features).toEqual([]);
+      });
+
+      test('turns a filter on several of its layers into one sketch', () => {
+        const next = removeGroup(
+          withGroupedFilter(['a', 'b'], group('g', ['a', group('nested', ['b'])]))
+        );
+
+        expect(next.layerOrder).toEqual([]);
+        expect(next.layers).toEqual([]);
+        expect(next.filters).toEqual([]);
+        expect(next.editor.features.map(({id}) => id)).toEqual(['area']);
+      });
+
+      test('removes only the group when nothing is filtered', () => {
+        const state = grouped('b', group('outer', [group('g', ['a'])]));
+        const next = removeGroup(state);
+
+        expect(order(next)).toEqual(['b', 'outer[]']);
+        expect(next.layers).toEqual([state.layers[1]]);
+        expect(next.datasets).toBe(state.datasets);
+        expect(next.filters).toBe(state.filters);
+        expect(next.editor).toBe(state.editor);
+      });
     });
 
     test.each([
