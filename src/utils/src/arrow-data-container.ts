@@ -532,6 +532,17 @@ function decimalChunkToFloat64(chunk: arrow.Data<arrow.Decimal>): arrow.Data<arr
   return converted;
 }
 
+/** Build a record batch that keeps the schema's fields in order, even with duplicate names. */
+function createRecordBatch(schema: arrow.Schema, data: arrow.Data<arrow.Struct>) {
+  const batch = new arrow.RecordBatch(schema, data);
+  // Arrow reconciles fields by name, even for positional input. Retain the
+  // source fields when an external schema contains duplicate names.
+  schema.fields.forEach((field, i) => {
+    batch.schema.fields[i] = field;
+  });
+  return batch;
+}
+
 /**
  * Read decimal columns as Float64, like DuckDB mode does. Arrow getters return the
  * unscaled integer of a decimal, so -18.75 in a decimal(12, 2) column reads as -1875.
@@ -556,7 +567,7 @@ function castDecimalColumnsToFloat64(table: arrow.Table): arrow.Table {
           ? decimalChunkToFloat64(child as arrow.Data<arrow.Decimal>)
           : child
       );
-      return new arrow.RecordBatch(
+      return createRecordBatch(
         schema,
         arrow.makeData({type, length: data.length, nullCount: 0, children})
       );
@@ -1021,12 +1032,7 @@ export class ArrowDataContainer implements DataContainerInterface {
     // Ordinal keys let Arrow align chunks without interpreting real column names.
     const ordered = new arrow.Table(Object.fromEntries(compacted.map((column, i) => [i, column])));
     const batches = ordered.batches.map(batch => {
-      const result = new arrow.RecordBatch(schema, batch.data);
-      // Arrow reconciles fields by name, even for positional input. Retain the
-      // source fields when an external schema contains duplicate names.
-      schema.fields.forEach((field, i) => {
-        result.schema.fields[i] = field;
-      });
+      const result = createRecordBatch(schema, batch.data);
       // Validate shared dictionary identities before publishing the snapshot.
       result.dictionaries;
       return result;

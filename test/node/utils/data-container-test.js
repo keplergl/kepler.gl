@@ -1167,6 +1167,65 @@ test('ArrowDataContainer keeps decimals through batches and row edits', t => {
   t.end();
 });
 
+test('ArrowDataContainer keeps decimals next to a column with the same name', t => {
+  const amounts = decimalVector([-1875n, 250n], 2, 128);
+  const labels = arrow.vectorFromArray(['x', 'y'], new arrow.Utf8());
+  for (const [message, vectors, rows, added] of [
+    [
+      'decimal, text',
+      [amounts, labels],
+      [
+        [-18.75, 'x'],
+        [2.5, 'y']
+      ],
+      [1.5, 'z']
+    ],
+    [
+      'text, decimal',
+      [labels, amounts],
+      [
+        ['x', -18.75],
+        ['y', 2.5]
+      ],
+      ['z', 1.5]
+    ]
+  ]) {
+    const fields = vectors.map(({type}) => new arrow.Field('value', type, true));
+    const schema = new arrow.Schema(fields);
+    const batch = new arrow.RecordBatch(
+      schema,
+      arrow.makeData({
+        type: new arrow.Struct(fields),
+        length: 2,
+        nullCount: 0,
+        children: vectors.map(vector => vector.data[0])
+      })
+    );
+    fields.forEach((field, i) => {
+      batch.schema.fields[i] = field;
+    });
+    const dc = arrowContainerFromTable(new arrow.Table(schema, [batch]));
+    t.deepEqual(dc.flattenData(), rows, `${message}: values`);
+    t.deepEqual(
+      dc.getTable().batches[0].schema.fields.map(({type}) => type.typeId),
+      vectors.map(({type}) =>
+        arrow.DataType.isDecimal(type) ? arrow.Type.Float : arrow.Type.Utf8
+      ),
+      `${message}: batch schema matches the column buffers`
+    );
+    const ipc = arrow.tableFromIPC(arrow.tableToIPC(dc.getTable()));
+    t.deepEqual(
+      ipc.batches[0].data.children.map(child => Array.from(new arrow.Vector([child]))),
+      [0, 1].map(column => rows.map(row => row[column])),
+      `${message}: IPC values`
+    );
+    t.equal(dc.remove([0]), true, `${message}: should delete a row`);
+    t.equal(dc.append([added]), true, `${message}: should append a row`);
+    t.deepEqual(dc.flattenData(), [rows[1], added], `${message}: edited rows`);
+  }
+  t.end();
+});
+
 test('ArrowDataContainer row-edit keys must be exact in an Arrow Time unit', t => {
   for (const [type, values, exact, inexact] of [
     [new arrow.TimeSecond(), [43200, null], 43200, [43200.5, 43200.001]],
