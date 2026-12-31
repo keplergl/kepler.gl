@@ -64,6 +64,7 @@ import {
 import {calculateColumnWithDuckDb, withDuckDBSourceTypes} from './calculated-column';
 import {
   claimSqlTable,
+  getSqlTableId,
   lockSqlTables,
   releaseSqlTable,
   SqlTable,
@@ -562,6 +563,11 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         console.error('Unrecognized format', format);
       }
 
+      // A table that Kepler did not fill can have any rows.
+      this.sqlTable.entry.tableId = data.duckdbTableName
+        ? undefined
+        : await getSqlTableId(c, tableName);
+
       let fields: Field[] = [];
       let cols: arrow.Vector[] = [];
 
@@ -646,18 +652,21 @@ export class KeplerGlDuckDbTable extends KeplerTable {
     if (this.sqlTable) await releaseSqlTable(this.sqlTable);
   }
 
-  async calculateColumn(name: string, expression: string): Promise<ProtoDataset['data']> {
+  async calculateColumn(
+    name: string,
+    expression: string,
+    apply: (data: ProtoDataset['data']) => void
+  ): Promise<void> {
     const db = getApplicationConfig().database;
     if (!db) throw new Error('The database is not configured properly.');
-    const entry = this.sqlTable?.entry;
-    return calculateColumnWithDuckDb({
+    await calculateColumnWithDuckDb({
       db,
       dataset: this,
       name,
       expression,
-      alias: entry?.name ?? this.label,
-      // Leave tables that Kepler did not create, such as SQL query results, as they are.
-      sqlTableName: entry?.label !== undefined ? entry.name : undefined
+      alias: this.sqlTable?.entry.name ?? this.label,
+      sqlTable: this.sqlTable,
+      apply
     });
   }
 

@@ -84,7 +84,7 @@ async function createTable(sql: string, label = 'cities'): Promise<KeplerGlDuckD
 }
 
 async function addColumn(table: KeplerGlDuckDbTable, name: string, expression: string) {
-  table.updateSchema(await table.calculateColumn(name, expression));
+  await table.calculateColumn(name, expression, data => table.updateSchema(data));
 }
 
 function valuesOf(table: KeplerGlDuckDbTable, name: string) {
@@ -150,7 +150,7 @@ describe('KeplerGlDuckDbTable.calculateColumn', () => {
 
     await addColumn(table, 'text', "name || ':' || people");
     expect(valuesOf(table, 'text').slice(0, 2)).toEqual(['Oslo:10', 'Rome:20']);
-    await expect(table.calculateColumn('gone', 'upper(region)')).rejects.toThrow('region');
+    await expect(addColumn(table, 'gone', 'upper(region)')).rejects.toThrow('region');
 
     // The name is free again, although the SQL table still has the deleted column.
     await addColumn(table, 'region', 'length(name)');
@@ -172,7 +172,8 @@ describe('KeplerGlDuckDbTable.calculateColumn', () => {
   });
 
   test('keeps the SQL values of a renamed column when its old name is used again', async () => {
-    runSql('ALTER TABLE cities ADD COLUMN pop_1 INTEGER');
+    await table.dispose();
+    table = await createTable(`SELECT *, 0 AS pop_1 FROM (${CITIES})`);
     table.updateSchema(buildRenameColumnData(table, 'pop', 'people')!.data);
     await addColumn(table, 'pop', 'people + 1');
 
@@ -181,7 +182,7 @@ describe('KeplerGlDuckDbTable.calculateColumn', () => {
     expect(runSql('SELECT * FROM cities')[0]).toEqual({
       name: 'Oslo',
       region: 'north',
-      pop_1: null,
+      pop_1: 0,
       pop_2: 10,
       pop: 11
     });
@@ -205,6 +206,60 @@ describe('KeplerGlDuckDbTable.calculateColumn', () => {
     expect(Object.keys(runSql('SELECT * FROM cities')[0])).toEqual(['name', 'region', 'pop']);
   });
 
+  test('does not change a SQL table that was replaced with its rows in another order', async () => {
+    runSql('CREATE OR REPLACE TABLE cities AS FROM cities ORDER BY pop DESC');
+    await addColumn(table, 'next', 'pop + 1');
+
+    expect(valuesOf(table, 'next')).toEqual([11, 21, 31, 41, 51, 61]);
+    expect(runSql('SELECT * FROM cities')[0]).toEqual({name: 'Naples', region: 'south', pop: 60});
+  });
+
+  test('follows a SQL table that Kepler renamed', async () => {
+    runSql(`CREATE OR REPLACE TABLE imported AS ${CITIES}`);
+    const copy = new KeplerGlDuckDbTable({
+      info: {id: 'copy-id', label: 'cities', type: ''},
+      color: [0, 0, 0]
+    });
+    copy.importRowData = async () => {
+      runSql('CREATE TABLE cities_1 AS FROM imported');
+    };
+    await copy.importData({data: {fields: table.fields, rows: [{}]} as never});
+    // The label is free again, so the second dataset takes it over as its table name.
+    await table.dispose();
+    await addColumn(copy, 'next', 'cities.pop + 1');
+
+    expect(runSql('SELECT next FROM cities').map(row => row.next)).toEqual([
+      11, 21, 31, 41, 51, 61
+    ]);
+    await copy.dispose();
+  });
+
+  test('does not change the SQL table when the map rejects the column', async () => {
+    const reject = () => {
+      throw new Error('The dataset changed');
+    };
+    await expect(table.calculateColumn('next', 'pop + 1', reject)).rejects.toThrow(
+      'The dataset changed'
+    );
+    expect(Object.keys(runSql('SELECT * FROM cities')[0])).toEqual(['name', 'region', 'pop']);
+  });
+
+  test('can use columns without naming them', async () => {
+    await addColumn(table, 'next', "COLUMNS('^po.*') + 1");
+    await addColumn(table, 'largest', 'greatest(*COLUMNS(* EXCLUDE (name, region)))');
+    await addColumn(table, 'json', 'to_json(cities)');
+
+    expect(valuesOf(table, 'next')).toEqual([11, 21, 31, 41, 51, 61]);
+    expect(valuesOf(table, 'largest')).toEqual([11, 21, 31, 41, 51, 61]);
+    expect(JSON.parse(String(valuesOf(table, 'json')[0]))).toEqual({
+      name: 'Oslo',
+      region: 'north',
+      pop: 10,
+      next: 11,
+      largest: 11
+    });
+  });
+
   test.each([
     ['an empty expression', 'x', ' ', 'Enter a SQL expression'],
     ['an empty name', ' ', 'pop', 'Enter a column name'],
@@ -218,11 +273,17 @@ describe('KeplerGlDuckDbTable.calculateColumn', () => {
       'another set of rows',
       'x',
       '1) AS "x" FROM range(2) UNION ALL SELECT (pop',
-      'Could not ORDER BY'
+      'table "cities" not found'
+    ],
+    [
+      'two values for one row and none for another',
+      'x',
+      'unnest(CASE pop WHEN 10 THEN [1, 2] WHEN 20 THEN [] ELSE [3] END)',
+      'exactly one value per row'
     ],
     ['several statements', 'x', '1); DROP TABLE cities; SELECT (1', 'single SELECT']
   ])('rejects %s', async (_case, name, expression, message) => {
-    await expect(table.calculateColumn(name, expression)).rejects.toThrow(message);
+    await expect(addColumn(table, name, expression)).rejects.toThrow(message);
     expect(runSql('SELECT * FROM cities')).toHaveLength(6);
   });
 });
@@ -254,13 +315,42 @@ test('calculated columns can be timestamps', async () => {
   await table.dispose();
 });
 
+test('calculated columns read columns that were changed to timestamps on the map', async () => {
+  const table = await createTable(
+    `SELECT * FROM (VALUES
+      ('2024-01-02 03:04:05', 1704164645000::BIGINT), (NULL, NULL), ('2024-02-01 00:00:00', 1706745600000)
+    ) t(started, ended)`,
+    'trips'
+  );
+  for (const name of ['started', 'ended']) {
+    const converted = buildChangeColumnTypeData(table, name, ALL_FIELD_TYPES.timestamp);
+    table.updateSchema(converted!.payload!.data);
+  }
+  await addColumn(table, 'later', "started + INTERVAL '1 hour'");
+  await addColumn(table, 'minutes', "date_diff('minute', started, ended)");
+  await addColumn(table, 'month', 'month(ended)');
+
+  expect(valuesOf(table, 'later')[0]).toBe(Date.UTC(2024, 0, 2, 4, 4, 5));
+  expect(valuesOf(table, 'minutes')).toEqual([0, null, 0]);
+  expect(valuesOf(table, 'month')).toEqual([1, null, 2]);
+  await table.dispose();
+});
+
+test('calculated columns can use a column named like a built-in object property', async () => {
+  const table = await createTable('SELECT 1::BIGINT AS id, 1.5::DOUBLE AS "constructor"', 'parts');
+  await addColumn(table, 'next', '"constructor" + 1');
+  expect(valuesOf(table, 'next')).toEqual([2.5]);
+  await table.dispose();
+});
+
 test('calculated columns can use a dataset that has a column named rowid', async () => {
   const table = await createTable('SELECT 9 - range AS rowid FROM range(3)', 'numbers');
   await addColumn(table, 'position', 'row_number() OVER (ORDER BY rowid)');
 
   expect(valuesOf(table, 'position')).toEqual([3, 2, 1]);
+  await expect(addColumn(table, 'x', 'greatest(*COLUMNS(*))')).rejects.toThrow('Rename the column');
   await expect(
-    createTable('SELECT 1 AS a', 'other').then(t => t.calculateColumn('RowId', 'a'))
+    createTable('SELECT 1 AS a', 'other').then(t => addColumn(t, 'RowId', 'a'))
   ).rejects.toThrow('reserved');
   await table.dispose();
 });
@@ -272,5 +362,5 @@ test('calculated columns need rows', async () => {
     rows: [],
     cols: [arrow.vectorFromArray([], new arrow.Utf8())]
   } as never);
-  await expect(table.calculateColumn('b', 'a')).rejects.toThrow('no rows');
+  await expect(addColumn(table, 'b', 'a')).rejects.toThrow('no rows');
 });

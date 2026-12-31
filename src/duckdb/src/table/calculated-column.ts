@@ -9,7 +9,12 @@ import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {arrowSchemaToFields} from '@kepler.gl/processors';
 import {ColumnEditDataset, projectDatasetColumns} from '@kepler.gl/table';
 import {Field, ProtoDataset} from '@kepler.gl/types';
-import {compactArrowTable, DatabaseAdapter, DatabaseConnection} from '@kepler.gl/utils';
+import {
+  compactArrowTable,
+  DatabaseAdapter,
+  DatabaseConnection,
+  timeToUnixMilli
+} from '@kepler.gl/utils';
 
 import {
   castDuckDBTypesForKepler,
@@ -21,15 +26,20 @@ import {
   quoteTableName,
   setGeoArrowWKBExtension
 } from './duckdb-table-utils';
-import {lockSqlTables} from './duckdb-table-registry';
+import {getSqlTableId, lockSqlTables, SqlTable} from './duckdb-table-registry';
 
 /** Types that castDuckDBTypesForKepler turns into DOUBLE when a table is added to the map. */
 const NUMERIC_TYPE_STORED_AS_DOUBLE = /^(?:U?BIGINT|U?HUGEINT|DECIMAL.*)$/;
+const TEMPORAL_TYPE = /^(?:TIMESTAMP|DATE|TIME)/;
 const NESTED_TYPE = /^(?:STRUCT|MAP|UNION)\(|\]$/;
 
-/** A field that remembers the type its values had in DuckDB. */
-type DuckDBField = Field & {duckDBSourceType?: string};
+/**
+ * A field that remembers the type its values had in DuckDB, and the map type it had then.
+ * The DuckDB type no longer applies once the column is changed to another type on the map.
+ */
+type DuckDBField = Field & {duckDBSource?: {type: string; fieldType: string}};
 
+const NOT_ONE_VALUE_PER_ROW = 'The expression must return exactly one value per row.';
 const NOT_A_SINGLE_VALUE = 'The expression must return a single value, not a list or a structure.';
 
 /** DuckDB's built-in row position. A column with this name hides it. */
@@ -43,30 +53,62 @@ type CalculatedColumnProps = {
   expression: string;
   /** Name that subqueries in the expression can use to refer to the current row. */
   alias: string;
-  /** A table created by Kepler for this dataset. It receives the new column too. */
-  sqlTableName?: string;
+  /** The dataset's own SQL table. It receives the new column too if Kepler created it. */
+  sqlTable?: SqlTable;
+  /**
+   * Adds the column to the map. It gets a payload for the `updateDataset` action, with all
+   * existing columns and the new one, and throws if the map can't use it anymore.
+   */
+  apply: (data: ProtoDataset['data']) => void;
 };
 
 /**
- * Remember the DuckDB type of large integers and decimals on their fields. The map stores
- * them as DOUBLE, so the type can't be read back from the values.
+ * Remember DuckDB types that can't be read back from the map: large integers and decimals,
+ * which it stores as DOUBLE, and text or numbers that it recognized as timestamps.
  */
 export function withDuckDBSourceTypes(fields: Field[], columns: DuckDBColumnDesc[]): Field[] {
-  const types = getDuckDBColumnTypesMap(
-    columns.filter(({type}) => NUMERIC_TYPE_STORED_AS_DOUBLE.test(type))
-  );
-  if (!Object.keys(types).length) return fields;
+  const types = new Map(columns.map(({name, type}) => [name, type]));
+  const isLost = ({name, type: fieldType}: Field) => {
+    const type = types.get(name);
+    return (
+      type !== undefined &&
+      (NUMERIC_TYPE_STORED_AS_DOUBLE.test(type) ||
+        (fieldType === ALL_FIELD_TYPES.timestamp && !TEMPORAL_TYPE.test(type)))
+    );
+  };
+  if (!fields.some(isLost)) return fields;
   return fields.map(
     (field): DuckDBField =>
-      types[field.name] ? {...field, duckDBSourceType: types[field.name]} : field
+      isLost(field)
+        ? {...field, duckDBSource: {type: types.get(field.name) as string, fieldType: field.type}}
+        : field
+  );
+}
+
+/** The DuckDB type of a column, unless its type was changed on the map. */
+function getDuckDBSourceType(field: Field): string | undefined {
+  const {duckDBSource} = field as DuckDBField;
+  return duckDBSource?.fieldType === field.type ? duckDBSource.type : undefined;
+}
+
+/**
+ * Whether the expression can use columns without naming them: with COLUMNS(...), with a star
+ * such as in struct_pack(*), or with the table itself as a value, such as in to_json(cities).
+ */
+function canUseUnnamedColumns(expression: string, alias: string): boolean {
+  const table = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return (
+    /\bcolumns\b|[(,./]\s*\*/i.test(expression) ||
+    new RegExp(`(^|\\W)${table}"?(?!["\\w]|\\s*\\.)`, 'i').test(expression)
   );
 }
 
 /**
- * Columns whose name appears in the expression. This can include a column that is not used,
- * for example when its name is part of a longer one, but never misses a used one.
+ * Columns the expression can use. This can include a column that is not used, for example
+ * when its name is part of a longer one, but never misses a used one.
  */
-function findMentionedColumns(fields: Field[], expression: string): number[] {
+function findUsedColumns(fields: Field[], expression: string, alias: string): number[] {
+  if (canUseUnnamedColumns(expression, alias)) return fields.map((_, index) => index);
   const text = expression.toLowerCase();
   const indexes = fields.flatMap(({name}, index) => {
     const lowerCaseName = name.toLowerCase();
@@ -78,16 +120,37 @@ function findMentionedColumns(fields: Field[], expression: string): number[] {
   return indexes.length ? indexes : [0];
 }
 
+/**
+ * A column changed to a timestamp on the map still holds text or numbers. Read them in the
+ * format of the field, as the map does.
+ */
+function toDuckDBVector(dataset: ColumnEditDataset, index: number, vector: arrow.Vector) {
+  const field = dataset.fields[index];
+  const {isTimestamp, isDate, isTime} = arrow.DataType;
+  if (
+    field.type !== ALL_FIELD_TYPES.timestamp ||
+    getDuckDBSourceType(field) ||
+    [isTimestamp, isDate, isTime].some(isType => isType(vector.type))
+  ) {
+    return vector;
+  }
+  const times = Array.from({length: dataset.dataContainer.numRows()}, (_, row) => {
+    const time = timeToUnixMilli(dataset.dataContainer.valueAt(row, index), field.format);
+    return Number.isFinite(time) ? time : null;
+  });
+  return arrow.vectorFromArray(times, new arrow.TimestampMillisecond());
+}
+
 /** Read a map column with the DuckDB type it had before it was prepared for the map. */
 function selectMapColumn(field: Field, vector: arrow.Vector): string {
   const column = quoteColumnName(field.name);
-  const {duckDBSourceType} = field as DuckDBField;
+  const sourceType = getDuckDBSourceType(field);
   if (field.type === ALL_FIELD_TYPES.geoarrow && arrow.DataType.isBinary(vector.type)) {
     return `ST_GeomFromWKB(${column}) AS ${column}`;
   }
   // Without the cast, an integer such as 42 turns into the text "42.0".
-  if (duckDBSourceType && arrow.DataType.isFloat(vector.type)) {
-    return `CAST(${column} AS ${duckDBSourceType}) AS ${column}`;
+  if (sourceType && arrow.DataType.isFloat(vector.type)) {
+    return `CAST(${column} AS ${sourceType}) AS ${column}`;
   }
   return column;
 }
@@ -104,21 +167,36 @@ function toReadableError(error: unknown): Error {
   return new Error(message.split(/\n+LINE \d+:/)[0]);
 }
 
-/** Add the calculated values to the dataset's own SQL table, so that SQL queries can use them. */
+/**
+ * Add the calculated values to the dataset's own SQL table, so that SQL queries can use them.
+ * Rows are matched by position, so a table that was changed in the SQL editor is skipped.
+ */
 async function addColumnToSqlTable(
   c: DatabaseConnection,
-  sqlTableName: string,
+  {entry}: SqlTable,
   resultTable: string,
+  rowColumn: string,
   {name, type}: DuckDBColumnDesc,
   rowCount: number
 ): Promise<void> {
-  const table = quoteTableName(sqlTableName);
+  // Leave tables that Kepler did not create, such as SQL query results, as they are.
+  if (entry.label === undefined) return;
+  const table = quoteTableName(entry.name);
   const column = quoteColumnName(name);
   try {
+    // A table that was replaced has another id, even if it has the same rows in another order.
+    const tableId = await getSqlTableId(c, entry.name);
+    if (tableId === undefined || tableId !== entry.tableId) return;
+
+    const names = new Set(
+      (await getDuckDBColumnTypes(c, entry.name)).map(existing => existing.name.toLowerCase())
+    );
+    if (names.has(ROW_ID)) return;
+
+    // Deleted and inserted rows leave gaps in the positions.
     const stats = await c.query(
       `SELECT count(*)::INTEGER AS total, max(rowid)::INTEGER AS last FROM ${table}`
     );
-    // Rows are matched by position. Skip a table that was changed in the SQL editor.
     if (stats.getChild('total')?.get(0) !== rowCount) return;
     if (stats.getChild('last')?.get(0) !== rowCount - 1) return;
 
@@ -126,9 +204,6 @@ async function addColumnToSqlTable(
     try {
       // The SQL table keeps the old name of a column that was renamed or deleted on the map.
       // Move that column aside, because it can hold the only copy of its values in SQL.
-      const names = new Set(
-        (await getDuckDBColumnTypes(c, sqlTableName)).map(existing => existing.name.toLowerCase())
-      );
       if (names.has(name.toLowerCase())) {
         let suffix = 1;
         while (names.has(`${name}_${suffix}`.toLowerCase())) suffix++;
@@ -139,15 +214,17 @@ async function addColumnToSqlTable(
       await c.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
       await c.query(
         `UPDATE ${table} SET ${column} = result.${column} FROM ${resultTable} AS result
-         WHERE ${table}.rowid = result.rowid`
+         WHERE ${table}.rowid = result.${rowColumn}`
       );
       await c.query('COMMIT');
     } catch (error) {
       await c.query('ROLLBACK');
       throw error;
     }
+    // Changing the columns gives the table a new id.
+    entry.tableId = await getSqlTableId(c, entry.name);
   } catch (error) {
-    // The map gets its column anyway.
+    // The map has its column anyway.
     Console.warn(`Calculated column "${name}" was not added to the SQL table`, error);
   }
 }
@@ -157,7 +234,7 @@ async function addColumnToSqlTable(
  *
  * The expression runs on the columns the map holds now rather than on the dataset's SQL table,
  * because that table does not follow columns renamed, converted or deleted on the map.
- * @returns A payload for the `updateDataset` action, with all existing columns and the new one.
+ * The SQL table changes only after the map has accepted the column.
  */
 export async function calculateColumnWithDuckDb({
   db,
@@ -165,8 +242,9 @@ export async function calculateColumnWithDuckDb({
   name: rawName,
   expression,
   alias,
-  sqlTableName
-}: CalculatedColumnProps): Promise<ProtoDataset['data']> {
+  sqlTable,
+  apply
+}: CalculatedColumnProps): Promise<void> {
   const name = rawName.trim();
   if (!name) throw new Error('Enter a column name.');
   if (!expression.trim()) throw new Error('Enter a SQL expression.');
@@ -186,9 +264,10 @@ export async function calculateColumnWithDuckDb({
   if (!vectors) throw new Error('The dataset has no rows to calculate a column for.');
   const rowCount = dataset.dataContainer.numRows();
 
-  const mentioned = findMentionedColumns(dataset.fields, expression);
-  const sourceColumns = mentioned.map(index =>
-    selectMapColumn(dataset.fields[index], vectors[index])
+  const used = findUsedColumns(dataset.fields, expression, alias);
+  const usedVectors = used.map(index => toDuckDBVector(dataset, index, vectors[index]));
+  const sourceColumns = used.map((index, i) =>
+    selectMapColumn(dataset.fields[index], usedVectors[i])
   );
 
   const id = generateHashId(8);
@@ -196,8 +275,9 @@ export async function calculateColumnWithDuckDb({
   const rowColumn = `kepler_calculated_row_${id}`;
   const sourceData = new arrow.Table({
     [rowColumn]: arrow.makeVector(Int32Array.from({length: rowCount}, (_, row) => row)),
-    ...Object.fromEntries(mentioned.map(index => [dataset.fields[index].name, vectors[index]]))
+    ...Object.fromEntries(used.map((index, i) => [dataset.fields[index].name, usedVectors[i]]))
   });
+  const inputTable = `kepler_calculated_input_${id}`;
   const resultTable = `kepler_calculated_result_${id}`;
 
   const unlock = await lockSqlTables(db);
@@ -209,18 +289,35 @@ export async function calculateColumnWithDuckDb({
     }
     await c.insertArrowTable(sourceData, {name: sourceTable});
 
-    // Window functions change the row order, so sort the values back. The line breaks keep
-    // a trailing comment in the expression from hiding the rest of the query.
-    const select = `SELECT (\n${expression}\n) AS ${quoteColumnName(name)}
-      FROM (SELECT ${rowColumn}, ${sourceColumns.join(', ')} FROM ${sourceTable})
-        AS ${quoteColumnName(alias)}
-      ORDER BY ${rowColumn}`;
+    const tableAlias = quoteColumnName(alias);
+    let input = inputTable;
+    // DuckDB's own row position stays out of COLUMNS(*) and other uses of all columns.
+    let row = `${tableAlias}.${ROW_ID}`;
+    if (used.some(index => dataset.fields[index].name.toLowerCase() === ROW_ID)) {
+      if (canUseUnnamedColumns(expression, alias)) {
+        throw new Error(`Rename the column "${ROW_ID}" to use all columns in an expression.`);
+      }
+      input = `(SELECT ${rowColumn}, ${sourceColumns.join(', ')} FROM ${sourceTable})`;
+      row = rowColumn;
+    } else {
+      await c.query(
+        `CREATE TEMP TABLE ${inputTable} AS
+         SELECT ${sourceColumns.join(', ')} FROM ${sourceTable} ORDER BY ${rowColumn}`
+      );
+    }
+
+    // Window functions change the row order, so keep the row of each value. The line breaks
+    // keep a trailing comment in the expression from hiding the rest of the query.
+    const select = `SELECT ${row} AS ${rowColumn}, (\n${expression}\n) AS ${quoteColumnName(name)}
+      FROM ${input} AS ${tableAlias}`;
     // query() accepts a single SELECT, so an expression can't smuggle in other statements.
     await c.query(
       `CREATE TEMP TABLE ${resultTable} AS FROM query('${select.replace(/'/g, "''")}')`
     );
 
-    const columns = await getDuckDBColumnTypes(c, resultTable);
+    const columns = (await getDuckDBColumnTypes(c, resultTable)).filter(
+      column => column.name !== rowColumn
+    );
     if (columns.length !== 1 || NESTED_TYPE.test(columns[0].type)) {
       throw new Error(NOT_A_SINGLE_VALUE);
     }
@@ -229,27 +326,32 @@ export async function calculateColumnWithDuckDb({
         "The map can't show intervals. Return a number instead, for example date_diff('minute', start_time, end_time)."
       );
     }
-    const result = await c.query(
-      `${castDuckDBTypesForKepler(resultTable, columns)} ORDER BY rowid`
+    // unnest() can return several values for one row and none for another.
+    const stats = await c.query(
+      `SELECT count(*)::INTEGER AS total, count(DISTINCT ${rowColumn})::INTEGER AS rows
+       FROM ${resultTable}`
     );
-    if (result.numRows !== rowCount) {
-      throw new Error(
-        `The expression must return one value per row, but it returned ${result.numRows} values for ${rowCount} rows.`
-      );
+    if (
+      stats.getChild('total')?.get(0) !== rowCount ||
+      stats.getChild('rows')?.get(0) !== rowCount
+    ) {
+      throw new Error(NOT_ONE_VALUE_PER_ROW);
     }
+    const result = await c.query(
+      `${castDuckDBTypesForKepler(resultTable, columns)} ORDER BY ${rowColumn}`
+    );
     setGeoArrowWKBExtension(result, columns);
     const compacted = compactArrowTable(result);
     const [field] = arrowSchemaToFields(compacted, getDuckDBColumnTypesMap(columns));
 
-    if (sqlTableName && !dataset.fields.some(({name}) => name.toLowerCase() === ROW_ID)) {
-      await addColumnToSqlTable(c, sqlTableName, resultTable, columns[0], rowCount);
-    }
-
-    return {
+    apply({
       ...existing,
       fields: [...existing.fields, ...withDuckDBSourceTypes([field], columns)],
       cols: [...vectors, compacted.getChildAt(0) as arrow.Vector]
-    };
+    });
+    if (sqlTable) {
+      await addColumnToSqlTable(c, sqlTable, resultTable, rowColumn, columns[0], rowCount);
+    }
   } catch (error) {
     throw toReadableError(error);
   } finally {

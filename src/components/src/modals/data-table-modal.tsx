@@ -484,13 +484,15 @@ function DataTableModalFactory(
 
     const handleAddCalculatedColumn = useCallback(
       async (name: string, expression: string) => {
-        const dataset = datasets[dataId];
-        const data = await dataset?.calculateColumn?.(name, expression);
-        if (!data) return;
-        if (currentDatasets.current?.[dataId]?.dataContainer !== dataset.dataContainer) {
-          throw new Error('The dataset changed during the calculation. Try again.');
-        }
-        updateDataset?.(dataId, data);
+        // Read these now, because new rows can also replace the old ones in place.
+        const {dataContainer, dataRevision} = datasets[dataId];
+        await datasets[dataId].calculateColumn?.(name, expression, data => {
+          const current = currentDatasets.current?.[dataId];
+          if (current?.dataContainer !== dataContainer || current.dataRevision !== dataRevision) {
+            throw new Error('The dataset changed during the calculation. Try again.');
+          }
+          updateDataset?.(dataId, data);
+        });
         setShowCalculatedColumn(false);
       },
       [dataId, datasets, updateDataset]

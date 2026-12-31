@@ -153,16 +153,17 @@ describe('calculated columns', () => {
   // The test theme wrapper renders message ids instead of translations.
   const ADD_COLUMN = 'modal.dataTable.addColumn';
   const calculated = {fields: [], rows: [], cols: []};
+  type Apply = (data: typeof calculated) => void;
 
   function renderCalculated(calculateColumn?: jest.Mock, type = 'local') {
     const updateDataset = jest.fn();
-    const dataset = makeDataset(type);
-    dataset.calculateColumn = calculateColumn;
+    const makeCities = () => Object.assign(makeDataset(type), {calculateColumn});
+    const dataset = makeCities();
     function Harness() {
       const [cities, setCities] = useState(dataset);
       return (
         <>
-          <button type="button" onClick={() => setCities(makeDataset(type))}>
+          <button type="button" onClick={() => setCities(makeCities())}>
             replace-data
           </button>
           <DataTableModal
@@ -182,7 +183,7 @@ describe('calculated columns', () => {
       );
     }
     renderWithTheme(<Harness />);
-    return {updateDataset};
+    return {updateDataset, dataset};
   }
 
   async function submit(name: string, expression: string) {
@@ -207,12 +208,12 @@ describe('calculated columns', () => {
   });
 
   test('are added to the dataset, and the form closes', async () => {
-    const calculateColumn = jest.fn().mockResolvedValue(calculated);
+    const calculateColumn = jest.fn(async (_name, _expression, apply: Apply) => apply(calculated));
     const {updateDataset} = renderCalculated(calculateColumn);
     await submit('double', 'pop * 2');
 
     await waitFor(() => expect(updateDataset).toHaveBeenCalledWith('cities', calculated));
-    expect(calculateColumn).toHaveBeenCalledWith('double', 'pop * 2');
+    expect(calculateColumn).toHaveBeenCalledWith('double', 'pop * 2', expect.any(Function));
     await waitFor(() =>
       expect(screen.queryByLabelText('modal.dataTable.sqlExpression')).toBeNull()
     );
@@ -227,15 +228,21 @@ describe('calculated columns', () => {
     expect(updateDataset).not.toHaveBeenCalled();
   });
 
-  test('are not applied to data that changed during the calculation', async () => {
-    let finish: (data: unknown) => void = () => undefined;
-    const {updateDataset} = renderCalculated(
-      jest.fn(() => new Promise(resolve => (finish = resolve)))
-    );
+  test.each([
+    ['another table', () => fireEvent.click(screen.getByText('replace-data'))],
+    ['new rows in place', (dataset: KeplerTable) => (dataset.dataRevision += 1)]
+  ])('are not applied to data that changed to %s', async (_case, change) => {
+    let finish: () => void = () => undefined;
+    const calculateColumn = jest.fn(async (_name, _expression, apply: Apply) => {
+      await new Promise<void>(resolve => (finish = resolve));
+      apply(calculated);
+    });
+    const {updateDataset, dataset} = renderCalculated(calculateColumn);
     await submit('double', 'pop * 2');
-    fireEvent.click(screen.getByText('replace-data'));
-    await act(async () => finish(calculated));
+    change(dataset);
+    await act(async () => finish());
 
     expect(updateDataset).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The dataset changed');
   });
 });
