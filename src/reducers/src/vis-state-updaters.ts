@@ -826,7 +826,10 @@ export function layerConfigChangeUpdater(
     newState = updatelayerVisibilty(newState, newLayer, action.newConfig.isVisible);
   }
 
-  if ('columns' in action.newConfig && newLayer.config.animation.enabled) {
+  if (
+    (props.includes('columns') || props.includes('columnMode')) &&
+    newLayer.config.animation.enabled
+  ) {
     // TODO: Shan, make the animation config function more robust
     newState = updateAnimationDomain(newState);
   }

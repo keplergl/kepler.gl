@@ -282,16 +282,6 @@ export default class AggregationLayer extends Layer {
     );
   }
 
-  getDataUpdateTriggers(dataset: KeplerTable): any {
-    const triggers = super.getDataUpdateTriggers(dataset);
-    const {columnMode} = this.config;
-    return {
-      ...triggers,
-      getData: {...triggers.getData, columnMode},
-      getMeta: {...triggers.getMeta, columnMode}
-    };
-  }
-
   get visualChannels(): VisualChannels {
     return {
       color: {

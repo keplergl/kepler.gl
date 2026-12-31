@@ -599,6 +599,7 @@ export default class GeoJsonLayer extends Layer {
   };
   private _geometryDataRevision: number | undefined;
   private _geometryColumnIndex: number | undefined;
+  private _geometryColumnMode: string | undefined;
   private _geometryArrowChunks: arrow.Data[] = [];
   // Stable hover overlay data so deck.gl does not re-parse the feature every redraw.
   _hoverOverlayIndex: number | null = null;
@@ -1142,6 +1143,7 @@ export default class GeoJsonLayer extends Layer {
 
   updateLayerMeta(dataset: KeplerTable) {
     const {dataContainer, dataRevision} = dataset;
+    const {columnMode} = this.config;
     const columnIndex = this.config.columns.geojson.fieldIdx;
 
     this.geoArrowMode = fieldIsGeoArrow(
@@ -1152,7 +1154,9 @@ export default class GeoJsonLayer extends Layer {
         ? geoColumnAccessor(this.config.columns)(dataContainer)
         : null;
     const sameSource =
-      this.dataContainer === dataContainer && this._geometryColumnIndex === columnIndex;
+      this.dataContainer === dataContainer &&
+      this._geometryColumnIndex === columnIndex &&
+      this._geometryColumnMode === columnMode;
     const sourceChanged = !sameSource || this._geometryDataRevision !== dataRevision;
     // A revision also advances during progressive Arrow loads. Retain parsed
     // chunks only when the new column actually appends to the same chunks.
@@ -1172,6 +1176,7 @@ export default class GeoJsonLayer extends Layer {
     this.dataContainer = dataContainer;
     this._geometryDataRevision = dataRevision;
     this._geometryColumnIndex = columnIndex;
+    this._geometryColumnMode = columnMode;
     this._geometryArrowChunks = geoColumn?.data.slice() || [];
 
     if (this.geoArrowMode && dataContainer instanceof ArrowDataContainer) {
