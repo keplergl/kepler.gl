@@ -1116,6 +1116,8 @@ export default {
       includeApiKeysHelpLabel: 'Tietoja tasojen API-avaimista',
       includeApiKeysSubtitle:
         'Kun valinta ei ole käytössä, tasoihin tallennetut käyttöoikeustunnisteet poistetaan viedystä tiedostosta.',
+      exposedKeys:
+        'Nämä sisältävät käyttöavaimia, jotka kuka tahansa viedyn tiedoston haltija voi lukea: {names}.',
       html: {
         selection: 'Vie kartta interaktiivisena html-tiedostona',
         localPMTilesEditMode:

@@ -32,42 +32,60 @@ function hasKeyInUrl(text: string): boolean {
   );
 }
 
-function hasKey(value: unknown, includeLayerApiKeys: boolean): boolean {
+function hasKey(
+  value: unknown,
+  includeLayerApiKeys: boolean,
+  // Metadata from the embedding app can refer to itself
+  visited = new Set<unknown>()
+): boolean {
   if (typeof value === 'string') {
     return hasKeyInUrl(value);
   }
-  if (Array.isArray(value)) {
-    return value.some(item => hasKey(item, includeLayerApiKeys));
+  if (visited.has(value)) {
+    return false;
   }
-  return (
-    isPlainObject(value) &&
-    Object.entries(value).some(([field, item]) => {
-      if (field === 'tile3dAccessToken' && !includeLayerApiKeys) {
-        return false;
-      }
-      return (
-        (typeof item === 'string' && item !== '' && KEY_FIELD.test(field)) ||
-        hasKey(item, includeLayerApiKeys)
-      );
-    })
-  );
+  if (Array.isArray(value)) {
+    visited.add(value);
+    return value.some(item => hasKey(item, includeLayerApiKeys, visited));
+  }
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  visited.add(value);
+  return Object.entries(value).some(([field, item]) => {
+    if (field === 'tile3dAccessToken' && !includeLayerApiKeys) {
+      return false;
+    }
+    return (
+      (typeof item === 'string' && item !== '' && KEY_FIELD.test(field)) ||
+      hasKey(item, includeLayerApiKeys, visited)
+    );
+  });
+}
+
+/** Whether the map has layer API keys, which are only exported or shared if the user includes them */
+export function hasLayerApiKeys(datasets?: Record<string, {metadata?: any}>): boolean {
+  return Object.values(datasets || {}).some(({metadata}) => Boolean(metadata?.tile3dAccessToken));
 }
 
 type ExposedKeysParams = {
   datasets?: Record<string, {label?: string; metadata?: unknown}>;
-  /** Map config as saved in the exported page */
+  /** Map config as saved in the exported or shared map */
   config?: any;
   includeLayerApiKeys?: boolean;
+  /** Whether previews of Mapbox styles keep the token they were requested with */
+  includeStylePreviewKeys?: boolean;
 };
 
 /**
  * Names of the datasets, layers and custom map styles that carry access keys into the exported
- * page. Best effort: a key can also be a part of the URL path, which looks like any other path.
+ * or shared map. Best effort: a key can also be a part of the URL path, which looks like any other path.
  */
 export function getExposedKeySources({
   datasets,
   config,
-  includeLayerApiKeys = false
+  includeLayerApiKeys = false,
+  includeStylePreviewKeys = false
 }: ExposedKeysParams): string[] {
   const {visState, mapStyle} = config?.config || {};
   const sources: {label?: string; content: unknown}[] = [
@@ -78,9 +96,11 @@ export function getExposedKeySources({
     })),
     ...Object.values(mapStyle?.mapStyles || {}).map((style: any) => ({
       label: style.label,
-      // The export puts the token of the style or the page into previews of Mapbox styles
+      // HTML exports put the token of the style or the page into previews of Mapbox styles
       content:
-        getBaseMapLibrary(style) === MAP_LIB_OPTIONS.MAPBOX ? {...style, icon: undefined} : style
+        !includeStylePreviewKeys && getBaseMapLibrary(style) === MAP_LIB_OPTIONS.MAPBOX
+          ? {...style, icon: undefined}
+          : style
     }))
   ];
 

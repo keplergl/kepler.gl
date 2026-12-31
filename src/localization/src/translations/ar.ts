@@ -1119,6 +1119,8 @@ export default {
       includeApiKeysHelpLabel: 'حول مفاتيح API للطبقات',
       includeApiKeysSubtitle:
         'عند إلغاء التحديد، تُزال رموز الوصول المخزنة في الطبقات من الملف المصدَّر.',
+      exposedKeys:
+        'تحتوي هذه العناصر على مفاتيح وصول يمكن لأي شخص لديه الملف المصدَّر قراءتها: {names}.',
       html: {
         selection: 'تصدير خريطتك إلى ملف html تفاعلي.',
         localPMTilesEditMode: 'اختر «{mode}» قبل التصدير لتفعيل الرفع في خريطة HTML.',

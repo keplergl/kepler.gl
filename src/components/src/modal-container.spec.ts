@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {act, fireEvent, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, screen} from '@testing-library/react';
 import {PMTilesSource} from '@loaders.gl/pmtiles';
 
 import {
@@ -1055,6 +1055,66 @@ describe('modal container actions', () => {
         onSuccess: onExportToCloudSuccess,
         onError: onExportToCloudError
       });
+    });
+
+    test.each([
+      ['a shared map leaves out', SHARE_MAP_ID, MODALS.shareMap, 'onExport', false, false],
+      ['a shared map can include', SHARE_MAP_ID, MODALS.shareMap, 'onExport', true, true],
+      ['a private save keeps', SAVE_MAP_ID, MODALS.saveMap, 'onConfirm', false, true],
+      ['an overwrite keeps', OVERWRITE_MAP_ID, MODALS.overwriteMap, 'onConfirm', false, true]
+    ])('%s the layer API key', (_, id, modal, callback, includeLayerApiKeys, keepsKey) => {
+      const metadata = {tile3dUrl: 'https://tiles.test/tileset.json', tile3dProvider: 'google'};
+      const apiKey = {tile3dAccessToken: 'fake-api-key'};
+      const dataset = {version: 'v1', data: {id: 'tiles', metadata: {...metadata, ...apiKey}}};
+      const map = {...saved, datasets: [dataset]};
+      const {content, providerActions} = openModal(id, {
+        modal,
+        uiState: {exportMap: {...INITIAL_UI_STATE.exportMap, includeLayerApiKeys}},
+        visState: {schema: {getConfigToSave: () => ({}), save: () => map}}
+      });
+      content()[callback](provider);
+      const {mapData} = providerActions.exportFileToCloud.mock.calls[0][0];
+      expect(mapData.map).toEqual({
+        ...saved,
+        datasets: [
+          {
+            version: 'v1',
+            data: {id: 'tiles', metadata: keepsKey ? {...metadata, ...apiKey} : metadata}
+          }
+        ]
+      });
+    });
+
+    test('names what puts access keys into a shared map', () => {
+      const mapStyles = {
+        token: {label: 'Token style', accessToken: 'fake-token'},
+        preview: {
+          label: 'Preview style',
+          url: 'mapbox://styles/me/abc',
+          icon: 'https://m.test/a?access_token=fake-token'
+        },
+        plain: {label: 'Plain style', url: 'https://m.test/style.json'}
+      };
+      const openShare = includeLayerApiKeys =>
+        openModal(SHARE_MAP_ID, {
+          modal: MODALS.shareMap,
+          uiState: {exportMap: {...INITIAL_UI_STATE.exportMap, includeLayerApiKeys}},
+          visState: {
+            datasets: {
+              tiles: {label: 'Tiles', metadata: {tile3dAccessToken: 'fake-api-key'}},
+              signed: {label: 'Signed', metadata: {source: 'https://f.test/a.csv?token=fake'}}
+            },
+            schema: {getConfigToSave: () => ({config: {mapStyle: {mapStyles}}}), save: () => saved}
+          }
+        });
+      const others = ['Signed', 'Token style', 'Preview style'];
+      const withoutLayerKeys = openShare(false);
+      expect(withoutLayerKeys.content()).toMatchObject({
+        exposedKeySources: others,
+        hasLayerApiKeys: true
+      });
+      cleanup();
+      expect(openShare(true).content().exposedKeySources).toEqual(['Tiles', ...others]);
     });
 
     test('forgets the shared link when the share dialog closes', () => {

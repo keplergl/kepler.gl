@@ -420,7 +420,10 @@ export function exportHtml(state, options) {
   );
 }
 
-export function exportMap(state, options = getApplicationConfig().defaultExportJsonSettings) {
+export function exportMap(
+  state,
+  options: MapJsonOptions = getApplicationConfig().defaultExportJsonSettings
+) {
   const {imageDataUri} = state.uiState.exportImage;
   const thumbnail: Blob | null = imageDataUri ? dataURItoBlob(imageDataUri) : null;
   const mapToSave = getMapJSON(state, options);

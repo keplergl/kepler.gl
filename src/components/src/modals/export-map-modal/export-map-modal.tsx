@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import styled from 'styled-components';
 import {useIntl} from 'react-intl';
 
@@ -283,6 +283,16 @@ function ExportMapModalFactory(
     }, [attempt]);
     const showDestination = canPublish && options.format === EXPORT_MAP_FORMATS.HTML;
     const showPublish = showDestination && destination === 'publish';
+    const exposedKeySources = useMemo(
+      () =>
+        getExposedKeySources({
+          datasets,
+          config,
+          includeLayerApiKeys: options.includeLayerApiKeys,
+          includeStylePreviewKeys: options.format !== EXPORT_MAP_FORMATS.HTML
+        }),
+      [datasets, config, options.includeLayerApiKeys, options.format]
+    );
     const isMapboxTokenMissing = needsMapboxToken && !htmlOptions.userMapboxToken?.trim();
     const isPublishDisabled =
       !publishResult.provider || publishResult.isPublishing || isMapboxTokenMissing;
@@ -352,6 +362,14 @@ function ExportMapModalFactory(
                     ) : null}
                   </ExportMapNotice>
                 ) : null}
+                {exposedKeySources.length && !showPublish ? (
+                  <ExportMapNotice>
+                    <FormattedMessage
+                      id="modal.exportMap.exposedKeys"
+                      values={{names: exposedKeySources.join(', ')}}
+                    />
+                  </ExportMapNotice>
+                ) : null}
               </div>
             </StyledExportMapSection>
             {showDestination ? (
@@ -384,11 +402,7 @@ function ExportMapModalFactory(
             {showPublish ? (
               <PublishAccount
                 failedAttempts={failedAttempts}
-                exposedKeySources={getExposedKeySources({
-                  datasets,
-                  config,
-                  includeLayerApiKeys: options.includeLayerApiKeys
-                })}
+                exposedKeySources={exposedKeySources}
               />
             ) : null}
             <StyledExportMapFormatPanels>

@@ -1125,6 +1125,8 @@ export default {
       includeApiKeysHelpLabel: 'Quant a les claus d’API de les capes',
       includeApiKeysSubtitle:
         'Si no està marcat, els tokens d’accés desats a les capes s’eliminen del fitxer exportat.',
+      exposedKeys:
+        'Aquests elements contenen claus d’accés que pot llegir qualsevol persona que tingui el fitxer exportat: {names}.',
       html: {
         selection: 'Exporta el teu mapa com un arxiu HTML interactiu.',
         localPMTilesEditMode:

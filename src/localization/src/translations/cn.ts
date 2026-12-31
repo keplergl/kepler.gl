@@ -1058,6 +1058,7 @@ export default {
       includeApiKeys: '包含图层 API 密钥',
       includeApiKeysHelpLabel: '关于图层 API 密钥',
       includeApiKeysSubtitle: '未勾选时，图层中存储的访问令牌会从导出的文件中移除。',
+      exposedKeys: '以下内容包含访问密钥，任何拥有导出文件的人都可以读取：{names}。',
       html: {
         selection: '将地图导出至交互式的html文件中。',
         localPMTilesEditMode: '导出前请选择“{mode}”，以便在 HTML 地图中启用上传。',

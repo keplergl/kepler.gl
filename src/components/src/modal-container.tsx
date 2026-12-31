@@ -21,6 +21,7 @@ import {
   exportMap,
   exportJson,
   exportImage,
+  getApplicationConfig,
   getBaseMapLibrary,
   getMapHtml
 } from '@kepler.gl/utils';
@@ -37,6 +38,7 @@ import ExportDataModalFactory from './modals/export-data-modal';
 import ExportMapModalFactory, {
   ExportMapDestination
 } from './modals/export-map-modal/export-map-modal';
+import {getExposedKeySources, hasLayerApiKeys} from './modals/export-map-modal/exposed-keys';
 import type {OnPublishHtml} from './modals/export-map-modal/publish-html-map';
 import ExportVideoModalFactory from './modals/export-video-modal';
 import type {MapContainerProps} from './map-container';
@@ -454,7 +456,17 @@ export default function ModalContainerFactory(
     _exportFileToCloud = ({provider, isPublic, overwrite, closeModal}) => {
       let toSave;
       try {
-        toSave = exportMap(this._propsWithMapInfoDraft());
+        const {defaultExportJsonSettings} = getApplicationConfig();
+        toSave = exportMap(
+          this._propsWithMapInfoDraft(),
+          // Anyone with the link can read a shared map, so layer keys need the user's consent
+          isPublic
+            ? {
+                ...defaultExportJsonSettings,
+                includeLayerApiKeys: Boolean(this.props.uiState.exportMap?.includeLayerApiKeys)
+              }
+            : defaultExportJsonSettings
+        );
       } catch (error) {
         this._onExportMapError(error);
         return;
@@ -826,6 +838,15 @@ export default function ModalContainerFactory(
             template = (
               <ShareMapModal
                 {...providerState}
+                exposedKeySources={getExposedKeySources({
+                  datasets: visState.datasets,
+                  config: visState.schema.getConfigToSave({mapStyle, visState, mapState, uiState}),
+                  includeLayerApiKeys: uiState.exportMap?.includeLayerApiKeys,
+                  includeStylePreviewKeys: true
+                })}
+                hasLayerApiKeys={hasLayerApiKeys(visState.datasets)}
+                includeLayerApiKeys={uiState.exportMap?.includeLayerApiKeys}
+                onChangeIncludeLayerApiKeys={uiStateActions.setExportIncludeLayerApiKeys}
                 onExport={this._onShareMapUrl}
                 cleanupExportImage={uiStateActions.cleanupExportImage}
                 onUpdateImageSetting={uiStateActions.setExportImageSetting}

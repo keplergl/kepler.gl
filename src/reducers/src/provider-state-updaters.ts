@@ -126,6 +126,8 @@ export const exportFileToCloudUpdater = (
   const newState = {
     ...state,
     isProviderLoading: true,
+    providerError: null,
+    successInfo: {},
     currentProvider: provider.name
   };
 
