@@ -321,73 +321,86 @@ const getFilterValueAccessor =
   (
     getIndex = defaultGetIndex,
     getData?: (dc: DataContainerInterface, d: any, fieldIndex: number) => any
-  ) =>
-  (d, objectInfo?: {index: number}) => {
-    // for empty channel, value is 0 and min max would be [0, 0]
-    const channelValues = channels.map(({filter, exactOrigin, binOrigin}, channelIndex) => {
+  ) => {
+    // The returned accessor runs for every row, so resolve what the rows share only once.
+    const rowChannels = channels.map(({filter, exactOrigin, binOrigin}, channelIndex) => {
       if (!filter) {
-        return 0;
+        return null;
       }
       const useEndField = isEndGpuChannel(filter, dataId, channelIndex);
-      const fieldIndex = useEndField
-        ? getDatasetEndFieldIndexForFilter(dataId, filter)
-        : getDatasetFieldIndexForFilter(dataId, filter);
-      const field = fields[fieldIndex];
-
-      let value;
-      // d can be undefined when called from attribute updater from deck,
-      // when data is an ArrowTable, so use objectInfo instead.
-      const datum = d || objectInfo;
-      // field.valueAccessor is Number() for Int64 columns; valueAt stays raw BigInt.
-      const data = getData ? getData(dc, datum, fieldIndex) : field.valueAccessor(datum);
-      if (typeof data === 'function') {
-        value = data(field);
-      } else {
-        value =
-          filter.type === FILTER_TYPES.timeRange
-            ? field.filterProps && Array.isArray(field.filterProps.mappedValue)
-              ? field.filterProps.mappedValue[getIndex(d)]
-              : moment.utc(data).valueOf()
-            : data;
-      }
-
+      const domainStart = filter.domain?.[0];
+      let toOffset = v => v - domainStart;
       if (exactOrigin !== undefined) {
-        return Array.isArray(value)
-          ? value.map(v => getExactOffset(v, exactOrigin))
-          : getExactOffset(value, exactOrigin);
+        toOffset = v => getExactOffset(v, exactOrigin);
+      } else if (binOrigin !== undefined) {
+        toOffset = v => floorToFloat32(v - binOrigin);
       }
-
-      if (!notNullorUndefined(value)) {
-        if (useEndField) {
-          return OPEN_INTERVAL_END;
-        }
-        return Number.MIN_SAFE_INTEGER;
-      }
-
-      if (binOrigin !== undefined) {
-        return Array.isArray(value)
-          ? value.map(v => floorToFloat32(v - binOrigin))
-          : floorToFloat32(value - binOrigin);
-      }
-
-      return Array.isArray(value)
-        ? value.map(v => v - filter.domain?.[0])
-        : value - filter.domain?.[0];
+      return {
+        fieldIndex: useEndField
+          ? getDatasetEndFieldIndexForFilter(dataId, filter)
+          : getDatasetFieldIndexForFilter(dataId, filter),
+        isTimeRange: filter.type === FILTER_TYPES.timeRange,
+        isExact: exactOrigin !== undefined,
+        emptyValue: useEndField ? OPEN_INTERVAL_END : Number.MIN_SAFE_INTEGER,
+        toOffset
+      };
     });
 
-    // TODO: can we refactor the above to avoid the transformation below?
-    const arrChannel = channelValues.find(v => Array.isArray(v));
-    if (Array.isArray(arrChannel)) {
-      // Convert info form supported by DataFilterExtension (relevant for TripLayer)
-      const vals: number[][] = [];
-      // if there are multiple arrays, they should have the same length
-      for (let i = 0; i < arrChannel.length; i++) {
-        vals.push(channelValues.map(v => (Array.isArray(v) ? v[i] : v)));
-      }
-      return vals;
-    }
+    return (d, objectInfo?: {index: number}) => {
+      let arrChannel: any[] | undefined;
+      const channelValues = rowChannels.map(channel => {
+        // for empty channel, value is 0 and min max would be [0, 0]
+        if (!channel) {
+          return 0;
+        }
+        const {fieldIndex, isTimeRange, isExact, emptyValue, toOffset} = channel;
+        const field = fields[fieldIndex];
+        const mappedValue = isTimeRange ? field.filterProps?.mappedValue : null;
 
-    return channelValues;
+        let value;
+        if (!getData && Array.isArray(mappedValue)) {
+          // Parsed timestamps don't need the raw value of the row.
+          value = mappedValue[getIndex(d)];
+        } else {
+          // d can be undefined when called from attribute updater from deck,
+          // when data is an ArrowTable, so use objectInfo instead.
+          const datum = d || objectInfo;
+          // field.valueAccessor is Number() for Int64 columns; valueAt stays raw BigInt.
+          const data = getData ? getData(dc, datum, fieldIndex) : field.valueAccessor(datum);
+          if (typeof data === 'function') {
+            value = data(field);
+          } else if (isTimeRange) {
+            value = Array.isArray(mappedValue)
+              ? mappedValue[getIndex(d)]
+              : moment.utc(data).valueOf();
+          } else {
+            value = data;
+          }
+        }
+
+        if (!isExact && !notNullorUndefined(value)) {
+          return emptyValue;
+        }
+        if (Array.isArray(value)) {
+          arrChannel = arrChannel || value;
+          return value.map(toOffset);
+        }
+        return toOffset(value);
+      });
+
+      // TODO: can we refactor the above to avoid the transformation below?
+      if (arrChannel) {
+        // Convert info form supported by DataFilterExtension (relevant for TripLayer)
+        const vals: number[][] = [];
+        // if there are multiple arrays, they should have the same length
+        for (let i = 0; i < arrChannel.length; i++) {
+          vals.push(channelValues.map(v => (Array.isArray(v) ? v[i] : v)));
+        }
+        return vals;
+      }
+
+      return channelValues;
+    };
   };
 
 function isFilterTriggerEqual(a, b) {
