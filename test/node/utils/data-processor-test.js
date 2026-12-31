@@ -43,7 +43,7 @@ import {
   detectDelimiter
 } from '@kepler.gl/processors';
 
-import {validateInputData, createDataContainer} from '@kepler.gl/utils';
+import {validateInputData, createDataContainer, timeToUnixMilli} from '@kepler.gl/utils';
 
 import {
   ACCEPTED_ANALYZER_TYPES,
@@ -1804,6 +1804,55 @@ test('Processor -> getFieldsFromData uses complete slash-date samples', t => {
     t.equal(field.format, format, `format for ${JSON.stringify(values)}`);
     t.equal(field.type, 'date', 'preserves date type');
   }
+  t.end();
+});
+
+test('Processor -> getFieldsFromData reads day-first and AM/PM date-times', t => {
+  const day = (month, date, hour = 0, minute = 0, second = 0, ms = 0) =>
+    Date.UTC(2016, month - 1, date, hour, minute, second, ms);
+  for (const [values, format, times] of [
+    // Day first, when a day above 12 shows it
+    [
+      ['05/06/2016 10:00:00', null, '17/09/2016 11:30:00'],
+      'D/M/YYYY H:m:s',
+      [day(6, 5, 10), null, day(9, 17, 11, 30)]
+    ],
+    [['17/09/2016T10:00:00'], 'D/M/YYYYTH:m:s', [day(9, 17, 10)]],
+    [['17/09/2016 10:00:00+02:00'], 'D/M/YYYY HH:mm:ssZZ', [day(9, 17, 8)]],
+    // Month first, also when no sample or conflicting samples decide the order
+    [['05/06/2016 10:00', '09/17/2016 11:30'], 'M/D/YYYY H:m', [day(5, 6, 10), day(9, 17, 11, 30)]],
+    [['05/06/2016 10:00', '06/07/2016 11:30'], 'M/D/YYYY H:m', [day(5, 6, 10), day(6, 7, 11, 30)]],
+    [['17/09/2016 10:00', '09/17/2016 11:30'], 'M/D/YYYY H:m', [NaN, day(9, 17, 11, 30)]],
+    // AM and PM in upper case, with or without a space
+    [
+      ['9/17/2016 12:00 AM', '9/17/2016 12:00 PM', '9/17/2016 1:05PM'],
+      'M/D/YYYY h:m a',
+      [day(9, 17), day(9, 17, 12), day(9, 17, 13, 5)]
+    ],
+    [['09/17/2016 10:00:00 PM'], 'M/D/YYYY h:m:s a', [day(9, 17, 22)]],
+    [['17/09/2016 1:05 PM'], 'D/M/YYYY h:m a', [day(9, 17, 13, 5)]],
+    [['2016-09-17 01:05:00.123 PM'], 'YYYY-M-D hh:mm:ss.SSSS a', [day(9, 17, 13, 5, 0, 123)]],
+    [
+      ['09/17/2016 13:00', '09/17/2016 1:05 PM'],
+      'M/D/YYYY h:m a',
+      [day(9, 17, 13), day(9, 17, 13, 5)]
+    ]
+  ]) {
+    const [field] = getFieldsFromData(
+      values.map(time => ({time})),
+      ['time']
+    );
+    t.equal(field.type, 'timestamp', `type for ${JSON.stringify(values)}`);
+    t.equal(field.format, format, `format for ${JSON.stringify(values)}`);
+    t.deepEqual(
+      values.map(value => timeToUnixMilli(value, field.format)),
+      times,
+      `times for ${JSON.stringify(values)}`
+    );
+  }
+
+  const [timeOnly] = getFieldsFromData([{time: '1:05 PM'}], ['time']);
+  t.equal(timeOnly.format, 'h:m a', 'reads AM and PM in a time without a date');
   t.end();
 });
 
