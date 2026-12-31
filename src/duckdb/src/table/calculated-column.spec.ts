@@ -395,11 +395,12 @@ test('calculated columns can use a dataset that holds rows', async () => {
       {name: 'share', type: ALL_FIELD_TYPES.real},
       {name: 'open', type: ALL_FIELD_TYPES.boolean},
       {name: 'day', type: ALL_FIELD_TYPES.date, format: 'YYYY-MM-DD'},
-      {name: 'time', type: ALL_FIELD_TYPES.timestamp, format: 'X'}
+      {name: 'time', type: ALL_FIELD_TYPES.timestamp, format: 'X'},
+      {name: 'tags', type: ALL_FIELD_TYPES.object}
     ],
     rows: [
-      ['a', 7, 0.5, true, '2024-01-02', time],
-      [null, null, null, null, null, null]
+      ['a', 7, 0.5, 'TRUE', '2024-01-02', time + 0.456, {size: BigInt(3)}],
+      [null, null, null, null, null, null, null]
     ]
   } as never);
   await addColumn(table, 'text', "name || '-' || count");
@@ -407,12 +408,14 @@ test('calculated columns can use a dataset that holds rows', async () => {
   await addColumn(table, 'closed', 'NOT open');
   await addColumn(table, 'next_day', 'day + 1');
   await addColumn(table, 'next_hour', "time + INTERVAL '1 hour'");
+  await addColumn(table, 'size', "(tags ->> 'size')::INTEGER");
 
   expect(valuesOf(table, 'text')).toEqual(['a-7', null]);
   expect(valuesOf(table, 'half')).toEqual([3.5, null]);
   expect(valuesOf(table, 'closed')).toEqual([false, null]);
   expect(valuesOf(table, 'next_day')).toEqual([Date.UTC(2024, 0, 3), null]);
   expect(valuesOf(table, 'next_hour')).toEqual([time + 3600000, null]);
+  expect(valuesOf(table, 'size')).toEqual([3, null]);
   expect(valuesOf(table, 'name')).toEqual(['a', null]);
   await table.dispose();
 });

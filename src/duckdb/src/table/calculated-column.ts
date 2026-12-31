@@ -158,7 +158,7 @@ function rowsToVector(field: Field, values: unknown[]): arrow.Vector {
       );
     case ALL_FIELD_TYPES.boolean:
       return arrow.vectorFromArray(
-        values.map(value => (isEmpty(value) ? null : value === true || value === 'true')),
+        values.map(value => (isEmpty(value) ? null : /^(?:true|1)$/i.test(String(value)))),
         new arrow.Bool()
       );
     case ALL_FIELD_TYPES.date:
@@ -176,7 +176,9 @@ function rowsToVector(field: Field, values: unknown[]): arrow.Vector {
   return arrow.vectorFromArray(
     values.map(value => {
       if (isEmpty(value)) return null;
-      return typeof value === 'object' ? JSON.stringify(value) : String(value);
+      return typeof value === 'object'
+        ? JSON.stringify(value, (_, item) => (typeof item === 'bigint' ? Number(item) : item))
+        : String(value);
     }),
     new arrow.Utf8()
   );
@@ -185,7 +187,8 @@ function rowsToVector(field: Field, values: unknown[]): arrow.Vector {
 function toTimes(values: unknown[], format: string): (number | null)[] {
   return values.map(value => {
     const time = timeToUnixMilli(value as string | number | Date, format);
-    return Number.isFinite(time) ? time : null;
+    // Arrow stores whole milliseconds.
+    return Number.isFinite(time) ? Math.round(time as number) : null;
   });
 }
 
