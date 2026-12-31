@@ -4574,14 +4574,19 @@ describe('connecting the map to its state', () => {
       map.attributions.base = PROVIDER;
       map.fire('style.load', {});
 
+      const getMapboxRef = jest.fn();
       const onMapStyleLoaded = jest.fn();
       // The logo of a custom style is only shown when the style uses Mapbox tiles.
       const styleType = INITIAL_MAP_STYLE.styleType;
       const mapStyles = {[styleType]: {id: styleType, custom: 'LOCAL'}};
-      renderPane({onMapStyleLoaded, mapStyle: {...INITIAL_MAP_STYLE, mapStyles}}).attach(map);
+      const mapStyle = {...INITIAL_MAP_STYLE, mapStyles};
+      renderPane({getMapboxRef, onMapStyleLoaded, mapStyle}).attach(map);
       expect(provider()).toBeInTheDocument();
       expect(screen.getByText(/Basemap by/)).toBeInTheDocument();
       expect(onMapStyleLoaded).toHaveBeenCalledTimes(1);
+      expect(getMapboxRef.mock.invocationCallOrder[0]).toBeLessThan(
+        onMapStyleLoaded.mock.invocationCallOrder[0]
+      );
     });
 
     test('credits the provider when the map settles without a metadata event', () => {

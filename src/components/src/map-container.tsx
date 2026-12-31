@@ -1269,6 +1269,7 @@ export default function MapContainerFactory(
     };
 
     _setMapRef = mapRef => {
+      let attached = false;
       // Handle change of the map library
       if (this._map && mapRef) {
         const map = mapRef.getMap();
@@ -1292,7 +1293,7 @@ export default function MapContainerFactory(
         this._map.on(MAPBOXGL_RENDER, this._onMapRender);
         this._map.on('idle', this._resolveAnnotationTerrain);
         this._resolveAnnotationTerrain();
-        this._catchUpWithLoadedStyle();
+        attached = true;
       }
 
       if (this.props.getMapboxRef) {
@@ -1300,6 +1301,11 @@ export default function MapContainerFactory(
         // providing this callback. Note that 'mapbox' will be null when the
         // ref is unset (e.g. when a split map is closed).
         this.props.getMapboxRef(mapRef, this.props.index);
+      }
+
+      // onMapStyleLoaded must follow getMapboxRef, as it does for a style.load event.
+      if (attached) {
+        this._catchUpWithLoadedStyle();
       }
     };
 
