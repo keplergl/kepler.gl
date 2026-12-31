@@ -66,7 +66,7 @@
     "d3-dsv": "^3.0.1",
     "d3-format": "^2.0.0",
     "dropbox": "^4.0.12",
-    "echarts": "^5.5.1",
+    "echarts": "^6.1.0",
     "echarts-for-react": "^3.0.2",
     "es-toolkit": "^1.53.1",
     "esbuild": "^0.28.1",
