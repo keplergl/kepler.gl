@@ -1501,6 +1501,11 @@ export default {
     largeDataset: 'Gran',
     largeDatasetWarning:
       'Aquest conjunt de dades és gran. Pot esgotar la memòria, la creació de capes pot trigar molt i la renderització pot anar lenta.',
+    columnTypes: 'Tipus de columna',
+    changeColumnTypes: 'Canvia els tipus de columna de {name}',
+    applyColumnTypes: 'Aplica',
+    unconvertedValues:
+      '{count, plural, one {# valor no s’ajusta al tipus de la seva columna i quedarà buit} other {# valors no s’ajusten al tipus de la seva columna i quedaran buits}}',
     readyToAdd: '{size} - Fitxer a punt per afegir al mapa',
     readyToAddNoSize: 'Fitxer a punt per afegir al mapa',
     loadingProgress: 'S’està carregant ({loaded} / {total})',

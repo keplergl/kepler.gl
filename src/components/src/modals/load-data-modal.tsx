@@ -306,7 +306,10 @@ type LoadDataModalProps = {
   stagedToAdd?: Array<{
     info?: {id?: string; label?: string};
     metadata?: {source?: string};
+    columnTypes?: {requestId?: number};
   }> | null;
+  /** Parse a staged file again with these types, by column name. */
+  onChangeColumnTypes?: (datasetId: string, fieldTypes: Record<string, string>) => void;
   onLoadCloudMap: (provider: any, vis: any) => void;
   onTilesetAdded: (
     tileset: {name: string; type: string; metadata: Record<string, any>},
@@ -466,7 +469,10 @@ export function LoadDataModalFactory(
     const datasetsToAdd = selectedStagedDatasets(stagedToAdd, deselectedDatasets);
     const canAdd = isTileset
       ? Boolean(tilesetDraft?.canAdd) && !tilesetDraft?.loading
-      : Boolean(datasetsToAdd.length) && !fileLoading;
+      : Boolean(datasetsToAdd.length) &&
+        !fileLoading &&
+        // A file that is parsed again with other column types still has its old data.
+        !datasetsToAdd.some(dataset => dataset.columnTypes?.requestId);
     const onAddData = useCallback(() => {
       if (!canAdd || preparingLayers) {
         return;

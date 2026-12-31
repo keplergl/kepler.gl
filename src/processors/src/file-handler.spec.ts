@@ -6,7 +6,12 @@ import {GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
 import {KeplerGlLayers} from '@kepler.gl/layers';
 import {KeplerTable} from '@kepler.gl/table';
 
-import {processArrowBatches} from './data-processor';
+import {
+  processArrowBatches,
+  processCsvData,
+  processGeojson,
+  processRowObject
+} from './data-processor';
 import {
   getGeoJsonFromLoaderResult,
   isFeature,
@@ -144,6 +149,114 @@ describe('GeoParquet native encodings', () => {
     const table = new arrow.Table({constructor: arrow.vectorFromArray([1, 2], new arrow.Int32())});
     const [field] = processArrowBatches(table.batches)!.fields;
     expect(field.type).toBe('integer');
+  });
+});
+
+describe('chosen column types', () => {
+  const column = (values: string[], type: string) => {
+    const result = processCsvData(
+      values.map(value => [value]),
+      ['value'],
+      {fieldTypes: {value: type}}
+    )!;
+    return {field: result.fields[0], values: result.rows.map(([value]) => value)};
+  };
+
+  test.each([
+    ['string', ['007', '12'], ['007', '12'], 0],
+    ['integer', ['1.0', '1,234', '1.5', '5th Ave'], [1, 1234, null, null], 2],
+    ['real', ['1', '2.5', 'n/a'], [1, 2.5, null], 1],
+    ['timestamp', ['946684800', 'soon', '946684801'], [946684800, null, 946684801], 1],
+    ['timestamp', ['13/01/2020', 'soon'], ['13/01/2020', null], 1],
+    [
+      'timestamp',
+      ['soon', '2020-01-01 10:00:00', '1577872800'],
+      [null, '2020-01-01 10:00:00', null],
+      2
+    ]
+  ])('reads a column as %s and empties values that do not fit', (type, input, output, count) => {
+    const {field, values} = column(input, type);
+    expect(field).toMatchObject({type, typeOverride: {invalidCount: count}});
+    expect(values).toEqual(output);
+  });
+
+  test('finds the format of the chosen timestamps', () => {
+    expect(column(['946684800', 'soon'], 'timestamp').field.format).toBe('x');
+    expect(column(['13/01/2020', 'soon'], 'timestamp').field.format).toBe('D/M/YYYY');
+    expect(column(['17/09/2016 11:30:00', 'soon'], 'timestamp').field.format).toBe(
+      'D/M/YYYY H:m:s'
+    );
+    expect(column(['9/17/2016 10:30:00 PM', 'soon'], 'timestamp').field.format).toBe(
+      'M/D/YYYY h:m:s a'
+    );
+  });
+
+  test('corrects a detected date format when the detected type is chosen', () => {
+    const dates = ['17/09/2016 11:30:00 PM', '18/09/2016 10:15:00 AM', 'unknown'];
+    const detected = processCsvData(
+      dates.map(date => [date]),
+      ['value']
+    )!;
+    expect(detected.fields[0]).toMatchObject({type: 'timestamp', format: 'M/D/YYYY h:m:s a'});
+    expect(column(dates, 'timestamp')).toMatchObject({
+      field: {format: 'D/M/YYYY h:m:s a', typeOverride: {invalidCount: 1}},
+      values: [dates[0], dates[1], null]
+    });
+  });
+
+  test('uses later dates when the first ones fit both month-first and day-first formats', () => {
+    const dates = [...Array(60).fill('05/09/2016 10:00:00 AM'), '17/09/2016 10:00:00 AM'];
+    expect(column(dates, 'timestamp').field).toMatchObject({
+      format: 'D/M/YYYY h:m:s a',
+      typeOverride: {invalidCount: 0}
+    });
+  });
+
+  test('keeps plain dates in a column of date-times', () => {
+    const dates = ['2020-01-01 10:00:00', '2020-01-02', '2020-01-03 11:00:00'];
+    expect(column([...dates, '10:00:00'], 'timestamp')).toMatchObject({
+      field: {typeOverride: {invalidCount: 1}},
+      values: [...dates, null]
+    });
+  });
+
+  test('does not count empty cells, and ignores types that can not be chosen', () => {
+    expect(column(['1', '', 'null'], 'integer')).toMatchObject({
+      field: {typeOverride: {invalidCount: 0}},
+      values: [1, null, null]
+    });
+    expect(column(['1', '2'], 'geojson').field).toMatchObject({type: 'integer'});
+    expect(column(['1', '2'], 'geojson').field.typeOverride).toBeUndefined();
+  });
+
+  test('updates feature properties but never the geometry column', () => {
+    const feature = {
+      type: 'Feature',
+      geometry: {type: 'Point', coordinates: [1, 2]},
+      properties: {code: 7}
+    };
+    const {fields, rows} = processGeojson(feature, {
+      fieldTypes: {code: 'string', _geojson: 'string'}
+    })!;
+    expect(fields.map(({name, type}) => [name, type])).toEqual([
+      ['_geojson', 'geojson'],
+      ['code', 'string']
+    ]);
+    expect(rows[0][1]).toBe('7');
+    expect(rows[0][0].properties.code).toBe('7');
+  });
+
+  test('changes a _geojson column that is not the feature column of a GeoJSON file', () => {
+    const csv = processCsvData([['1'], ['2']], ['_geojson'], {fieldTypes: {_geojson: 'string'}})!;
+    expect(csv.fields[0].type).toBe('string');
+    expect(csv.rows).toEqual([['1'], ['2']]);
+
+    const point = {type: 'Feature', geometry: null, properties: {code: '7'}};
+    const {fields, rows} = processRowObject([{code: '7', _geojson: point}], {
+      fieldTypes: {code: 'integer', _geojson: 'string'}
+    })!;
+    expect(fields.map(({type}) => type)).toEqual(['integer', 'string']);
+    expect(rows).toEqual([[7, '{"type":"Feature","geometry":null,"properties":{"code":"7"}}']]);
   });
 });
 

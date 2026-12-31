@@ -3,7 +3,7 @@
 
 import * as arrow from 'apache-arrow';
 import {csvParseRows, tsvParseRows, dsvFormat} from 'd3-dsv';
-import {DATA_TYPES as AnalyzerDATA_TYPES, RegexList} from 'type-analyzer';
+import {Analyzer, DATA_TYPES as AnalyzerDATA_TYPES, RegexList} from 'type-analyzer';
 import normalize from '@mapbox/geojson-normalize';
 import {parseSync} from '@loaders.gl/core';
 import {ArrowTable} from '@loaders.gl/schema';
@@ -24,8 +24,10 @@ import {
   hasOwnProperty,
   interleaveGeoArrowCoordinates,
   isPlainObject,
-  optionalMapInfo
+  optionalMapInfo,
+  timeToUnixMilli
 } from '@kepler.gl/utils';
+import {EDITABLE_FIELD_TYPES, getEpochFormat} from '@kepler.gl/table';
 import {
   analyzerTypeToFieldType,
   getSampleForTypeAnalyze,
@@ -231,14 +233,152 @@ function parseIntegerColumn(rows: unknown[][], geoFieldIdx: number, field: Field
   }
 }
 
+export type ProcessFieldsOptions = {
+  /** Types to use instead of the detected ones, by field name. See `EDITABLE_FIELD_TYPES`. */
+  fieldTypes?: Record<string, string>;
+};
+
+type ColumnConversion = {
+  analyzerType: string;
+  format: string;
+  /** Returns null for a value that does not fit the type. */
+  convert: (value: unknown, rowIndex: number) => unknown;
+};
+
+function toText(value: unknown): string {
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * Epoch numbers are one kind of time, and times of day written as text are another.
+ * Dates with and without a time are the same kind, because a column can hold both.
+ */
+function getTimeKind(text: string): string | null {
+  const number = toCompleteNumber(text);
+  if (number !== undefined) return getEpochFormat(number);
+  const type = Analyzer.computeColMeta([{value: text}])[0]?.type;
+  if (type === AnalyzerDATA_TYPES.DATE) return AnalyzerDATA_TYPES.DATETIME;
+  return type === AnalyzerDATA_TYPES.DATETIME || type === AnalyzerDATA_TYPES.TIME ? type : null;
+}
+
+/** The first value that is a time decides how the whole column is read. */
+function getTimestampConversion(rows: unknown[][], field: Field, i: number): ColumnConversion {
+  let kind: string | null = null;
+  // Values of that kind by row. Null for the others.
+  const times = rows.map(row => {
+    if (!notNullorUndefined(row[i])) return null;
+    const text = toText(row[i]);
+    const valueKind = getTimeKind(text);
+    kind ??= valueKind;
+    return valueKind && valueKind === kind ? text : null;
+  });
+
+  if (!kind || kind === 'x' || kind === 'X') {
+    return {
+      analyzerType: AnalyzerDATA_TYPES.TIME,
+      format: kind ?? '',
+      convert: (_, r) => (times[r] === null ? null : toCompleteNumber(times[r]) ?? null)
+    };
+  }
+
+  const readWithFormatOf = (texts: string[]) => {
+    const sample = texts.slice(0, 50).map(text => ({[field.name]: text}));
+    const [{format, analyzerType}] = getFieldsFromData(sample, [field.name]);
+    const values = times.map(text =>
+      text !== null && Number.isFinite(timeToUnixMilli(text, format)) ? text : null
+    );
+    return {format, analyzerType, values, count: values.filter(notNullorUndefined).length};
+  };
+  let result = readWithFormatOf(times.filter(notNullorUndefined) as string[]);
+  // The first dates can fit both month-first and day-first formats. Later ones that could not be
+  // read show which it is.
+  const unread = times.filter((text, r) => text !== null && result.values[r] === null) as string[];
+  if (unread.length) {
+    const retry = readWithFormatOf(unread);
+    if (retry.count > result.count) result = retry;
+  }
+  const {format, analyzerType, values} = result;
+  return {analyzerType: analyzerType ?? kind, format, convert: (_, r) => values[r]};
+}
+
+function getColumnConversion(
+  rows: unknown[][],
+  field: Field,
+  i: number,
+  type: string
+): ColumnConversion {
+  switch (type) {
+    case ALL_FIELD_TYPES.timestamp:
+      return getTimestampConversion(rows, field, i);
+    case ALL_FIELD_TYPES.integer:
+      return {
+        analyzerType: AnalyzerDATA_TYPES.INT,
+        format: '',
+        convert: value => {
+          const number = toCompleteNumber(value);
+          return Number.isSafeInteger(number) ? number : null;
+        }
+      };
+    case ALL_FIELD_TYPES.real:
+      return {
+        analyzerType: AnalyzerDATA_TYPES.FLOAT,
+        format: '',
+        convert: value => toCompleteNumber(value) ?? null
+      };
+    default:
+      return {analyzerType: AnalyzerDATA_TYPES.STRING, format: '', convert: toText};
+  }
+}
+
+/** Convert a column to the type the user chose. Values that do not fit it become null. */
+function parseColumnAsType(
+  rows: unknown[][],
+  geoFieldIdx: number,
+  field: Field,
+  i: number,
+  type: string
+): void {
+  const {analyzerType, format, convert} = getColumnConversion(rows, field, i, type);
+  let invalidCount = 0;
+  rows.forEach((row, r) => {
+    const value = row[i];
+    if (!notNullorUndefined(value)) return;
+    const converted = convert(value, r);
+    if (converted === null) invalidCount++;
+    if (converted !== value) setParsedValue(row, geoFieldIdx, field, i, converted);
+  });
+  Object.assign(field, {type, analyzerType, format, typeOverride: {invalidCount}});
+}
+
+function getTypeOverride(field: Field, options: ProcessFieldsOptions): string | undefined {
+  const {fieldTypes} = options;
+  const type =
+    fieldTypes && hasOwnProperty(fieldTypes, field.name) ? fieldTypes[field.name] : undefined;
+  return (EDITABLE_FIELD_TYPES as readonly (string | undefined)[]).includes(type)
+    ? type
+    : undefined;
+}
+
 /** Parse rows in place. An integer field becomes real when its column has a fraction. */
 function parseRowsBySampledFields(
   rows: unknown[][],
   fields: Field[],
-  sample: readonly Record<string, unknown>[]
+  sample: readonly Record<string, unknown>[],
+  options: ProcessFieldsOptions = {},
+  hasFeatureColumn = false
 ): unknown[][] {
-  const geojsonFieldIdx = fields.findIndex(f => f.name === '_geojson');
+  // The feature column added for GeoJSON holds the geometry of each row, so its type can't change.
+  // In other files `_geojson` is an ordinary column, and stops holding features when it changes.
+  const geojsonFieldIdx = fields.findIndex(
+    f => f.name === '_geojson' && (hasFeatureColumn || !getTypeOverride(f, options))
+  );
   fields.forEach((field, i) => {
+    const typeOverride = getTypeOverride(field, options);
+    if (typeOverride && i !== geojsonFieldIdx) {
+      parseColumnAsType(rows, geojsonFieldIdx, field, i, typeOverride);
+      return;
+    }
     const isNumericInteger =
       field.type === ALL_FIELD_TYPES.integer &&
       sample.every(
@@ -255,6 +395,8 @@ function parseRowsBySampledFields(
  * Process csv data, output a data object with `{fields: [], rows: []}`.
  * The data object can be wrapped in a `dataset` and pass to [`addDataToMap`](../actions/actions.md#adddatatomap)
  * @param rawData raw csv string
+ * @param header column names when `rawData` is an array of rows without a header row
+ * @param options `fieldTypes` replaces the detected types of the named columns
  * @returns data object `{fields: [], rows: []}` can be passed to addDataToMaps
  * @public
  * @example
@@ -276,7 +418,11 @@ function parseRowsBySampledFields(
  *  options: {centerMap: true, readOnly: true}
  * }));
  */
-export function processCsvData(rawData: unknown[][] | string, header?: string[]): ProcessorResult {
+export function processCsvData(
+  rawData: unknown[][] | string,
+  header?: string[],
+  options?: ProcessFieldsOptions
+): ProcessorResult {
   let rows: unknown[][] | undefined;
   let headerRow: string[] | undefined;
 
@@ -306,13 +452,15 @@ export function processCsvData(rawData: unknown[][] | string, header?: string[])
     throw new Error('invalid input passed to processCsvData');
   }
 
-  return processRowsWithHeader(rows, headerRow, true);
+  return processRowsWithHeader(rows, headerRow, true, options);
 }
 
 function processRowsWithHeader(
   rows: unknown[][],
   headerRow: string[],
-  isCsv: boolean
+  isCsv: boolean,
+  options?: ProcessFieldsOptions,
+  hasFeatureColumn = false
 ): ProcessorResult {
   // Sampling uses names as object keys, so make them unique before inferring types.
   headerRow = renameDuplicateFields(headerRow).fieldByIndex;
@@ -332,7 +480,7 @@ function processRowsWithHeader(
       }
     }
   }
-  const parsedRows = parseRowsBySampledFields(rows, fields, sample);
+  const parsedRows = parseRowsBySampledFields(rows, fields, sample, options, hasFeatureColumn);
 
   return {fields, rows: parsedRows};
 }
@@ -442,6 +590,7 @@ export function parseCsvRowsByFieldType(
  * Process data where each row is an object, output can be passed to [`addDataToMap`](../actions/actions.md#adddatatomap)
  * NOTE: This function may mutate input.
  * @param rawData an array of row object, missing keys are imported as null
+ * @param options `fieldTypes` replaces the detected types of the named columns
  * @returns dataset containing `fields` and `rows`
  * @public
  * @example
@@ -460,7 +609,10 @@ export function parseCsvRowsByFieldType(
  *  }
  * }));
  */
-export function processRowObject(rawData: unknown[]): ProcessorResult {
+export function processRowObject(
+  rawData: unknown[],
+  options?: ProcessFieldsOptions
+): ProcessorResult {
   if (!Array.isArray(rawData)) return null;
   if (!rawData.length) return {fields: [], rows: []};
 
@@ -473,7 +625,7 @@ export function processRowObject(rawData: unknown[]): ProcessorResult {
   const rows = records.map(record =>
     header.map(key => (hasOwnProperty(record, key) ? record[key] ?? null : null))
   );
-  return processRowsWithHeader(rows, header, false);
+  return processRowsWithHeader(rows, header, false, options);
 }
 
 /**
@@ -483,6 +635,7 @@ export function processRowObject(rawData: unknown[]): ProcessorResult {
  * NOTE: This function may mutate input.
  *
  * @param rawData raw geojson feature collection
+ * @param options `fieldTypes` replaces the detected types of the named properties
  * @returns dataset containing `fields` and `rows`
  * @public
  * @example
@@ -514,18 +667,27 @@ export function processRowObject(rawData: unknown[]): ProcessorResult {
  *  }
  * }));
  */
-export function processGeojson(rawData: unknown): ProcessorResult {
-  return processObjectRows(getGeojsonRows(rawData), processNativeGeojsonRows);
-}
-
-/** @internal Converted GIS features use the original row inference. */
-export function processConvertedGeojson(rawData: unknown): ProcessorResult {
+export function processGeojson(rawData: unknown, options?: ProcessFieldsOptions): ProcessorResult {
   return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
-    processRowsWithHeader(rows, keys, false)
+    processNativeGeojsonRows(rows, keys, options)
   );
 }
 
-function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorResult {
+/** @internal Converted GIS features use the original row inference. */
+export function processConvertedGeojson(
+  rawData: unknown,
+  options?: ProcessFieldsOptions
+): ProcessorResult {
+  return processObjectRows(getGeojsonRows(rawData), (rows, keys) =>
+    processRowsWithHeader(rows, keys, false, options, true)
+  );
+}
+
+function processNativeGeojsonRows(
+  rows: unknown[][],
+  keys: string[],
+  options?: ProcessFieldsOptions
+): ProcessorResult {
   // Look beyond the inference sample so a late padded identifier survives parsing.
   const literalText = /^(?:[+-]?0\d+|null|NULL|Null|NaN|\/N)$/;
   const columns = new Map<number, 'text' | 'wkb'>();
@@ -553,7 +715,7 @@ function processNativeGeojsonRows(rows: unknown[][], keys: string[]): ProcessorR
     field.analyzerType = AnalyzerDATA_TYPES.STRING;
     field.format = '';
   }
-  return {fields, rows: parseRowsBySampledFields(rows, fields, sample)};
+  return {fields, rows: parseRowsBySampledFields(rows, fields, sample, options, true)};
 }
 
 function getGeojsonRows(rawData: unknown) {

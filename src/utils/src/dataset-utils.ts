@@ -270,6 +270,11 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
       return false;
     }
 
+    // the user chose this type, so the values may look like another one
+    if (f.typeOverride) {
+      return true;
+    }
+
     // check time format is correct based on first 10 not empty element
     if (f.type === ALL_FIELD_TYPES.timestamp) {
       const sample = (

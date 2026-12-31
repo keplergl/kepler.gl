@@ -654,3 +654,174 @@ describe('Paste input', () => {
     expect(onAddPastedData).not.toHaveBeenCalled();
   });
 });
+
+describe('column types of a staged file', () => {
+  const {IntersectionObserver} = window;
+  beforeAll(() => {
+    // The type menu loads long lists as they scroll, which jsdom can't observe.
+    window.IntersectionObserver = jest.fn(() => ({
+      observe: jest.fn(),
+      unobserve: jest.fn(),
+      disconnect: jest.fn()
+    })) as any;
+  });
+  afterAll(() => {
+    window.IntersectionObserver = IntersectionObserver;
+  });
+
+  const stagedFile = (columnTypes = {}, typeOverride?: {invalidCount: number}) => ({
+    info: {id: 'codes', label: 'codes.csv', format: 'row'},
+    data: {
+      fields: [
+        {name: 'zip', type: typeOverride ? 'string' : 'integer', typeOverride},
+        {name: 'day', type: 'date'}
+      ],
+      rows: [[1234, '2020-01-01']]
+    },
+    columnTypes: {
+      source: {file: new File([''], 'codes.csv')},
+      detected: {zip: 'integer', day: 'date'},
+      samples: {zip: ['01234'], day: ['2020-01-01']},
+      ...columnTypes
+    }
+  });
+  const typesToggle = {name: 'Change column types of codes.csv'};
+  const typeSelector = (view: ReturnType<typeof renderModal>, column: string) =>
+    view.getByText(column).parentElement!.parentElement!.querySelector('.item-selector')!;
+  const chooseType = (view: ReturnType<typeof renderModal>, column: string, type: string) => {
+    fireEvent.keyDown(typeSelector(view, column), {key: 'Enter'});
+    // The current type is also shown outside the menu.
+    fireEvent.click(view.getByText(type, {selector: '.list__item *'}));
+  };
+
+  test('sends only the chosen types', () => {
+    const onChangeColumnTypes = jest.fn();
+    const view = renderModal({onChangeColumnTypes, stagedToAdd: [stagedFile()]});
+    const toggle = view.getByRole('button', typesToggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(view.queryByText('01234')).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(view.getByText('01234')).toBeInTheDocument();
+    const apply = view.getByRole('button', {name: 'Apply'});
+    expect(apply).toBeDisabled();
+
+    chooseType(view, 'zip', 'String');
+    fireEvent.click(apply);
+    expect(onChangeColumnTypes).toHaveBeenCalledWith('codes', {zip: 'string'});
+    expect(view.queryByText('01234')).not.toBeInTheDocument();
+  });
+
+  test('applies the detected type again when it is picked, and keeps it chosen', () => {
+    const onChangeColumnTypes = jest.fn();
+    const file = stagedFile({detected: {zip: 'timestamp', day: 'date'}});
+    file.data.fields[0].type = 'timestamp';
+    const view = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
+    fireEvent.click(view.getByRole('button', typesToggle));
+    chooseType(view, 'zip', 'Timestamp');
+    fireEvent.click(view.getByRole('button', {name: 'Apply'}));
+    expect(onChangeColumnTypes).toHaveBeenLastCalledWith('codes', {zip: 'timestamp'});
+    view.unmount();
+
+    // The file was read again with that choice.
+    file.data.fields[0].typeOverride = {invalidCount: 1};
+    const next = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
+    fireEvent.click(next.getByRole('button', typesToggle));
+    chooseType(next, 'zip', 'Timestamp');
+    expect(next.getByRole('button', {name: 'Apply'})).toBeDisabled();
+    chooseType(next, 'day', 'String');
+    fireEvent.click(next.getByRole('button', {name: 'Apply'}));
+    expect(onChangeColumnTypes).toHaveBeenLastCalledWith('codes', {
+      zip: 'timestamp',
+      day: 'string'
+    });
+  });
+
+  test('goes back to a detected type that can not be chosen', () => {
+    const onChangeColumnTypes = jest.fn();
+    const file = stagedFile({detected: {zip: 'h3', day: 'date'}}, {invalidCount: 0});
+    const view = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
+    fireEvent.click(view.getByRole('button', typesToggle));
+    chooseType(view, 'zip', 'H3');
+    fireEvent.click(view.getByRole('button', {name: 'Apply'}));
+    expect(onChangeColumnTypes).toHaveBeenCalledWith('codes', {});
+  });
+
+  test('names each type menu after its column and selected type', () => {
+    const view = renderModal({onChangeColumnTypes: jest.fn(), stagedToAdd: [stagedFile()]});
+    fireEvent.click(view.getByRole('button', typesToggle));
+    expect(view.getByRole('button', {name: 'zip Integer'})).toBeInTheDocument();
+
+    chooseType(view, 'zip', 'String');
+    expect(view.getByRole('button', {name: 'zip String'})).toBeInTheDocument();
+  });
+
+  test('leaves a column named like an object member unchanged until it is edited', () => {
+    const onChangeColumnTypes = jest.fn();
+    const file = stagedFile({
+      detected: {constructor: 'integer', day: 'date'},
+      samples: {constructor: ['7'], day: []}
+    });
+    file.data.fields[0].name = 'constructor';
+    const view = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
+    fireEvent.click(view.getByRole('button', typesToggle));
+    expect(view.getByRole('button', {name: 'constructor Integer'})).toBeInTheDocument();
+    expect(view.getByRole('button', {name: 'Apply'})).toBeDisabled();
+
+    chooseType(view, 'day', 'Timestamp');
+    fireEvent.click(view.getByRole('button', {name: 'Apply'}));
+    expect(onChangeColumnTypes).toHaveBeenCalledWith('codes', {day: 'timestamp'});
+  });
+
+  test('Escape in the type menu does not reach the dialog, which would discard the files', () => {
+    const view = renderModal({onChangeColumnTypes: jest.fn(), stagedToAdd: [stagedFile()]});
+    fireEvent.click(view.getByRole('button', typesToggle));
+    const selector = typeSelector(view, 'zip');
+    fireEvent.keyDown(selector, {key: 'Enter'});
+    const onKeyUp = jest.fn();
+    document.addEventListener('keyup', onKeyUp);
+    fireEvent.keyDown(view.getByText('String'), {key: 'Escape', keyCode: 27});
+    fireEvent.keyUp(selector, {key: 'Escape', keyCode: 27});
+    document.removeEventListener('keyup', onKeyUp);
+    expect(onKeyUp).not.toHaveBeenCalled();
+  });
+
+  test('waits for the file to be parsed again before it can be added', () => {
+    const view = renderModal({
+      onChangeColumnTypes: jest.fn(),
+      stagedToAdd: [stagedFile({requestId: 1})]
+    });
+    expect(view.getByRole('button', {name: 'Add Data'})).toBeDisabled();
+    expect(view.queryByRole('button', typesToggle)).not.toBeInTheDocument();
+  });
+
+  test('warns about values that will be empty and still allows adding the file', () => {
+    const view = renderModal({
+      onChangeColumnTypes: jest.fn(),
+      stagedToAdd: [stagedFile({}, {invalidCount: 3})]
+    });
+    expect(view.getByRole('status')).toHaveTextContent('3 values don’t fit their column type');
+    expect(view.getByRole('button', {name: 'Add Data'})).toBeEnabled();
+  });
+
+  test('describes the newest file when the same name is dropped twice', () => {
+    const view = renderModal({
+      onChangeColumnTypes: jest.fn(),
+      stagedToAdd: [
+        stagedFile({}, {invalidCount: 3}),
+        stagedFile({samples: {zip: ['05678'], day: []}})
+      ]
+    });
+    expect(view.queryByRole('status')).not.toBeInTheDocument();
+    fireEvent.click(view.getByRole('button', typesToggle));
+    expect(view.getByText('05678')).toBeInTheDocument();
+    expect(view.queryByText('01234')).not.toBeInTheDocument();
+  });
+
+  test('shows no toggle for files without selectable types', () => {
+    const {columnTypes: _columnTypes, ...file} = stagedFile();
+    const view = renderModal({onChangeColumnTypes: jest.fn(), stagedToAdd: [file]});
+    expect(view.queryByRole('button', typesToggle)).not.toBeInTheDocument();
+  });
+});

@@ -21,6 +21,7 @@ import {
   ACTION_TASK,
   EXPAND_ZIP_TASK,
   LOAD_FILE_TASK,
+  REPARSE_FILE_TASK,
   PROCESS_FILE_DATA,
   UNWRAP_TASK
 } from '@kepler.gl/tasks';
@@ -34,6 +35,8 @@ import {
   ReplaceDataInMapPayload,
   VisStateActions,
   applyLayerConfig,
+  changeStagedColumnTypesError,
+  changeStagedColumnTypesSuccess,
   createNewDatasetSuccess,
   layerConfigChange,
   layerTypeChange,
@@ -119,6 +122,7 @@ import {
   isLayerAnimatable,
   isSideFilter,
   getApplicationConfig,
+  getError,
   validateFiltersUpdateDatasets,
   normalizeLayerPropertyTransitions
 } from '@kepler.gl/utils';
@@ -6398,6 +6402,9 @@ export function makeLoadFileTask(
               ...result,
               ...(addDataOptions?.deferAddToMap && getApplicationConfig().useArrowProgressiveLoading
                 ? {prepareProgressiveReplay: true}
+                : {}),
+              ...(addDataOptions?.deferAddToMap && getApplicationConfig().enableColumnTypeSelection
+                ? {sourceFile: {file, companionFiles, fileName}}
                 : {})
             },
             fileCache,
@@ -6534,6 +6541,82 @@ export const clearStagedLoadedFilesUpdater = (state: VisState): VisState => ({
   canceledLoadIds: cancelCurrentFileLoad(state),
   stagedToAdd: null
 });
+
+let nextColumnTypesRequestId = 1;
+
+function updateStagedColumnTypes(
+  state: VisState,
+  requestId: number,
+  update: (item: FileCacheItem) => FileCacheItem
+): VisState {
+  // The dataset is gone when the modal was closed or a newer request replaced this one.
+  if (!state.stagedToAdd?.some(item => item.columnTypes?.requestId === requestId)) {
+    return state;
+  }
+  return {
+    ...state,
+    stagedToAdd: state.stagedToAdd.map(item =>
+      item.columnTypes?.requestId === requestId ? update(item) : item
+    )
+  };
+}
+
+/**
+ * Parse a staged file again with the column types the user chose.
+ * @memberof visStateUpdaters
+ * @public
+ */
+export const changeStagedColumnTypesUpdater = (
+  state: VisState,
+  {datasetId, fieldTypes}: VisStateActions.ChangeStagedColumnTypesUpdaterAction
+): VisState => {
+  // Adding several files with the same name keeps the newest one.
+  const item: FileCacheItem | undefined = state.stagedToAdd
+    ?.filter(staged => staged.info?.id === datasetId && staged.columnTypes)
+    .pop();
+  if (!item?.columnTypes) {
+    return state;
+  }
+  const requestId = nextColumnTypesRequestId++;
+  const pending = {...item, columnTypes: {...item.columnTypes, requestId, error: undefined}};
+  const {loaders, loadOptions} = state;
+  return withTask(
+    {
+      ...state,
+      stagedToAdd: (state.stagedToAdd || []).map(staged => (staged === item ? pending : staged))
+    },
+    REPARSE_FILE_TASK({item, fieldTypes, loaders, loadOptions}).bimap(
+      result => changeStagedColumnTypesSuccess(requestId, result),
+      error => changeStagedColumnTypesError(requestId, error)
+    )
+  );
+};
+
+/**
+ * @memberof visStateUpdaters
+ * @public
+ */
+export const changeStagedColumnTypesSuccessUpdater = (
+  state: VisState,
+  {requestId, result}: VisStateActions.ChangeStagedColumnTypesSuccessUpdaterAction
+): VisState => updateStagedColumnTypes(state, requestId, () => result);
+
+/**
+ * @memberof visStateUpdaters
+ * @public
+ */
+export const changeStagedColumnTypesErrorUpdater = (
+  state: VisState,
+  {requestId, error}: VisStateActions.ChangeStagedColumnTypesErrorUpdaterAction
+): VisState => {
+  Console.warn(error);
+  return updateStagedColumnTypes(state, requestId, ({columnTypes, ...item}) => ({
+    ...item,
+    ...(columnTypes
+      ? {columnTypes: {...columnTypes, requestId: undefined, error: getError(error)}}
+      : {})
+  }));
+};
 
 export const loadFilesErrUpdater = (
   state: VisState,
