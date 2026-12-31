@@ -163,10 +163,10 @@ function getPointSeries(
     positions: NonNullable<ZarrDimensionInfo['values']>;
   }
 ): ZarrSeries | null {
-  const array = state.arrays?.[0];
-  const descriptor = state.tilesetDescriptor;
-  const spatial = state.spatialDims;
-  if (!array || !descriptor || !spatial) return null;
+  const {source} = state;
+  if (!source) return null;
+  const {tilesetDescriptor: descriptor, spatialDims: spatial} = source;
+  const array = source.levels[0];
   const names = array.dimensionNames;
   if (!names?.every((name): name is string => typeof name === 'string')) return null;
   const t = names.indexOf(dimension.name);

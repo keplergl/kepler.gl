@@ -12,6 +12,7 @@ import {join} from 'node:path';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import KeplerPackage from '../../package.json' with {type: 'json'};
+import {cogDecodersPlugin} from '../../esbuild/cog-decoders-plugin.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -216,6 +217,7 @@ const config = {
     'process.env.NODE_ENV': NODE_ENV
   },
   plugins: [
+    cogDecodersPlugin,
     dotenvRun({...dotenvOptions, verbose: true}),
     // automatically injected kepler.gl package version into the bundle
     replace({

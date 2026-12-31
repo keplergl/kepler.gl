@@ -52,8 +52,10 @@ test(
     ]) {
       alias[pkg] = path.join(demo, 'node_modules', pkg);
     }
+    const {cogDecodersPlugin} = await import('../../../esbuild/cog-decoders-plugin.mjs');
     const bundle = await build({
       entryPoints: [path.join(__dirname, 'duckdb-browser-entry.ts')],
+      plugins: [cogDecodersPlugin],
       bundle: true,
       platform: 'browser',
       format: 'iife',

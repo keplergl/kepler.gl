@@ -1926,6 +1926,22 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@chunkd/source-memory@npm:^11.2.2":
+  version: 11.2.2
+  resolution: "@chunkd/source-memory@npm:11.2.2"
+  dependencies:
+    "@chunkd/source": "npm:^11.4.2"
+  checksum: 10c0/df5cc9c4ed055b4cfb403e06c8d17b03ba935e882338b5e864c320a658e878ace36ae2384635023d84d50ea098bdf8b33cb8d95c6e97265e20b6cbaaaf1c4ea5
+  languageName: node
+  linkType: hard
+
+"@chunkd/source@npm:^11.4.2":
+  version: 11.4.2
+  resolution: "@chunkd/source@npm:11.4.2"
+  checksum: 10c0/28c3fd96f7a896fa7c6aa0b02ec2d1c8ade2dc737afe5d2428b1b3720a794323143347f016f157c0f1fa642cac895dd21ee1bb4e2b7917b57cf013d3967a6590
+  languageName: node
+  linkType: hard
+
 "@codemirror/autocomplete@npm:^6.0.0, @codemirror/autocomplete@npm:^6.20.0":
   version: 6.20.3
   resolution: "@codemirror/autocomplete@npm:6.20.3"
@@ -2029,6 +2045,13 @@ __metadata:
     style-mod: "npm:^4.1.0"
     w3c-keyname: "npm:^2.2.4"
   checksum: 10c0/7e681944e4548b8d51dc868587135f39ceb0cf538c16f9d9c034af2ad3767bdd50656a6fdbc61cbaf8650c0439f3a162cf5e3c4adc9a7c64ff7718a420bafaa6
+  languageName: node
+  linkType: hard
+
+"@cogeotiff/core@npm:^9.5.0":
+  version: 9.5.0
+  resolution: "@cogeotiff/core@npm:9.5.0"
+  checksum: 10c0/54580f4e9277039418b3ce6e00761b9c9724be7cff210e62aa19f715a811fd37f88e034480b2a3c14f4e387b438e85798dc81598397fc0c6595e49b645d1e1c4
   languageName: node
   linkType: hard
 
@@ -2306,89 +2329,141 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@developmentseed/affine@npm:^0.7.0":
-  version: 0.7.0
-  resolution: "@developmentseed/affine@npm:0.7.0"
-  checksum: 10c0/69117f72443462c23dd83f80d12e872d4647646b308fda519a52e25958a373d9fae11f853b8d31c364de34fe3f99c6f1b5ac511a28db3ae5f528819b1b842b03
+"@developmentseed/affine@npm:0.10.0, @developmentseed/affine@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/affine@npm:0.10.0"
+  checksum: 10c0/1ae1e13ae917bb3387ea89585dea62b9f3cb00488aa69c22c1f992aa14b0828c6ab10fbcda3af37288a33bfb6a8a8c4a432d31bfe912169515a5358437bbdc5d
   languageName: node
   linkType: hard
 
-"@developmentseed/deck.gl-raster@npm:^0.7.0":
-  version: 0.7.0
-  resolution: "@developmentseed/deck.gl-raster@npm:0.7.0"
+"@developmentseed/deck.gl-geotiff@npm:0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/deck.gl-geotiff@npm:0.10.0"
   dependencies:
-    "@developmentseed/affine": "npm:^0.7.0"
-    "@developmentseed/proj": "npm:^0.7.0"
-    "@developmentseed/raster-reproject": "npm:^0.7.0"
+    "@cogeotiff/core": "npm:^9.5.0"
+    "@developmentseed/affine": "npm:^0.10.0"
+    "@developmentseed/deck.gl-raster": "npm:^0.10.0"
+    "@developmentseed/geotiff": "npm:^0.10.0"
+    "@developmentseed/proj": "npm:^0.10.0"
+    "@developmentseed/range-reader": "npm:^0.10.0"
+    flatbush: "npm:^4.6.2"
+  peerDependencies:
+    "@deck.gl/core": ^9.4.0
+    "@deck.gl/geo-layers": ^9.4.0
+    "@deck.gl/layers": ^9.4.0
+    "@deck.gl/mesh-layers": ^9.4.0
+    "@luma.gl/core": ^9.4.0
+  checksum: 10c0/978959e23d40e6c5229f2090c3349a3f3961664db793db97b2fa532d42a6765f0119f60a2ff5462910ce90c9bc256076fce3b43feb66b6280500c2786a086026
+  languageName: node
+  linkType: hard
+
+"@developmentseed/deck.gl-raster@npm:0.10.0, @developmentseed/deck.gl-raster@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/deck.gl-raster@npm:0.10.0"
+  dependencies:
+    "@developmentseed/affine": "npm:^0.10.0"
+    "@developmentseed/proj": "npm:^0.10.0"
+    "@developmentseed/range-reader": "npm:^0.10.0"
+    "@developmentseed/raster-reproject": "npm:^0.10.0"
     "@math.gl/core": "npm:^4.1.0"
     "@math.gl/culling": "npm:^4.1.0"
     "@math.gl/web-mercator": "npm:^4.1.0"
   peerDependencies:
-    "@deck.gl/core": ^9.3.0
-    "@deck.gl/geo-layers": ^9.3.0
-    "@deck.gl/layers": ^9.3.0
-    "@deck.gl/mesh-layers": ^9.3.0
-    "@developmentseed/morecantile": ^0.7.0
-    "@luma.gl/core": ^9.3.2
-    "@luma.gl/shadertools": ^9.3.2
-  checksum: 10c0/3812135c53044a6f783d715c0a43a38511903002ed09a4ee9084a9bd3bb27da85015a9b06374278008e03558cdf7a56ef47efe4d1cb77312f112f3ebf8a8786a
+    "@deck.gl/core": ^9.4.0
+    "@deck.gl/geo-layers": ^9.4.0
+    "@deck.gl/layers": ^9.4.0
+    "@deck.gl/mesh-layers": ^9.4.0
+    "@developmentseed/morecantile": ^0.10.0
+    "@luma.gl/core": ^9.4.0
+    "@luma.gl/shadertools": ^9.4.0
+  checksum: 10c0/b779da9e4c41f1b23fb00bd2364b4b98057e1b6b2c41bca7a2eef31a79430f7e36b35e73c918b1caa8dbc95d8fa0d766c739cde95dfe3a195bd534e4b78179a2
   languageName: node
   linkType: hard
 
-"@developmentseed/deck.gl-zarr@npm:0.7.0":
-  version: 0.7.0
-  resolution: "@developmentseed/deck.gl-zarr@npm:0.7.0"
+"@developmentseed/deck.gl-zarr@npm:0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/deck.gl-zarr@npm:0.10.0"
   dependencies:
-    "@developmentseed/affine": "npm:^0.7.0"
-    "@developmentseed/deck.gl-raster": "npm:^0.7.0"
-    "@developmentseed/geozarr": "npm:^0.7.0"
-    "@developmentseed/proj": "npm:^0.7.0"
-    "@developmentseed/raster-reproject": "npm:^0.7.0"
-    proj4: "npm:^2.20.8"
-    wkt-parser: "npm:^1.5.5"
-    zarrita: "npm:^0.7.3"
+    "@developmentseed/affine": "npm:^0.10.0"
+    "@developmentseed/deck.gl-raster": "npm:^0.10.0"
+    "@developmentseed/geozarr": "npm:^0.10.0"
+    "@developmentseed/proj": "npm:^0.10.0"
+    zarrita: "npm:^0.7.5"
   peerDependencies:
-    "@deck.gl/core": ^9.3.0
-    "@deck.gl/geo-layers": ^9.3.0
-    "@deck.gl/layers": ^9.3.0
-    "@luma.gl/core": ^9.3.2
-  checksum: 10c0/05fd41ca6ac27b67bb89d9a7fe6987278d0d27b352761c7f98ebe4f3244b25750441ea70668700b1c9a5fa3ecb5cd3ee45e574db1f9b4551d62ce43bedfedda3
+    "@deck.gl/core": ^9.4.0
+    "@deck.gl/geo-layers": ^9.4.0
+    "@deck.gl/layers": ^9.4.0
+    "@luma.gl/core": ^9.4.0
+  checksum: 10c0/b41c5d996b7b012b75cf68e5dd7fb68027ffb34363cdcabde49fb98d532bd448efe27e0ec5cb89455837373ed8f4ff81485b971320e2f7aecd4d4594d7f70fc2
   languageName: node
   linkType: hard
 
-"@developmentseed/geozarr@npm:0.7.0, @developmentseed/geozarr@npm:^0.7.0":
-  version: 0.7.0
-  resolution: "@developmentseed/geozarr@npm:0.7.0"
+"@developmentseed/geotiff@npm:0.10.0, @developmentseed/geotiff@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/geotiff@npm:0.10.0"
   dependencies:
-    "@developmentseed/affine": "npm:^0.7.0"
-    zarrita: "npm:^0.7.3"
-    zod: "npm:^4.4.3"
-  checksum: 10c0/436496b5529935f1e1c68f673f42bcb2c4ffddea7876ceda167dbc6d435a53f003255f8a1dd3f4b2dc47c9e28c79e3e6e14b7296181fc0f438552f739e5dbe9f
+    "@chunkd/source": "npm:^11.4.2"
+    "@chunkd/source-memory": "npm:^11.2.2"
+    "@cogeotiff/core": "npm:^9.5.0"
+    "@developmentseed/affine": "npm:^0.10.0"
+    "@developmentseed/lzw-tiff-decoder": "npm:^0.2.2"
+    "@developmentseed/morecantile": "npm:^0.10.0"
+    "@developmentseed/proj": "npm:^0.10.0"
+    "@developmentseed/range-reader": "npm:^0.10.0"
+    fzstd: "npm:^0.1.1"
+    lerc: "npm:^4.2.0"
+    uuid: "npm:^14.0.3"
+  checksum: 10c0/4cb1987d7524538a8ae98359eac1a6e35314f99d2e7a09bb8517945acd61d547d7622dad4fea5bee8630f33067cb425a665c2e3b1a8f64f0b164746e009788a6
   languageName: node
   linkType: hard
 
-"@developmentseed/morecantile@npm:0.7.0":
-  version: 0.7.0
-  resolution: "@developmentseed/morecantile@npm:0.7.0"
+"@developmentseed/geozarr@npm:0.10.0, @developmentseed/geozarr@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/geozarr@npm:0.10.0"
   dependencies:
-    "@developmentseed/affine": "npm:^0.7.0"
-  checksum: 10c0/9e5f0c2a9a7effa5a66bf0d9e82641ebc75433e02e3d170a2da021fcf48c030ef59b0d82d3ae1232521c8295d0baf806176ee7e69124dbf9e0e0b01713ff9123
+    "@developmentseed/affine": "npm:^0.10.0"
+    zod: "npm:^4.6.7"
+  checksum: 10c0/e0f7a92666e59384203f326c3d423d4edc67b0fdec35919dc26528ee9ee7cd706554e1be75eab4de22578c72c626b20b3b76db99b7a0a1a27fb1b2b62358891e
   languageName: node
   linkType: hard
 
-"@developmentseed/proj@npm:^0.7.0":
-  version: 0.7.0
-  resolution: "@developmentseed/proj@npm:0.7.0"
+"@developmentseed/lzw-tiff-decoder@npm:^0.2.2":
+  version: 0.2.2
+  resolution: "@developmentseed/lzw-tiff-decoder@npm:0.2.2"
+  checksum: 10c0/263aa3422eac718c63fa70bf90130620f7ac684e9e334bee290b2e9c2ef2cbfb0dac4c4358ff9702b40d1e9aa828341ccd940e3389e8cf19b0eb53ad96ebf1f2
+  languageName: node
+  linkType: hard
+
+"@developmentseed/morecantile@npm:0.10.0, @developmentseed/morecantile@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/morecantile@npm:0.10.0"
   dependencies:
-    wkt-parser: "npm:1.5.5"
-  checksum: 10c0/721857ce8b4acdbee864a80391f8337c03bfd333250fe2ee53c073adea70cc351ec3a410bfe76465b3bec01d99e823593e5cb7b31d67b3d49e09ae7c513d2189
+    "@developmentseed/affine": "npm:^0.10.0"
+  checksum: 10c0/bdb273049e60b54d81eb95d0560626997c79f07cefac35b3780dcb0fc4af89405fb2b0c6cdc1c95804a7463be0f08d74b223e2dcbf254d8903bd9030986470ba
   languageName: node
   linkType: hard
 
-"@developmentseed/raster-reproject@npm:^0.7.0":
-  version: 0.7.0
-  resolution: "@developmentseed/raster-reproject@npm:0.7.0"
-  checksum: 10c0/5bd3062f9e69d525a30374844917b2ad2e28ace3c1b33c3acc28bb4032cce6acab052b371f199009ab72448a2cc0fb527165879e318f2873621e982b1e6b3781
+"@developmentseed/proj@npm:0.10.0, @developmentseed/proj@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/proj@npm:0.10.0"
+  dependencies:
+    proj4: "npm:^2.22.0"
+    wkt-parser: "npm:1.6.0"
+  checksum: 10c0/fef6c36a749f689fd615ecedb3d409cc3f2064fa6a7613049a6e073dd3ebf7a442d78496bc9ba31f973aac7f0274db7c3d40de414b63c5b4ec97af9c1a64977f
+  languageName: node
+  linkType: hard
+
+"@developmentseed/range-reader@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/range-reader@npm:0.10.0"
+  checksum: 10c0/8a9e014636cf3cb7a5abe06b6f81916ff74e10f4e23f9e09335d12c92adb8d4d7440861ac09c804beb3ca6b37c89e48f35c9e75284e7bf782d0ccc536b35ae3f
+  languageName: node
+  linkType: hard
+
+"@developmentseed/raster-reproject@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@developmentseed/raster-reproject@npm:0.10.0"
+  checksum: 10c0/591e597feb700eeb83f679aaa5bac65a2f8b7c56405800854e144aef5b007c8db4742deab099d296242b1544f96dd8bda7e3a9a3cb40fb1fa6cc72d6db50929c
   languageName: node
   linkType: hard
 
@@ -4058,9 +4133,12 @@ __metadata:
     "@deck.gl/geo-layers": "npm:^9.4.1"
     "@deck.gl/layers": "npm:^9.4.1"
     "@deck.gl/mesh-layers": "npm:^9.4.1"
-    "@developmentseed/deck.gl-zarr": "npm:0.7.0"
-    "@developmentseed/geozarr": "npm:0.7.0"
-    "@developmentseed/morecantile": "npm:0.7.0"
+    "@developmentseed/deck.gl-geotiff": "npm:0.10.0"
+    "@developmentseed/deck.gl-raster": "npm:0.10.0"
+    "@developmentseed/deck.gl-zarr": "npm:0.10.0"
+    "@developmentseed/geotiff": "npm:0.10.0"
+    "@developmentseed/geozarr": "npm:0.10.0"
+    "@developmentseed/morecantile": "npm:0.10.0"
     "@flowmap.gl/data": "npm:^9.5.0"
     "@flowmap.gl/layers": "npm:^9.5.0"
     "@kepler.gl/common-utils": "npm:3.3.0-alpha.52"
@@ -4127,7 +4205,7 @@ __metadata:
     styled-components: "npm:6.4.3"
     type-analyzer: "npm:0.4.0"
     viewport-mercator-project: "npm:^6.0.0"
-    zarrita: "npm:^0.7.3"
+    zarrita: "npm:^0.7.5"
   languageName: unknown
   linkType: soft
 
@@ -4329,9 +4407,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@kepler.gl/table@workspace:src/table"
   dependencies:
-    "@developmentseed/affine": "npm:^0.7.0"
-    "@developmentseed/geozarr": "npm:0.7.0"
-    "@developmentseed/proj": "npm:^0.7.0"
+    "@developmentseed/affine": "npm:0.10.0"
+    "@developmentseed/geotiff": "npm:0.10.0"
+    "@developmentseed/geozarr": "npm:0.10.0"
+    "@developmentseed/proj": "npm:0.10.0"
     "@kepler.gl/common-utils": "npm:3.3.0-alpha.52"
     "@kepler.gl/constants": "npm:3.3.0-alpha.52"
     "@kepler.gl/tasks-core": "npm:3.3.0-alpha.52"
@@ -4355,9 +4434,9 @@ __metadata:
     es-toolkit: "npm:^1.39.10"
     global: "npm:^4.3.0"
     moment: "npm:^2.10.6"
-    proj4: "npm:^2.20.8"
+    proj4: "npm:^2.22.0"
     type-analyzer: "npm:0.4.0"
-    zarrita: "npm:^0.7.3"
+    zarrita: "npm:^0.7.5"
   languageName: unknown
   linkType: soft
 
@@ -11202,13 +11281,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@zarrita/storage@npm:^0.2.0":
-  version: 0.2.0
-  resolution: "@zarrita/storage@npm:0.2.0"
+"@zarrita/storage@npm:^0.2.1":
+  version: 0.2.1
+  resolution: "@zarrita/storage@npm:0.2.1"
   dependencies:
     reference-spec-reader: "npm:^0.2.0"
-    unzipit: "npm:2.0.0"
-  checksum: 10c0/9f433cb8ab404741f05c842b57e03710cc8add4f58826a001099a7b0eff7f2bb3fd3a87c9c038655d479abc9a50368eaf0685898433e313c9cf587b6d51b03a8
+    unzipit: "npm:2.1.1"
+  checksum: 10c0/6ab5ff65336209b4b4e7839fa6150e1c7200b399a6c58f201c1131697d9bfdd0ced67b365a808a576c918b1fbfa26c2efbd9efd534e1bdfcdde342e98114a465
   languageName: node
   linkType: hard
 
@@ -18086,6 +18165,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"flatbush@npm:^4.6.2":
+  version: 4.10.0
+  resolution: "flatbush@npm:4.10.0"
+  checksum: 10c0/03a70741cd2275b4154e92ece227428311dfe3591f0bcaf54f6f644ef9bba0672b66c5a90990e11e7f74b72de4f8edcc1627ea44714fe7bb2ed14096d8b998bb
+  languageName: node
+  linkType: hard
+
 "flatgeobuf@npm:3.27.2":
   version: 3.27.2
   resolution: "flatgeobuf@npm:3.27.2"
@@ -18421,6 +18507,13 @@ __metadata:
   version: 0.1.3
   resolution: "fuzzy@npm:0.1.3"
   checksum: 10c0/584fcd57a03431707a6d0c1c4a41f17368cdb23d37dcb176d6cbbeeaecaac51be15dec229b3547acfb7db052cb066fcd86db907d40112ac4a3d3a368f88e7105
+  languageName: node
+  linkType: hard
+
+"fzstd@npm:^0.1.1":
+  version: 0.1.1
+  resolution: "fzstd@npm:0.1.1"
+  checksum: 10c0/c4ae25a4b9e7ac58e9716fcb0c4ec19f3e678d90a67a59e97ce361beb27e4aa4b8666b58b4dc2d715e92db4b65b189c978186a5fedba6fccb5ec9765717dd1cd
   languageName: node
   linkType: hard
 
@@ -22382,6 +22475,13 @@ __metadata:
   dependencies:
     flush-write-stream: "npm:^1.0.2"
   checksum: 10c0/355fa4cce74a62cec9d4dc4520a8a6a3bd0472e88e070208a895aa1d144bd5f35a099e0f0d4938f4bc909b6a40fb64cc389e0ec32cc86471540e7a643ffe0519
+  languageName: node
+  linkType: hard
+
+"lerc@npm:^4.2.0":
+  version: 4.3.2
+  resolution: "lerc@npm:4.3.2"
+  checksum: 10c0/cbbf22851531d5e2631abad31de16316ca7d64107e256968d30d183f3fbc3c0b7749eaadebf583893240cb451a00d1abb5da27054fd25e6d6e3b56db5102d5d1
   languageName: node
   linkType: hard
 
@@ -27165,28 +27265,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"proj4@npm:^2.20.8":
-  version: 2.22.0
-  resolution: "proj4@npm:2.22.0"
+"proj4@npm:^2.22.0, proj4@npm:^2.9.2":
+  version: 2.23.1
+  resolution: "proj4@npm:2.23.1"
   dependencies:
     mgrs: "npm:1.0.0"
-    wkt-parser: "npm:^1.5.5"
+    wkt-parser: "npm:^1.10.0"
   peerDependencies:
     geotiff: "*"
   peerDependenciesMeta:
     geotiff:
       optional: true
-  checksum: 10c0/11452d48cda44ff6011e7af9879b4881d7010c7be763785c319819362bb13ffed986174f72cf540c8e3854691f573fcb7fe95d8a5cec3dddd2091f6f92e307a9
-  languageName: node
-  linkType: hard
-
-"proj4@npm:^2.9.2":
-  version: 2.12.1
-  resolution: "proj4@npm:2.12.1"
-  dependencies:
-    mgrs: "npm:1.0.0"
-    wkt-parser: "npm:^1.3.3"
-  checksum: 10c0/0a6f5f87137aa4297f02a95fab41f2cf5d39924f0e9800999be90e901b2d77a0b4fcab44a0c664839f4828c5a433fe81ec4c270a8fce62728f980ab4c8becdd4
+  checksum: 10c0/18274d3633bb781a7c8a7e9425e8b891f88917cfa26449bedb6e4f74a9049f1c0fbd8573d141cb6cfc14cf0b81665ed434640f485653764749e04db0a33f347f
   languageName: node
   linkType: hard
 
@@ -32683,10 +32773,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"unzipit@npm:2.0.0":
-  version: 2.0.0
-  resolution: "unzipit@npm:2.0.0"
-  checksum: 10c0/7ee6af8bf1b8a978c08cebbe65d7e0dfab8a0889d20ef89c1b2219389cad255074611f895242f34087cb0cf428719dd8251734d0e8fa4033c618c9ff21d67445
+"unzipit@npm:2.1.1":
+  version: 2.1.1
+  resolution: "unzipit@npm:2.1.1"
+  checksum: 10c0/fb1ef8e5f014abef605838214818332f472895779cfc1334bf3575afe1199b6be78ce99f03c3fdc7d1acb3dd5ea80816975be3b323deee10772b286e105361b7
   languageName: node
   linkType: hard
 
@@ -32905,6 +32995,15 @@ __metadata:
   bin:
     uuid: dist-node/bin/uuid
   checksum: 10c0/32c7ee84fa7c7966cc09b3a1514a752a8e2f609f15c00033fbaedc0255d577d1877b839f11ee537f37e587bbc620bbb98c3b3a1482931b8ed47d79497cd7a7cd
+  languageName: node
+  linkType: hard
+
+"uuid@npm:^14.0.3":
+  version: 14.0.3
+  resolution: "uuid@npm:14.0.3"
+  bin:
+    uuid: dist-node/bin/uuid
+  checksum: 10c0/e56e610ae3bd1ca099244e01ee5eff502675ede4601d971b80fff993ad97236c80197340113f759e6ead501ee6a8d52648f6deef1332ce9f192c4720f4891f62
   languageName: node
   linkType: hard
 
@@ -33797,24 +33896,24 @@ __metadata:
   languageName: node
   linkType: hard
 
-"wkt-parser@npm:1.5.5":
-  version: 1.5.5
-  resolution: "wkt-parser@npm:1.5.5"
-  checksum: 10c0/4ed71c407a7f13b2ea49441f3e9607eb421fac513c384b71a52a33abbeafeeb67ab32ffce327894a2b276fadaa352f204c21d0a02e34183644fe41d3282fd735
+"wkt-parser@npm:1.6.0":
+  version: 1.6.0
+  resolution: "wkt-parser@npm:1.6.0"
+  checksum: 10c0/eaea9cd2c0146e92f568781c7d2209d1eea3aac911d499c7bed38e1a5e50b31e6ac25e59f00886a8bf43c15a140f51c23b4a9eb19892e2cffb1ac9e66d3df214
   languageName: node
   linkType: hard
 
-"wkt-parser@npm:^1.2.4, wkt-parser@npm:^1.5.5":
+"wkt-parser@npm:^1.10.0":
+  version: 1.10.0
+  resolution: "wkt-parser@npm:1.10.0"
+  checksum: 10c0/6b9e3e73bae1a90f65992243537029fab33eb125ca4929e8cb67c8df79d3c9112a76a9812ad2eb860e0bb3934ce1edf22b844b40c1c08665a95ca256549e5e2c
+  languageName: node
+  linkType: hard
+
+"wkt-parser@npm:^1.2.4":
   version: 1.5.6
   resolution: "wkt-parser@npm:1.5.6"
   checksum: 10c0/67f938ffb6a1721dbc733823677327ff858a0a1f2f0d224e2ecbdf9e879f27764434dd6e44c89a2e94e3d37cc6e5f9874f878e4a1b1e2fd29a1279be38c322ca
-  languageName: node
-  linkType: hard
-
-"wkt-parser@npm:^1.3.3":
-  version: 1.3.3
-  resolution: "wkt-parser@npm:1.3.3"
-  checksum: 10c0/900fcdaea02828407742c4ea370b46a04c48ed95f63cde3db8e5b90c5a1b80da9827b43eb58940dd8cf790a971f9b8c42022b1548bce29a11153e699eef5bcb4
   languageName: node
   linkType: hard
 
@@ -34222,13 +34321,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zarrita@npm:^0.7.3":
-  version: 0.7.5
-  resolution: "zarrita@npm:0.7.5"
+"zarrita@npm:^0.7.5":
+  version: 0.7.8
+  resolution: "zarrita@npm:0.7.8"
   dependencies:
-    "@zarrita/storage": "npm:^0.2.0"
+    "@zarrita/storage": "npm:^0.2.1"
     numcodecs: "npm:^0.3.2"
-  checksum: 10c0/b2579c24869cc792ab49e77027d867bdde59c245b29c5182b86fc1b738ecccbcf8ec983bdf47f7d77d38d434d71197ea9ddf314ad290aa732d968a61119bb9dd
+  checksum: 10c0/bd2cc2f888bae030ea78ed1a67c1bed0c8a6032783f89119d8bb1c0043d926261f58b8dd4ebd19bedf11573e4306a6dd1fb42dd47ec09f5667e3f3893f74ecae
   languageName: node
   linkType: hard
 
@@ -34241,7 +34340,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zod@npm:4.6.7, zod@npm:^3.25 || ^4.0, zod@npm:^4.4.0":
+"zod@npm:4.6.7, zod@npm:^3.25 || ^4.0, zod@npm:^4.4.0, zod@npm:^4.6.7":
   version: 4.6.7
   resolution: "zod@npm:4.6.7"
   checksum: 10c0/4ce2eb14034317b7254e347ca37b5ad591cf8333147030cf05b9b5d31692d45073f7f2747aa50cf8c6b29012194d2b22978cecc89969cf34a0d18e89d0ee7d7b

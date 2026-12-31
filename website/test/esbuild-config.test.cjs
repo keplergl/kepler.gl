@@ -70,7 +70,8 @@ async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {
         return {status: 0};
       }
     },
-    '../package.json': {default: rootManifest}
+    '../package.json': {default: rootManifest},
+    '../esbuild/cog-decoders-plugin.mjs': {cogDecodersPlugin: {name: 'cog-decoders', setup() {}}}
   };
   const source = fs.readFileSync(path.join(__dirname, '../esbuild.config.mjs'), 'utf8');
   // Await the CLI's async entry point so errors and all mocked build operations

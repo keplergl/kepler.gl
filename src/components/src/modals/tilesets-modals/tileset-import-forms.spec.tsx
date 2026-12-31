@@ -402,6 +402,45 @@ describe('bitmap bounds from the map view', () => {
 });
 
 describe('raster import', () => {
+  it('reads a COG without a tile server only when asked to', () => {
+    jest.mocked(useDetectCOGUrl).mockReturnValue({isCOG: true, probing: false});
+    const setResponse = jest.fn();
+    const {getByLabelText, queryByLabelText} = renderWithTheme(
+      <TilesetRasterForm setResponse={setResponse} />
+    );
+    const url = 'https://example.com/elevation.tif';
+    change(getByLabelText('Tileset metadata URL'), url);
+    expect(lastResponse(setResponse).dataset.metadata).not.toHaveProperty('directCOG');
+
+    fireEvent.click(getByLabelText(/without a tile server/));
+    expect(jest.mocked(useFetchMetadata).mock.lastCall?.[0]).toMatchObject({
+      url,
+      rasterTileType: RasterTileType.COG
+    });
+    const {dataset, error} = lastResponse(setResponse);
+    expect(error).toBeNull();
+    expect(dataset.metadata).toMatchObject({metadataUrl: url, directCOG: true});
+    expect(dataset.metadata).not.toHaveProperty('rasterTileServerUrls');
+    expect(queryByLabelText('Raster tile servers')).toBeNull();
+  });
+
+  it('offers direct reading only for COGs, and does not carry it over to other sources', () => {
+    jest.mocked(useDetectCOGUrl).mockReturnValue({isCOG: true, probing: false});
+    const setResponse = jest.fn();
+    const {getByLabelText, queryByLabelText} = renderWithTheme(
+      <TilesetRasterForm setResponse={setResponse} />
+    );
+    change(getByLabelText('Tileset metadata URL'), 'https://example.com/elevation.tif');
+    fireEvent.click(getByLabelText(/without a tile server/));
+    jest.mocked(useDetectCOGUrl).mockReturnValue({isCOG: false, probing: false});
+    change(getByLabelText('Tileset metadata URL'), 'https://example.com/item');
+    expect(queryByLabelText(/without a tile server/)).toBeNull();
+    expect(jest.mocked(useFetchMetadata).mock.lastCall?.[0].rasterTileType).toBe(
+      RasterTileType.STAC
+    );
+    expect(lastResponse(setResponse).dataset.metadata).not.toHaveProperty('directCOG');
+  });
+
   it('blocks STAC without a valid server and persists normalized servers and user name', () => {
     const setResponse = jest.fn();
     const {getByLabelText} = renderWithTheme(<TilesetRasterForm setResponse={setResponse} />);

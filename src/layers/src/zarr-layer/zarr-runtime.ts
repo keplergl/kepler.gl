@@ -3,6 +3,7 @@
 
 export type ZarrRuntime = {
   DeckZarrLayer: typeof import('@developmentseed/deck.gl-zarr')['ZarrLayer'];
+  DeckZarrSource: typeof import('@developmentseed/deck.gl-zarr')['ZarrSource'];
   get: typeof import('zarrita')['get'];
 };
 
@@ -13,7 +14,11 @@ export function loadZarrRuntime(): Promise<ZarrRuntime> {
     import('@developmentseed/deck.gl-zarr'),
     import('zarrita')
   ])
-    .then(([{ZarrLayer: DeckZarrLayer}, {get}]) => ({DeckZarrLayer, get}))
+    .then(([{ZarrLayer: DeckZarrLayer, ZarrSource: DeckZarrSource}, {get}]) => ({
+      DeckZarrLayer,
+      DeckZarrSource,
+      get
+    }))
     .catch(error => {
       runtimePromise = undefined;
       throw error;

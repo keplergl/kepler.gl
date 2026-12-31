@@ -7,7 +7,7 @@ import {useEffect, useState} from 'react';
 import {PMTilesSource, PMTilesMetadata} from '@loaders.gl/pmtiles';
 
 import {withPublicTitilerCorsCacheKey} from '@kepler.gl/common-utils';
-import {VectorTileMetadata} from '@kepler.gl/table';
+import {getCOGMetadata, VectorTileMetadata} from '@kepler.gl/table';
 import {JsonObjectOrArray, StacTypes} from '@kepler.gl/types';
 import {RasterTileType} from '@kepler.gl/constants';
 
@@ -40,17 +40,20 @@ export default function useFetchJson({
   const [loading, setLoading] = useState<boolean>(false);
 
   useEffect(() => {
+    // A slow response for the previous source must not replace the current one.
+    let isCurrent = true;
     const getAndProcessMetadata = async () => {
       setError(null);
       setData(null);
+      setLoading(Boolean(url));
       if (url) {
-        setLoading(true);
-
         try {
           let rawMetadata: PMTilesMetadata | JsonObjectOrArray | null = null;
           if (rasterTileType === RasterTileType.PMTILES) {
             const tileSource = PMTilesSource.createDataSource(url, {});
             rawMetadata = await tileSource.metadata;
+          } else if (rasterTileType === RasterTileType.COG) {
+            rawMetadata = await getCOGMetadata(url);
           } else {
             const response = await fetch(withPublicTitilerCorsCacheKey(url), options);
             if (!response.ok) {
@@ -59,6 +62,9 @@ export default function useFetchJson({
             rawMetadata = await response.json();
           }
 
+          if (!isCurrent) {
+            return;
+          }
           if (!rawMetadata) {
             throw new Error('Failed to fetch metadata');
           }
@@ -71,6 +77,9 @@ export default function useFetchJson({
             setData(processedMetadata);
           }
         } catch (metadataError) {
+          if (!isCurrent) {
+            return;
+          }
           setError(metadataError as Error);
         }
         setLoading(false);
@@ -78,6 +87,9 @@ export default function useFetchJson({
     };
 
     getAndProcessMetadata();
+    return () => {
+      isCurrent = false;
+    };
   }, [url, rasterTileType, options, process]);
 
   return {data, loading, error};

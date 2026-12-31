@@ -5,12 +5,14 @@ import {act, renderHook, waitFor} from '@testing-library/react';
 import {fetch} from 'global';
 import {PMTilesSource} from '@loaders.gl/pmtiles';
 import {RasterTileType} from '@kepler.gl/constants';
+import {getCOGMetadata} from '@kepler.gl/table';
 import useFetchJson, {FetchJsonProps} from './use-fetch-raster-tile-metadata';
 
 jest.mock('global', () => ({fetch: jest.fn()}));
 jest.mock('@loaders.gl/pmtiles', () => ({
   PMTilesSource: {createDataSource: jest.fn()}
 }));
+jest.mock('@kepler.gl/table', () => ({getCOGMetadata: jest.fn()}));
 
 const URL = 'https://example.com/metadata.json';
 const rawMetadata = {name: 'Elevation', bounds: [-10, -5, 10, 5]};
@@ -152,6 +154,42 @@ describe('useFetchJson raster metadata', () => {
     const {result} = renderHook(() => useFetchJson(props({process})));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current).toEqual({data: null, loading: false, error});
+  });
+
+  test.each(['response', 'failure'])(
+    'ignores a late %s after switching between the file and a tile server',
+    async outcome => {
+      let settleCOG: () => void = () => undefined;
+      jest.mocked(getCOGMetadata).mockReturnValue(
+        new Promise<any>((resolve, reject) => {
+          settleCOG = () =>
+            outcome === 'response' ? resolve({directCOG: true}) : reject(new Error('Late'));
+        })
+      );
+      const pending = deferred<Response>();
+      fetchMock.mockReturnValue(pending.promise);
+      const input = props({process: jest.fn(json => json as any)});
+      const {result, rerender} = renderHook(useFetchJson, {
+        initialProps: {...input, rasterTileType: RasterTileType.COG}
+      });
+      rerender(input);
+
+      await act(async () => settleCOG());
+      expect(result.current).toEqual({data: null, loading: true, error: null});
+      await act(async () => pending.resolve(response(rawMetadata)));
+      expect(result.current).toEqual({data: rawMetadata, loading: false, error: null});
+    }
+  );
+
+  test('stops loading when the URL is cleared before the response arrives', async () => {
+    const pending = deferred<Response>();
+    fetchMock.mockReturnValue(pending.promise);
+    const input = props();
+    const {result, rerender} = renderHook(useFetchJson, {initialProps: input});
+    rerender({...input, url: null});
+    expect(result.current).toEqual({data: null, loading: false, error: null});
+    await act(async () => pending.resolve(response(rawMetadata)));
+    expect(result.current).toEqual({data: null, loading: false, error: null});
   });
 
   test('clears a completed failure and old data when requesting a new source', async () => {

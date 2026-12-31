@@ -253,6 +253,24 @@ export async function loadImage(
   };
 }
 
+/** Describe one band of pixels as an exact, unfiltered texture. */
+export function getBandTextureData(
+  band: NPYLoaderDataTypes,
+  width: number,
+  height: number
+): Texture2DProps {
+  // Float64 data needs to be coerced to Float32 for the GPU
+  const data = band instanceof Float64Array ? Float32Array.from(band) : band;
+  return {
+    data,
+    width,
+    height,
+    ...getWebGL2TextureParameters(data),
+    parameters: DEFAULT_HIGH_BIT_TEXTURE_PARAMETERS,
+    mipmaps: false
+  };
+}
+
 type FetchLike = (url: string, options?: RequestInit) => Promise<Response>;
 type LoadingOptions = {
   fetch?: typeof fetch | FetchLike;

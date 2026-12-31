@@ -17,6 +17,7 @@ import {default as useFetchJson} from '../../hooks/use-fetch-raster-tile-metadat
 import {DatasetCreationAttributes, MetaResponse} from './common';
 import {InputLight} from '../../common';
 import {Help} from '../../common/icons';
+import Switch from '../../common/switch';
 
 const TilesetInputContainer = styled.div`
   display: grid;
@@ -80,12 +81,14 @@ export type RasterTilesetMeta = {
   name: string;
   metadataUrl: string;
   rasterTileServerUrls?: string[];
+  directCOG?: boolean;
 };
 
 export function getDatasetAttributesFromRasterTile({
   name,
   metadataUrl,
-  rasterTileServerUrls
+  rasterTileServerUrls,
+  directCOG
 }: RasterTilesetMeta): DatasetCreationAttributes {
   const appConfig = getApplicationConfig();
   return {
@@ -94,6 +97,7 @@ export function getDatasetAttributesFromRasterTile({
     metadata: {
       metadataUrl,
       ...(rasterTileServerUrls ? {rasterTileServerUrls} : {}),
+      ...(directCOG ? {directCOG} : {}),
       // Persist raster server-related application config with the layer
       rasterServerUseLatestTitiler: appConfig.rasterServerUseLatestTitiler,
       rasterServerSupportsElevation: appConfig.rasterServerSupportsElevation,
@@ -143,16 +147,25 @@ function getCOGMetadataUrl(cogUrl: string): string {
 function getEffectiveRasterMetadataUrl({
   probing,
   url,
-  isCOG
+  isCOG,
+  isDirectCOG
 }: {
   probing: boolean;
   url: string;
   isCOG: boolean;
+  isDirectCOG: boolean;
 }): string {
   if (probing || !url) {
     return '';
   }
-  return isCOG ? getCOGMetadataUrl(url) : url;
+  return isCOG && !isDirectCOG ? getCOGMetadataUrl(url) : url;
+}
+
+function getRasterTileType(url: string, isDirectCOG: boolean): RasterTileType {
+  if (isDirectCOG) {
+    return RasterTileType.COG;
+  }
+  return isPMTilesUrl(url) ? RasterTileType.PMTILES : RasterTileType.STAC;
 }
 
 const RASTER_TILE_EXAMPLES = [
@@ -191,16 +204,19 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
   const [rasterTileServerUrls, setRasterTileServerUrls] = useState<string>(
     (getApplicationConfig().rasterServerUrls || []).join(',')
   );
+  const [readDirectly, setReadDirectly] = useState(false);
   const [exampleTab, setExampleTab] = useState(0);
 
   // Remove trailing slash to prevent issues with raster tile servers
   const clearedMetadataUrl = metadataUrl.endsWith('/') ? metadataUrl.slice(0, -1) : metadataUrl;
 
   const {isCOG, probing} = useDetectCOGUrl(clearedMetadataUrl);
+  const isDirectCOG = isCOG && readDirectly;
   const effectiveMetadataUrl = getEffectiveRasterMetadataUrl({
     probing,
     url: clearedMetadataUrl,
-    isCOG
+    isCOG,
+    isDirectCOG
   });
   const effectiveRasterTileServerUrls = isCOG ? TITILER_BASE_URL : rasterTileServerUrls;
 
@@ -247,6 +263,11 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
     [tileNameWasModified, rasterTileServerUrls]
   );
 
+  const onReadDirectlyChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => setReadDirectly(event.target.checked),
+    []
+  );
+
   const onRasterTileServerUrlsChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       event.preventDefault();
@@ -267,7 +288,7 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
     error: metaError
   } = useFetchJson({
     url: effectiveMetadataUrl,
-    rasterTileType: isPMTilesUrl(clearedMetadataUrl) ? RasterTileType.PMTILES : RasterTileType.STAC,
+    rasterTileType: getRasterTileType(clearedMetadataUrl, isDirectCOG),
     process: parseMetadataAllowCollections
   });
 
@@ -303,7 +324,8 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
       // check for raster tile servers for STAC items and collections
       let rasterTileServers;
       if (
-        !error
+        !error &&
+        !isDirectCOG
         // We still need raster tile servers for PMTiles when we plan to use elevation
       ) {
         rasterTileServers = effectiveRasterTileServerUrls
@@ -330,7 +352,8 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
       const dataset = getDatasetAttributesFromRasterTile({
         name: tileName,
         metadataUrl: effectiveMetadataUrl,
-        rasterTileServerUrls: rasterTileServers
+        rasterTileServerUrls: rasterTileServers,
+        directCOG: isDirectCOG
       });
 
       setResponse({
@@ -356,6 +379,7 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
     clearedMetadataUrl,
     effectiveMetadataUrl,
     effectiveRasterTileServerUrls,
+    isDirectCOG,
     setResponse
   ]);
 
@@ -395,7 +419,17 @@ const RasterTileForm: React.FC<RasterTileFormProps> = ({setResponse}) => {
           Collections.
         </TilesetInputDescription>
       </div>
-      {showServerInput && (
+      {isCOG && (
+        <div>
+          <Switch
+            id="tileset-direct-cog"
+            label="Read the file directly, without a tile server (experimental)"
+            checked={readDirectly}
+            onChange={onReadDirectlyChange}
+          />
+        </div>
+      )}
+      {showServerInput && !isDirectCOG && (
         <div>
           <LabelRow>
             <label htmlFor="tileset-raster-servers">Raster tile servers</label>

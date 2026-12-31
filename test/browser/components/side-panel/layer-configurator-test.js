@@ -2808,8 +2808,8 @@ test('Components -> LayerConfigurator -> automatic Zarr range remains editable',
     ...runtime,
     get: async () => ({data: new Float32Array([250, 320])})
   });
-  layer._nodeKey = `${ZARR_DATASET.metadata.url}#${variable.path}`;
-  layer._node = {};
+  layer._sourceKey = `${ZARR_DATASET.metadata.url}#${variable.path}`;
+  layer._source = {};
   const updateLayerVisConfigSpy = sinon.spy();
   const configurator = () => (
     <ThemeProvider theme={theme}>
@@ -2840,7 +2840,7 @@ test('Components -> LayerConfigurator -> automatic Zarr range remains editable',
       layerCallbacks: {onRedrawNeeded: () => rerender(configurator())}
     });
     await act(async () => {
-      await deckLayer.props.getTileData(layer._node, {sliceSpec: [], width: 2, height: 1});
+      await deckLayer.props.getTileData(layer._source, {sliceSpec: [], width: 2, height: 1});
     });
     t.equal(minimum.value, '250', 'shows the sampled lower bound after loading');
     t.equal(maximum.value, '320', 'shows the sampled upper bound after loading');

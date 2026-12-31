@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 
 import KeplerPackage from '../../package.json' with {type: 'json'};
+import {cogDecodersPlugin} from '../../esbuild/cog-decoders-plugin.mjs';
 import {startLiveDataServer} from './server.mjs';
 
 const args = process.argv;
@@ -79,6 +80,7 @@ const config = {
     'process.env.NODE_DEBUG': JSON.stringify(false)
   },
   plugins: [
+    cogDecodersPlugin,
     replace({
       __PACKAGE_VERSION__: KeplerPackage.version,
       include: /constants\/src\/default-settings\.ts/

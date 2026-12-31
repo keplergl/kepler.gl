@@ -33,6 +33,7 @@ import {PMTilesSource, PMTilesMetadata} from '@loaders.gl/pmtiles';
 import {WMSCapabilities, WMSCapabilitiesLoader} from '@loaders.gl/wms';
 
 import {getMVTMetadata} from './tileset/tileset-utils';
+import {getCOGMetadata} from './tileset/cog-utils';
 import {parseRasterMetadata} from './tileset/raster-tile-utils';
 import {
   parseVectorMetadata,
@@ -236,7 +237,8 @@ async function refreshVectorTileMetadata(
 }
 
 async function refreshRasterTileMetadata(datasetInfo: CreateTableProps): Promise<any | null> {
-  const {metadataUrl, pmtilesType} = (datasetInfo.opts.metadata as RasterTileDatasetMetadata) || {};
+  const {metadataUrl, pmtilesType, directCOG} =
+    (datasetInfo.opts.metadata as RasterTileDatasetMetadata) || {};
 
   if (typeof metadataUrl !== 'string') {
     return null;
@@ -250,6 +252,8 @@ async function refreshRasterTileMetadata(datasetInfo: CreateTableProps): Promise
       if (rawMetadata) {
         return parseVectorMetadata(rawMetadata);
       }
+    } else if (directCOG) {
+      return await getCOGMetadata(metadataUrl);
     } else {
       // it's stac raster tiles
       const response = await fetch(withPublicTitilerCorsCacheKey(metadataUrl));

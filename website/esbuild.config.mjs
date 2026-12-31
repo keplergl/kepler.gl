@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import WebsitePackage from '../package.json' with {type: 'json'};
+import {cogDecodersPlugin} from '../esbuild/cog-decoders-plugin.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -131,6 +132,7 @@ const config = {
     'process.env.HuggingFaceClientId': JSON.stringify(huggingFaceClientId)
   },
   plugins: [
+    cogDecodersPlugin,
     replace({
       __PACKAGE_VERSION__: WebsitePackage.version,
       include: /constants\/src\/default-settings\.ts/

@@ -28,6 +28,12 @@ export {globeFillPatternModule} from './deckgl-extensions/globe-fill-pattern-mod
 export {default as RasterLayer} from './raster/raster-layer/raster-layer';
 export {default as RasterMeshLayer} from './raster/raster-mesh-layer/raster-mesh-layer';
 export * as RasterWebGL from './raster/webgl';
+export {
+  createRasterTextures,
+  destroyRasterTextures,
+  getRasterPipeline
+} from './raster/raster-pipeline';
+export type {RasterPipelineStep} from './raster/raster-pipeline';
 
 export {default as WMSLayer} from './wms/wms-layer';
 export {default as ArcGISImageSource} from './wms/arcgis-image-source';

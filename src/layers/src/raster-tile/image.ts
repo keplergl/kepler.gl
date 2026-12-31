@@ -116,7 +116,7 @@ export async function loadImages(
  * NOTE: this implementation will cache promise rejections as well, but since these are small files
  * on the CDN, that's an acceptable risk for the time being.
  */
-const memoizedLoadColormap: (colormapId: string) => Promise<ColormapImageData | null> | null =
+export const memoizedLoadColormap: (colormapId: string) => Promise<ColormapImageData | null> | null =
   memoize((colormapId: string) => {
     if (colormapId === CATEGORICAL_COLORMAP_ID) {
       return null;

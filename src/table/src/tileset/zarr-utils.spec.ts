@@ -223,13 +223,14 @@ describe('Zarr metadata', () => {
   });
 
   it('uses the renderer CRS registry for projected grids beyond Web Mercator', async () => {
-    projections.PROJECTION_REGISTRY.set('EPSG:25831', {
+    const definition = {
       title: 'ETRS89 / UTM zone 31N',
       projName: 'utm',
       zone: 31,
       ellps: 'GRS80',
       units: 'm'
-    });
+    };
+    projections.PROJECTION_REGISTRY.set('EPSG:25831', Promise.resolve(definition));
     try {
       const metadata = await metadataWithGeoAttrs({
         'proj:code': 'EPSG:25831',

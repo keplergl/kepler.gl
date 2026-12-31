@@ -234,14 +234,14 @@ test('#ZarrLayer -> advertised and explicit 0-1 ranges are not sampled', async t
         data: selection.length ? new Float32Array([-100, 100]) : values
       })
     });
-    layer._nodeKey = `${dataset.metadata.url}#${variable.path}`;
-    layer._node = {};
+    layer._sourceKey = `${dataset.metadata.url}#${variable.path}`;
+    layer._source = {};
     const [deckLayer] = layer.renderLayer({
       data: {metadata: dataset.metadata, variable},
       mapState: {},
       visible: true
     });
-    const tile = await deckLayer.props.getTileData(layer._node, {
+    const tile = await deckLayer.props.getTileData(layer._source, {
       sliceSpec: [],
       width: 2,
       height: 1
@@ -286,7 +286,7 @@ test('#ZarrLayer -> advertised and explicit 0-1 ranges are not sampled', async t
       mapState: {},
       visible: true
     });
-    const wideTile = await explicitLayer.props.getTileData(layer._node, {
+    const wideTile = await explicitLayer.props.getTileData(layer._source, {
       sliceSpec: [null],
       width: 2,
       height: 1
@@ -326,15 +326,15 @@ test('#ZarrLayer -> pending tiles preserve metadata-refreshed rescale bounds', a
       resolveChunk = resolve;
     });
     layer._loadRuntime = async () => ({...runtime, get: () => chunk});
-    layer._nodeKey = `${dataset.metadata.url}#${variable.path}`;
-    layer._node = {};
+    layer._sourceKey = `${dataset.metadata.url}#${variable.path}`;
+    layer._source = {};
     const options = {
       data: {metadata: dataset.metadata, variable},
       mapState: {},
       visible: true
     };
     const [deckLayer] = layer.renderLayer(options);
-    const pending = deckLayer.props.getTileData(layer._node, {
+    const pending = deckLayer.props.getTileData(layer._source, {
       sliceSpec: [],
       width: 2,
       height: 1
@@ -395,8 +395,8 @@ test('#ZarrLayer -> recolors cached tiles when a later tile supplies the automat
     new Float32Array([-40, 40])
   ];
   layer._loadRuntime = async () => ({...runtime, get: async () => ({data: chunks.shift()})});
-  layer._nodeKey = `${dataset.metadata.url}#${variable.path}`;
-  layer._node = {};
+  layer._sourceKey = `${dataset.metadata.url}#${variable.path}`;
+  layer._source = {};
   let redraws = 0;
   const render = () =>
     layer.renderLayer({
@@ -406,7 +406,7 @@ test('#ZarrLayer -> recolors cached tiles when a later tile supplies the automat
       layerCallbacks: {onRedrawNeeded: () => redraws++}
     })[0];
   const initial = render();
-  const load = () => initial.props.getTileData(layer._node, {sliceSpec: [], width: 2, height: 1});
+  const load = () => initial.props.getTileData(layer._source, {sliceSpec: [], width: 2, height: 1});
   const first = await load();
   t.deepEqual(
     renderTileColors(initial, first.values),
@@ -487,8 +487,8 @@ test('#ZarrLayer -> automatic range is independent of concurrent tile completion
           pending[index] = resolve;
         })
     });
-    layer._nodeKey = `${dataset.metadata.url}#${variable.path}`;
-    layer._node = {};
+    layer._sourceKey = `${dataset.metadata.url}#${variable.path}`;
+    layer._source = {};
     let redraws = 0;
     const render = () =>
       layer.renderLayer({
@@ -499,7 +499,7 @@ test('#ZarrLayer -> automatic range is independent of concurrent tile completion
       })[0];
     const deckLayer = render();
     const requests = values.map((value, index) =>
-      deckLayer.props.getTileData(layer._node, {
+      deckLayer.props.getTileData(layer._source, {
         sliceSpec: index,
         width: value.length,
         height: 1
@@ -522,7 +522,7 @@ test('#ZarrLayer -> automatic range is independent of concurrent tile completion
       ...runtime,
       get: async () => ({data: new Float32Array([10, 20])})
     });
-    await deckLayer.props.getTileData(layer._node, {sliceSpec: [], width: 2, height: 1});
+    await deckLayer.props.getTileData(layer._source, {sliceSpec: [], width: 2, height: 1});
     t.deepEqual(
       layer.visConfigSettings.rescale.range,
       [-5, 400],
@@ -533,7 +533,7 @@ test('#ZarrLayer -> automatic range is independent of concurrent tile completion
       ...runtime,
       get: async () => ({data: new Float64Array([NaN, Infinity, -Infinity, -9999])})
     });
-    await deckLayer.props.getTileData(layer._node, {sliceSpec: [], width: 4, height: 1});
+    await deckLayer.props.getTileData(layer._source, {sliceSpec: [], width: 4, height: 1});
     t.deepEqual(
       layer.visConfigSettings.rescale.range,
       [-5, 400],
@@ -571,6 +571,13 @@ test('#ZarrLayer -> stale tile requests cannot set another source opening color 
     order: 'C',
     filters: null
   };
+  const attrs = {
+    _ARRAY_DIMENSIONS: ['y', 'x'],
+    'spatial:dimensions': ['y', 'x'],
+    'spatial:transform': [1, 0, 0, 0, -1, 1],
+    'spatial:shape': [1, 2],
+    'proj:code': 'EPSG:4326'
+  };
   globalThis.fetch = async request =>
     request.url.endsWith('/.zmetadata')
       ? new Response(
@@ -579,9 +586,9 @@ test('#ZarrLayer -> stale tile requests cannot set another source opening color 
             metadata: {
               '.zgroup': {zarr_format: 2},
               'a/.zarray': array,
-              'a/.zattrs': {},
+              'a/.zattrs': attrs,
               'b/.zarray': array,
-              'b/.zattrs': {}
+              'b/.zattrs': attrs
             }
           })
         )
@@ -611,7 +618,7 @@ test('#ZarrLayer -> stale tile requests cannot set another source opening color 
       return layer.renderLayer(options)[0];
     };
     const load = deckLayer =>
-      deckLayer.props.getTileData(deckLayer.props.node, {
+      deckLayer.props.getTileData(deckLayer.props.source, {
         sliceSpec: [null, null],
         width: 2,
         height: 1
@@ -900,8 +907,8 @@ test('#ZarrLayer -> renderLayer reloads tiles when a dimension changes', async t
   // The store opens asynchronously; stand in for an opened node so renderLayer
   // gets as far as building the deck sublayer.
   await layer._loadRuntime();
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
-  layer._node = {shape: [3, 4, 256, 256]};
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  layer._source = {shape: [3, 4, 256, 256]};
 
   const render = () =>
     layer.renderLayer({
@@ -952,9 +959,9 @@ test('#ZarrLayer -> pin reads the clicked native cell through time with its othe
   await zarr.set(array, null, {data: values, shape, stride: [24, 4, 2, 1]});
   const time = {...TIME_DIMENSION, size: 6, values: [0, 3, 1, 4, 5, 9].map(d => T0 + d * DAY)};
   const variable = {...TEMPERATURE, timeDimension: time, nonSpatialDims: [BAND_DIMENSION, time]};
-  await layer._loadRuntime();
-  layer._node = array;
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const {DeckZarrSource} = await layer._loadRuntime();
+  layer._source = await DeckZarrSource.open(array);
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
   const render = (enabled, selected = variable) =>
     layer.renderLayer({
       data: {metadata: MOCK_ZARR_DATASET.metadata, variable: selected},
@@ -973,17 +980,9 @@ test('#ZarrLayer -> pin reads the clicked native cell through time with its othe
     render(true, {...variable, timeDimension: undefined}).props.pickable,
     'a timeless variable leaves picking to other layers'
   );
-  const deck = render(true).clone({
-    epsgResolver: async () => ({
-      projName: 'longlat',
-      datumCode: 'WGS84',
-      units: 'degree',
-      a: 6378137
-    })
-  });
-  // Initialize the real renderer's store, projection and level transforms without a GPU.
-  deck.state = {};
-  await deck._parseZarr();
+  const deck = render(true);
+  // The click handler reads the opened source from the layer state, so no GPU is needed.
+  deck.state = {source: deck.props.source};
   t.equal(deck.props.idx, 2, 'the normal tooltip lookup can identify the Kepler layer');
   t.ok(deck.props.pickable, 'the temporal Zarr layer can receive a click');
   t.equal(layer.getHoverData({}), null, 'hovering does not start a time series');
@@ -1089,9 +1088,9 @@ test('#ZarrLayer -> pin reads a vertical profile at the clicked cell', async t =
   await zarr.set(array, null, {data: values, shape, stride: [4, 2, 1]});
   const depth = {name: 'depth', size: 3, kind: 'number', units: 'm', values: [50, 0, 10]};
   const variable = {...TEMPERATURE, timeDimension: undefined, nonSpatialDims: [depth]};
-  await layer._loadRuntime();
-  layer._node = array;
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  const {DeckZarrSource} = await layer._loadRuntime();
+  layer._source = await DeckZarrSource.open(array);
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
   const rendered = layer.renderLayer({
     data: {metadata: MOCK_ZARR_DATASET.metadata, variable},
     mapState: {},
@@ -1100,16 +1099,9 @@ test('#ZarrLayer -> pin reads a vertical profile at the clicked cell', async t =
     visible: true
   })[0];
   t.ok(rendered.props.pickable, 'a variable with only vertical levels can still be pinned');
-  const deck = rendered.clone({
-    epsgResolver: async () => ({
-      projName: 'longlat',
-      datumCode: 'WGS84',
-      units: 'degree',
-      a: 6378137
-    })
-  });
-  deck.state = {};
-  await deck._parseZarr();
+  const deck = rendered;
+  // The click handler reads the opened source from the layer state, so no GPU is needed.
+  deck.state = {source: deck.props.source};
   const info = {layer: deck, picked: true, coordinate: [0.5, 0.5], object: 1};
   deck.onClick(info, {});
   const hover = layer.getHoverData(info.object);
@@ -1196,8 +1188,8 @@ test('#ZarrLayer -> pin reads each time chunk once, at most four per request', a
       return runtime.get(arr, slice, options);
     }
   };
-  layer._node = array;
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  layer._source = await runtime.DeckZarrSource.open(array);
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
   const deck = layer
     .renderLayer({
       data: {metadata: MOCK_ZARR_DATASET.metadata, variable},
@@ -1205,17 +1197,9 @@ test('#ZarrLayer -> pin reads each time chunk once, at most four per request', a
       idx: 0,
       interactionConfig: {tooltip: {enabled: true}},
       visible: true
-    })[0]
-    .clone({
-      epsgResolver: async () => ({
-        projName: 'longlat',
-        datumCode: 'WGS84',
-        units: 'degree',
-        a: 6378137
-      })
-    });
-  deck.state = {};
-  await deck._parseZarr();
+    })[0];
+  // The click handler reads the opened source from the layer state, so no GPU is needed.
+  deck.state = {source: deck.props.source};
   const info = {layer: deck, picked: true, coordinate: [-8.5, 0.5], object: 1};
   deck.onClick(info, {});
   const query = layer.getHoverData(info.object)?.zarrTimeSeries;
@@ -1246,8 +1230,8 @@ test('#ZarrLayer -> pin reads each time chunk once, at most four per request', a
 test('#ZarrLayer -> renderLayer forwards default and custom map parameters to every slice', async t => {
   const layer = new ZarrLayer({dataId: 'zarr-dataset'});
   await layer._loadRuntime();
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
-  layer._node = {shape: TEMPERATURE.shape};
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  layer._source = {shape: TEMPERATURE.shape};
   const render = mapState =>
     layer.renderLayer({
       data: {metadata: MOCK_ZARR_DATASET.metadata, variable: TEMPERATURE},
@@ -1296,8 +1280,8 @@ test('#ZarrLayer -> explicit axes fetch source slices independently of the share
     }
   });
   await layer._loadRuntime();
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
-  layer._node = {shape: variable.shape};
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  layer._source = {shape: variable.shape};
   layer.updateLayerMeta(MOCK_ZARR_DATASET);
   t.equal(
     layer.config.animation.enabled,
@@ -1668,8 +1652,8 @@ test('#ZarrLayer -> getZarrMaxZoom', t => {
 test('#ZarrLayer -> renderLayer caps the level only for a web mercator pyramid', async t => {
   const layer = new ZarrLayer({dataId: 'zarr-dataset'});
   await layer._loadRuntime();
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
-  layer._node = {shape: [3, 4, 256, 256]};
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  layer._source = {shape: [3, 4, 256, 256]};
 
   const render = metadata =>
     layer.renderLayer({
@@ -1737,8 +1721,8 @@ test('#ZarrLayer -> variable switches use the selected grid and pyramid zoom lim
       'updates the resolution levels'
     );
     t.deepEqual(data.metadata.axes, selected.spatialMetadata.axes, 'updates the spatial axes');
-    layer._nodeKey = `${metadata.url}#${selected.path}`;
-    layer._node = {shape: selected.shape};
+    layer._sourceKey = `${metadata.url}#${selected.path}`;
+    layer._source = {shape: selected.shape};
     return layer.renderLayer({data, mapState: {zoom: 1}, visible: true})[0];
   };
   t.equal(render(large).props.maxZoom, 3, 'uses the default pyramid zoom limit');
@@ -1757,8 +1741,8 @@ test('#ZarrLayer -> variable switches use the selected grid and pyramid zoom lim
 test('#ZarrLayer -> renderLayer holds the loaded slice while the next one loads', async t => {
   const layer = new ZarrLayer({dataId: 'zarr-dataset'});
   await layer._loadRuntime();
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
-  layer._node = {shape: [3, 4, 256, 256]};
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  layer._source = {shape: [3, 4, 256, 256]};
 
   const render = () =>
     layer.renderLayer({
@@ -1826,25 +1810,59 @@ test('#ZarrLayer -> renderLayer forwards the pyramid description to the renderer
     }
   };
 
-  const layer = new ZarrLayer({dataId: 'zarr-dataset'});
-  await layer._loadRuntime();
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#pyramid/qtot`;
-  layer._node = {attrs: {}};
-
-  const [deckLayer] = layer.renderLayer({
-    data: {metadata: MOCK_ZARR_DATASET.metadata, variable: pyramid},
-    mapState: {},
-    idx: 0,
-    gpuFilter: null,
-    layerCallbacks: {},
-    visible: true
+  const array = shape => ({
+    zarr_format: 2,
+    shape,
+    chunks: [90, 180],
+    dtype: '<f4',
+    compressor: null,
+    fill_value: null,
+    order: 'C',
+    filters: null
   });
+  const attrs = {_ARRAY_DIMENSIONS: ['y', 'x']};
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async request =>
+    request.url.endsWith('/.zmetadata')
+      ? new Response(
+          JSON.stringify({
+            zarr_consolidated_format: 1,
+            metadata: {
+              '.zgroup': {zarr_format: 2},
+              'pyramid/.zgroup': {zarr_format: 2},
+              'pyramid/0/qtot/.zarray': array([180, 360]),
+              'pyramid/0/qtot/.zattrs': attrs,
+              'pyramid/1/qtot/.zarray': array([90, 180]),
+              'pyramid/1/qtot/.zattrs': attrs
+            }
+          })
+        )
+      : new Response(null, {status: 404});
+  try {
+    const layer = new ZarrLayer({dataId: 'zarr-dataset'});
+    const metadata = {...MOCK_ZARR_DATASET.metadata, url: 'https://example.com/pyramid.zarr'};
+    const render = onRedrawNeeded =>
+      layer.renderLayer({
+        data: {metadata, variable: pyramid},
+        mapState: {},
+        idx: 0,
+        gpuFilter: null,
+        layerCallbacks: {onRedrawNeeded},
+        visible: true
+      });
+    await new Promise(resolve => {
+      t.deepEqual(render(resolve), [], 'should draw nothing until the source opens');
+    });
+    const [deckLayer] = render();
 
-  t.deepEqual(
-    deckLayer.props.metadata.multiscales.layout.map(level => level.asset),
-    ['0/qtot', '1/qtot'],
-    'should hand the renderer every level of the pyramid'
-  );
+    t.deepEqual(
+      deckLayer?.props.source.levels.map(level => level.path),
+      ['/pyramid/0/qtot', '/pyramid/1/qtot'],
+      'should hand the renderer every level of the pyramid'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 
   t.end();
 });
@@ -1852,8 +1870,8 @@ test('#ZarrLayer -> renderLayer forwards the pyramid description to the renderer
 test('#ZarrLayer -> renderLayer keeps its deck props stable across redraws', async t => {
   const layer = new ZarrLayer({dataId: 'zarr-dataset'});
   await layer._loadRuntime();
-  layer._nodeKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
-  layer._node = {shape: [3, 4, 256, 256]};
+  layer._sourceKey = `${MOCK_ZARR_DATASET.metadata.url}#temperature`;
+  layer._source = {shape: [3, 4, 256, 256]};
 
   const render = () =>
     layer.renderLayer({
@@ -1878,7 +1896,7 @@ test('#ZarrLayer -> renderLayer keeps its deck props stable across redraws', asy
     first.props.getTileData,
     'should reuse the getTileData callback'
   );
-  t.equal(second.props.node, first.props.node, 'should reuse the opened node');
+  t.equal(second.props.source, first.props.source, 'should reuse the opened source');
 
   t.end();
 });
