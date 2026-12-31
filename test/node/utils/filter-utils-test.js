@@ -6,6 +6,8 @@ import moment from 'moment';
 
 import {getDatasetFieldIndexForFilter, KeplerTable} from '@kepler.gl/table';
 import {processCsvData} from '@kepler.gl/processors';
+import {VisStateActions} from '@kepler.gl/actions';
+import {visStateReducer, visStateUpdaters} from '@kepler.gl/reducers';
 
 import {
   isValidFilterValue,
@@ -2070,6 +2072,77 @@ test('filterUtils -> filters without enough information do not filter', t => {
 
   const state = {layers: [], filters: [], datasets: {}};
   t.equal(filterDatasetCPU(state, 'gone'), state, 'a missing dataset leaves the state unchanged');
+  t.end();
+});
+
+test('filterUtils -> filterDatasetCPU ignores a filter without a field for the dataset', t => {
+  const makeDataset = (id, csv) => {
+    const dataset = new KeplerTable({info: {id}, color: [0, 0, 0]});
+    dataset.importData({data: processCsvData(csv)});
+    return dataset;
+  };
+  let state = {
+    ...visStateUpdaters.INITIAL_VIS_STATE,
+    datasets: {
+      first: makeDataset('first', 'lat,lng,speed\n12.5,30.5,10.5\n12.5,40.5,20.5\n14.5,30.5,30.5'),
+      second: makeDataset(
+        'second',
+        'lat,lng,velocity,kind\n12.5,30.5,5.5,a\n12.5,40.5,15.5,a\n14.5,30.5,25.5,b'
+      )
+    }
+  };
+  const update = (...actions) => {
+    state = actions.reduce((acc, action) => visStateReducer(acc, action), state);
+  };
+  // Exports reuse the dataset, so each check also runs after an earlier CPU filter run.
+  const checkRows = (first, second, message) => {
+    state = filterDatasetCPU(filterDatasetCPU(state, 'first'), 'second');
+    t.deepEqual(state.datasets.first.filteredIdxCPU, first, `${message}: first dataset`);
+    t.deepEqual(state.datasets.second.filteredIdxCPU, second, `${message}: second dataset`);
+  };
+
+  update(
+    VisStateActions.addFilter('first'),
+    VisStateActions.setFilter(0, 'name', 'speed'),
+    VisStateActions.setFilter(0, 'dataId', 'second', 1),
+    VisStateActions.setFilter(0, 'value', [10.5, 21])
+  );
+  t.equal(state.filters[0].gpu, true, 'the synced range filter runs on the GPU');
+  checkRows([0, 1], [0, 1, 2], 'field not picked');
+
+  const unpicked = state;
+  update(
+    VisStateActions.addFilter('second'),
+    VisStateActions.setFilter(1, 'name', 'kind'),
+    VisStateActions.setFilter(1, 'value', ['a'])
+  );
+  checkRows([0, 1], [0, 1], 'field not picked, with another CPU filter');
+
+  state = unpicked;
+  update(
+    VisStateActions.setFilter(0, 'name', 'velocity', 1),
+    VisStateActions.setFilter(0, 'value', [10.5, 21])
+  );
+  checkRows([0, 1], [1], 'field picked');
+
+  const picked = state;
+  update(VisStateActions.setFilter(0, 'enabled', false));
+  checkRows([0, 1, 2], [0, 1, 2], 'disabled filter');
+
+  state = {...picked, filters: [{...picked.filters[0], value: null}]};
+  checkRows([0, 1, 2], [0, 1, 2], 'null value');
+
+  state = unpicked;
+  update(
+    VisStateActions.addLayer({
+      id: 'points',
+      type: 'point',
+      config: {dataId: 'second', columns: {lat: 'lat', lng: 'lng'}}
+    }),
+    VisStateActions.setFeatures([mockPolygonFeature])
+  );
+  update(VisStateActions.setPolygonFilterLayer(state.layers[0], mockPolygonFeature));
+  checkRows([0, 1], [0, 2], 'field not picked, with a polygon filter');
   t.end();
 });
 
