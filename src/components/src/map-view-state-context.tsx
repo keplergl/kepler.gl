@@ -3,6 +3,7 @@
 
 import React, {useState, useMemo, createContext} from 'react';
 import isEqual from 'es-toolkit/compat/isEqual';
+import omit from 'es-toolkit/compat/omit';
 import pick from 'es-toolkit/compat/pick';
 type MapViewState = {
   latitude: number;
@@ -45,17 +46,25 @@ function getExternalCameras(mapState: MapState): object[] {
   return hasIndependentViewports(mapState) ? mapState.splitMapViewports : [mapState];
 }
 
+/**
+ * Redux keeps `maxBounds` as [west, south, east, north] and its reducer enforces them. deck.gl
+ * reads bounds as [[west, south], [east, north]] and throws on the flat form.
+ */
+function withoutMaxBounds(viewport: object): MapViewState {
+  return omit(viewport, 'maxBounds') as MapViewState;
+}
+
 function getExternalViewStates(mapState: MapState): MapViewState[] {
   if (hasIndependentViewports(mapState)) {
-    return mapState.splitMapViewports as MapViewState[];
+    return mapState.splitMapViewports.map(withoutMaxBounds);
   }
 
   // External navigation also carries transient deck.gl transition settings.
   return [
-    {
+    withoutMaxBounds({
       ...pickViewportPropsFromMapState(mapState),
       ...pick(mapState, ['transitionDuration', 'transitionInterpolator'])
-    } as MapViewState
+    })
   ];
 }
 

@@ -313,6 +313,16 @@ test('#mapStateReducer -> UPDATE_MAP - maxBounds', t => {
   newState = reducer(state, updateMap(mapUpdate, 0));
   t.deepEqual(newState, expectedState, 'Viewport is outside the maxBounds - zoomed out');
 
+  // deck.gl's map controller reports its own bounds with every camera.
+  const deckBounds = [
+    [-Infinity, -90],
+    [Infinity, 90]
+  ];
+  newState = reducer(state, updateMap({zoom: 12, maxBounds: deckBounds}, 0));
+  t.deepEqual(newState, {...state, zoom: 12}, 'deck.gl bounds do not replace maxBounds');
+  newState = reducer(newState, updateMap({zoom: 8, maxBounds: deckBounds}, 0));
+  t.equal(newState.zoom, 12, 'maxBounds still limit the camera after a deck.gl update');
+
   t.end();
 });
 
