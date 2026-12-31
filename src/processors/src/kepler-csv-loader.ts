@@ -93,8 +93,13 @@ async function peekHeader(
     text += decoder.decode(value, {stream: true});
   }
   const chunks = (async function* () {
-    yield* buffered;
-    yield* {[Symbol.asyncIterator]: () => source};
+    try {
+      yield* buffered;
+      yield* {[Symbol.asyncIterator]: () => source};
+    } finally {
+      // Stopping within the buffered chunks would otherwise leave the source open.
+      await source.return?.();
+    }
   })();
   return {text, chunks};
 }

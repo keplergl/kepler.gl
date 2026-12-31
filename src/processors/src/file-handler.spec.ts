@@ -223,6 +223,25 @@ describe('CSV delimiter detection', () => {
     await expectRows('a,b,c;d\n1;2', [{'a,b,c': '1', d: '2'}], options);
   });
 
+  test('closes the source when parsing fails on the header chunk', async () => {
+    const close = jest.fn();
+    const closed = new Promise<void>(resolve => close.mockImplementation(resolve));
+    async function* source() {
+      try {
+        yield new TextEncoder().encode('a,b\n1,2\n');
+        yield new TextEncoder().encode('3,4\n');
+      } finally {
+        close();
+      }
+    }
+    // The parser rejects a comment character that equals the delimiter.
+    const options = {csv: {comments: ','}} as unknown as CsvOptions;
+    // The parser reports no error to its consumer, so only wait for the source.
+    void KeplerCSVLoader.parseInBatches!(source(), options)[Symbol.asyncIterator]().next();
+    await closed;
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   test('reads single-column and empty files', async () => {
     await expectRows('tags\na;b;c;d\ne;f;g;h', [{tags: 'a;b;c;d'}, {tags: 'e;f;g;h'}]);
     expect(await readBatches([])).toEqual([]);
