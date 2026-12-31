@@ -1104,6 +1104,8 @@ export default {
       includeApiKeysHelpLabel: 'レイヤのAPIキーについて',
       includeApiKeysSubtitle:
         'チェックを外すと、レイヤに保存されたアクセストークンは出力ファイルから削除されます。',
+      exposedKeys:
+        '次の項目には、出力ファイルを持つ人なら誰でも読み取れるアクセスキーが含まれています：{names}',
       html: {
         selection: '地図をインタラクティブなHTMLファイルとして出力します。',
         localPMTilesEditMode:

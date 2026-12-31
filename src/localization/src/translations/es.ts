@@ -1128,6 +1128,8 @@ export default {
       includeApiKeysHelpLabel: 'Acerca de las claves de API de las capas',
       includeApiKeysSubtitle:
         'Si no está marcado, los tokens de acceso guardados en las capas se eliminan del archivo exportado.',
+      exposedKeys:
+        'Estos elementos contienen claves de acceso que puede leer cualquier persona que tenga el archivo exportado: {names}.',
       html: {
         selection: 'Exportar tu mapa como un archivo HTML interactivo.',
         localPMTilesEditMode:

@@ -1083,6 +1083,29 @@ describe('modal container actions', () => {
       });
     });
 
+    test('names what puts access keys into a shared map, except for removed layer keys', () => {
+      const mapStyles = {
+        token: {label: 'Token style', accessToken: 'fake-token'},
+        preview: {
+          label: 'Preview style',
+          url: 'mapbox://styles/me/abc',
+          icon: 'https://m.test/a?access_token=fake-token'
+        },
+        plain: {label: 'Plain style', url: 'https://m.test/style.json'}
+      };
+      const {content} = openModal(SHARE_MAP_ID, {
+        modal: MODALS.shareMap,
+        visState: {
+          datasets: {
+            tiles: {label: 'Tiles', metadata: {tile3dAccessToken: 'fake-api-key'}},
+            signed: {label: 'Signed', metadata: {source: 'https://f.test/a.csv?token=fake'}}
+          },
+          schema: {getConfigToSave: () => ({config: {mapStyle: {mapStyles}}}), save: () => saved}
+        }
+      });
+      expect(content().exposedKeySources).toEqual(['Signed', 'Token style', 'Preview style']);
+    });
+
     test('forgets the shared link when the share dialog closes', () => {
       const {providerActions, uiStateActions} = openModal(SHARE_MAP_ID);
       fireEvent.click(document.querySelector('.modal--close') as HTMLElement);

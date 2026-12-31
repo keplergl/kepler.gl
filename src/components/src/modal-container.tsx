@@ -38,6 +38,7 @@ import ExportDataModalFactory from './modals/export-data-modal';
 import ExportMapModalFactory, {
   ExportMapDestination
 } from './modals/export-map-modal/export-map-modal';
+import {getExposedKeySources} from './modals/export-map-modal/exposed-keys';
 import type {OnPublishHtml} from './modals/export-map-modal/publish-html-map';
 import ExportVideoModalFactory from './modals/export-video-modal';
 import type {MapContainerProps} from './map-container';
@@ -829,6 +830,11 @@ export default function ModalContainerFactory(
             template = (
               <ShareMapModal
                 {...providerState}
+                exposedKeySources={getExposedKeySources({
+                  datasets: visState.datasets,
+                  config: visState.schema.getConfigToSave({mapStyle, visState, mapState, uiState}),
+                  includeStylePreviewKeys: true
+                })}
                 onExport={this._onShareMapUrl}
                 cleanupExportImage={uiStateActions.cleanupExportImage}
                 onUpdateImageSetting={uiStateActions.setExportImageSetting}

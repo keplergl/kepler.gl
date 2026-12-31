@@ -758,6 +758,50 @@ describe('ExportMapModal publishing', () => {
     expect(screen.queryByText(KEY_WARNING)).not.toBeInTheDocument();
   });
 
+  const FILE_KEY_WARNING = /access keys that anyone with the exported file can read/;
+  const exportOptions = (format, includeLayerApiKeys = false) => ({
+    ...INITIAL_UI_STATE.exportMap,
+    format,
+    includeLayerApiKeys
+  });
+
+  test.each([EXPORT_MAP_FORMATS.HTML, EXPORT_MAP_FORMATS.JSON])(
+    'warns about access keys in a downloaded %s file',
+    format => {
+      const tiles = mapWith({tile3dAccessToken: 'k'});
+      const {unmount} = renderModal({...tiles, options: exportOptions(format)});
+      expect(screen.queryByText(FILE_KEY_WARNING)).not.toBeInTheDocument();
+      unmount();
+
+      renderModal({
+        ...mapWith({tile3dAccessToken: 'k'}, {accessToken: 'pk.k'}),
+        options: exportOptions(format, true)
+      });
+      expect(screen.getByText(FILE_KEY_WARNING)).toHaveTextContent('Roads, My style');
+    }
+  );
+
+  test('warns about tokens in Mapbox style previews, which only HTML exports clean', () => {
+    const map = mapWith(
+      {},
+      {url: 'mapbox://styles/me/abc', icon: 'https://m.test/a?access_token=site'}
+    );
+    const {unmount} = renderModal({...map, options: exportOptions(EXPORT_MAP_FORMATS.HTML)});
+    expect(screen.queryByText(FILE_KEY_WARNING)).not.toBeInTheDocument();
+    unmount();
+
+    renderModal({...map, options: exportOptions(EXPORT_MAP_FORMATS.JSON)});
+    expect(screen.getByText(FILE_KEY_WARNING)).toHaveTextContent('My style');
+  });
+
+  test('shows one key warning at a time when publishing', async () => {
+    await renderPublish(jest.fn(), [publisher], mapWith({}, {accessToken: 'pk.k'}));
+    expect(screen.getByText(FILE_KEY_WARNING)).toBeVisible();
+    await selectPublish();
+    expect(screen.queryByText(FILE_KEY_WARNING)).not.toBeInTheDocument();
+    expect(screen.getByText(KEY_WARNING)).toBeVisible();
+  });
+
   test.each([
     [undefined, false],
     ['  ', false],

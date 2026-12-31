@@ -1119,6 +1119,8 @@ export default {
       includeApiKeysHelpLabel: 'About layer API keys',
       includeApiKeysSubtitle:
         'When unchecked, access tokens stored on layers are removed from the exported file.',
+      exposedKeys:
+        'These contain access keys that anyone with the exported file can read: {names}.',
       html: {
         selection: 'Export your map into an interactive html file.',
         localPMTilesEditMode: 'Choose “{mode}” before exporting to enable uploads in the HTML map.',

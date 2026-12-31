@@ -66,6 +66,23 @@ describe('ShareMapModal', () => {
     expect(queryByTestId(dataTestIds.providerShareMap)).toBeNull();
   });
 
+  test('warns about access keys before a provider is selected', () => {
+    const {getByText, queryByText, rerender} = renderWithTheme(
+      <ShareMapUrlModal {...DEFAULT_PROPS} />
+    );
+    expect(queryByText('modal.exportMap.publish.exposedKeys')).not.toBeInTheDocument();
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <ShareMapUrlModal {...DEFAULT_PROPS} exposedKeySources={['Roads', 'My style']} />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    expect(getByText(/access keys that will be public: Roads, My style/)).toBeInTheDocument();
+    expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
+  });
+
   test('renders list of provider and sharing section', () => {
     const mapProvider = {
       name: 'test provider',

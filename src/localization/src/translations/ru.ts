@@ -1119,6 +1119,8 @@ export default {
       includeApiKeysHelpLabel: 'Об API-ключах слоев',
       includeApiKeysSubtitle:
         'Если флажок снят, токены доступа, сохранённые в слоях, удаляются из экспортируемого файла.',
+      exposedKeys:
+        'Здесь есть ключи доступа, которые сможет прочитать любой, у кого есть экспортированный файл: {names}.',
       html: {
         selection: 'Экспорт карты в интерактивный файл HTML.',
         localPMTilesEditMode:

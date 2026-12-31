@@ -16,6 +16,7 @@ import {
 import StatusPanel from './status-panel';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {useCloudListProvider} from '../hooks/use-cloud-list-provider';
+import {ExportMapNotice} from './export-map-modal/components';
 import {ProviderSelect} from './cloud-components/provider-select';
 import {CloudStorageDisclaimer} from './cloud-components/cloud-storage-disclaimer';
 import {Provider} from '@kepler.gl/cloud-providers';
@@ -83,7 +84,7 @@ const StyledInnerDiv = styled.div`
 
 const UNDERLINE_TEXT_DECORATION_STYLE = {textDecoration: 'underline'};
 
-const ShareMapHeader = ({cloudProviders}) => {
+const ShareMapHeader = ({cloudProviders, exposedKeySources}) => {
   const shareableCloudProviders = useMemo(
     () => cloudProviders.filter(cp => cp.hasSharingUrl()),
     [cloudProviders]
@@ -96,7 +97,18 @@ const ShareMapHeader = ({cloudProviders}) => {
           <FormattedMessage id={'modal.shareMap.title'} />
         </div>
       </div>
-      <ProviderSelect cloudProviders={shareableCloudProviders} />
+      <div>
+        <ProviderSelect cloudProviders={shareableCloudProviders} />
+        {/* Selecting a provider uploads the map, so this has to show before that */}
+        {exposedKeySources.length ? (
+          <ExportMapNotice>
+            <FormattedMessage
+              id="modal.exportMap.publish.exposedKeys"
+              values={{names: exposedKeySources.join(', ')}}
+            />
+          </ExportMapNotice>
+        ) : null}
+      </div>
     </StyledExportSection>
   );
 };
@@ -108,6 +120,8 @@ interface ShareMapUrlModalFactoryProps {
   successInfo?: {shareUrl?: string; folderLink?: string};
   onUpdateImageSetting: ImageModalContainerProps['onUpdateImageSetting'];
   cleanupExportImage: typeof cleanupExportImageAction;
+  /** Names of the datasets, layers and map styles that put access keys into the shared map */
+  exposedKeySources?: string[];
 }
 
 export default function ShareMapUrlModalFactory() {
@@ -117,7 +131,8 @@ export default function ShareMapUrlModalFactory() {
     providerError = null,
     successInfo = {},
     onUpdateImageSetting = nop,
-    cleanupExportImage
+    cleanupExportImage,
+    exposedKeySources = []
   }) => {
     const {provider, cloudProviders} = useCloudListProvider();
     const {shareUrl, folderLink} = successInfo;
@@ -136,7 +151,7 @@ export default function ShareMapUrlModalFactory() {
           cleanupExportImage={cleanupExportImage}
         >
           <StyledShareMapModal className="export-cloud-modal">
-            <ShareMapHeader cloudProviders={cloudProviders} />
+            <ShareMapHeader cloudProviders={cloudProviders} exposedKeySources={exposedKeySources} />
             {provider?.hasSharingUrl() ? (
               <StyledInnerDiv data-testid={dataTestIds.providerShareMap}>
                 <StyledExportSection>

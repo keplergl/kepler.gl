@@ -1130,6 +1130,8 @@ export default {
       includeApiKeysHelpLabel: 'Sobre as chaves de API das camadas',
       includeApiKeysSubtitle:
         'Quando desmarcado, as chaves de acesso armazenadas nas camadas são removidas do arquivo exportado.',
+      exposedKeys:
+        'Estes itens contêm chaves de acesso que qualquer pessoa com o arquivo exportado pode ler: {names}.',
       html: {
         selection: 'Exportar seu mapa em um arquivo html interativo.',
         localPMTilesEditMode:
