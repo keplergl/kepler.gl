@@ -31,7 +31,6 @@ import {
   ChannelByValueSelectorFactory,
   appInjector,
   dropdownListClassList,
-  Checkbox,
   VisConfigSlider,
   VisConfigSliderFactory,
   RangeSlider,
@@ -89,6 +88,14 @@ const defaultProps = {
   updateLayerTextLabel,
   updateLayerVisConfig
 };
+
+function clickItemSelectListText(itemSelector, text) {
+  const count = itemSelector.find('.list__item').length;
+  const index = Array.from({length: count}).findIndex(
+    (_, i) => getItemSelectorListText(itemSelector, i) === text
+  );
+  clickItemSelectList(itemSelector, index);
+}
 
 test('Components -> LayerConfigurator.mount -> default prop 1', t => {
   // mount
@@ -2295,23 +2302,28 @@ test('Components -> LayerConfigurator.mount -> LayerColumnConfig', t => {
     1,
     'should render 1 LayerColumnModeConfig'
   );
-  t.equal(baseConfigGroup.find(LayerColumnConfig).length, 3, 'should render 2 LayerColumnConfig');
+  t.equal(baseConfigGroup.find(LayerColumnConfig).length, 1, 'should render 1 LayerColumnConfig');
 
   t.equal(
     baseConfigGroup.find(LayerColumnConfig).at(0).find(ColumnSelector).length,
+    2,
+    'Should render the columns that the geometry picker does not set'
+  );
+
+  // choose the columns by hand
+  const getGeometryRow = () => wrapper.find('.layer-column-mode__geometry').hostNodes();
+  clickItemSelector(getGeometryRow());
+  clickItemSelectListText(getGeometryRow(), 'Point Columns');
+
+  t.equal(
+    wrapper.find(LayerColumnConfig).at(0).find(ColumnSelector).length,
     4,
     'Should render 4 ColumnSelector for Point columns'
   );
 
-  t.equal(
-    baseConfigGroup.find(LayerColumnConfig).at(1).find(ColumnSelector).length,
-    1,
-    'Should render 1 ColumnSelector for GeoJSON feature'
-  );
-
   // open fieldSelector
   // t.equal(
-  const fieldSelector = baseConfigGroup
+  const fieldSelector = wrapper
     .find(LayerColumnConfig)
     .at(0)
     .find(ColumnSelector)
@@ -2492,26 +2504,18 @@ test('Components -> LayerConfigurator.mount -> LayerColumnModeConfig ', t => {
     1,
     'should render 1 LayerColumnModeConfig'
   );
-  t.equal(baseConfigGroup.find(LayerColumnConfig).length, 2, 'should render 2 LayerColumnConfig');
+  t.equal(baseConfigGroup.find(LayerColumnConfig).length, 1, 'should render 1 LayerColumnConfig');
 
-  // 1 columne mode panel
-  const checkbox = baseConfigGroup
-    .find(LayerColumnModeConfig)
-    .find('.layer-column-mode-panel')
-    .at(0)
-    .find(Checkbox);
+  const getGeometryRow = () => wrapper.find('.layer-column-mode__geometry').hostNodes();
+  t.equal(
+    getGeometryRow().find('.item-selector__dropdown__value .list__item__anchor').first().text(),
+    '_geojson',
+    'should show the geometry column in use'
+  );
 
-  t.equal(checkbox.props().label, 'GeoJSON', 'should render correct checkbox prop');
-  t.equal(checkbox.props().checked, true, 'should render correct checkbox prop');
-
-  // check the other selection
-  const checkbox2 = baseConfigGroup
-    .find(LayerColumnModeConfig)
-    .find('.layer-column-mode-panel')
-    .at(1)
-    .find(Checkbox);
-
-  checkbox2.find('input').at(0).simulate('change', {target: {}});
+  // choose the other column mode
+  clickItemSelector(getGeometryRow());
+  clickItemSelectListText(getGeometryRow(), 'Table columns');
   t.ok(updateLayerConfigSpy.calledOnce, 'updateLayerConfig called');
 
   t.deepEqual(
@@ -2661,43 +2665,59 @@ for (const locale of ['en', 'es']) {
       format: ''
     }));
     layer.updateLayerConfig({columns: layer.assignColumn('altitude', fields[0])});
-    const update = sinon.spy();
-    const {container, unmount} = renderWithTheme(
-      <IntlWrapper locale={locale}>
-        <LayerColumnModeConfig
-          id={layer.id}
-          layer={layer}
-          layerConfig={layer.config}
-          supportedColumnModes={layer.supportedColumnModes}
-          fields={fields}
-          openModal={openModal}
-          updateLayerConfig={update}
-          updateLayerType={updateLayerType}
-        />
-      </IntlWrapper>
-    );
+    const update = sinon.spy(config => layer.updateLayerConfig(config));
+    const Panel = () => {
+      const [, refresh] = React.useReducer(revision => revision + 1, 0);
+      return (
+        <IntlWrapper locale={locale}>
+          <LayerColumnModeConfig
+            id={layer.id}
+            layer={layer}
+            layerConfig={layer.config}
+            supportedColumnModes={layer.supportedColumnModes}
+            fields={fields}
+            openModal={openModal}
+            updateLayerConfig={config => {
+              update(config);
+              refresh();
+            }}
+            updateLayerType={updateLayerType}
+          />
+        </IntlWrapper>
+      );
+    };
+    const {container, unmount} = renderWithTheme(<Panel />);
+    const choose = (row, label) => {
+      fireEvent.click(
+        container.querySelector(`.layer-column-mode__${row} .item-selector__dropdown`)
+      );
+      fireEvent.click(within(document.querySelector('.list-selector')).getByText(label));
+    };
+    const labels = () =>
+      Array.from(container.querySelectorAll('.layer-config__column__name'), element =>
+        element.textContent.replace(/\s*\*$/, '').trim()
+      );
     const modes = [
-      {key: 'UV', fields: ['flowField.u', 'flowField.v']},
-      {key: 'SPEED_DIR', fields: ['flowField.speed', 'flowField.direction']},
-      {key: 'ELEVATION', fields: []}
+      {key: 'UV', label: 'U / V components', fields: ['flowField.u', 'flowField.v']},
+      {
+        key: 'SPEED_DIR',
+        label: 'Speed / direction',
+        fields: ['flowField.speed', 'flowField.direction']
+      },
+      {key: 'ELEVATION', label: 'Altitude (downhill)', fields: []}
     ];
     try {
-      const panels = container.querySelectorAll('.layer-column-mode-panel');
-      t.equal(panels.length, modes.length, 'retains all three column modes');
-      modes.forEach((mode, index) => {
-        const panel = panels[index];
-        const labels = () =>
-          Array.from(panel.querySelectorAll('.layer-config__column__name'), element =>
-            element.textContent.replace(/\s*\*$/, '').trim()
-          );
+      modes.forEach(mode => {
         const expectedLabels = position =>
           [...position, ...mode.fields, 'altitude'].map(key => messages[locale][`columns.${key}`]);
+        choose('values', mode.label);
+        t.deepEqual(update.lastCall.args[0], {columnMode: mode.key}, 'selects the existing mode');
         t.deepEqual(
           labels(),
           expectedLabels(['lat', 'lng']),
           `${mode.key} resolves position and attribute labels from the message catalog`
         );
-        const altitude = panel.querySelector('.layer-config__column__selector:last-child');
+        const altitude = container.querySelector('.layer-config__column__selector:last-child');
         t.equal(
           altitude.querySelector('.layer-config__column__name').textContent.includes('*'),
           mode.key === 'ELEVATION',
@@ -2707,24 +2727,14 @@ for (const locale of ['en', 'es']) {
           within(altitude.querySelector('.item-selector__dropdown__value')).getByText('height'),
           'preserves the selected data column'
         );
-        fireEvent.click(within(panel).getByRole('checkbox'));
-        t.deepEqual(update.lastCall.args[0], {columnMode: mode.key}, 'selects the existing mode');
-        fireEvent.click(within(panel).getByRole('tab', {name: 'GeoJSON'}));
+        choose('geometry', 'GeoJSON');
         t.deepEqual(
           labels(),
           expectedLabels(['geojson']),
           `${mode.key} resolves labels with GeoJSON positions too`
         );
+        choose('geometry', 'Lat / Lng');
       });
-
-      const speedRow = panels[1].querySelectorAll('.layer-config__column__selector')[1];
-      fireEvent.keyDown(within(speedRow).getByRole('button'), {key: 'Enter', keyCode: 13});
-      fireEvent.click(within(document.body).getByText('wind_speed'));
-      t.deepEqual(
-        update.lastCall.args[0],
-        {columns: layer.assignColumn('speed', fields[1]), columnMode: 'SPEED_DIR'},
-        'selecting a field in another mode preserves other columns and activates that mode'
-      );
     } finally {
       unmount();
       t.end();
@@ -3336,10 +3346,16 @@ test('Components -> LayerConfigurator -> Voronoi fill, outline and bounds contro
   const editor = within(view.container);
   const user = userEvent.setup();
   try {
-    fireEvent.click(editor.getByLabelText('GeoJSON Centroids'));
+    const chooseGeometry = label => {
+      fireEvent.click(
+        view.container.querySelector('.layer-column-mode__geometry .item-selector__dropdown')
+      );
+      fireEvent.click(within(document.querySelector('.list-selector')).getByText(label));
+    };
+    chooseGeometry('GeoJSON Centroids');
     t.equal(layer.config.columnMode, 'geojson', 'selects GeoJSON centroid input');
     t.equal(layer.hasAllColumns(), false, 'requires a geometry column before rendering');
-    fireEvent.click(editor.getByLabelText('Point Columns'));
+    chooseGeometry('Point Columns');
     t.equal(layer.config.columnMode, 'points', 'can return to latitude/longitude input');
     const fill = editor.getByText('Fill Color').closest('.layer-config-group');
     const stroke = editor.getByText('Stroke Color').closest('.layer-config-group');

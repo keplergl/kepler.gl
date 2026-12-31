@@ -34,7 +34,7 @@ __Layer Attributes__
 
 ## GeoJSON features
 
-Choose **GeoJSON Feature** in the layer's columns to draw points from a geometry column. Points are drawn where they are, and a multipoint draws every one of its points. Lines and polygons draw one point at their centroid, the average of all vertices, as in the Heatmap and Grid layers. A geometry collection draws its points, or one centroid if it has none.
+Open **Geometry** in the layer's columns and choose a geometry column to draw its points. Points are drawn where they are, and a multipoint draws every one of its points. Lines and polygons draw one point at their centroid, the average of all vertices, as in the Heatmap and Grid layers. A geometry collection draws its points, or one centroid if it has none.
 
 ## Opacity based on a field
 

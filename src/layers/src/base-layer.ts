@@ -849,9 +849,13 @@ class Layer implements KeplerLayer {
     // update columNode based on new columns
     if (this.config.columnMode && this.supportedColumnModes) {
       const dataset = datasets?.[this.config.dataId];
+      // Columns of unused modes stay in the config, so try the mode of the source config first.
+      const sourceColumnMode = this.supportedColumnModes.filter(
+        ({key}) => key === configToCopy.columnMode
+      );
       // try to find a mode with all requied columns from the source config
       let satisfiedColumnMode = getSatisfiedColumnMode(
-        this.supportedColumnModes,
+        [...sourceColumnMode, ...this.supportedColumnModes],
         copied.columns,
         dataset?.fields
       );

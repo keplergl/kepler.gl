@@ -28,25 +28,25 @@ export type ColumnSelectorProps<FieldOption extends MinimalField> = {
   isActive?: boolean;
 };
 
-const ColumnRow = styled.div`
+export const ColumnRow = styled.div`
   display: flex;
   margin-bottom: 8px;
   align-items: center;
 `;
 
-const ColumnName = styled.div`
+export const ColumnName = styled.div`
   width: 32%;
   line-height: 1.2;
   padding-right: 6px;
 `;
 
-const ColumnSelect = styled.div`
+export const ColumnSelect = styled.div`
   width: 68%;
 `;
 
 ColumnSelectorFactory.deps = [FieldSelectorFactory];
 
-const ColumnPanelLabel = styled(PanelLabel).attrs<{children: ReactNode}>({
+export const ColumnPanelLabel = styled(PanelLabel).attrs<{children: ReactNode}>({
   className: 'side-panel-subpanel__label'
 })`
   font-size: 10px;
