@@ -1055,8 +1055,13 @@ export function arrowSchemaToFields(
       // TODO should we use Kepler getFieldsFromData instead
       // of arrowDataTypeToFieldType for all fields?
       // Arrow Time columns are read as milliseconds since midnight by their Arrow
-      // unit; an inferred Unix format would scale them again.
-      if (keplerField.type === ALL_FIELD_TYPES.timestamp && !arrow.DataType.isTime(field.type)) {
+      // unit; an inferred Unix format would scale them again. Decimals are numeric by
+      // schema, and an amount such as 1234567890.12 only looks like Unix time.
+      if (
+        keplerField.type === ALL_FIELD_TYPES.timestamp &&
+        !arrow.DataType.isTime(field.type) &&
+        !arrow.DataType.isDecimal(field.type)
+      ) {
         type = keplerField.type;
         analyzerType = keplerField.analyzerType;
         format = keplerField.format;

@@ -1091,6 +1091,60 @@ describe('dataset export', () => {
     });
   });
 
+  test.each([128, 256])('keeps the scale of decimal%i columns', async bitWidth => {
+    // 1234567890.12 looks like Unix time to the type analyzer.
+    const amounts = [-18.75, null, 0.05, 1234567890.12];
+    const unscaled = [-1875n, null, 5n, 123456789012n].map(
+      value =>
+        value &&
+        Uint32Array.from({length: bitWidth / 32}, (_, i) =>
+          Number(BigInt.asUintN(32, value >> BigInt(32 * i)))
+        )
+    );
+    const source = new arrow.Table({
+      lat: arrow.vectorFromArray([1, 2, 3, 4], new arrow.Float64()),
+      lng: arrow.vectorFromArray([5, 6, 7, 8], new arrow.Float64()),
+      amount: arrow.vectorFromArray(unscaled, new arrow.Decimal(2, 12, bitWidth))
+    });
+    const data = processArrowTable({shape: 'arrow-table', data: source} as any);
+    if (!data) throw new Error('Decimal import failed');
+    const dataset = new KeplerTable({color: [1, 2, 3]});
+    await dataset.importData({data});
+    const field = dataset.fields[2];
+    expect(field).toMatchObject({type: ALL_FIELD_TYPES.real, analyzerType: 'FLOAT'});
+    expect(amounts.map((_, index) => dataset.getValue('amount', index))).toEqual(amounts);
+    expect(dataset.getColumnFilterProps('amount')).toMatchObject({
+      type: 'range',
+      domain: [-19, 1234567891]
+    });
+    expect(dataset.getColumnLayerDomain(field, 'linear')).toEqual([-18.75, 1234567890.12]);
+
+    const shared = {
+      data: dataset.dataContainer,
+      fields: dataset.fields,
+      fieldPairs: dataset.fieldPairs,
+      layerName: 'amounts'
+    };
+    const geojson = await encodeDatasetExport({...shared, dataType: EXPORT_DATA_TYPE.GEOJSON});
+    const {features} = JSON.parse(String(geojson.data));
+    expect(features.map(({properties}) => properties.amount)).toEqual(amounts);
+
+    const geoparquet = await encodeDatasetExport({
+      ...shared,
+      dataType: EXPORT_DATA_TYPE.GEOPARQUET
+    });
+    const {readParquet} = jest.requireActual<typeof import('parquet-wasm')>('parquet-wasm/node');
+    const exported = tableFromIPC(readParquet(geoparquet.data as Uint8Array).intoIPCStream());
+    expect(Array.from(exported.getChild('amount') ?? [])).toEqual(amounts);
+
+    const saved = JSON.parse(JSON.stringify(datasetSchema[VERSIONS.v1].save(dataset)));
+    const loaded = validateInputData(datasetSchema[VERSIONS.v1].load(saved).data);
+    if (!loaded) throw new Error('Saved decimal validation failed');
+    const restored = new KeplerTable({color: [1, 2, 3]}).updateSchema(loaded);
+    expect(restored.fields[2].type).toBe(ALL_FIELD_TYPES.real);
+    expect(amounts.map((_, index) => restored.getValue('amount', index))).toEqual(amounts);
+  });
+
   test('writes geoparquet string columns the importer can read', async () => {
     const geoparquet = await encodeDatasetExport({
       data: container(),

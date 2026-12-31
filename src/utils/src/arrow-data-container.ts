@@ -440,6 +440,8 @@ function compactArrowVector(
       : {})
   });
   const length = column.length;
+  // DecimalBuilder copies the typed words of a cell and cannot read a plain array.
+  const isDecimal = arrow.DataType.isDecimal(type);
   for (let i = 0; i < length; i++) {
     const isValid =
       typeof (column as {isValid?: (index: number) => boolean}).isValid === 'function'
@@ -448,7 +450,8 @@ function compactArrowVector(
     // FixedSizeList/List .get() returns nested Vectors. Appending those
     // silently writes NaN (points) or throws (lines/polygons). Plain JS
     // arrays are what makeBuilder expects.
-    builder.append(isValid ? arrowCellToBuilderValue(column.get(i), logicalChildren) : null);
+    const value = isValid ? column.get(i) : null;
+    builder.append(isDecimal ? value : arrowCellToBuilderValue(value, logicalChildren));
   }
   const finished = builder.finish() as arrow.Vector | {toVector: () => arrow.Vector};
   if (finished instanceof arrow.Vector) {
@@ -486,6 +489,79 @@ export function getArrowTimeToMilliseconds(
     default:
       return value => (value == null ? null : Number(value) / 1000000);
   }
+}
+
+/**
+ * Convert an Arrow decimal to the nearest JS number. Arrow's own `valueOf(scale)`
+ * throws for scales of 16 and more.
+ * @param words The unscaled signed integer as 32-bit words, least significant first.
+ * @param scale The scale of the Arrow decimal type.
+ */
+function decimalToNumber(words: Uint32Array, scale: number): number {
+  let bits = 0n;
+  for (let i = words.length - 1; i >= 0; i--) {
+    bits = (bits << 32n) | BigInt(words[i]);
+  }
+  return Number(`${BigInt.asIntN(words.length * 32, bits)}e${-scale}`);
+}
+
+/** Progressive loads pass the same chunks again with every batch. Convert each chunk once. */
+const float64ByDecimalChunk = new WeakMap<arrow.Data, arrow.Data<arrow.Float64>>();
+
+function decimalChunkToFloat64(chunk: arrow.Data<arrow.Decimal>): arrow.Data<arrow.Float64> {
+  let converted = float64ByDecimalChunk.get(chunk);
+  if (!converted) {
+    const {length, offset, nullCount, nullBitmap, stride, type} = chunk;
+    const values = new Float64Array(length);
+    for (let i = 0; i < length; i++) {
+      if (chunk.getValid(i)) {
+        const words = chunk.values.subarray(i * stride, (i + 1) * stride);
+        values[i] = decimalToNumber(words, type.scale);
+      }
+    }
+    converted = arrow.makeData({
+      type: new arrow.Float64(),
+      length,
+      offset,
+      nullCount,
+      nullBitmap,
+      data: values
+    });
+    float64ByDecimalChunk.set(chunk, converted);
+  }
+  return converted;
+}
+
+/**
+ * Read decimal columns as Float64, like DuckDB mode does. Arrow getters return the
+ * unscaled integer of a decimal, so -18.75 in a decimal(12, 2) column reads as -1875.
+ * Returns the same table when it has no decimal columns.
+ */
+function castDecimalColumnsToFloat64(table: arrow.Table): arrow.Table {
+  if (!table.schema.fields.some(field => arrow.DataType.isDecimal(field.type))) {
+    return table;
+  }
+  const schema = new arrow.Schema(
+    table.schema.fields.map(field =>
+      arrow.DataType.isDecimal(field.type) ? field.clone({type: new arrow.Float64()}) : field
+    ),
+    table.schema.metadata
+  );
+  const type = new arrow.Struct(schema.fields);
+  return new arrow.Table(
+    schema,
+    table.batches.map(({data}) => {
+      const children = data.children.map(child =>
+        arrow.DataType.isDecimal(child.type)
+          ? decimalChunkToFloat64(child as arrow.Data<arrow.Decimal>)
+          : child
+      );
+      return new arrow.RecordBatch(
+        schema,
+        arrow.makeData({type, length: data.length, nullCount: 0, children})
+      );
+    })
+  );
 }
 
 /**
@@ -776,7 +852,8 @@ export class ArrowDataContainer implements DataContainerInterface {
     return this._arrowTable;
   }
 
-  private _assignTable(table: arrow.Table) {
+  private _assignTable(sourceTable: arrow.Table) {
+    const table = castDecimalColumnsToFloat64(sourceTable);
     this._arrowTable = table;
     this._cols = Array.from(
       {length: table.numCols},
@@ -1181,7 +1258,7 @@ export function arrowDataTypeToFieldType(arrowType: arrow.DataType): string {
     return ALL_FIELD_TYPES.date;
   } else if (arrow.DataType.isTimestamp(arrowType) || arrow.DataType.isTime(arrowType)) {
     return ALL_FIELD_TYPES.timestamp;
-  } else if (arrow.DataType.isFloat(arrowType)) {
+  } else if (arrow.DataType.isFloat(arrowType) || arrow.DataType.isDecimal(arrowType)) {
     return ALL_FIELD_TYPES.real;
   } else if (arrow.DataType.isInt(arrowType)) {
     return ALL_FIELD_TYPES.integer;
@@ -1217,7 +1294,7 @@ export function arrowDataTypeToAnalyzerDataType(
     return AnalyzerDATA_TYPES.DATE;
   } else if (arrow.DataType.isTimestamp(arrowType) || arrow.DataType.isTime(arrowType)) {
     return AnalyzerDATA_TYPES.DATETIME;
-  } else if (arrow.DataType.isFloat(arrowType)) {
+  } else if (arrow.DataType.isFloat(arrowType) || arrow.DataType.isDecimal(arrowType)) {
     return AnalyzerDATA_TYPES.FLOAT;
   } else if (arrow.DataType.isInt(arrowType)) {
     return AnalyzerDATA_TYPES.INT;
