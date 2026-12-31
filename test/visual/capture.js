@@ -24,6 +24,7 @@ const SHOT_INTERVAL = 500;
 const START_DATE = Date.UTC(2026, 0, 1, 12);
 
 async function buildBundle(folder) {
+  const {cogDecodersPlugin} = await import('../../esbuild/cog-decoders-plugin.mjs');
   const result = await esbuild.build({
     absWorkingDir: ROOT,
     entryPoints: [resolve(folder, 'page.tsx')],
@@ -39,6 +40,7 @@ async function buildBundle(folder) {
     tsconfigRaw: {compilerOptions: {useDefineForClassFields: false, esModuleInterop: true}},
     // A generated file that only the Excel loader uses.
     external: ['#excel-worker-url'],
+    plugins: [cogDecodersPlugin],
     loader: {
       '.js': 'jsx',
       '.md': 'text',

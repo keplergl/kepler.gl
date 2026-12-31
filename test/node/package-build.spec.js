@@ -387,6 +387,13 @@ for (const minify of [false, true]) {
   );
 });
 
+// The demo configs import plugins shared with the UMD build.
+function copyDemoPlugins(checkout) {
+  const file = 'esbuild/cog-decoders-plugin.mjs';
+  fs.mkdirSync(path.join(checkout, 'esbuild'), {recursive: true});
+  fs.copyFileSync(path.join(root, file), path.join(checkout, file));
+}
+
 // Fresh worktrees often reuse node_modules without running bootstrap, which is
 // the only other step that generates the Excel worker.
 test.each([
@@ -411,6 +418,7 @@ test.each([
       for (const file of ['esbuild.config.mjs', 'index.html']) {
         fs.copyFileSync(path.join(root, 'examples', name, file), path.join(demo, file));
       }
+      copyDemoPlugins(checkout);
       for (const file of ['src', 'package.json', 'build-excel.mjs']) {
         fs.symlinkSync(path.join(root, 'src/processors', file), path.join(processors, file));
       }
@@ -477,6 +485,7 @@ test.each(['demo-app', 'demo-app-sqlrooms'])(
         path.join(root, 'examples', name, 'esbuild.config.mjs'),
         path.join(demo, 'esbuild.config.mjs')
       );
+      copyDemoPlugins(checkout);
 
       const modules = path.join(demo, 'node_modules');
       const stub = (dependency, contents) => {

@@ -20,8 +20,10 @@ async function main() {
   let server;
   let bridge;
   try {
+    const {cogDecodersPlugin} = await import('../esbuild/cog-decoders-plugin.mjs');
     await esbuild.build({
       entryPoints: ['test/browser-headless/mcp-video-fixture.tsx'],
+      plugins: [cogDecodersPlugin],
       outfile: join(directory, 'bundle.js'),
       bundle: true,
       format: 'iife',
