@@ -1440,6 +1440,10 @@ test('KeplerGlDuckDbTable -> loads stray text after the CSV sample as empty valu
     ['an unknown date', '2020-01-01', ['unknown', '2020-01-01'], day, [null, day], 1],
     ['an unknown US date', '01/01/2020', ['unknown', '01/01/2020'], day, [null, day], 1],
     ['a month that contains text', '01/01/2020', ['TBD 10/2020'], day, [null], 1],
+    ['a US date without a year', '01/01/2020', ['09/17'], day, [null], 1],
+    ['a US date with extra parts', '01/01/2020', ['1/2/3/2020'], day, [null], 1],
+    ['a day-first date among US dates', '01/01/2020', ['13/01/16'], day, [null], 1],
+    ['a US date with a time', '01/01/2020', ['01/01/2020 10:00'], day, [day], 0],
     ['an impossible date', '2020-01-01', ['2020-02-30'], day, [null], 1],
     ['integers', '7', ['-8', '2147483647', ' 9'], 7, [-8, 2147483647, 9], 0],
     ['late decimals', '7', ['2.25'], 7, [2.25], 0],
@@ -1462,6 +1466,22 @@ test('KeplerGlDuckDbTable -> loads non-ISO dates from pasted CSV and saved maps'
   const pasted = await loadFirstColumn(() => processCsvData(['day', ...dates].join('\n')), 'csv');
   t.deepEqual(pasted.values, expected, 'loads pasted dates');
   t.equal(pasted.warnings.length, 1, 'warns about the unknown pasted date');
+
+  const times = [...repeat('2023-01-15 10:30:00'), 'unknown', '2023-01-15T12:30:00+02:00'];
+  const time = Date.UTC(2023, 0, 15, 10, 30);
+  const pastedTimes = await loadFirstColumn(
+    () => processCsvData(['time', ...times].join('\n')),
+    'csv'
+  );
+  t.deepEqual(pastedTimes.values, [...repeat(time), null, time], 'loads pasted timestamps');
+  t.equal(pastedTimes.warnings.length, 1, 'warns about the unknown pasted timestamp');
+
+  const dayFirst = ['05/06/2016 10:00:00', '17/09/2016 11:30:00'];
+  const pastedText = await loadFirstColumn(
+    () => processCsvData(['time', ...dayFirst].join('\n')),
+    'csv'
+  );
+  t.deepEqual(pastedText.values, dayFirst, 'keeps unreadable pasted timestamps as text');
 
   const saved = await loadFirstColumn(async () => {
     const {datasets} = await processKeplerglJSONforDuckDb({

@@ -186,6 +186,11 @@ const DATE_COLUMN_TYPE = /^(?:DATE|TIMESTAMP)$/;
 const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
 const GROUPED_NUMBER = /^\s*[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*$/;
 const YEAR_FIRST_DATE = /^\s*\d{4,}[-/ ]\d/;
+// DuckDB reads the first number of such text as the year, so "13/01/16" is in year 13.
+const SHORT_NUMBER_FIRST = /^\s*\d{1,3}\D/;
+// A day, a month and a year, optionally followed by a time.
+const COMPLETE_DATE =
+  /^\s*(?:\d{1,2}(\D)\d{1,2}\1(?:\d{4}|\d{2})|(?:\d{1,2}\W+)?[a-z]{3,}\W+(?:\d{1,2}\W+)?\d{4})(?=[\sT]|$)/i;
 
 /**
  * Rewrite a date in the format of its field as ISO text, the only order DuckDB reads.
@@ -193,11 +198,27 @@ const YEAR_FIRST_DATE = /^\s*\d{4,}[-/ ]\d/;
  */
 function toYearFirstDate(value: string, format = ''): string | null {
   if (YEAR_FIRST_DATE.test(value) && !/^YYYY\W?D/.test(format)) return value;
-  // Moment skips text that is not in the format, so it would drop "PM" from a time.
+  // Moment skips text that is not in the format, such as "PM", and fills in a missing year.
   const hasUnknownText = /[a-su-y]/i.test(value) && !/MMM|a/i.test(format);
-  if (!format || /^x$/i.test(format) || hasUnknownText) return null;
+  if (!format || /^x$/i.test(format) || hasUnknownText || !COMPLETE_DATE.test(value)) return null;
   const timestamp = timeToUnixMilli(value, format);
   return Number.isFinite(timestamp) ? new Date(timestamp as number).toISOString() : null;
+}
+
+/** Whether every value that the column type was detected from can be read. */
+function canReadSample(
+  rows: ProcessorResult['rows'],
+  getValue: (row: unknown[] | Record<string, unknown>) => unknown,
+  canRead: (value: string) => boolean
+): boolean {
+  let count = 0;
+  for (const row of rows) {
+    const value = getValue(row);
+    if (!notNullorUndefined(value)) continue;
+    if (typeof value === 'string' && value.trim() && !canRead(value)) return false;
+    if (++count === TYPE_SAMPLE_SIZE) break;
+  }
+  return true;
 }
 
 type ImportDataToDuckProps = {
@@ -272,20 +293,18 @@ export class KeplerGlDuckDbTable extends KeplerTable {
           !savedArrowTimestamp &&
           (explicitDuckDBColumnType !== undefined || this.metadata?.format === DATASET_FORMATS.csv);
         const isNumber = isSampledType && NUMERIC_COLUMN_TYPE.test(duckDBColumnType);
+        const isDateColumn = DATE_COLUMN_TYPE.test(duckDBColumnType);
+        // Timestamps without a detected DuckDB type are normalized below.
         const isDate =
-          DATE_COLUMN_TYPE.test(duckDBColumnType) &&
-          !(normalizeTimestamp && field.type === ALL_FIELD_TYPES.timestamp);
+          isDateColumn && !(normalizeTimestamp && field.type === ALL_FIELD_TYPES.timestamp);
+        const canReadDate = (value: string) =>
+          isDate
+            ? toYearFirstDate(value, field.format) !== null
+            : Number.isFinite(timeToUnixMilli(value, field.format || ''));
 
-        // DuckDB detects more date formats than Kepler. Keep those as text, not as empty values.
-        if (isDate && isSampledType) {
-          const sample = rows.map(getValue).filter(notNullorUndefined).slice(0, TYPE_SAMPLE_SIZE);
-          const isReadable = (value: unknown) =>
-            typeof value !== 'string' ||
-            !value.trim() ||
-            toYearFirstDate(value, field.format) !== null;
-          if (!sample.every(isReadable)) {
-            return {duckDBColumnType: 'VARCHAR', savedGeometry, readValue: getValue};
-          }
+        // Keep dates the field format can't read as text, not as empty values.
+        if (isDateColumn && isSampledType && !canReadSample(rows, getValue, canReadDate)) {
+          return {duckDBColumnType: 'VARCHAR', savedGeometry, readValue: getValue};
         }
 
         const readValue = (row: unknown[] | Record<string, unknown>) => {
@@ -301,10 +320,12 @@ export class KeplerGlDuckDbTable extends KeplerTable {
           duckDBColumnType: widenIntegerColumnType(duckDBColumnType, rows, readValue),
           savedGeometry,
           normalizeTimestamp,
+          getValue,
           readValue,
+          isSampledDate: isDateColumn && isSampledType,
           // read_json fails the whole file on text it can't read. TRY_CAST loads it as null.
           tryCast:
-            (isDate && isSampledType) ||
+            (isDateColumn && isSampledType) ||
             (isNumber && rows.some(row => isUncertainNumber(readValue(row))))
         };
       });
@@ -341,6 +362,10 @@ export class KeplerGlDuckDbTable extends KeplerTable {
           newRow[field.name] =
             timestamp !== null && Number.isFinite(timestamp)
               ? new Date(timestamp).toISOString()
+              : columnTypes[index].isSampledDate &&
+                typeof value === 'string' &&
+                SHORT_NUMBER_FIRST.test(value)
+              ? null
               : value;
         });
 
@@ -390,11 +415,15 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       if (tryCastColumns.length) {
         const counts = tryCastColumns.map(({name}) => `count(${quoteColumnName(name)})`);
         const loaded = await c.query(`SELECT ${counts.join(', ')} FROM ${tableName}`);
-        tryCastColumns.forEach(({name, duckDBColumnType}, index) => {
+        tryCastColumns.forEach(({name, duckDBColumnType, getValue}, index) => {
           // JSON has no NaN or Infinity, so those numbers were already empty.
-          const given = rowsForDb.filter(({[name]: value}) =>
-            typeof value === 'number' ? Number.isFinite(value) : notNullorUndefined(value)
-          ).length;
+          let given = 0;
+          for (const row of rows) {
+            const value = getValue?.(row);
+            if (typeof value === 'number' ? Number.isFinite(value) : notNullorUndefined(value)) {
+              given++;
+            }
+          }
           const lost = given - Number(loaded.getChildAt(index)?.get(0));
           if (lost > 0) {
             Console.warn(
