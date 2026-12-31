@@ -207,7 +207,7 @@ function readCells(dataset: VisState['datasets'][string], keys: string[]): Value
   for (const key of keys) {
     const {index, field} = parseCellKey(key);
     const columnIndex = dataset.getColumnFieldIdx(field);
-    if (columnIndex < 0 || !(index >= 0 && index < dataset.length)) return;
+    if (columnIndex < 0 || !Number.isInteger(index) || index < 0 || index >= dataset.length) return;
     values[key] = dataset.dataContainer.valueAt(index, columnIndex) ?? null;
   }
   return values;

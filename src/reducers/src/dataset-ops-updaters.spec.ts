@@ -1228,7 +1228,8 @@ describe('updating values of an Arrow dataset', () => {
         ['a', 'b', 'a'],
         new arrow.Dictionary(new arrow.Utf8(), new arrow.Int32())
       ),
-      open: vectorFromArray([true, false, null], new arrow.Bool())
+      open: vectorFromArray([true, false, null], new arrow.Bool()),
+      ratio: vectorFromArray([0.5, 1.5, 2.5], new arrow.Float32())
     });
     const fields = source.schema.fields.map(field =>
       field.name === 'geometry'
@@ -1263,8 +1264,8 @@ describe('updating values of an Arrow dataset', () => {
     const rows = [0, 1, 2].map(i => next.datasets.places.dataContainer.rowAsArray(i));
     expect(rows).toEqual([
       before[0],
-      [before[1][0], 20, 1152921504606846976n, 'new', false],
-      [before[2][0], null, 3n, 'a', true]
+      [before[1][0], 20, 1152921504606846976n, 'new', false, 1.5],
+      [before[2][0], null, 3n, 'a', true, 2.5]
     ]);
     const field = (next.datasets.places.dataContainer.getTable?.() as Table).schema.fields[0];
     expect(field.metadata.get('ARROW:extension:name')).toBe('geoarrow.wkb');
@@ -1274,6 +1275,8 @@ describe('updating values of an Arrow dataset', () => {
     {count: 1.5},
     {count: 2 ** 40},
     {count: 'many'},
+    {ratio: 1e40},
+    {ratio: 'many'},
     {geometry: new Uint8Array()},
     {missing: 1}
   ])('rejects %j together with the valid values', values => {
@@ -1283,6 +1286,12 @@ describe('updating values of an Arrow dataset', () => {
       VisStateActions.updateDatasetRows('places', {index: 0, values: {kind: 'b', ...values}})
     );
     expect(next).toBe(state);
-    expect(state.datasets.places.dataContainer.rowAsArray(0).slice(1)).toEqual([1, 1n, 'a', true]);
+    expect(state.datasets.places.dataContainer.rowAsArray(0).slice(1)).toEqual([
+      1,
+      1n,
+      'a',
+      true,
+      0.5
+    ]);
   });
 });

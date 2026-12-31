@@ -671,9 +671,9 @@ class KeplerTable<F extends Field = Field> {
     return true;
   }
 
-  /** Whether `updateCells` accepts values for this column. */
-  canUpdateColumn(fieldName: string): boolean {
-    return Boolean(this.dataContainer.canUpdateColumn?.(this.getColumnFieldIdx(fieldName)));
+  /** Whether `updateCells` accepts values for this column, and this value if one is given. */
+  canUpdateColumn(fieldName: string, value?: unknown): boolean {
+    return Boolean(this.dataContainer.canUpdateColumn?.(this.getColumnFieldIdx(fieldName), value));
   }
 
   /**
@@ -696,11 +696,14 @@ class KeplerTable<F extends Field = Field> {
       for (const columnIndex of geojsonColumns) {
         const replacement = rowCells.find(cell => cell.columnIndex === columnIndex);
         const feature = this.dataContainer.valueAt(rowIndex, columnIndex);
-        const properties = feature?.properties;
+        const isFeature = isPlainObject(feature) && feature.type === 'Feature';
+        // GeoJSON allows null properties. The columns then come from the other features.
+        const properties = feature?.properties ?? (isFeature ? {} : null);
         if (!replacement && isPlainObject(properties)) {
+          const known = feature.properties ?? this.findFeatureProperties(columnIndex);
           const changed = rowCells
             .map(cell => [this.fields[cell.columnIndex].name, cell.value ?? null] as const)
-            .filter(([name]) => Object.prototype.hasOwnProperty.call(properties, name));
+            .filter(([name]) => Object.prototype.hasOwnProperty.call(known, name));
           if (changed.length) {
             updates.push({
               rowIndex,
@@ -712,6 +715,17 @@ class KeplerTable<F extends Field = Field> {
       }
     }
     return updates;
+  }
+
+  /** Properties of the first feature that has any. Features of one file share their names. */
+  private findFeatureProperties(columnIndex: number): Record<string, unknown> {
+    for (let i = 0; i < this.dataContainer.numRows(); i++) {
+      const properties = this.dataContainer.valueAt(i, columnIndex)?.properties;
+      if (isPlainObject(properties)) {
+        return properties;
+      }
+    }
+    return {};
   }
 
   /**

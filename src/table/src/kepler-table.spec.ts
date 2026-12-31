@@ -66,6 +66,33 @@ test('a cell update keeps the other values, the row passed in and the GeoJSON pr
   expect(feature.properties.height).toBe(5);
 });
 
+test('a cell update fills the properties of a feature that has none', () => {
+  const geometry = {type: 'Point', coordinates: [1, 2]};
+  const table = new KeplerTable({info: {id: 'features'}, color: [0, 0, 0]}).updateSchema({
+    fields: [
+      {name: '_geojson', type: 'geojson'},
+      {name: 'elevation', type: 'integer'},
+      {name: 'computed', type: 'integer'}
+    ],
+    rows: [
+      [{type: 'Feature', properties: null, geometry}, null, 1],
+      [{type: 'Feature', properties: {elevation: 5}, geometry}, 5, 1],
+      [geometry, null, 1]
+    ]
+  });
+
+  table.updateCells([
+    {rowIndex: 0, columnIndex: 1, value: 18},
+    {rowIndex: 0, columnIndex: 2, value: 2},
+    {rowIndex: 2, columnIndex: 1, value: 18}
+  ]);
+  expect(table.dataContainer.flattenData()).toEqual([
+    [{type: 'Feature', properties: {elevation: 18}, geometry}, 18, 2],
+    [{type: 'Feature', properties: {elevation: 5}, geometry}, 5, 1],
+    [geometry, 18, 1]
+  ]);
+});
+
 test('one invalid cell rejects the whole update', () => {
   const table = makeTable();
   const valid = {rowIndex: 0, columnIndex: 0, value: 9};

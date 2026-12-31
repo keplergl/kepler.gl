@@ -4845,7 +4845,7 @@ export function updateDatasetRowsUpdater(
     ...state.datasets,
     [dataId]: copyTableAndUpdate(dataset, {})
   };
-  return reapplyFiltersToEditedRows({...state, datasets}, dataId);
+  return reapplyFiltersToNewRows({...state, datasets}, dataId);
 }
 
 /**

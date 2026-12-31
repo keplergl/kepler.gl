@@ -32,11 +32,19 @@ type EditableValueProps = {
   label: string;
   field: Field;
   value: unknown;
+  /** Whether the column can store the value. */
+  isAccepted: (value: unknown) => boolean;
   onChange: (value: unknown) => void;
 };
 
 /** Text input for one dataset cell. Commits on Enter or blur, and Escape restores the value. */
-export default function EditableValue({label, field, value, onChange}: EditableValueProps) {
+export default function EditableValue({
+  label,
+  field,
+  value,
+  isAccepted,
+  onChange
+}: EditableValueProps) {
   const intl = useIntl();
   const errorId = useId();
   const [draft, setDraft] = useState<string | null>(null);
@@ -56,7 +64,7 @@ export default function EditableValue({label, field, value, onChange}: EditableV
       return;
     }
     const parsed = parseCellInput(draft, field);
-    if ('error' in parsed) {
+    if ('error' in parsed || !isAccepted(parsed.value)) {
       setIsInvalid(true);
       return;
     }

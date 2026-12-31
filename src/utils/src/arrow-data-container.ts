@@ -554,15 +554,16 @@ function encodeCellEdits(values: unknown[], type: arrow.DataType): arrow.Vector 
       type
     );
     checkRowEditDictionaryCapacity(encoded);
-    // Typed arrays wrap or truncate integers that do not fit.
-    const fits =
-      !isInteger ||
-      values.every((value, i) =>
-        value === null
-          ? encoded.get(i) === null
-          : BigInt(encoded.get(i)) === BigInt(value as number)
+    const isStored = (value: unknown, stored: unknown) => {
+      if (value === null) return stored === null;
+      // Typed arrays wrap or truncate integers that do not fit.
+      if (isInteger) return BigInt(stored as number) === BigInt(value as number);
+      // Floats that are too large become Infinity, and text becomes NaN.
+      return (
+        !arrow.DataType.isFloat(valueType) || Number.isFinite(stored) || Object.is(stored, value)
       );
-    return fits ? encoded : null;
+    };
+    return values.every((value, i) => isStored(value, encoded.get(i))) ? encoded : null;
   } catch {
     return null;
   }
@@ -1000,12 +1001,13 @@ export class ArrowDataContainer implements DataContainerInterface {
     }
   }
 
-  canUpdateColumn(columnIndex: number): boolean {
+  canUpdateColumn(columnIndex: number, value?: unknown): boolean {
     const field = this._arrowTable.schema.fields[columnIndex];
     return (
       Boolean(field) &&
       !field.metadata.get(GEOARROW_METADATA_KEY)?.startsWith('geoarrow') &&
-      isCellEditArrowType(field.type)
+      isCellEditArrowType(field.type) &&
+      (value === undefined || encodeCellEdits([value], field.type) !== null)
     );
   }
 

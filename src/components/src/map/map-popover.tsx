@@ -380,6 +380,8 @@ export default function MapPopoverFactory(
         ? {
             rowKey: `${editableRow.dataId}:${editableRow.rowIndex}`,
             fieldNames: editableRow.fieldNames,
+            isAccepted: (fieldName: string, value: unknown) =>
+              Boolean(datasets?.[editableRow.dataId]?.canUpdateColumn(fieldName, value)),
             onChange: (fieldName: string, value: unknown) =>
               onUpdateDatasetRows(editableRow.dataId, {
                 index: editableRow.rowIndex,

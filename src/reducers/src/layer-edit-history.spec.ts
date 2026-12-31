@@ -746,11 +746,28 @@ describe('value edits', () => {
     expect(kinds(state)).toEqual(after);
   });
 
-  test('a rejected update adds no undo step', async () => {
+  test('filters offer the new values and keep their selection', async () => {
     let state = await filteredState();
-    const history = state.visState.layerEditHistory;
-    state = core(state, updateDatasetRows('places', {index: 7, values: {kind: 'a'}}));
-    expect(state.visState.layerEditHistory).toBe(history);
+    state = core(state, addFilter('places'));
+    state = core(state, setFilter(1, 'name', 'size'));
+    const selection = state.visState.filters[1].value;
+    const filters = () => state.visState.filters.map(({domain, value}: any) => ({domain, value}));
+    const before = filters();
+    state = core(state, updateDatasetRows('places', {index: 1, values: {kind: 'new', size: 500}}));
+    const [kind, size] = filters();
+    expect(kind).toEqual({domain: ['a', 'c', 'new'], value: ['a']});
+    expect(size.domain[1]).toBe(500);
+    expect(size.value).toEqual(selection);
+    state = core(state, undoLayerEdit());
+    expect(filters()).toEqual(before);
+  });
+
+  test.each([7, -1, 0.5])('an update of row %s is rejected and adds no undo step', async index => {
+    let state = await filteredState();
+    const {layerEditHistory, datasets} = state.visState;
+    state = core(state, updateDatasetRows('places', {index, values: {kind: 'a'}}));
+    expect(state.visState.layerEditHistory).toBe(layerEditHistory);
+    expect(state.visState.datasets).toBe(datasets);
   });
 
   test.each([

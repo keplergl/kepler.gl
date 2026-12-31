@@ -175,6 +175,7 @@ const Row: React.FC<RowProps> = ({name, value, deltaValue, url, isComparing, col
 export type TooltipValueEditing = {
   rowKey: string;
   fieldNames: Set<string>;
+  isAccepted: (fieldName: string, value: unknown) => boolean;
   onChange: (fieldName: string, value: unknown) => void;
 };
 
@@ -227,6 +228,7 @@ const EntryInfoRow: React.FC<EntryInfoRowProps> = ({
             label={name}
             field={field}
             value={data.valueAt(fieldIdx)}
+            isAccepted={value => editing.isAccepted(field.name, value)}
             onChange={value => editing.onChange(field.name, value)}
           />
         </td>

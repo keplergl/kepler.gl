@@ -11,6 +11,7 @@ import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
 import {S2Layer} from '@deck.gl/geo-layers';
 import {ScatterplotLayer} from '@deck.gl/layers';
 import {cellToBoundary, hexToU64} from 'a5-js';
+import * as arrow from 'apache-arrow';
 import {messages} from '@kepler.gl/localization';
 import {ChartConfig, createLayerChart, LayerChartType} from '@kepler.gl/charts';
 import {
@@ -21,6 +22,7 @@ import {
   setFeaturesUpdater
 } from '@kepler.gl/reducers';
 import {FILTER_TYPES} from '@kepler.gl/constants';
+import {arrowSchemaToFields} from '@kepler.gl/processors';
 import {getApplicationConfig, getDefaultFilter, initApplicationConfig} from '@kepler.gl/utils';
 import {KeplerTable} from '@kepler.gl/table';
 import {theme} from '@kepler.gl/styles';
@@ -794,9 +796,7 @@ describe('editing values in a pinned tooltip', () => {
   function setup({
     layer = new KeplerGlLayers.PointLayer({id: 'points', dataId: 'places'}) as Layer,
     type = '',
-    props = {}
-  }: {layer?: Layer; type?: string; props?: Partial<Props>} = {}) {
-    const table = new KeplerTable({info: {id: 'places', type}, color: [0, 0, 0]}).updateSchema({
+    data = {
       fields: [
         {name: 'height', type: 'integer'},
         {name: 'name', type: 'string'}
@@ -805,7 +805,18 @@ describe('editing values in a pinned tooltip', () => {
         [5, 'a'],
         [6, 'b']
       ]
-    });
+    },
+    props = {}
+  }: {
+    layer?: Layer;
+    type?: string;
+    data?: Parameters<KeplerTable['updateSchema']>[0];
+    props?: Partial<Props>;
+  } = {}) {
+    const table = new KeplerTable({
+      info: {id: 'places', type},
+      color: [0, 0, 0]
+    }).updateSchema(data);
     const onUpdateDatasetRows = jest.fn();
     const historyActions = {undoLayerEdit: jest.fn(), redoLayerEdit: jest.fn()};
     const Map = withLayerEditHistory(() => {
@@ -861,8 +872,8 @@ describe('editing values in a pinned tooltip', () => {
   }
   const editButton = () => screen.queryByRole('button', {name: 'Edit values'});
 
-  function startEditing() {
-    const result = setup();
+  function startEditing(options?: Parameters<typeof setup>[0]) {
+    const result = setup(options);
     fireEvent.click(editButton()!);
     return {...result, height: screen.getByRole('textbox', {name: 'height'})};
   }
@@ -893,6 +904,29 @@ describe('editing values in a pinned tooltip', () => {
     expect(height).toBeInvalid();
     expect(screen.getByRole('alert')).toHaveTextContent('integer');
     expect(onUpdateDatasetRows).not.toHaveBeenCalled();
+  });
+
+  test('keeps a value that the Arrow column cannot store', () => {
+    const arrowTable = new arrow.Table({
+      height: arrow.vectorFromArray([5, 6], new arrow.Int8())
+    });
+    const {onUpdateDatasetRows, height} = startEditing({
+      data: {
+        fields: arrowSchemaToFields(arrowTable),
+        cols: [arrowTable.getChildAt(0)!],
+        rows: [],
+        arrowTable
+      }
+    });
+    fireEvent.change(height, {target: {value: '128'}});
+    fireEvent.blur(height);
+    expect(height).toHaveValue('128');
+    expect(height).toBeInvalid();
+    expect(onUpdateDatasetRows).not.toHaveBeenCalled();
+
+    fireEvent.change(height, {target: {value: '127'}});
+    fireEvent.blur(height);
+    expect(onUpdateDatasetRows.mock.calls).toEqual([['places', {index: 1, values: {height: 127}}]]);
   });
 
   test('Escape and an unchanged value save nothing', () => {

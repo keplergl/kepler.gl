@@ -42,9 +42,9 @@ export interface DataContainerInterface {
   updateCells?(cells: CellUpdate[]): boolean;
 
   /**
-   * Whether `updateCells` accepts values for this column.
+   * Whether `updateCells` accepts values for this column, and this value if one is given.
    */
-  canUpdateColumn?(columnIndex: number): boolean;
+  canUpdateColumn?(columnIndex: number, value?: unknown): boolean;
 
   /**
    * Remove rows by index in place. Implemented by row and Arrow containers.
