@@ -234,6 +234,7 @@ export default class DropboxProvider extends Provider {
       if (isConfigFile(err)) {
         throw this.getFileConflictError();
       }
+      throw this._handleDropboxError(err);
     }
 
     // save a thumbnail image

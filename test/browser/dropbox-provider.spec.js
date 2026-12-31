@@ -94,6 +94,18 @@ describe.each([
     expect([...mockLinks.keys()].filter(hasKey)).toEqual([]);
   });
 
+  test('tells why Dropbox rejected an upload', async () => {
+    await save();
+    const saved = mockFiles.get('/Town.json');
+    mockDropbox.filesUpload.mockRejectedValue(dropboxError('path/insufficient_space/..'));
+
+    const message = 'Dropbox Error: path/insufficient_space/..';
+    await expect(save({overwrite: true})).rejects.toThrow(message);
+    await expect(share()).rejects.toThrow(message);
+    expect(mockFiles.get('/Town.json')).toBe(saved);
+    expect(mockLinks.size).toBe(0);
+  });
+
   test('saving an opened shared copy updates it and not the private map', async () => {
     await save();
     await share();
