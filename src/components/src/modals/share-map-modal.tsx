@@ -138,6 +138,9 @@ export default function ShareMapUrlModalFactory() {
 
     const canShare = Boolean(provider?.hasSharingUrl());
     const hasExposedKeys = exposedKeySources.length > 0;
+    const [confirmedProvider, setConfirmedProvider] = useState<Provider | null>(null);
+    // Until the user confirms, the link and the error are from an earlier upload
+    const showResult = !hasExposedKeys || confirmedProvider === provider;
 
     // The provider can already be selected when the dialog opens. Do not publish access keys
     // before the user has seen the warning and confirmed.
@@ -146,6 +149,13 @@ export default function ShareMapUrlModalFactory() {
         onExport(provider);
       }
     }, [onExport, provider, canShare, hasExposedKeys]);
+
+    const onConfirm = () => {
+      if (provider) {
+        setConfirmedProvider(provider);
+        onExport(provider);
+      }
+    };
 
     return (
       <ThemeProvider theme={themeLT}>
@@ -185,26 +195,21 @@ export default function ShareMapUrlModalFactory() {
                   {hasExposedKeys ? (
                     <div className="selection">
                       <div>
-                        <Button
-                          type="button"
-                          cta
-                          disabled={isProviderLoading}
-                          onClick={() => onExport(provider)}
-                        >
+                        <Button type="button" cta disabled={isProviderLoading} onClick={onConfirm}>
                           <FormattedMessage id="Share" />
                         </Button>
                       </div>
                     </div>
                   ) : null}
                 </StyledExportSection>
-                {isProviderLoading || providerError ? (
+                {isProviderLoading || (showResult && providerError) ? (
                   <StatusPanel
                     isLoading={isProviderLoading}
                     error={providerError}
                     providerIcon={provider.icon}
                   />
                 ) : null}
-                {shareUrl && (
+                {showResult && shareUrl && (
                   <StyledExportSection>
                     <div className="description">
                       <div className="title">Share Url</div>

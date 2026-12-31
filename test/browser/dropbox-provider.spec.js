@@ -114,6 +114,24 @@ describe.each([
     expect(JSON.parse(mockFiles.get('/Town (shared).json')).info.title).toBe('Town (shared)');
   });
 
+  test('saving an opened shared copy ignores the file name of the private map', async () => {
+    // The file name stays set in the app after the map is saved and another one is opened
+    const options = {fileName: 'harbour'};
+    await save(options);
+    await share(options);
+    const {info} = JSON.parse(mockFiles.get('/harbour (shared).json'));
+    const openedCopy = {map: {...publicMap, info}};
+
+    const saveCopy = extra =>
+      provider.uploadMap({mapData: openedCopy, options: {...options, isPublic: false, ...extra}});
+    await expect(saveCopy()).rejects.toThrow(FILE_CONFLICT_MSG);
+    await saveCopy({overwrite: true});
+    await provider.uploadMap({mapData: openedCopy, options: {...options, isPublic: true}});
+
+    expect(hasKey('/harbour.json')).toBe(true);
+    expect([...mockFiles.keys()]).toEqual(['/harbour.json', '/harbour (shared).json']);
+  });
+
   test('keeps an untitled private map apart from its shared copy', async () => {
     const mapData = {map: {...publicMap, info: {}}};
     await provider.uploadMap({mapData, options: {isPublic: true}});

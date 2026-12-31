@@ -106,6 +106,25 @@ describe('ShareMapModal', () => {
     expect(DEFAULT_PROPS.onExport).toHaveBeenCalledTimes(1);
   });
 
+  test('shows the result for a map with access keys only after confirmation', () => {
+    // Left over from an earlier upload
+    mockShareableProvider();
+    const {getByRole, getByText, queryByText} = renderWithTheme(
+      <ShareMapUrlModal
+        {...DEFAULT_PROPS}
+        exposedKeySources={['Roads']}
+        providerError="timeout"
+        successInfo={{shareUrl: 'http://example.com'}}
+      />
+    );
+    expect(queryByText('Share Url')).not.toBeInTheDocument();
+    expect(queryByText('timeout')).not.toBeInTheDocument();
+
+    fireEvent.click(getByRole('button', {name: 'Share'}));
+    expect(getByText('Share Url')).toBeInTheDocument();
+    expect(getByText('timeout')).toBeInTheDocument();
+  });
+
   test('does not upload to a provider that cannot share maps', () => {
     useCloudListProvider.mockImplementation(() => ({
       provider: {name: 'storage', hasSharingUrl: () => false},
