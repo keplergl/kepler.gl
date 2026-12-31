@@ -93,11 +93,16 @@ export function getGeometrySources(modes: SupportedColumnMode[] | null): Geometr
     return [];
   }
   if (hasSharedColumnGroups(modes)) {
+    // The geometry does not depend on the mode here, so any mode can use its altitude.
+    const modeColumns = modes.flatMap(mode => [
+      ...(mode.requiredColumns || []),
+      ...(mode.optionalColumns || [])
+    ]);
     return (modes[0].columnGroups || []).map(({key, label, columns}) => ({
       key,
       label,
       geometryKeys: columns,
-      optionalColumns: []
+      optionalColumns: modeColumns
     }));
   }
   return modes.map(({key, label, requiredColumns = [], optionalColumns = [], verifyField}) => ({
@@ -279,6 +284,26 @@ export function getSelectedGeometryOption(
     : null;
 }
 
+/** Whether an altitude column came with the coordinates that are set now. */
+function isAltitudeOfCurrentPair(
+  altitudeKey: string,
+  layout: GeometryLayout | undefined,
+  columns: LayerColumns,
+  fieldPairs: FieldPair[]
+): boolean {
+  const slotIdx = (layout?.altitudeKeys || []).findIndex(keys => keys.includes(altitudeKey));
+  if (!layout || slotIdx < 0) {
+    return false;
+  }
+  const [latKey, lngKey] = layout.slots[slotIdx];
+  return fieldPairs.some(
+    ({pair}) =>
+      pair.lat.value === columns[latKey]?.value &&
+      pair.lng.value === columns[lngKey]?.value &&
+      (pair.altitude as ColumnReference | undefined)?.value === columns[altitudeKey]?.value
+  );
+}
+
 /** Set the columns of a dataset option, and keep the ones it does not describe. */
 export function assignGeometryColumns(
   option: GeometryOption,
@@ -288,15 +313,11 @@ export function assignGeometryColumns(
 ): LayerColumns {
   const updated = {...columns};
   const {source} = option;
+  const layout = getGeometryLayout(source);
 
   Object.entries(option.columns || {}).forEach(([key, reference]) => {
-    const isStale =
-      reference.value ||
-      // Keep an altitude chosen by the user, but not the one of another pair.
-      fieldPairs.some(
-        ({pair}) => (pair.altitude as ColumnReference | undefined)?.value === columns[key]?.value
-      );
-    if (isStale) {
+    // Without a new altitude, keep the one the user chose but not the one of the replaced pair.
+    if (reference.value || isAltitudeOfCurrentPair(key, layout, columns, fieldPairs)) {
       updated[key] = {...columns[key], ...reference};
     }
   });

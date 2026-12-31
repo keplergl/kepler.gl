@@ -248,6 +248,47 @@ test.each([
   expect(layer.config.columns.altitude?.value).toBe(expected);
 });
 
+const ALTITUDE_FIELDS = {
+  start_lat: 'real',
+  start_lng: 'real',
+  start_altitude: 'real',
+  end_lat: 'real',
+  end_lng: 'real',
+  end_altitude: 'real',
+  stop_lat: 'real',
+  stop_lng: 'real'
+};
+
+test('a pair without an altitude keeps an altitude chosen from an unrelated pair', () => {
+  const fields = makeFields(ALTITUDE_FIELDS);
+  const layer = new KeplerGlLayers.PointLayer({
+    dataId: 'trips',
+    columns: toColumns(fields, {lat: 'end_lat', lng: 'end_lng', altitude: 'start_altitude'})
+  });
+  renderConfig(layer, fields);
+  chooseGeometry('stop');
+  expect(layer.config.columns.lat.value).toBe('stop_lat');
+  expect(layer.config.columns.altitude?.value).toBe('start_altitude');
+});
+
+test.each(['ELEVATION', 'UV'])('Flow Field %s takes the altitude of the chosen pair', mode => {
+  const fields = makeFields(ALTITUDE_FIELDS);
+  const layer = new KeplerGlLayers.FlowFieldLayer({
+    dataId: 'trips',
+    columnMode: mode,
+    columns: toColumns(fields, {lat: 'start_lat', lng: 'start_lng', altitude: 'start_altitude'})
+  });
+  renderConfig(layer, fields);
+
+  chooseGeometry('end');
+  expect(layer.config.columnMode).toBe(mode);
+  expect(layer.config.columns.altitude?.value).toBe('end_altitude');
+
+  chooseGeometry('stop');
+  expect(layer.config.columns.lat.value).toBe('stop_lat');
+  expect(layer.config.columns.altitude?.value).toBeNull();
+});
+
 test('Flow Field picks the position and the flow values separately', () => {
   const fields = makeFields(TRIP_FIELDS);
   const layer = new KeplerGlLayers.FlowFieldLayer({
