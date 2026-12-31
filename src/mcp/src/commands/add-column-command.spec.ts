@@ -1,7 +1,12 @@
+/**
+ * @jest-environment node
+ */
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import path from 'path';
 import {getAddColumnCommand} from './add-column-command';
+import {datasetNameToTableName} from './utils';
 import {tableFromArrays} from 'apache-arrow';
 
 // Mock the actions module so the test never touches real kepler state — the
@@ -198,5 +203,121 @@ describe('map.add-column', () => {
       [20, 40, 200]
     ]);
     expect(action.data.fields.map((f: any) => f.name)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('map.add-column with a real DuckDB', () => {
+  const ROW_COUNT = 5000;
+  const GROUP_COUNT = 7;
+  // 7919 is coprime with ROW_COUNT, so x is a permutation of 0..ROW_COUNT - 1.
+  const x = Array.from({length: ROW_COUNT}, (_, i) => (i * 7919) % ROW_COUNT);
+  const g = Array.from({length: ROW_COUNT}, (_, i) => i % GROUP_COUNT);
+  let connection: any;
+
+  beforeAll(async () => {
+    // The DuckDB build that the browser runs, with its synchronous Node.js bindings.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const duckdb = require('@duckdb/duckdb-wasm/dist/duckdb-node-blocking.cjs');
+    const dist = path.dirname(require.resolve('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm'));
+    const bundle = (name: string) => ({
+      mainModule: path.join(dist, `duckdb-${name}.wasm`),
+      mainWorker: ''
+    });
+    const database = await duckdb.createDuckDB(
+      {mvp: bundle('mvp'), eh: bundle('eh')},
+      new duckdb.VoidLogger(),
+      duckdb.NODE_RUNTIME
+    );
+    await database.instantiate(() => undefined);
+    database.open({});
+    connection = database.connect();
+  });
+
+  afterAll(() => connection?.close());
+
+  /** Add a column to a dataset with the given columns and return the command result and rows. */
+  async function addColumn(
+    columns: Record<string, number[]>,
+    source: {expression: string} | {copyFromColumn: string}
+  ) {
+    const dispatched: any[] = [];
+    const names = Object.keys(columns);
+    const dataset = {
+      id: 'd1',
+      label: 'My Dataset',
+      length: columns[names[0]].length,
+      fields: names.map(name => ({name, type: 'real'})),
+      getValue: (name: string, i: number) => columns[name][i]
+    };
+    const ctx = {
+      getVisState: () => ({datasets: {d1: dataset}, layers: []}),
+      loadTableIntoDuckDB: async (_name: string, _columns: string[], tableName: string) => {
+        connection.query(`DROP TABLE IF EXISTS "${tableName}"`);
+        const table = tableFromArrays(
+          Object.fromEntries(names.map(name => [name, Float64Array.from(columns[name])]))
+        );
+        connection.insertArrowTable(table, {name: tableName});
+        return {query: async (sql: string) => connection.query(sql)};
+      },
+      dispatch: (action: any) => dispatched.push(action)
+    };
+    const result = (await getAddColumnCommand(ctx as any).execute({} as any, {
+      datasetName: 'My Dataset',
+      newColumnName: 'result',
+      ...source
+    })) as CommandResult;
+    return {result, rows: dispatched[0]?.data.rows as number[][] | undefined};
+  }
+
+  /** Count rows whose new value, the last one in the row, is not the expected one. */
+  const countMisplaced = (rows: number[][] | undefined, expected: number[]) =>
+    expected.filter((value, i) => Math.abs(Number(rows?.[i].at(-1)) - value) > 1e-6).length;
+
+  const rank = x.map(value => value + 1);
+  const groupSums = Array(GROUP_COUNT).fill(0);
+  const groupSizes = Array(GROUP_COUNT).fill(0);
+  x.forEach((value, i) => {
+    groupSums[g[i]] += value;
+    groupSizes[g[i]] += 1;
+  });
+  const groupAverage = g.map(group => groupSums[group] / groupSizes[group]);
+
+  it.each([
+    ['avg(x) OVER (PARTITION BY g)', groupAverage],
+    ['row_number() OVER (ORDER BY x)', rank]
+  ])('keeps the values of %s on their rows', async (expression, expected) => {
+    const {result, rows} = await addColumn({x, g}, {expression});
+
+    expect(result.error).toBeUndefined();
+    expect(rows).toHaveLength(ROW_COUNT);
+    expect(countMisplaced(rows, expected)).toBe(0);
+  });
+
+  it('orders by the original row even if a column is named like the row number', async () => {
+    const {result, rows} = await addColumn(
+      {x, KEPLER_ROW_NUMBER: x, rowid: x},
+      {expression: 'row_number() OVER (ORDER BY x)'}
+    );
+
+    expect(result.error).toBeUndefined();
+    expect(countMisplaced(rows, rank)).toBe(0);
+  });
+
+  it('copies a column and supports columns qualified with the table name', async () => {
+    const copy = await addColumn({x, g}, {copyFromColumn: 'x'});
+    expect(countMisplaced(copy.rows, x)).toBe(0);
+
+    const table = datasetNameToTableName('d1');
+    const qualified = await addColumn({x, g}, {expression: `"${table}".x + 1`});
+    expect(qualified.result.error).toBeUndefined();
+    expect(countMisplaced(qualified.rows, rank)).toBe(0);
+  });
+
+  it('explains that an aggregate without a window is not one value per row', async () => {
+    const {result, rows} = await addColumn({x, g}, {expression: 'avg(x)'});
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/exactly one value per row/);
+    expect(rows).toBeUndefined();
   });
 });
