@@ -749,6 +749,40 @@ test('Processor -> processCsvData -> scientific notation', t => {
   t.end();
 });
 
+test('Processor -> processCsvData -> keeps ID tokens with letters after the digits as text', t => {
+  const {fields, rows} = processCsvData(
+    'geohash,s2,v\n9q8yy,8085807c,1\n9q8yv,8085808c,2\n9q8yt,80858084,3'
+  );
+  t.equal(fields[1].type, ALL_FIELD_TYPES.string, 'S2 token column should be text');
+  t.equal(fields[1].analyzerType, 'STRING', 'S2 token column should have a STRING analyzer type');
+  t.deepEqual(
+    rows.map(r => r[1]),
+    ['8085807c', '8085808c', '80858084'],
+    'S2 tokens should keep all their characters'
+  );
+  t.deepEqual(
+    rows.map(r => r[2]),
+    [1, 2, 3],
+    'other integer columns should still be numbers'
+  );
+
+  const ids = Array.from({length: 60}, (_, i) => String(80858000 + i));
+  ids[55] = '8085807c';
+  const late = processCsvData(`id\n${ids.join('\n')}`);
+  t.equal(late.fields[0].type, ALL_FIELD_TYPES.string, 'a token after the sample should give text');
+  t.equal(late.rows[55][0], '8085807c', 'a token after the sample should keep its text');
+  t.equal(late.rows[0][0], '80858000', 'digit-only tokens in a text column should stay text');
+
+  const placeholder = processCsvData('n\n1\n2\n3\nN/A');
+  t.equal(
+    placeholder.fields[0].type,
+    ALL_FIELD_TYPES.integer,
+    'a value without leading digits should not change the column type'
+  );
+
+  t.end();
+});
+
 test('Processor -> processCsvData -> pipe-separated with special characters in values', t => {
   const data =
     'id|description|url\n1|"hello, world"|http://example.com\n2|"foo; bar"|http://test.org';

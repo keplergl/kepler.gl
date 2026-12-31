@@ -233,6 +233,38 @@ function parseIntegerColumn(rows: unknown[][], geoFieldIdx: number, field: Field
   }
 }
 
+// Digits followed by letters and digits, like the S2 token `8085807c`. Number literals that only
+// look like this (hexadecimal `0x10`, exponents like `1e999`) and values with units, signs or
+// spaces (`1.5kg`) are left to the integer parser.
+const ID_TOKEN = /^\d+[a-z][\da-z]*$/i;
+const NUMBER_LITERAL = /^(?:0x[\da-f]+|\d+e\d+)$/i;
+
+/**
+ * parseInt keeps the leading digits of an ID token and drops the rest, so `8085807c` would become
+ * `8085807`. The analyzer can still pick integer for such a column when only one or two sampled
+ * values are tokens, and it cannot see the values after the sample.
+ */
+function hasIdToken(rows: unknown[][], i: number): boolean {
+  return rows.some(({[i]: value}) => {
+    if (typeof value !== 'string') return false;
+    const text = value.trim();
+    return ID_TOKEN.test(text) && !NUMBER_LITERAL.test(text);
+  });
+}
+
+/** Read an integer column as text, so ID tokens keep all their characters. */
+function parseColumnAsText(rows: unknown[][], geoFieldIdx: number, field: Field, i: number): void {
+  for (const row of rows) {
+    const value = row[i];
+    if (notNullorUndefined(value) && typeof value !== 'string') {
+      setParsedValue(row, geoFieldIdx, field, i, toText(value));
+    }
+  }
+  field.type = ALL_FIELD_TYPES.string;
+  field.analyzerType = AnalyzerDATA_TYPES.STRING;
+  field.format = '';
+}
+
 export type ProcessFieldsOptions = {
   /** Types to use instead of the detected ones, by field name. See `EDITABLE_FIELD_TYPES`. */
   fieldTypes?: Record<string, string>;
@@ -377,6 +409,10 @@ function parseRowsBySampledFields(
     const typeOverride = getTypeOverride(field, options);
     if (typeOverride && i !== geojsonFieldIdx) {
       parseColumnAsType(rows, geojsonFieldIdx, field, i, typeOverride);
+      return;
+    }
+    if (field.type === ALL_FIELD_TYPES.integer && hasIdToken(rows, i)) {
+      parseColumnAsText(rows, geojsonFieldIdx, field, i);
       return;
     }
     const isNumericInteger =
