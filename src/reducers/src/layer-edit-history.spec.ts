@@ -762,6 +762,26 @@ describe('value edits', () => {
     expect(filters()).toEqual(before);
   });
 
+  test.each([
+    ['the full range', [1, 9], [1, 9]],
+    ['a lower part', [1, 3], [1, 5]]
+  ])(
+    'lowering the highest value keeps a selection of %s inside the domain',
+    async (_, value, domain) => {
+      let state = await mapStateWithData();
+      state = core(state, addFilter('places'));
+      state = core(state, setFilter(0, 'name', 'size'));
+      state = core(state, setFilter(0, 'value', value));
+      const before = state.visState.filters[0];
+      expect(before.domain).toEqual([1, 9]);
+
+      state = core(state, updateDatasetRows('places', {index: 2, values: {size: 2}}));
+      expect(state.visState.filters[0]).toMatchObject({domain, value});
+      state = core(state, undoLayerEdit());
+      expect(state.visState.filters[0]).toMatchObject({domain: before.domain, value});
+    }
+  );
+
   test.each([7, -1, 0.5])('an update of row %s is rejected and adds no undo step', async index => {
     let state = await filteredState();
     const {layerEditHistory, datasets} = state.visState;
