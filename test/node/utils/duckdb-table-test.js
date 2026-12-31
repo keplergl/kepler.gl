@@ -1412,12 +1412,11 @@ test('KeplerGlDuckDbTable -> loads CSV dates in the format of their field', asyn
   t.end();
 });
 
+const dayFirstTimes = ['05/06/2016 10:00:00', '17/09/2016 11:30:00'];
+
 test('KeplerGlDuckDbTable -> keeps CSV dates as text when the field format cannot read them', async t => {
   const cases = [
     ['US date-times', ['09/17/2016 10:00', '10/05/2016 11:30']],
-    ['US date-times with AM and PM', ['09/17/2016 10:00:00 PM', '10/18/2016 11:30:00 AM']],
-    // Kepler detects these as month-first.
-    ['day-first date-times', ['05/06/2016 10:00:00', '17/09/2016 11:30:00']],
     // Kepler detects these as strings without a format.
     ['dates with dashes', ['17-09-2016', '18-10-2016']],
     ['dates with dots', ['17.09.2016', '18.10.2016']]
@@ -1427,6 +1426,25 @@ test('KeplerGlDuckDbTable -> keeps CSV dates as text when the field format canno
     t.deepEqual(values, input, `keeps ${name}`);
     t.deepEqual(warnings, [], `does not warn about ${name}`);
   }
+
+  // Set the format, so that these don't depend on what Kepler detects.
+  const field = {name: 'value', type: 'timestamp', format: 'M/D/YYYY H:m:s'};
+  for (const [name, input] of [
+    ['AM and PM that the format lacks', ['09/17/2016 10:00:00 PM', '10/18/2016 11:30:00 AM']],
+    ['day-first date-times with a month-first format', dayFirstTimes]
+  ]) {
+    const {values, warnings} = await loadFirstColumn(() => ({
+      fields: [{...field, duckDBColumnType: 'TIMESTAMP'}],
+      rows: input.map(value => [value])
+    }));
+    t.deepEqual(values, input, `keeps ${name}`);
+    t.deepEqual(warnings, [], `does not warn about ${name}`);
+  }
+  const pasted = await loadFirstColumn(
+    () => ({fields: [field], rows: dayFirstTimes.map(value => [value])}),
+    'csv'
+  );
+  t.deepEqual(pasted.values, dayFirstTimes, 'keeps unreadable pasted timestamps');
   t.end();
 });
 
@@ -1475,13 +1493,6 @@ test('KeplerGlDuckDbTable -> loads non-ISO dates from pasted CSV and saved maps'
   );
   t.deepEqual(pastedTimes.values, [...repeat(time), null, time], 'loads pasted timestamps');
   t.equal(pastedTimes.warnings.length, 1, 'warns about the unknown pasted timestamp');
-
-  const dayFirst = ['05/06/2016 10:00:00', '17/09/2016 11:30:00'];
-  const pastedText = await loadFirstColumn(
-    () => processCsvData(['time', ...dayFirst].join('\n')),
-    'csv'
-  );
-  t.deepEqual(pastedText.values, dayFirst, 'keeps unreadable pasted timestamps as text');
 
   const saved = await loadFirstColumn(async () => {
     const {datasets} = await processKeplerglJSONforDuckDb({
