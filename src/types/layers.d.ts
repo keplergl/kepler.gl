@@ -185,6 +185,8 @@ export type Field = {
   displayFormat?: string;
   isLoadingStats?: boolean;
   indexBy?: IndexBy;
+  /** Set when the user chose the type before adding the file. */
+  typeOverride?: {invalidCount: number};
 };
 
 export type FieldPair = {

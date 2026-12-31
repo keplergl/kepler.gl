@@ -107,6 +107,8 @@ export interface VisState {
   splitMapsToBeMerged: SplitMap[];
   fileLoading: FileLoading | false;
   fileLoadingProgress: FileLoadingProgress;
+  /** File loads that were canceled or replaced; their late results are ignored. Never saved. */
+  canceledLoadIds?: number[];
   /** Parsed files held until the Add Data button commits them. */
   stagedToAdd: any[] | null;
   loadingIndicatorValue: number;

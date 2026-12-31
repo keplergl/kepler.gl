@@ -12,6 +12,8 @@ import {
   updateVisDataUpdater as visStateUpdateVisDataUpdater,
   setMapInfoUpdater,
   layerTypeChangeUpdater,
+  isCanceledFileLoad,
+  isCurrentFileLoad,
   toggleSplitMapUpdater as visStateToggleSplitMapUpdater
 } from './vis-state-updaters';
 import type {DatasetReplacementOptions} from './vis-state-updaters';
@@ -65,6 +67,8 @@ export type KeplerGlState = {
 
 type ProgressiveLoadFilesSuccessAction = loadFilesSuccessUpdaterAction & {
   progressiveSteps?: FileCacheItem[][];
+  /** Shows the batches read so far of a file that is still loading. */
+  partial?: boolean;
 };
 
 type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
@@ -260,7 +264,8 @@ export const loadFilesSuccessUpdater = (
   state: KeplerGlState,
   action: ProgressiveLoadFilesSuccessAction
 ): KeplerGlState => {
-  if (isStaleFileLoadFinish(state.visState.fileLoading, action.loadId)) {
+  const isCurrent = isCurrentFileLoad(state.visState, action.loadId);
+  if (action.partial ? isCanceledFileLoad(state.visState, action.loadId) : !isCurrent) {
     return state;
   }
   const progressiveSteps = Object.prototype.hasOwnProperty.call(action, 'progressiveSteps')
@@ -277,15 +282,17 @@ export const loadFilesSuccessUpdater = (
         progressiveSteps: remainingSteps.slice(1)
       }
     : undefined;
-  const nextState = compose_([
-    pick_('visState')(
-      merge_({
-        fileLoading: false,
-        fileLoadingProgress: {},
-        stagedToAdd: null
-      })
-    )
-  ])(state);
+  const nextState = isCurrent
+    ? compose_([
+        pick_('visState')(
+          merge_({
+            fileLoading: false,
+            fileLoadingProgress: {},
+            stagedToAdd: null
+          })
+        )
+      ])(state)
+    : state;
   // make multiple add data to map calls
   const stateWithData = compose_(
     payloads.map((p, index) =>
@@ -295,19 +302,12 @@ export const loadFilesSuccessUpdater = (
       })
     )
   )(nextState);
-  return stateWithData as KeplerGlState;
+  // A later batch must not close a dialog opened since the first one was shown.
+  return (isCurrent ? stateWithData : {...stateWithData, uiState: state.uiState}) as KeplerGlState;
 };
 
 function keptLoadErrors(progress: Record<string, {error?: unknown}> = {}) {
   return Object.fromEntries(Object.entries(progress).filter(([, value]) => value?.error));
-}
-
-/** A finish from the 200ms pause is stale once that load was canceled or replaced. */
-function isStaleFileLoadFinish(fileLoading: {loadId?: number} | false, loadId?: number): boolean {
-  if (loadId == null) {
-    return false;
-  }
-  return !fileLoading || fileLoading.loadId !== loadId;
 }
 
 /**
@@ -320,7 +320,7 @@ export const stageLoadedFilesUpdater = (
   state: KeplerGlState,
   action: StageLoadedFilesUpdaterAction
 ): KeplerGlState => {
-  if (isStaleFileLoadFinish(state.visState.fileLoading, action.loadId)) {
+  if (!isCurrentFileLoad(state.visState, action.loadId)) {
     return state;
   }
   const modalOpen = state.uiState.currentModal === ADD_DATA_ID;

@@ -57,6 +57,14 @@ const actionHandler = {
 
   [ActionTypes.LOAD_FILES_ERR]: visStateUpdaters.loadFilesErrUpdater,
 
+  [ActionTypes.CHANGE_STAGED_COLUMN_TYPES]: visStateUpdaters.changeStagedColumnTypesUpdater,
+
+  [ActionTypes.CHANGE_STAGED_COLUMN_TYPES_SUCCESS]:
+    visStateUpdaters.changeStagedColumnTypesSuccessUpdater,
+
+  [ActionTypes.CHANGE_STAGED_COLUMN_TYPES_ERROR]:
+    visStateUpdaters.changeStagedColumnTypesErrorUpdater,
+
   [ActionTypes.CLEAR_STAGED_LOADED_FILES]: visStateUpdaters.clearStagedLoadedFilesUpdater,
 
   [ActionTypes.LOAD_NEXT_FILE]: visStateUpdaters.loadNextFileUpdater,

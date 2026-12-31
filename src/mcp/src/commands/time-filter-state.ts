@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import type {Filter, TimeRangeFilter} from '@kepler.gl/types';
-import {mergeFilterWithTimeline} from '@kepler.gl/utils';
+import {mergeFilterWithTimeline, shouldApplyFilter} from '@kepler.gl/utils';
 import type {KeplerContext} from './types';
 
 /** Include GPU filters, using the same CPU evaluation used for data export. */
@@ -13,7 +13,7 @@ export function getVisibleCounts(ctx: KeplerContext, datasetIds: string[]) {
     datasetIds.map(dataId => {
       const dataset = state.datasets[dataId];
       if (!dataset || dataset.disableDataOperation) return [dataId, null];
-      const datasetFilters = filters.filter(filter => filter.dataId.includes(dataId));
+      const datasetFilters = filters.filter(filter => shouldApplyFilter(filter, dataId));
       dataset.filterTableCPU(datasetFilters, state.layers);
       return [dataId, dataset.filteredIdxCPU?.length ?? 0];
     })

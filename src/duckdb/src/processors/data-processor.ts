@@ -166,9 +166,22 @@ export async function processCsvRowObject(
 
   const fieldsWAnalyzerType = getFieldsFromData(sample, header);
 
-  const fields = consolidateFieldTypes(fieldsWAnalyzerType, schema);
+  const fields = readTextNumbersAsStrings(consolidateFieldTypes(fieldsWAnalyzerType, schema));
 
   return {rows: rawData, fields};
+}
+
+/**
+ * The type analyzer reads values such as `1,234` or `01001` as numbers, but DuckDB keeps them
+ * as text. Describe these columns as strings, so that the field type matches the stored values.
+ */
+function readTextNumbersAsStrings(fields) {
+  return fields.map(field =>
+    field.duckDBColumnType === COLUMN_TYPES.VARCHAR &&
+    (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
+      ? {...field, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''}
+      : field
+  );
 }
 
 function cleanUpFalsyCsvValue(rows: RowData): void {

@@ -21,6 +21,7 @@ import {
   ACTION_TASK,
   EXPAND_ZIP_TASK,
   LOAD_FILE_TASK,
+  REPARSE_FILE_TASK,
   PROCESS_FILE_DATA,
   UNWRAP_TASK
 } from '@kepler.gl/tasks';
@@ -34,6 +35,8 @@ import {
   ReplaceDataInMapPayload,
   VisStateActions,
   applyLayerConfig,
+  changeStagedColumnTypesError,
+  changeStagedColumnTypesSuccess,
   createNewDatasetSuccess,
   layerConfigChange,
   layerTypeChange,
@@ -119,6 +122,7 @@ import {
   isLayerAnimatable,
   isSideFilter,
   getApplicationConfig,
+  getError,
   validateFiltersUpdateDatasets,
   normalizeLayerPropertyTransitions
 } from '@kepler.gl/utils';
@@ -826,7 +830,10 @@ export function layerConfigChangeUpdater(
     newState = updatelayerVisibilty(newState, newLayer, action.newConfig.isVisible);
   }
 
-  if ('columns' in action.newConfig && newLayer.config.animation.enabled) {
+  if (
+    (props.includes('columns') || props.includes('columnMode')) &&
+    newLayer.config.animation.enabled
+  ) {
     // TODO: Shan, make the animation config function more robust
     newState = updateAnimationDomain(newState);
   }
@@ -2830,7 +2837,7 @@ export const removeLayerGroupUpdater = (
   layerIdsToRemove.forEach(layerId => {
     const idx = newState.layers.findIndex(l => l.id === layerId);
     if (idx >= 0) {
-      newState = removeLayerUpdater(newState, {id: layerId});
+      newState = removeLayerFromMapUpdater(newState, {id: layerId});
     }
   });
 
@@ -6068,11 +6075,28 @@ function createFileLoadId(): number {
   return loadId;
 }
 
+/** An action without a load id belongs to whatever load is current. */
+export function isCurrentFileLoad({fileLoading}: VisState, loadId?: number): boolean {
+  return loadId == null || Boolean(fileLoading && fileLoading.loadId === loadId);
+}
+
+/**
+ * Showing the first Arrow batch clears `fileLoading` while the file is still being read.
+ * That load is no longer current, but its later batches are wanted, so cancels are tracked apart.
+ */
+export function isCanceledFileLoad({canceledLoadIds}: VisState, loadId?: number): boolean {
+  return loadId != null && Boolean(canceledLoadIds?.includes(loadId));
+}
+
+function cancelCurrentFileLoad({fileLoading, canceledLoadIds}: VisState): number[] | undefined {
+  return fileLoading ? [...(canceledLoadIds || []), fileLoading.loadId] : canceledLoadIds;
+}
+
 function finishFileLoad(
   onFinish: (payload: any, options?: VisStateActions.LoadFilesOptions) => any,
   fileCache: any[],
   options: VisStateActions.LoadFilesOptions | undefined,
-  loadId: number
+  loadId?: number
 ) {
   const action = options ? onFinish(fileCache, options) : onFinish(fileCache);
   return {...action, loadId};
@@ -6127,6 +6151,7 @@ export const loadFilesUpdater = (
   const nextState = merge_({
     fileLoadingProgress,
     fileLoading,
+    canceledLoadIds: cancelCurrentFileLoad(state),
     ...(options?.deferAddToMap ? {} : {stagedToAdd: null})
   })(state);
 
@@ -6177,7 +6202,7 @@ export function loadFileStepSuccessUpdater(
   state: VisState,
   action: VisStateActions.LoadFileStepSuccessAction
 ): VisState {
-  if (!state.fileLoading) {
+  if (!state.fileLoading || !isCurrentFileLoad(state, action.loadId)) {
     return state;
   }
   const {fileName, fileCache} = action;
@@ -6207,7 +6232,7 @@ export function loadFileStepSuccessUpdater(
  */
 export function loadNextFileUpdater(state: VisState, action?: {loadId?: number}): VisState {
   const loadId = action?.loadId;
-  if (!state.fileLoading || (loadId != null && state.fileLoading.loadId !== loadId)) {
+  if (!state.fileLoading || !isCurrentFileLoad(state, loadId)) {
     return state;
   }
   const {filesToLoad, onFinish, fileCache, options, loadId: currentLoadId} = state.fileLoading;
@@ -6250,7 +6275,9 @@ export function loadNextFileUpdater(state: VisState, action?: {loadId?: number})
       loaders,
       loadOptions,
       nextState.fileLoading ? nextState.fileLoading.companionFiles : undefined,
-      options
+      options,
+      undefined,
+      currentLoadId
     )
   );
 }
@@ -6320,7 +6347,8 @@ export function expandZipArchiveSuccessUpdater(
         loadOptions,
         companionFiles,
         loading.options,
-        archiveName
+        archiveName,
+        loading.loadId
       )
     );
   }
@@ -6350,7 +6378,8 @@ export function makeLoadFileTask(
   loadOptions = {},
   companionFiles?: File[],
   addDataOptions?: VisStateActions.LoadFilesOptions,
-  fileName?: string
+  fileName?: string,
+  loadId?: number
 ) {
   const displayName = fileName || file.name;
   return LOAD_FILE_TASK({
@@ -6373,15 +6402,20 @@ export function makeLoadFileTask(
               ...result,
               ...(addDataOptions?.deferAddToMap && getApplicationConfig().useArrowProgressiveLoading
                 ? {prepareProgressiveReplay: true}
+                : {}),
+              ...(addDataOptions?.deferAddToMap && getApplicationConfig().enableColumnTypeSelection
+                ? {sourceFile: {file, companionFiles, fileName}}
                 : {})
             },
-            fileCache
+            fileCache,
+            loadId
           }),
-        ...(addDataOptions ? {options: addDataOptions} : {})
+        ...(addDataOptions ? {options: addDataOptions} : {}),
+        loadId
       }),
 
     // error
-    err => loadFilesErr(displayName, err)
+    err => loadFilesErr(displayName, err, loadId)
   );
 }
 
@@ -6394,18 +6428,23 @@ export function processFileContentUpdater(
   state: VisState,
   action: VisStateActions.ProcessFileContentUpdaterAction
 ): VisState {
-  const {content, fileCache} = action.payload;
+  const {content, fileCache, loadId} = action.payload;
+  if (isCanceledFileLoad(state, loadId)) {
+    return state;
+  }
 
-  const stateWithProgress = updateFileLoadingProgressUpdater(state, {
-    fileName: content.fileName,
-    progress: {percent: 1, message: 'processing...'}
-  });
+  const stateWithProgress = isCurrentFileLoad(state, loadId)
+    ? updateFileLoadingProgressUpdater(state, {
+        fileName: content.fileName,
+        progress: {percent: 1, message: 'processing...'}
+      })
+    : state;
 
   return withTask(
     stateWithProgress,
     PROCESS_FILE_DATA({content, fileCache}).bimap(
-      result => loadFileStepSuccess({fileName: content.fileName, fileCache: result}),
-      err => loadFilesErr(content.fileName, err)
+      result => loadFileStepSuccess({fileName: content.fileName, fileCache: result, loadId}),
+      err => loadFilesErr(content.fileName, err, loadId)
     )
   );
 }
@@ -6431,13 +6470,18 @@ export function parseProgress(prevProgress = {}, progress) {
 export const nextFileBatchUpdater = (
   state: VisState,
   {
-    payload: {gen, fileName, progress, accumulated, onFinish, options}
+    payload: {gen, fileName, progress, accumulated, onFinish, options, loadId}
   }: VisStateActions.NextFileBatchUpdaterAction
 ): VisState => {
-  const stateWithProgress = updateFileLoadingProgressUpdater(state, {
-    fileName,
-    progress: parseProgress(state.fileLoadingProgress[fileName], progress)
-  });
+  if (isCanceledFileLoad(state, loadId)) {
+    return state;
+  }
+  const stateWithProgress = isCurrentFileLoad(state, loadId)
+    ? updateFileLoadingProgressUpdater(state, {
+        fileName,
+        progress: parseProgress(state.fileLoadingProgress[fileName], progress)
+      })
+    : state;
 
   const deferAddToMap = Boolean(options?.deferAddToMap);
 
@@ -6453,8 +6497,11 @@ export const nextFileBatchUpdater = (
             content: {...accumulated, skipArrowCompact: true},
             fileCache: []
           }).bimap(
-            result => (options ? loadFilesSuccess(result, options) : loadFilesSuccess(result)),
-            err => loadFilesErr(fileName, err)
+            result => ({
+              ...finishFileLoad(loadFilesSuccess, result, options, loadId),
+              partial: true
+            }),
+            err => loadFilesErr(fileName, err, loadId)
           )
         ]
       : []),
@@ -6468,10 +6515,11 @@ export const nextFileBatchUpdater = (
               progress: value.progress,
               accumulated: value,
               onFinish,
-              ...(options ? {options} : {})
+              ...(options ? {options} : {}),
+              loadId
             });
       },
-      err => loadFilesErr(fileName, err)
+      err => loadFilesErr(fileName, err, loadId)
     )
   ]);
 };
@@ -6490,14 +6538,91 @@ export const clearStagedLoadedFilesUpdater = (state: VisState): VisState => ({
   ...state,
   fileLoading: false,
   fileLoadingProgress: {},
+  canceledLoadIds: cancelCurrentFileLoad(state),
   stagedToAdd: null
 });
+
+let nextColumnTypesRequestId = 1;
+
+function updateStagedColumnTypes(
+  state: VisState,
+  requestId: number,
+  update: (item: FileCacheItem) => FileCacheItem
+): VisState {
+  // The dataset is gone when the modal was closed or a newer request replaced this one.
+  if (!state.stagedToAdd?.some(item => item.columnTypes?.requestId === requestId)) {
+    return state;
+  }
+  return {
+    ...state,
+    stagedToAdd: state.stagedToAdd.map(item =>
+      item.columnTypes?.requestId === requestId ? update(item) : item
+    )
+  };
+}
+
+/**
+ * Parse a staged file again with the column types the user chose.
+ * @memberof visStateUpdaters
+ * @public
+ */
+export const changeStagedColumnTypesUpdater = (
+  state: VisState,
+  {datasetId, fieldTypes}: VisStateActions.ChangeStagedColumnTypesUpdaterAction
+): VisState => {
+  // Adding several files with the same name keeps the newest one.
+  const item: FileCacheItem | undefined = state.stagedToAdd
+    ?.filter(staged => staged.info?.id === datasetId && staged.columnTypes)
+    .pop();
+  if (!item?.columnTypes) {
+    return state;
+  }
+  const requestId = nextColumnTypesRequestId++;
+  const pending = {...item, columnTypes: {...item.columnTypes, requestId, error: undefined}};
+  const {loaders, loadOptions} = state;
+  return withTask(
+    {
+      ...state,
+      stagedToAdd: (state.stagedToAdd || []).map(staged => (staged === item ? pending : staged))
+    },
+    REPARSE_FILE_TASK({item, fieldTypes, loaders, loadOptions}).bimap(
+      result => changeStagedColumnTypesSuccess(requestId, result),
+      error => changeStagedColumnTypesError(requestId, error)
+    )
+  );
+};
+
+/**
+ * @memberof visStateUpdaters
+ * @public
+ */
+export const changeStagedColumnTypesSuccessUpdater = (
+  state: VisState,
+  {requestId, result}: VisStateActions.ChangeStagedColumnTypesSuccessUpdaterAction
+): VisState => updateStagedColumnTypes(state, requestId, () => result);
+
+/**
+ * @memberof visStateUpdaters
+ * @public
+ */
+export const changeStagedColumnTypesErrorUpdater = (
+  state: VisState,
+  {requestId, error}: VisStateActions.ChangeStagedColumnTypesErrorUpdaterAction
+): VisState => {
+  Console.warn(error);
+  return updateStagedColumnTypes(state, requestId, ({columnTypes, ...item}) => ({
+    ...item,
+    ...(columnTypes
+      ? {columnTypes: {...columnTypes, requestId: undefined, error: getError(error)}}
+      : {})
+  }));
+};
 
 export const loadFilesErrUpdater = (
   state: VisState,
   {error, fileName, loadId: errorLoadId}: VisStateActions.LoadFilesErrUpdaterAction
 ): VisState => {
-  if (!state.fileLoading || (errorLoadId != null && state.fileLoading.loadId !== errorLoadId)) {
+  if (!state.fileLoading || !isCurrentFileLoad(state, errorLoadId)) {
     return state;
   }
   // update ui with error message

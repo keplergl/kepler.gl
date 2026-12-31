@@ -1555,7 +1555,7 @@ class Layer implements KeplerLayer {
     dataContainer,
     dataRevision
   }: KeplerTable): any {
-    const {columns} = this.config;
+    const {columns, columnMode} = this.config;
     const layerFilteredIndex = filteredIndexByLayer?.[this.id] ?? filteredIndex;
 
     return {
@@ -1563,10 +1563,11 @@ class Layer implements KeplerLayer {
         datasetId: id,
         dataContainer,
         columns,
+        columnMode,
         filteredIndex: layerFilteredIndex,
         dataRevision
       },
-      getMeta: {datasetId: id, dataContainer, columns, dataRevision},
+      getMeta: {datasetId: id, dataContainer, columns, columnMode, dataRevision},
       ...(this.config.textLabel || []).reduce(
         (accu, tl, i) => ({
           ...accu,

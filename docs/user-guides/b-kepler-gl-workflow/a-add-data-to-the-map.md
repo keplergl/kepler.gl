@@ -76,6 +76,13 @@ Because CSV file content is uploaded as strings, kepler.gl will attempt to detec
 
 kepler.gl will auto detect layer, if the column names follows certain naming convention. kepler.gl creates a point layer if  your CSV has columns that are named `<name>_lat` and `<name>_lng` or `<name>_latitude` and `<name>_longitude`, or `<name>_lat` and `<name>_lon`. Uncheck **Auto create layers**, then click **Add Data** to load a file or tileset without creating layers.
 
+#### Change column types before adding a file
+kepler.gl detects the type of each column from a sample of its values. Applications can let users correct those types with `initApplicationConfig({enableColumnTypeSelection: true})`. It is off by default.
+
+When it is on, each parsed file in **Add Data** has an arrow that expands a list of its columns, a few original values, and a type menu with Integer, Real, String and Timestamp. **Apply** reads the file again with the chosen types, so an ID such as `007` keeps its zeros as a string. Values that do not fit the chosen type become empty, and the file shows how many there are. If kepler.gl detected a Timestamp column but its dates are empty, choose **Timestamp** again to work out the date format from the whole column.
+
+This works for local text, spreadsheet, JSON and GIS files. Arrow, Parquet and remote files keep their detected types, as do all files when the DuckDB plugin is used.
+
 | layer | auto create layer from column names
 |---|---
 |**Point** | Point layer names have to be in pairs, and **ends with** `<foo>lat, <foo>lng`; `<foo>latitude, <foo>longitude`; `<foo>lat, <foo>lon`|

@@ -2,7 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
+import {addDataToMap, VisStateActions} from '@kepler.gl/actions';
+import {processCsvData} from '@kepler.gl/processors';
+import KeplerGlSchema from '@kepler.gl/schemas';
 import {
+  keplerGlReducerCore,
+  visStateReducer,
   getNewLayerGroup,
   addLayerOrGroupToLayerOrder,
   removeElementFromLayerOrder,
@@ -21,6 +26,7 @@ import {
   insertLayerAtRightOrder,
   mergeLayerOrder
 } from '@kepler.gl/reducers';
+import {applyActions, InitialState} from 'test/helpers/mock-state';
 
 // ============================================================================
 // Test Fixtures
@@ -439,6 +445,24 @@ test('layerGroupUtils -> insertLayerAtRightOrder -> preserves groups', t => {
   t.end();
 });
 
+test('layerGroupUtils -> insertLayerAtRightOrder -> keeps grouped layers in place', t => {
+  // layer_a, layer_d and layer_f are inserted again, layer_new is not in the order yet
+  const {newLayerOrder, newLayers} = insertLayerAtRightOrder(
+    [{id: 'layer_0'}, {id: 'layer_b'}, {id: 'layer_e'}],
+    [{id: 'layer_a'}, {id: 'layer_d'}, {id: 'layer_f'}, {id: 'layer_new'}],
+    ['layer_0', GROUP_1, GROUP_WITH_NESTED, 'layer_f'],
+    ['layer_0', 'layer_a', 'layer_b', 'layer_d', 'layer_e', 'layer_f']
+  );
+
+  t.equal(newLayers.length, 7, 'should have all layers');
+  t.deepEqual(
+    newLayerOrder,
+    ['layer_new', 'layer_0', GROUP_1, GROUP_WITH_NESTED, 'layer_f'],
+    'should only add the new layer to the root'
+  );
+  t.end();
+});
+
 test('layerGroupUtils -> insertLayerAtRightOrder -> no groups flat behavior', t => {
   const currentLayers = [{id: 'a'}];
   const currentOrder = ['a'];
@@ -511,6 +535,114 @@ test('layerGroupUtils -> mergeLayerOrder -> filters out deleted layers', t => {
 
   const group = result.layerOrder.find(e => typeof e !== 'string' && e.id === 'g1');
   t.deepEqual(group.layerOrder, ['a'], 'should filter out deleted_layer from group');
+  t.end();
+});
+
+// Datasets whose points become one auto-created layer each
+const pointDataset = id => ({info: {id, label: id}, data: processCsvData('lat,lng\n1,2\n3,4')});
+
+const addToMap = (state, payload) =>
+  applyActions(keplerGlReducerCore, state, {action: addDataToMap, payload: [payload]});
+
+const editMap = (state, action) => ({...state, visState: visStateReducer(state.visState, action)});
+
+// Layer order with each layer written as its dataset id, and each group as {[label]: dataset ids}
+const getOrderByDataset = ({visState}, order = visState.layerOrder) =>
+  order.map(entry =>
+    typeof entry === 'string'
+      ? visState.layers.find(l => l.id === entry).config.dataId
+      : {[entry.label]: getOrderByDataset({visState}, entry.layerOrder)}
+  );
+
+// A saved map with a layer per dataset, where the layers of `groupedIds` are in a group
+function getSavedGroupedMap(dataIds, groupedIds, label = 'Saved') {
+  const state = addToMap(InitialState, {datasets: dataIds.map(pointDataset)});
+  const layerOrder = groupedIds.map(
+    dataId => state.visState.layers.find(l => l.config.dataId === dataId).id
+  );
+  return KeplerGlSchema.load(
+    KeplerGlSchema.save(
+      editMap(state, VisStateActions.addLayerGroup({id: `group_${label}`, label, layerOrder}))
+    )
+  );
+}
+
+test('layerGroupUtils -> mergeLayerOrder -> keeps group edits while a saved layer is pending', t => {
+  const saved = getSavedGroupedMap(['a', 'b', 'c'], ['a', 'b']);
+  // the layer of dataset b can't load without its columns
+  const datasets = saved.datasets.map(d =>
+    d.info.id === 'b' ? {info: d.info, data: processCsvData('x,y\n1,2')} : d
+  );
+  let state = addToMap(InitialState, {...saved, datasets});
+  t.deepEqual(getOrderByDataset(state), [{Saved: ['a']}, 'c'], 'should restore the group');
+  t.equal(state.visState.layerToBeMerged.length, 1, 'should keep the layer of b pending');
+
+  state = editMap(
+    state,
+    VisStateActions.updateLayerGroup({id: 'group_Saved', options: {label: 'Renamed'}})
+  );
+  const edited = addToMap(state, {datasets: [pointDataset('unrelated')]});
+  t.deepEqual(
+    getOrderByDataset(edited),
+    ['unrelated', {Renamed: ['a']}, 'c'],
+    'should keep the new group name when an unrelated dataset is added'
+  );
+
+  state = editMap(state, VisStateActions.removeLayerGroup({id: 'group_Saved'}));
+  const ungrouped = getOrderByDataset(state);
+  state = addToMap(state, {datasets: [pointDataset('unrelated')]});
+  t.deepEqual(
+    getOrderByDataset(state),
+    ['unrelated', ...ungrouped],
+    'should not bring back a removed group when an unrelated dataset is added'
+  );
+  t.end();
+});
+
+test('layerGroupUtils -> mergeLayerOrder -> fills saved groups on a map with layers', t => {
+  let state = addToMap(InitialState, getSavedGroupedMap(['x', 'y'], ['x'], 'Existing'));
+  t.deepEqual(getOrderByDataset(state), [{Existing: ['x']}, 'y'], 'should start with a group');
+
+  const saved = getSavedGroupedMap(['a', 'b', 'c'], ['a', 'b']);
+  state = addToMap(state, {...saved, options: {keepExistingConfig: true}});
+  t.deepEqual(
+    getOrderByDataset(state),
+    [{Saved: ['a', 'b']}, 'c', {Existing: ['x']}, 'y'],
+    'should put the saved layers in their group and keep the group already on the map'
+  );
+  t.equal(state.visState.layerOrderToBeMerged, null, 'should have no pending order left');
+  t.end();
+});
+
+test('layerGroupUtils -> mergeLayerOrder -> datasets of a grouped map arrive one at a time', t => {
+  const saved = getSavedGroupedMap(['a', 'b', 'c'], ['a', 'b']);
+  const [a, b, c] = saved.datasets;
+  const arrivals = [
+    [b, [{Saved: ['b']}]],
+    [c, [{Saved: ['b']}, 'c']],
+    [a, [{Saved: ['a', 'b']}, 'c']]
+  ];
+
+  let state = addToMap(InitialState, {datasets: [], config: saved.config});
+  arrivals.forEach(([dataset, expected]) => {
+    state = addToMap(state, {datasets: [dataset]});
+    t.deepEqual(getOrderByDataset(state), expected, `should restore ${dataset.info.id} in place`);
+  });
+
+  state = addToMap(InitialState, {datasets: [pointDataset('x')]});
+  state = addToMap(state, {
+    datasets: [],
+    config: saved.config,
+    options: {keepExistingConfig: true}
+  });
+  arrivals.forEach(([dataset, expected]) => {
+    state = addToMap(state, {datasets: [dataset]});
+    t.deepEqual(
+      getOrderByDataset(state),
+      [...expected, 'x'],
+      `should restore ${dataset.info.id} in place on a map with layers`
+    );
+  });
   t.end();
 });
 

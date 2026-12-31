@@ -841,6 +841,36 @@ describe('table-column GeoJSON grouping', () => {
     expect(features[0].properties?.values).toEqual(rows);
     expect(groupColumnsAsGeoJson(createDataContainer([]), unsortedColumns, 'sortBy')).toEqual([]);
   });
+
+  test.each(['a', 'm', 'z'])('omits id %s when none of its rows are usable', emptyId => {
+    const rows = [
+      ['a', 1, 1, 1],
+      ['a', 2, 2, 2],
+      ['m', 3, 3, 1],
+      ['m', 4, 4, 2],
+      ['z', 5, 5, 1],
+      ['z', 6, 6, 2]
+    ].map(row => (row[0] === emptyId ? [row[0], null, row[2], row[3]] : row));
+    const features = groupColumnsAsGeoJson(createDataContainer(rows), columns, 'sortBy');
+
+    expect(features.map(feature => feature.properties?.values)).toEqual(
+      ['a', 'm', 'z'].filter(id => id !== emptyId).map(id => rows.filter(row => row[0] === id))
+    );
+    expect(features.map(feature => feature.properties?.index)).toEqual([0, 1]);
+  });
+
+  test('keeps an id with some usable rows and returns nothing when no row is usable', () => {
+    const rows = [
+      ['partial', null, 1, 1],
+      ['partial', 2, 2, 2],
+      ['empty', 3, NaN, 1]
+    ];
+    const features = groupColumnsAsGeoJson(createDataContainer(rows), columns, 'sortBy');
+    expect(features.map(feature => feature.properties?.values)).toEqual([[rows[1]]]);
+
+    const unusable = createDataContainer([rows[0], rows[2]]);
+    expect(groupColumnsAsGeoJson(unusable, columns, 'sortBy')).toEqual([]);
+  });
 });
 
 test('required table timestamps retain zero and omit missing values and coordinates', () => {

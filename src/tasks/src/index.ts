@@ -2,7 +2,12 @@
 // Copyright contributors to the kepler.gl project
 
 import Task from '@kepler.gl/tasks-core';
-import {readFileInBatches, processFileData, expandZipArchive} from '@kepler.gl/processors';
+import {
+  readFileInBatches,
+  processFileData,
+  expandZipArchive,
+  reparseWithColumnTypes
+} from '@kepler.gl/processors';
 
 export {
   Task,
@@ -44,6 +49,9 @@ export const EXPAND_ZIP_TASK = Task.fromPromise(
 );
 
 export const PROCESS_FILE_DATA = Task.fromPromise(processFileData, 'PROCESS_FILE_CONTENT');
+
+/** Parse a staged file again with the column types the user chose. */
+export const REPARSE_FILE_TASK = Task.fromPromise(reparseWithColumnTypes, 'REPARSE_FILE_TASK');
 
 export const LOAD_MAP_STYLE_TASK = Task.fromPromise(async ({url, id}) => {
   const response = await fetch(url);

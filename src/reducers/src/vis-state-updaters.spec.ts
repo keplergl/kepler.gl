@@ -3,7 +3,7 @@
 
 import copy from 'copy-to-clipboard';
 
-import {VisStateActions} from '@kepler.gl/actions';
+import {receiveMapConfig, VisStateActions} from '@kepler.gl/actions';
 import {createBarChart, createLayerChart, LayerChartType} from '@kepler.gl/charts';
 import {
   ANIMATION_WINDOW,
@@ -345,7 +345,7 @@ describe('vis state updaters', () => {
   });
 
   describe('layer order and groups', () => {
-    const group = (id: string, layerOrder: string[]): LayerOrderGroup => ({
+    const group = (id: string, layerOrder: VisState['layerOrder']): LayerOrderGroup => ({
       id,
       label: id,
       isVisible: true,
@@ -405,6 +405,87 @@ describe('vis state updaters', () => {
         })
       );
       expect(order(next)).toEqual(['b', 'a', 'g[]']);
+    });
+
+    describe('deleting a group', () => {
+      /** Layers inside `layerOrder` groups, with one polygon filter on `targets`. */
+      const withGroupedFilter = (targets: string[], ...layerOrder: VisState['layerOrder']) => {
+        const sketch = polygon('area');
+        let state = reduce(grouped(...layerOrder), VisStateActions.setFeatures([sketch]));
+        for (const id of targets) {
+          state = reduce(
+            state,
+            VisStateActions.setPolygonFilterLayer(
+              state.layers.find(layer => layer.id === id) as VisState['layers'][0],
+              state.filters[0]?.value ?? sketch
+            )
+          );
+        }
+        expect(state.filters.map(({layerId}) => layerId)).toEqual([targets]);
+        return state;
+      };
+      const removeGroup = (state: VisState) =>
+        reduce(state, VisStateActions.removeLayerGroup({id: 'g'}));
+      const saveAndReload = (state: VisState) => {
+        const {schema} = state;
+        const saved = JSON.parse(JSON.stringify(schema.getConfigToSave({visState: state})));
+        // A config that replaces the map would also drop the datasets loaded here.
+        return reduce(
+          {...INITIAL_VIS_STATE, datasets: createState().datasets} as VisState,
+          receiveMapConfig(schema.parseSavedConfig(saved) as any, {keepExistingConfig: true})
+        );
+      };
+
+      test('keeps the polygon of a filter on its layer as a sketch that can be saved', () => {
+        const next = removeGroup(withGroupedFilter(['a'], group('g', ['a']), 'b'));
+
+        expect(order(next)).toEqual(['b']);
+        expect(next.layers.map(({id}) => id)).toEqual(['b']);
+        const reloaded = saveAndReload(next);
+        expect(reloaded.layers.map(({id}) => id)).toEqual(['b']);
+        for (const state of [next, reloaded]) {
+          expect(state.filters).toEqual([]);
+          expect(state.editor.features).toHaveLength(1);
+          expect(state.editor.features[0]).toMatchObject({
+            id: 'area',
+            geometry: polygon('area').geometry
+          });
+          expect(getFilterIdInFeature(state.editor.features[0] as any)).toBeFalsy();
+        }
+      });
+
+      test('keeps a shared filter on the layer outside the group', () => {
+        const state = withGroupedFilter(['a', 'b'], group('g', ['a']), 'b');
+        expect(filteredRows(state)).toEqual({a: [0, 1], b: [0, 1]});
+
+        const next = removeGroup(state);
+        expect(order(next)).toEqual(['b']);
+        expect(next.filters.map(({layerId}) => layerId)).toEqual([['b']]);
+        expect(filteredRows(next)).toEqual({b: [0, 1]});
+        expect(next.editor.features).toEqual([]);
+      });
+
+      test('turns a filter on several of its layers into one sketch', () => {
+        const next = removeGroup(
+          withGroupedFilter(['a', 'b'], group('g', ['a', group('nested', ['b'])]))
+        );
+
+        expect(next.layerOrder).toEqual([]);
+        expect(next.layers).toEqual([]);
+        expect(next.filters).toEqual([]);
+        expect(next.editor.features.map(({id}) => id)).toEqual(['area']);
+      });
+
+      test('removes only the group when nothing is filtered', () => {
+        const state = grouped('b', group('outer', [group('g', ['a'])]));
+        const next = removeGroup(state);
+
+        expect(order(next)).toEqual(['b', 'outer[]']);
+        expect(next.layers).toEqual([state.layers[1]]);
+        expect(next.datasets).toBe(state.datasets);
+        expect(next.filters).toBe(state.filters);
+        expect(next.editor).toBe(state.editor);
+      });
     });
 
     test.each([
@@ -944,6 +1025,53 @@ describe('vis state updaters', () => {
       expect(isSynced(hide(one, 3))).toBe(false);
     });
 
+    test('follows the trips when the column mode changes', () => {
+      const paths = [0, 1].map(i => {
+        const path = {
+          type: 'LineString',
+          coordinates: [
+            [i, 1, 0, START / 1000],
+            [i + 1, 2, 0, START / 1000 + 600]
+          ]
+        };
+        return `"${JSON.stringify(path).replace(/"/g, '""')}",t,${i},${i},2024-02-0${
+          i + 1
+        } 00:00:00`;
+      });
+      const csv = ['path,id,lat,lng,time', ...paths].join('\n');
+      const config = {
+        dataId: 'paths',
+        label: 'paths',
+        columnMode: 'geojson',
+        columns: {geojson: 'path'},
+        isVisible: true
+      };
+      let state = reduce(
+        withDataset(INITIAL_VIS_STATE as VisState, 'paths', csv),
+        VisStateActions.addLayer({id: 'paths', type: 'trip', config})
+      );
+      const change = (newConfig: Record<string, unknown>) =>
+        reduce(state, VisStateActions.layerConfigChange(state.layers[0], newConfig));
+      const pathDomain = [START, START + 600 * 1000];
+      const tableDomain = [START + 31 * DAY, START + 32 * DAY];
+      expect(state.animationConfig.domain).toEqual(pathDomain);
+
+      const columns = {
+        ...state.layers[0].config.columns,
+        id: {value: 'id', fieldIdx: 1},
+        lat: {value: 'lat', fieldIdx: 2},
+        lng: {value: 'lng', fieldIdx: 3},
+        timestamp: {value: 'time', fieldIdx: 4}
+      };
+      state = change({columnMode: 'table', columns});
+      expect(state.animationConfig.domain).toEqual(tableDomain);
+      state = change({columnMode: 'geojson'});
+      expect(state.animationConfig.domain).toEqual(pathDomain);
+      expect(state.animationConfig.currentTime).toBe(START);
+      state = change({columnMode: 'table'});
+      expect(state.animationConfig.domain).toEqual(tableDomain);
+    });
+
     test('cannot sync without a visible animated layer', () => {
       const state = withTrips();
       expect(sync(state)).toBe(state);
@@ -1263,6 +1391,155 @@ describe('vis state updaters', () => {
           })
         )
       ).toBe(canceled);
+    });
+
+    describe('results that arrive after the load was canceled', () => {
+      const deferred = {deferAddToMap: true};
+      const content = (fileName: string) => ({fileName, header: [], data: [fileName]});
+      const cached = (label: string) => [{info: {id: label, label}, data: {fields: [], rows: []}}];
+      const labels = (state: VisState) =>
+        state.fileLoading && state.fileLoading.fileCache.map(item => item.info.label);
+      const nextTask = () => {
+        const tasks = drainTasksForTesting();
+        expect(tasks).toHaveLength(1);
+        return tasks[0];
+      };
+      const expectIgnored = (state: VisState, action: unknown) => {
+        expect(reduce(state, action) === state).toBe(true);
+        expect(drainTasksForTesting()).toHaveLength(0);
+      };
+
+      beforeEach(() => {
+        drainTasksForTesting();
+      });
+
+      // The action each step of reading `name` ends with, and the error it can end with.
+      const readSlowly = (name: string) => {
+        const loading = load(createState(), [name], deferred);
+        const gen = {next: () => Promise.resolve()};
+        const error = new Error('broken');
+
+        const loadTask = nextTask();
+        const batch = succeedTaskInTest(loadTask, gen);
+        reduce(loading, batch);
+        const batchTask = nextTask();
+        const process = succeedTaskInTest(batchTask, {value: undefined, done: true});
+        process.payload.content = content(name);
+        reduce(loading, process);
+        const processTask = nextTask();
+        return {
+          loading,
+          results: {
+            batch,
+            process,
+            step: succeedTaskInTest(processTask, cached(`stale ${name}`)),
+            'load error': errorTaskInTest(loadTask, error),
+            'batch error': errorTaskInTest(batchTask, error),
+            'process error': errorTaskInTest(processTask, error)
+          }
+        };
+      };
+
+      const cancelThenLoad = (loading: VisState, name: string) => {
+        const canceled = reduce(loading, VisStateActions.clearStagedLoadedFiles());
+        const current = reduce(
+          canceled,
+          VisStateActions.loadFiles([file(name)], undefined, deferred)
+        );
+        drainTasksForTesting();
+        return current;
+      };
+
+      test.each(['right.csv', 'wrong.csv'])('do not change a new load of %s', name => {
+        const {loading, results} = readSlowly('wrong.csv');
+        const current = cancelThenLoad(loading, name);
+
+        Object.values(results).forEach(action => {
+          expectIgnored(current, action);
+        });
+      });
+
+      test('the new load finishes with its own file', () => {
+        const {loading, results} = readSlowly('wrong.csv');
+        let state = cancelThenLoad(loading, 'right.csv');
+        const {loadId} = state.fileLoading as any;
+
+        state = reduce(state, results.step);
+        expect(labels(state)).toEqual([]);
+        state = reduce(
+          state,
+          VisStateActions.loadFileStepSuccess({
+            fileName: 'right.csv',
+            fileCache: cached('right.csv') as any,
+            loadId
+          })
+        );
+        state = reduce(state, succeedTaskInTest(nextTask(), undefined));
+        const finish = succeedTaskInTest(nextTask(), undefined);
+        expect(finish).toMatchObject({loadId, result: [{info: {id: 'right.csv'}}]});
+      });
+
+      test('do nothing when no other load started', () => {
+        const {loading, results} = readSlowly('wrong.csv');
+        const canceled = reduce(loading, VisStateActions.clearStagedLoadedFiles());
+
+        Object.values(results).forEach(action => {
+          expectIgnored(canceled, action);
+        });
+      });
+
+      test('a single shapefile from a zip is ignored too', () => {
+        const loading = load(createState(), ['places.zip'], deferred);
+        const expand = succeedTaskInTest(nextTask(), {
+          kind: 'shapefile',
+          shapefile: file('places.shp'),
+          companions: []
+        });
+        reduce(loading, expand);
+        const loadTask = nextTask();
+        const current = cancelThenLoad(loading, 'places.zip');
+
+        const batch = succeedTaskInTest(loadTask, {next: () => Promise.resolve()});
+        expectIgnored(current, batch);
+        expectIgnored(current, errorTaskInTest(loadTask, new Error('broken')));
+      });
+
+      test('files appended to a deferred load keep the result that was in flight', () => {
+        const {loading, results} = readSlowly('one.csv');
+        const appended = reduce(
+          loading,
+          VisStateActions.loadFiles([file('two.csv')], undefined, deferred)
+        );
+
+        const next = reduce(appended, results.step);
+        expect(labels(next)).toEqual(['stale one.csv']);
+        expect(Array.from((next.fileLoading as any).filesToLoad)).toHaveLength(1);
+        expect(next.fileLoadingProgress['one.csv'].message).toBe('Done');
+      });
+
+      test('an action without a load id still applies to the current load', () => {
+        const current = load(createState(), ['one.csv'], deferred);
+        drainTasksForTesting();
+
+        const stepped = reduce(
+          current,
+          VisStateActions.loadFileStepSuccess({
+            fileName: 'one.csv',
+            fileCache: cached('one.csv') as any
+          })
+        );
+        expect(labels(stepped)).toEqual(['one.csv']);
+
+        const processing = reduce(
+          current,
+          VisStateActions.processFileContent({content: content('one.csv'), fileCache: []})
+        );
+        expect(processing.fileLoadingProgress['one.csv'].message).toBe('processing...');
+
+        const error = new Error('broken');
+        const failed = reduce(current, VisStateActions.loadFilesErr('one.csv', error));
+        expect(failed.fileLoadingProgress['one.csv'].error).toBe(error);
+      });
     });
 
     test.each([

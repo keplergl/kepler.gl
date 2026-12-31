@@ -2193,6 +2193,61 @@ test('layerUtils -> createGeoArrowPointVector handles empty and nonempty coordin
   t.end();
 });
 
+test('layerUtils -> createGeoArrowPointVector marks points without a longitude or latitude', t => {
+  const cases = [
+    [
+      [0, 0, 0],
+      [0, 0, 0]
+    ],
+    [
+      [null, null, 1],
+      [NaN, NaN, 1]
+    ],
+    [
+      [undefined, 20, 1],
+      [NaN, NaN, 1]
+    ],
+    [
+      [10, null, 1],
+      [NaN, NaN, 1]
+    ],
+    [
+      [NaN, 20, 1],
+      [NaN, NaN, 1]
+    ],
+    [
+      [10, 20, null],
+      [10, 20, 0]
+    ],
+    [
+      [10, 20, NaN],
+      [10, 20, 0]
+    ]
+  ];
+  for (const dimensions of [2, 3]) {
+    const dataContainer = new ArrowDataContainer({
+      cols: [
+        arrow.vectorFromArray(
+          cases.map((_, i) => i),
+          new arrow.Float64()
+        )
+      ],
+      fields: [{name: 'row', type: 'real', fieldIdx: 0}]
+    });
+    const vector = createGeoArrowPointVector(dataContainer, ({index}) =>
+      cases[index][0].slice(0, dimensions)
+    );
+    // The renderers read this buffer directly and ignore Arrow null bitmaps.
+    const {values} = vector.data[0].children[0];
+    t.deepEqual(
+      cases.map((_, i) => Array.from(values.slice(i * dimensions, (i + 1) * dimensions))),
+      cases.map(([, expected]) => expected.slice(0, dimensions)),
+      `${dimensions}D: missing points are NaN, and a missing altitude is 0`
+    );
+  }
+  t.end();
+});
+
 test('layerUtils -> coordinate vectors preserve sliced and empty record batches', t => {
   for (const dimensions of [2, 3]) {
     const table = new arrow.Table({

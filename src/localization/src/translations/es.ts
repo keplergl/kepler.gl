@@ -1506,6 +1506,11 @@ export default {
     largeDataset: 'Grande',
     largeDatasetWarning:
       'Este conjunto de datos es grande. Puede agotar la memoria, la creación de capas puede tardar mucho y la visualización puede ir lenta.',
+    columnTypes: 'Tipos de columna',
+    changeColumnTypes: 'Cambiar los tipos de columna de {name}',
+    applyColumnTypes: 'Aplicar',
+    unconvertedValues:
+      '{count, plural, one {# valor no se ajusta al tipo de su columna y quedará vacío} other {# valores no se ajustan al tipo de su columna y quedarán vacíos}}',
     readyToAdd: '{size} - Archivo listo para añadir al mapa',
     readyToAddNoSize: 'Archivo listo para añadir al mapa',
     loadingProgress: 'Cargando ({loaded} / {total})',

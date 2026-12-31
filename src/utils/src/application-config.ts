@@ -446,6 +446,20 @@ export type KeplerApplicationConfig = {
   enableRemoteFileFormatSelector?: boolean;
 
   /**
+   * Let users change detected column types in Add Data before a file is added to the map.
+   * Files whose types change are parsed again, so original values such as `007` are kept.
+   * Applies to local text, spreadsheet, JSON and GIS files. Arrow, Parquet and remote files,
+   * and tables with their own file processor such as DuckDB, keep their detected types.
+   * Disabled by default.
+   *
+   * @example
+   * ```
+   * initApplicationConfig({enableColumnTypeSelection: true});
+   * ```
+   */
+  enableColumnTypeSelection?: boolean;
+
+  /**
    * Warn in the Add Data list when a dataset has at least this many rows.
    * `false` shows no warning. The warning waits until the row count is known.
    *
@@ -693,6 +707,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableChartJsonEditor: true,
 
   enableRemoteFileFormatSelector: false,
+
+  enableColumnTypeSelection: false,
 
   largeDatasetWarningRows: 500_000,
 

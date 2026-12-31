@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {LayerManager} from '@deck.gl/core';
+import {LayerManager, WebMercatorViewport} from '@deck.gl/core';
 import {device} from '@deck.gl/test-utils';
 import {Matrix3, Vector3} from '@math.gl/core';
 import {KeplerGlobeView} from '@kepler.gl/deckgl-layers';
@@ -1530,7 +1530,7 @@ describe('TripLayer TABLE mode grouping', () => {
     expect(feature.geometry.coordinates.map(coord => coord.datumIndex)).toEqual([1, 0, 2]);
   });
 
-  test('aligns timestamps with empty and nonempty trips and refreshes them with the data', async () => {
+  test('aligns timestamps after skipping an empty trip and refreshes them with the data', async () => {
     const rows = [
       ['empty', null, 10, '01/01/2024 00:00:00', 'Uber'],
       ['t1', 20, 10, '01/01/2024 00:00:00', 'Uber'],
@@ -1541,8 +1541,11 @@ describe('TripLayer TABLE mode grouping', () => {
     const layer = makeTripLayer(table);
     layer.updateLayerMeta(table);
 
+    expect(layer.dataToFeature.map((feature: any) => feature.properties.values)).toEqual([
+      [rows[2], rows[1]],
+      [rows[3]]
+    ]);
     expect(layer.dataToTimeStamp).toEqual([
-      [],
       [Date.UTC(2023, 11, 31, 23, 59, 50), Date.UTC(2024, 0, 1)],
       [Date.UTC(2024, 0, 1, 0, 0, 10)]
     ]);
@@ -1620,6 +1623,206 @@ describe('TripLayer TABLE mode grouping', () => {
       [rows[3]],
       [rows[10], rows[4]]
     ]);
+  });
+});
+
+describe('TripLayer column mode', () => {
+  const start = Date.UTC(2020, 0, 1) / 1000;
+  const columns = {
+    geojson: {value: 'path', fieldIdx: 0},
+    id: {value: 'id', fieldIdx: 1},
+    lat: {value: 'lat', fieldIdx: 2},
+    lng: {value: 'lng', fieldIdx: 3},
+    timestamp: {value: 'timestamp', fieldIdx: 4}
+  };
+  const makeTable = () =>
+    new KeplerTable({info: {id: 'trips'}, color: [255, 0, 0]} as any).updateSchema({
+      fields: [
+        {name: 'path', type: ALL_FIELD_TYPES.geojson},
+        {name: 'id', type: ALL_FIELD_TYPES.string},
+        {name: 'lat', type: ALL_FIELD_TYPES.real},
+        {name: 'lng', type: ALL_FIELD_TYPES.real},
+        {name: 'timestamp', type: ALL_FIELD_TYPES.timestamp}
+      ],
+      rows: [0, 1, 2, 3].map(i => [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [i, 1, 0, start],
+              [i + 1, 2, 0, start + 600]
+            ]
+          }
+        },
+        `trip-${i % 2}`,
+        i,
+        i + 10,
+        `2024-01-01 00:0${i}:00`
+      ])
+    } as any);
+  const makeLayer = (columnMode: string) =>
+    new TripLayer({id: 'trip_mode', dataId: 'trips', columnMode, columns} as any);
+
+  test.each([
+    ['geojson', 'table'],
+    ['table', 'geojson']
+  ])('rebuilds paths and times after switching from %s to %s and back', (initial, other) => {
+    const datasets = {trips: makeTable()};
+    const layer = makeLayer(initial);
+    let data = layer.formatLayerData(datasets, undefined);
+
+    for (const columnMode of [other, initial]) {
+      layer.updateLayerConfig({columnMode});
+      data = layer.formatLayerData(datasets, data);
+      const fresh = makeLayer(columnMode);
+      const expected = fresh.formatLayerData(datasets, undefined);
+      expect(data.data).toEqual(expected.data);
+      expect(data.data.map(data.getTimestamps)).toEqual(expected.data.map(expected.getTimestamps));
+      expect(layer.config.animation.domain).toEqual(fresh.config.animation.domain);
+    }
+
+    const geometry = layer.dataToFeature;
+    expect(layer.formatLayerData(datasets, data).data).toBe(data.data);
+    expect(layer.dataToFeature).toBe(geometry);
+  });
+});
+
+describe('TripLayer trips without usable rows', () => {
+  const makeRows = () => [
+    ['t1', 37.1, -122.1, '2024-01-01 00:00:00', 'Uber'],
+    ['t1', 37.2, -122.2, '2024-01-01 00:00:10', 'Uber'],
+    ['t2', 37.3, -122.3, '2024-01-01 00:00:20', 'Lyft'],
+    ['t2', 37.4, -122.4, '2024-01-01 00:00:30', 'Lyft'],
+    ['t3', 37.5, -122.5, '2024-01-01 00:00:40', 'Waymo'],
+    ['t3', 37.6, -122.6, '2024-01-01 00:00:50', 'Waymo']
+  ];
+  const companyColors = {Uber: [0, 168, 107], Lyft: [0, 0, 0], Waymo: [232, 33, 39]};
+
+  function drawTrips(layer: TripLayer, table: KeplerTable) {
+    const data = layer.formatLayerData({[table.id]: table}, null) as any;
+    const domain = layer.config.animation.domain;
+    const mapState = {zoom: 8, latitude: 37.3, longitude: -122.3};
+    const layers = layer.renderLayer({
+      data,
+      gpuFilter: table.gpuFilter,
+      mapState,
+      animationConfig: {domain, currentTime: domain?.[0]},
+      visible: true,
+      layerCallbacks: {},
+      idx: 0
+    });
+    const viewport = new WebMercatorViewport({width: 800, height: 600, ...mapState});
+    const manager = new LayerManager(device, {viewport});
+    const errors: string[] = [];
+    manager.setProps({onError: error => errors.push(error.message)} as any);
+    try {
+      // Only the trail: JSDOM has no canvas to lay out label text on.
+      manager.setLayers(layers.slice(0, 1));
+    } finally {
+      manager.finalize();
+    }
+    return {data, layers, errors};
+  }
+
+  describe.each(['t1', 't2', 't3'])('when %s has none', emptyId => {
+    test.each([
+      {channel: 'color', missing: 'coordinates'},
+      {channel: 'color', missing: 'times'},
+      {channel: 'size', missing: 'coordinates'},
+      {channel: 'size', missing: 'times'}
+    ])('draws the other trips with $channel by field and no $missing', async options => {
+      const rows = makeRows().map(([id, lat, lng, time, company]) => {
+        if (id !== emptyId) return [id, lat, lng, time, company];
+        return options.missing === 'times'
+          ? [id, lat, lng, null, company]
+          : [id, null, null, time, company];
+      });
+      const table = await makeTripTable(rows);
+      const layer = makeTripLayer(table);
+      if (options.channel === 'size') {
+        layer.updateLayerConfig({
+          colorField: null,
+          sizeField: table.fields[1],
+          sizeDomain: [37, 38],
+          sizeScale: SCALE_TYPES.linear
+        });
+        layer.updateLayerVisConfig({sizeRange: [0, 10]});
+      }
+      layer.updateLayerConfig({
+        textLabel: [{...DEFAULT_TEXT_LABEL, field: table.fields[4]}]
+      });
+      const {data, layers, errors} = drawTrips(layer, table);
+
+      expect(errors).toEqual([]);
+      expect(layers).toHaveLength(2);
+      const expected = ['t1', 't2', 't3']
+        .filter(id => id !== emptyId)
+        .map(id => rows.filter(row => row[0] === id));
+      expect(data.data.map(trip => trip.properties.values)).toEqual(expected);
+      if (options.channel === 'color') {
+        expect(data.data.map(data.getColor)).toEqual(
+          expected.map(([row]) => companyColors[row[4] as string])
+        );
+      } else {
+        data.data.forEach((trip, i) =>
+          expect(data.getWidth(trip)).toBeCloseTo((Number(expected[i][0][1]) - 37) * 10)
+        );
+      }
+
+      // Times, tooltips and labels all resolve to the trip that is drawn.
+      data.data.forEach((trip, i) => {
+        const times = expected[i].map(row => Date.parse(`${row[3]}Z`));
+        const animationConfig = {domain: layer.config.animation.domain, currentTime: times[0]};
+        expect(data.getTimestamps(trip)).toEqual(times);
+        expect(
+          layer.getHoverData(trip, table.dataContainer, table.fields, animationConfig)
+        ).toEqual(expected[i][1]);
+        expect(data.textLabels[0].getText(trip, animationConfig)).toBe(expected[i][0][4]);
+      });
+    });
+  });
+
+  test('keeps filtered trips aligned with their times after an empty trip', async () => {
+    const rows = [['empty', null, null, '2024-01-01 00:00:00', 'Uber'], ...makeRows()];
+    const table = await makeTripTable(rows);
+    const layer = makeTripLayer(table);
+    table.filteredIndex = [0, 4, 5];
+    const {data, errors} = drawTrips(layer, table);
+
+    expect(errors).toEqual([]);
+    expect(data.data.map(trip => trip.properties.values)).toEqual([[rows[4]], [rows[5]]]);
+    expect(data.data.map(data.getTimestamps)).toEqual([
+      [Date.UTC(2024, 0, 1, 0, 0, 30)],
+      [Date.UTC(2024, 0, 1, 0, 0, 40)]
+    ]);
+  });
+
+  test('keeps the usable rows of a trip that is missing some coordinates and times', async () => {
+    const rows = makeRows();
+    rows[0][1] = null as any;
+    rows[3][3] = null as any;
+    const table = await makeTripTable(rows);
+    const {data, errors} = drawTrips(makeTripLayer(table), table);
+
+    expect(errors).toEqual([]);
+    expect(data.data.map(trip => trip.properties.values)).toEqual([
+      [rows[1]],
+      [rows[2]],
+      [rows[4], rows[5]]
+    ]);
+  });
+
+  test('draws nothing when no trip has usable rows', async () => {
+    const table = await makeTripTable(makeRows().map(row => [row[0], null, null, row[3], row[4]]));
+    const layer = makeTripLayer(table);
+    const {data, layers, errors} = drawTrips(layer, table);
+
+    expect(errors).toEqual([]);
+    expect(data.data).toEqual([]);
+    expect(layers).toEqual([]);
+    expect(layer.config.animation.domain).toBeNull();
   });
 });
 

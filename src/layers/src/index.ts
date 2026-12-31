@@ -129,6 +129,7 @@ export {polygonToBboxRectangle, isDownloadableImageBlob} from './raster-tile/ras
 export * from './raster-tile/types';
 export * from './raster-tile/raster-tile-utils';
 
+export {validGrid as isValidBitmapWarpGrid} from './bitmap-layer/bitmap-warp';
 export {default as WMSLayerIcon} from './wms-layer/wms-layer-icon';
 export {getWMSChartValues} from './wms-layer/wms-layer';
 export {default as ArcGISImageLayerIcon} from './arcgis-image-layer/arcgis-image-layer-icon';

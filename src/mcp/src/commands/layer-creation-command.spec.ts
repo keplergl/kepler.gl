@@ -1078,6 +1078,60 @@ describe('map.add-layer (explicit columns and native defaults)', () => {
     expect(outlined.layers[0].config.visConfig.filled).toBe(false);
   });
 
+  it('places points at a geometry column, using centroids for other geometries', async () => {
+    const table = new KeplerTable({color: [255, 0, 0]} as any);
+    await table.importData({
+      data: {
+        fields: [
+          {name: 'shape', type: ALL_FIELD_TYPES.geojson},
+          {name: 'count', type: ALL_FIELD_TYPES.integer}
+        ],
+        rows: [
+          [{type: 'Point', coordinates: [10, 20]}, 1],
+          [
+            {
+              type: 'LineString',
+              coordinates: [
+                [0, 0],
+                [2, 2]
+              ]
+            },
+            2
+          ]
+        ]
+      } as any
+    });
+    const input = {layerType: 'point', geometryColumn: 'shape'};
+    const {layers} = await createLayer(table, {...input, options: {sizeField: 'count'}});
+    expect(layers[0].type).toBe('point');
+    expect(layers[0]).toMatchObject({
+      config: {
+        columnMode: 'geojson',
+        columns: {geojson: {value: 'shape', fieldIdx: 0}},
+        sizeField: {name: 'count'}
+      },
+      dataToFeature: [
+        [10, 20],
+        [1, 1]
+      ]
+    });
+
+    const {ctx, getDispatched} = makeCtx(table);
+    for (const invalid of [
+      {geometryColumn: 'count'},
+      {geometryColumn: 'missing'},
+      {latitudeColumn: 'count', longitudeColumn: 'count'}
+    ])
+      expect(
+        await getAddLayerCommand(ctx as any).execute({} as any, {
+          datasetName: table.id,
+          ...input,
+          ...invalid
+        })
+      ).toMatchObject({success: false});
+    expect(getDispatched()).toBeNull();
+  });
+
   it('renders explicit geometry stored as UTF-8 in Arrow', async () => {
     const table = new KeplerTable({color: [255, 0, 0]} as any);
     const geometry = {type: 'Point', coordinates: [1, 2]};

@@ -2147,6 +2147,79 @@ export function appendStagedLoadedFiles(
   };
 }
 
+export type ChangeStagedColumnTypesUpdaterAction = {
+  datasetId: string;
+  fieldTypes: Record<string, string>;
+};
+/**
+ * Parse a staged file again with the given column types, before it is added to the map.
+ * Values that do not fit a chosen type become empty.
+ * @memberof visStateActions
+ * @param datasetId id of the staged dataset
+ * @param fieldTypes types by column name. Columns left out use their detected type
+ * @returns action
+ * @public
+ */
+export function changeStagedColumnTypes(
+  datasetId: string,
+  fieldTypes: Record<string, string>
+): Merge<
+  ChangeStagedColumnTypesUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES,
+    datasetId,
+    fieldTypes
+  };
+}
+
+export type ChangeStagedColumnTypesSuccessUpdaterAction = {
+  requestId: number;
+  result: FileCacheItem;
+};
+/**
+ * Replace a staged dataset once its file has been parsed with the chosen column types.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function changeStagedColumnTypesSuccess(
+  requestId: number,
+  result: FileCacheItem
+): Merge<
+  ChangeStagedColumnTypesSuccessUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES_SUCCESS}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES_SUCCESS,
+    requestId,
+    result
+  };
+}
+
+export type ChangeStagedColumnTypesErrorUpdaterAction = {
+  requestId: number;
+  error: Error;
+};
+/**
+ * Keep a staged dataset as it was when its file could not be parsed again.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function changeStagedColumnTypesError(
+  requestId: number,
+  error: Error
+): Merge<
+  ChangeStagedColumnTypesErrorUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES_ERROR}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES_ERROR,
+    requestId,
+    error
+  };
+}
+
 /**
  * Drop files staged for the Add Data button and stop an in-progress modal load.
  * @memberof visStateActions
@@ -2162,6 +2235,8 @@ export function clearStagedLoadedFiles(): {type: typeof ActionTypes.CLEAR_STAGED
 export type LoadFileStepSuccessAction = {
   fileName: string;
   fileCache: FileCacheItem[];
+  /** Set when the result belongs to one load, so a newer load can ignore it. */
+  loadId?: number;
 };
 /**
  * called when successfully loaded one file, ready to move on to the next one
@@ -2171,15 +2246,17 @@ export type LoadFileStepSuccessAction = {
  */
 export function loadFileStepSuccess({
   fileName,
-  fileCache
-}: {
-  fileName: string;
-  fileCache: FileCacheItem[];
-}): Merge<LoadFileStepSuccessAction, {type: typeof ActionTypes.LOAD_FILE_STEP_SUCCESS}> {
+  fileCache,
+  loadId
+}: LoadFileStepSuccessAction): Merge<
+  LoadFileStepSuccessAction,
+  {type: typeof ActionTypes.LOAD_FILE_STEP_SUCCESS}
+> {
   return {
     type: ActionTypes.LOAD_FILE_STEP_SUCCESS,
     fileName,
-    fileCache
+    fileCache,
+    ...(loadId == null ? {} : {loadId})
   };
 }
 
@@ -2465,6 +2542,8 @@ export type NextFileBatchUpdaterAction = {
     onFinish: (result: any) => any;
     /** Carried across batches so progressive loads keep the original add-data options. */
     options?: LoadFilesOptions;
+    /** Set when the batch belongs to one load, so a canceled load can be ignored. */
+    loadId?: number;
   };
 };
 /**
@@ -2486,6 +2565,8 @@ export type ProcessFileContentUpdaterAction = {
   payload: {
     content: FileContent;
     fileCache: FileCacheItem[];
+    /** Set when the content belongs to one load, so a canceled load can be ignored. */
+    loadId?: number;
   };
 };
 /**

@@ -6,6 +6,7 @@ import {z} from 'zod';
 import {addDataToMap} from '@kepler.gl/actions';
 import {readFileInBatches, processFileData} from '@kepler.gl/processors';
 import type {ProcessFileDataContent} from '@kepler.gl/processors';
+import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
 import {generateHashIdFromString} from '@kepler.gl/utils';
 import type {KeplerContext} from './types';
 import {getLocalDataLoaders} from './local-data-loaders';
@@ -43,6 +44,7 @@ export function getLoadDataCommand(ctx: KeplerContext): RoomCommand {
       'LOCAL FILES: the stdio MCP bridge accepts `filePath` instead of `url` for an ' +
       'explicitly selected absolute path on the MCP server machine, including large files. ' +
       'It transfers the file without a separate HTTP server or embedding content in tool text. ' +
+      'A local PMTiles archive becomes a tile dataset; add the returned layerType with map.add-layer. ' +
       'Browser-only hosts still require a browser-accessible URL; they cannot fetch `file://` paths. ' +
       'EMBEDDED CONTENT: if you have the file content but cannot serve it (e.g. a remote ' +
       'browser context), pass it as a data URL — `data:text/csv;base64,<base64 content>` ' +
@@ -194,6 +196,19 @@ export function getLoadDataCommand(ctx: KeplerContext): RoomCommand {
             // dataset or invalidate its layers.
             d.info.id = `local-${resourceId}-${index}`;
           }
+          // Tiles are read from the file as needed, so only filters that run on the GPU or
+          // on tile features apply, as in the Add Data dialog.
+          if (d?.metadata?.localPMTilesFile) {
+            d.supportedFilterTypes = [
+              ALL_FIELD_TYPES.real,
+              ALL_FIELD_TYPES.integer,
+              ALL_FIELD_TYPES.boolean,
+              ...(d.info?.type === DatasetType.VECTOR_TILE
+                ? [ALL_FIELD_TYPES.string, ALL_FIELD_TYPES.timestamp]
+                : [])
+            ];
+            d.disableDataOperation = true;
+          }
           if (d?.info) {
             if (isDataUrl) {
               // Keep the ID previously derived by the processor from a data:<hash> source.
@@ -228,6 +243,12 @@ export function getLoadDataCommand(ctx: KeplerContext): RoomCommand {
           data: {
             details: `Successfully loaded data from ${isLocalResource ? fileName : url}`,
             datasetId: dataInfo?.id,
+            ...(parsedData[0]?.metadata?.localPMTilesFile
+              ? {
+                  layerType:
+                    dataInfo?.type === DatasetType.VECTOR_TILE ? 'vectorTile' : 'rasterTile'
+                }
+              : {}),
             dataInfo
           }
         };
