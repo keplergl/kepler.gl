@@ -352,9 +352,10 @@ function findNonEmptyRowsAtFieldArrow(
   const numRows = cols[fieldIdx].length;
   let i = 0;
   while (sample.length < total && i < numRows) {
-    if (notNullorUndefined(cols[fieldIdx].get(i))) {
-      const row = cols.map(col => col.get(i));
-      sample.push(row);
+    const value = cols[fieldIdx].get(i);
+    if (notNullorUndefined(value)) {
+      // read only the checked column, reading whole rows is slow for wide tables
+      sample.push({[fieldIdx]: value});
     }
     i++;
   }
