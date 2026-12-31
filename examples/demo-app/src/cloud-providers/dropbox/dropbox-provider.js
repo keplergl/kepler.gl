@@ -7,6 +7,7 @@ import Window from 'global/window';
 import DropboxIcon from './dropbox-icon';
 import {MAP_URI} from '../../constants/default-settings';
 import {KEPLER_FORMAT, Provider} from '@kepler.gl/cloud-providers';
+import {omitLayerApiKeys} from '@kepler.gl/utils';
 
 const NAME = 'dropbox';
 const DISPLAY_NAME = 'Dropbox';
@@ -196,12 +197,23 @@ export default class DropboxProvider extends Provider {
       (options.fileName && String(options.fileName).trim()) ||
       (map.info && map.info.title) ||
       'Untitled Map';
-    const fileName = `${name.replace(/\.json$/i, '')}.json`;
-    const fileContent = map;
+    const baseName = name.replace(/\.json$/i, '');
+    let path = `${this._path}/${baseName}.json`;
+    let fileContent = map;
+    if (isPublic || options.overwrite) {
+      const isShared = Boolean(await this._findSharedLink(path));
+      if (isPublic && !isShared) {
+        // Share a separate copy, so that later saves do not change what is public.
+        // Maps shared from their saved file keep that file, and with it their link.
+        path = `${this._path}/${baseName} (shared).json`;
+      } else if (!isPublic && isShared) {
+        // Anyone with the link can read this file
+        fileContent = omitLayerApiKeys(map);
+      }
+    }
     // FileWriteMode: Selects what to do if the file already exists.
     // Always overwrite if sharing
     const mode = options.overwrite || isPublic ? 'overwrite' : 'add';
-    const path = `${this._path}/${fileName}`;
     let metadata;
     try {
       metadata = await this._dropbox.filesUpload({
@@ -429,6 +441,20 @@ export default class DropboxProvider extends Provider {
       ? `${Window.location.protocol}//${Window.location.host}/${mapLink}`
       : `/${mapLink}`;
   }
+
+  /** Get the public link of a file, or null if the file is not shared or does not exist */
+  async _findSharedLink(path) {
+    try {
+      const {links} = await this._dropbox.sharingListSharedLinks({path, direct_only: true});
+      return links?.[0] ?? null;
+    } catch (error) {
+      if (this._getErrorSummary(error).startsWith('path/not_found')) {
+        return null;
+      }
+      throw this._handleDropboxError(error);
+    }
+  }
+
   /**
    * It will set access to file to public
    * @param {Object} metadata metadata response from uploading the file
