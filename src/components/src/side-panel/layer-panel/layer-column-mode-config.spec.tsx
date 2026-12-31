@@ -310,3 +310,59 @@ test('Flow Field picks the position and the flow values separately', () => {
   expect(layer.config.columns.geojson.value).toBe('route');
   expect(getColumnLabels()).toEqual(['Speed *', 'Direction (From) *', 'altitude']);
 });
+
+describe('a stored mode the layer does not support', () => {
+  // Left by a layer type switch, e.g. from a GeoJSON Point layer.
+  const makeLayer = (LayerClass: any, columns = {}) => {
+    const layer = new LayerClass({dataId: 'trips', columns});
+    layer.updateLayerConfig({columnMode: 'geojson'});
+    return layer;
+  };
+  const fields = makeFields({a: 'real', b: 'real', c: 'real', d: 'real'});
+
+  const chooseColumn = (label: string, name: string) => {
+    const row = Array.from(document.querySelectorAll('.layer-config__column__selector')).find(
+      el =>
+        el
+          .querySelector('.layer-config__column__name')
+          ?.textContent?.replace(/\s+/g, ' ')
+          .trim() === label
+    )!;
+    fireEvent.click(row.querySelector('.item-selector__dropdown')!);
+    const list = document.querySelector<HTMLElement>('.list-selector')!;
+    fireEvent.click(within(list).getByText(name));
+  };
+
+  test('is replaced by the mode on screen when columns are chosen by hand', () => {
+    const layer = makeLayer(KeplerGlLayers.ArcLayer);
+    renderConfig(layer, fields);
+    const labels = getColumnLabels().filter(label => label?.endsWith('*')) as string[];
+    expect(labels).toHaveLength(4);
+
+    labels.forEach((label, i) => chooseColumn(label, fields[i].name));
+    expect(layer.config.columnMode).toBe('points');
+    expect(layer.hasAllColumns()).toBe(true);
+  });
+
+  test('is replaced when the mode on screen is chosen again', () => {
+    const layer = makeLayer(
+      KeplerGlLayers.ArcLayer,
+      toColumns(fields, {lat0: 'a', lng0: 'b', lat1: 'c', lng1: 'd'})
+    );
+    renderConfig(layer, fields);
+    expect(layer.hasAllColumns()).toBe(false);
+
+    chooseGeometry('Points');
+    expect(layer.config.columnMode).toBe('points');
+    expect(layer.hasAllColumns()).toBe(true);
+  });
+
+  test('is replaced when Flow Field takes a geometry of the dataset', () => {
+    const layer = makeLayer(KeplerGlLayers.FlowFieldLayer);
+    renderConfig(layer, makeFields(TRIP_FIELDS));
+
+    chooseGeometry('pickup');
+    expect(layer.config.columnMode).toBe('UV');
+    expect(layer.config.columns.lat.value).toBe('pickup_lat');
+  });
+});

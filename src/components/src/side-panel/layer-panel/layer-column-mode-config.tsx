@@ -73,6 +73,9 @@ export type ColumnModeConfigProps = {
 
 const getModeValue = (mode: SupportedColumnMode) => mode;
 const getModeLabel = ({label}: SupportedColumnMode) => label;
+/** The mode shown as selected: the first one when the layer does not support the stored mode. */
+const getActiveMode = (modes: SupportedColumnMode[], columnMode?: string) =>
+  modes.find(({key}) => key === columnMode) || modes[0];
 
 /** Pick the columns of a mode, and mark the ones it does not require as optional. */
 function getModeColumns(
@@ -117,7 +120,7 @@ export function ColumnModeConfigFactory(
   }: ColumnModeConfigProps) => {
     const intl = useIntl();
     const modes = supportedColumnModes || [];
-    const activeMode = modes.find(({key}) => key === selectedColumnMode) || modes[0];
+    const activeMode = getActiveMode(modes, selectedColumnMode);
     const hasSharedGroups = hasSharedColumnGroups(modes);
 
     const sources = useMemo(() => getGeometrySources(supportedColumnModes), [supportedColumnModes]);
@@ -155,7 +158,7 @@ export function ColumnModeConfigFactory(
         return;
       }
       const mode = modes.find(({key}) => key === source.columnMode);
-      if (mode && mode !== activeMode) {
+      if (mode && mode.key !== selectedColumnMode) {
         selectColumnMode(toModeConfig(mode));
       }
     };
@@ -292,9 +295,19 @@ function LayerColumnModeConfigFactory(
     fields,
     fieldPairs,
     openModal,
-    updateLayerConfig
+    updateLayerConfig: onUpdateLayerConfig
   }: LayerColumnModeConfigProps) => {
     const {columns} = layerConfig;
+    const activeModeKey = getActiveMode(supportedColumnModes || [], layerConfig.columnMode)?.key;
+    const isStoredModeActive = !activeModeKey || activeModeKey === layerConfig.columnMode;
+
+    // A layer type switch can leave a mode the new type does not support. Store the mode on screen
+    // with the first change, otherwise the layer never reads the columns the user picks for it.
+    const updateLayerConfig = useCallback(
+      (config: Partial<LayerBaseConfig>) =>
+        onUpdateLayerConfig(isStoredModeActive ? config : {columnMode: activeModeKey, ...config}),
+      [onUpdateLayerConfig, isStoredModeActive, activeModeKey]
+    );
 
     const selectColumnMode = useCallback(
       ({key: columnMode}) => {
