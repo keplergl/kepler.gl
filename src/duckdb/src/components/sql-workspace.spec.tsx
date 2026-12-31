@@ -308,6 +308,34 @@ it('loads table/column suggestions, renders their types and refreshes after data
   expect(close).toHaveBeenCalledTimes(2);
 });
 
+it('reads the columns of tables with quotes in their names', async () => {
+  const {query} = configureDatabase();
+  const original = query.getMockImplementation();
+  if (!original) throw new Error('Expected configured query mock');
+  const tables = ["Bob's data.csv", 'my "best" file.csv'];
+  const selects = ['"Bob\'s data.csv"', '"my ""best"" file.csv"'].map(
+    name => `Select * from ${name} LIMIT 1;`
+  );
+  query.mockImplementation(async sql => {
+    if (sql === 'SHOW TABLES;') return arrow.tableFromArrays({name: tables});
+    if (selects.includes(sql)) return result();
+    if (sql.startsWith('Select')) throw new Error(`Parser Error: ${sql}`);
+    return original(sql);
+  });
+  const setTableSchema = jest.fn();
+  mount(<SchemaPanel setTableSchema={setTableSchema} droppedFile={null} schemaUpdateTrigger={0} />);
+  await waitFor(() =>
+    expect(setTableSchema).toHaveBeenCalledWith(
+      tables.flatMap(table_name => [
+        {column_name: 'city', table_name},
+        {column_name: 'count', table_name}
+      ])
+    )
+  );
+  expect(screen.getByText("Bob's data.csv")).toBeInTheDocument();
+  expect(screen.getByText('my "best" file.csv')).toBeInTheDocument();
+});
+
 it('removes a table from the list after its dataset is removed', async () => {
   const {query, connect} = configureDatabase();
   const original = query.getMockImplementation();

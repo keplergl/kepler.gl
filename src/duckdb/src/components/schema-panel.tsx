@@ -11,7 +11,11 @@ import {VisState} from '@kepler.gl/schemas';
 import {getApplicationConfig, DatabaseConnection} from '@kepler.gl/utils';
 
 import {Tree, DatasetNode, ColumnNode, TreeNodeData} from './tree';
-import {getDuckDBColumnTypes, getDuckDBColumnTypesMap} from '../table/duckdb-table-utils';
+import {
+  getDuckDBColumnTypes,
+  getDuckDBColumnTypesMap,
+  quoteTableName
+} from '../table/duckdb-table-utils';
 import {lockSqlTables, onSqlTableReleased} from '../table/duckdb-table-registry';
 
 // TODO note that demo state is available in demo-app, but not when add modules to dependencies in a custom map
@@ -41,7 +45,9 @@ const StyledLoadingSpinnerWrapper = styled.div`
 `;
 
 async function getColumnSchema(connection: DatabaseConnection, tableName: string) {
-  const columnResult = await connection.query(`Select * from '${tableName}' LIMIT 1;`);
+  const columnResult = await connection.query(
+    `Select * from ${quoteTableName(tableName)} LIMIT 1;`
+  );
 
   const columnDescribe = await getDuckDBColumnTypes(connection, tableName);
   const keplerFields = arrowSchemaToFields(columnResult, getDuckDBColumnTypesMap(columnDescribe));
