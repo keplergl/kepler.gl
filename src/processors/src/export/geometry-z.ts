@@ -40,29 +40,33 @@ export function geometryHasZ(geometry: Geometry): boolean {
   return hasZ;
 }
 
-/** Our WKB encoder uses one dimensionality per geometry. Preserve supplied altitudes and
- * default missing Z to zero on an export copy, matching the KML export policy. */
-export function withDefaultZ(geometry: Geometry): Geometry {
-  const positionWithZ = (position: Position): Position =>
-    position.length === 2 ? [...position, 0] : position;
-
+function mapPositions(geometry: Geometry, map: (position: Position) => Position): Geometry {
   switch (geometry.type) {
     case 'Point':
-      return {...geometry, coordinates: positionWithZ(geometry.coordinates)};
+      return {...geometry, coordinates: map(geometry.coordinates)};
     case 'LineString':
     case 'MultiPoint':
-      return {...geometry, coordinates: geometry.coordinates.map(positionWithZ)};
+      return {...geometry, coordinates: geometry.coordinates.map(map)};
     case 'Polygon':
     case 'MultiLineString':
-      return {...geometry, coordinates: geometry.coordinates.map(part => part.map(positionWithZ))};
+      return {...geometry, coordinates: geometry.coordinates.map(part => part.map(map))};
     case 'MultiPolygon':
       return {
         ...geometry,
-        coordinates: geometry.coordinates.map(polygon =>
-          polygon.map(ring => ring.map(positionWithZ))
-        )
+        coordinates: geometry.coordinates.map(polygon => polygon.map(ring => ring.map(map)))
       };
     case 'GeometryCollection':
-      return {...geometry, geometries: geometry.geometries.map(withDefaultZ)};
+      return {...geometry, geometries: geometry.geometries.map(child => mapPositions(child, map))};
   }
+}
+
+/** Our WKB encoder uses one dimensionality per geometry. Preserve supplied altitudes and
+ * default missing Z to zero on an export copy, matching the KML export policy. */
+export function withDefaultZ(geometry: Geometry): Geometry {
+  return mapPositions(geometry, position => (position.length === 2 ? [...position, 0] : position));
+}
+
+/** Keep only longitude and latitude, on an export copy. */
+export function to2D(geometry: Geometry): Geometry {
+  return mapPositions(geometry, position => position.slice(0, 2));
 }

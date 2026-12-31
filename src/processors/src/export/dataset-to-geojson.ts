@@ -9,6 +9,8 @@ import {Field, FieldPair} from '@kepler.gl/types';
 import {DataContainerInterface, isArrowVector, parseFieldValue} from '@kepler.gl/utils';
 import type {BBox, Feature, FeatureCollection, Geometry, Position} from 'geojson';
 
+import {to2D} from './geometry-z';
+
 type FeatureCollectionOptions = {hiddenColumns?: string[]; fieldPairs?: FieldPair[]};
 type PropertyMode = 'flat' | 'geojson' | 'geojson-retry';
 
@@ -120,6 +122,15 @@ function pointGeometry(
   return {type: 'Point', coordinates};
 }
 
+/** Native GeoArrow names its innermost coordinate list after the dimensions. */
+function nativeHasMeasureOnly(column: unknown): boolean {
+  let field = isArrowVector(column) ? column.type.children?.[0] : undefined;
+  while (field?.type.children?.length) {
+    field = field.type.children[0];
+  }
+  return field?.name === 'xym';
+}
+
 /** The WKB decoder flattens XYZ and XYM to the same three-element position. */
 function wkbHasMeasureOnly(raw: unknown): boolean {
   let bytes: Uint8Array;
@@ -174,20 +185,21 @@ export function buildFeatureCollection(
   data: DataContainerInterface,
   fields: Field[],
   options: FeatureCollectionOptions,
-  mode: PropertyMode | 'shapefile'
+  mode: PropertyMode | 'shapefile' | 'geoparquet'
 ): FeatureCollection {
   const hidden = new Set(options.hiddenColumns ?? []);
   const plan = geometryPlan(fields, options.fieldPairs);
   const geometryFieldIndex = plan.kind === 'geo' || plan.kind === 'h3' ? plan.fieldIndex : -1;
   const encoding = fields[geometryFieldIndex]?.metadata?.get?.('ARROW:extension:name');
-  const shapefile = mode === 'shapefile';
-  const propertyMode = shapefile ? 'flat' : mode;
+  // These writers store a third coordinate as altitude, so a measure must not reach them.
+  const omitMeasure = mode === 'shapefile' || mode === 'geoparquet';
+  const propertyMode = omitMeasure ? 'flat' : mode;
   const checkWkbMeasure = !encoding || encoding === GEOARROW_EXTENSIONS.WKB;
-  let nativePointIsXYM = false;
-  if (shapefile && encoding === GEOARROW_EXTENSIONS.POINT) {
+  let nativeIsXYM = false;
+  if (omitMeasure && encoding && encoding !== GEOARROW_EXTENSIONS.WKB) {
     // A filtered container maps the row back to the source Arrow column.
     const [column] = data.mapIndex((_, source) => source.getColumn?.(geometryFieldIndex), {end: 1});
-    nativePointIsXYM = isArrowVector(column) && column.type.children?.[0]?.name === 'xym';
+    nativeIsXYM = nativeHasMeasureOnly(column);
   }
   const features: Feature[] = [];
   // A column named __proto__ is data, not a prototype setter.
@@ -214,13 +226,8 @@ export function buildFeatureCollection(
           : raw;
       sourceFeature = parseGeometry(raw) ?? parseGeoJsonRawFeature(geometryValue, encoding);
       geometry = sourceFeature?.geometry ?? null;
-      if (
-        shapefile &&
-        geometry?.type === 'Point' &&
-        geometry.coordinates?.length === 3 &&
-        (nativePointIsXYM || (checkWkbMeasure && wkbHasMeasureOnly(raw)))
-      ) {
-        geometry = {type: 'Point', coordinates: geometry.coordinates.slice(0, 2)};
+      if (omitMeasure && geometry && (nativeIsXYM || (checkWkbMeasure && wkbHasMeasureOnly(raw)))) {
+        geometry = to2D(geometry);
       }
     } else if (plan.kind === 'latlng') {
       geometry = pointGeometry(data, rowIndex, plan.pair);
