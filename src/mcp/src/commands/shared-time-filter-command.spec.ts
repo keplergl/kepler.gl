@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {setFilter} from '@kepler.gl/actions';
+import {addFilter, setFilter} from '@kepler.gl/actions';
 import {
   INITIAL_VIS_STATE,
   INITIAL_MAP_STATE,
@@ -316,5 +316,25 @@ describe('map.time-filter', () => {
     expect(
       (await run({action: 'get', filterId: 'migration'})).data.filters[0].visibleCounts
     ).toEqual({sightings: 1, labels: 1});
+  });
+
+  it('counts every row of a dataset with no field picked in a synced range filter', async () => {
+    const {ctx, run} = setup();
+    for (const id of ['sightings', 'labels']) {
+      const table = ctx.getVisState().datasets[id];
+      Object.assign(table.fields[2], {type: 'integer', analyzerType: 'INT', format: ''});
+    }
+    await run({action: 'create', filterId: 'migration', bindings});
+    ctx.dispatch(setFilter(0, 'value', [time(0), time(6)]));
+    ctx.dispatch(addFilter('sightings'));
+    ctx.dispatch(setFilter(1, 'name', 'alternate'));
+    ctx.dispatch(setFilter(1, 'dataId', 'labels', 1));
+    ctx.dispatch(setFilter(1, 'value', [time(1), time(2)]));
+    const range = ctx.getVisState().filters[1];
+    expect(range).toMatchObject({type: 'range', dataId: ['sightings', 'labels']});
+    expect(range.name[1]).toBeFalsy();
+    expect(
+      (await run({action: 'get', filterId: 'migration'})).data.filters[0].visibleCounts
+    ).toEqual({sightings: 1, labels: 2});
   });
 });
