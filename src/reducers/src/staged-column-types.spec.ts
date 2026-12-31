@@ -2,6 +2,7 @@
  * Reading files needs Response and Blob streams, which jsdom does not provide.
  * @jest-environment node
  */
+
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
