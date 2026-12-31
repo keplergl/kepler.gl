@@ -66,6 +66,7 @@ export {default as MapIcon} from './map-icon';
 export {default as MapPin} from './map-pin';
 export {default as Minus} from './minus';
 export {default as Pause} from './pause';
+export {default as Pencil} from './pencil';
 export {default as Picture} from './picture';
 export {default as Pin} from './pin';
 export {default as PointerClick} from './pointer-click';
