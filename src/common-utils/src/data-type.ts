@@ -234,6 +234,48 @@ export function isCompleteWkb(value: unknown): boolean {
   }
 }
 
+/**
+ * type-analyzer's unanchored year-first regex matches a prefix of slash dates
+ * (e.g. 09/17/20 in 09/17/2016), and it has no day-first formats. Correct only complete
+ * date samples. Keep the month-first default unless every sample is a valid day-first date
+ * and at least one day exceeds 12; ambiguous or conflicting samples cannot decide.
+ */
+function correctSlashDateFormat(format: string, samples: unknown[], hasTime: boolean): string {
+  const [dateFormat] = format.match(/^(?:YYYY\/M\/D|M\/D\/YYYY)/) || [];
+  const dates = samples.map(value =>
+    typeof value === 'string' ? (hasTime ? value.split(/[ T]/)[0] : value) : ''
+  );
+  if (!dateFormat || !dates.length || !dates.every(d => /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(d))) {
+    return format;
+  }
+
+  let hasDayFirstEvidence = false;
+  const allDayFirst = dates.every(value => {
+    const [day, month, year] = value.split('/').map(Number);
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    hasDayFirstEvidence ||= day > 12;
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  });
+  const corrected = allDayFirst && hasDayFirstEvidence ? 'D/M/YYYY' : 'M/D/YYYY';
+  return corrected + format.slice(dateFormat.length);
+}
+
+/**
+ * type-analyzer only recognizes lower case "am" and "pm" after a space. For other
+ * spellings it returns a 24-hour format, which would read 10 PM as 10 AM.
+ */
+function correctMeridiemFormat(format: string, samples: unknown[]): string {
+  const hasMeridiem = samples.some(
+    value => typeof value === 'string' && /\d\s*[ap]m$/i.test(value)
+  );
+  return hasMeridiem && /H/.test(format) ? `${format.replace(/H/g, 'h')} a` : format;
+}
+
 export const ACCEPTED_ANALYZER_TYPES = [
   AnalyzerDATA_TYPES.DATE,
   AnalyzerDATA_TYPES.TIME,
@@ -482,30 +524,15 @@ export function getFieldsFromData(data: RowData, fieldOrder: string[]): Field[] 
     let type = fieldMeta?.type || 'STRING';
     let format = fieldMeta?.format || '';
 
-    // type-analyzer's unanchored year-first regex matches a prefix of slash dates
-    // (e.g. 09/17/20 in 09/17/2016). Correct only complete date samples. Keep the
-    // month-first default unless every sample is a valid day-first date and at
-    // least one day exceeds 12; ambiguous or conflicting samples cannot decide.
-    if (type === AnalyzerDATA_TYPES.DATE && ['YYYY/M/D', 'M/D/YYYY'].includes(format)) {
+    if (type === AnalyzerDATA_TYPES.DATE || type === AnalyzerDATA_TYPES.DATETIME) {
       const samples = analyzerData.map(row => row[field]).filter(notNullorUndefined);
-      if (
-        samples.length &&
-        samples.every(value => typeof value === 'string' && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(value))
-      ) {
-        let hasDayFirstEvidence = false;
-        const allDayFirst = samples.every(value => {
-          const [day, month, year] = String(value).split('/').map(Number);
-          const date = new Date(0);
-          date.setUTCFullYear(year, month - 1, day);
-          hasDayFirstEvidence ||= day > 12;
-          return (
-            date.getUTCFullYear() === year &&
-            date.getUTCMonth() === month - 1 &&
-            date.getUTCDate() === day
-          );
-        });
-        format = allDayFirst && hasDayFirstEvidence ? 'D/M/YYYY' : 'M/D/YYYY';
-      }
+      format = correctSlashDateFormat(format, samples, type === AnalyzerDATA_TYPES.DATETIME);
+    }
+    if (type === AnalyzerDATA_TYPES.DATETIME || type === AnalyzerDATA_TYPES.TIME) {
+      format = correctMeridiemFormat(
+        format,
+        analyzerData.map(row => row[field])
+      );
     }
 
     // quick check if first valid string in column is H3
