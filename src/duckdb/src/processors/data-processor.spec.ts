@@ -147,6 +147,62 @@ it('detects CSV numbers with types that keep their values', async () => {
   ]);
 });
 
+it('reads CSV numbers that DuckDB keeps as text as string fields', async () => {
+  configureSchema([
+    {name: 'grouped', type: 'VARCHAR'},
+    {name: 'groupedDecimal', type: 'VARCHAR'},
+    {name: 'code', type: 'VARCHAR'},
+    {name: 'count', type: 'INTEGER'},
+    {name: 'ratio', type: 'DOUBLE'}
+  ]);
+  const rows = [
+    {grouped: '1,234', groupedDecimal: '1,234.5', code: '01001', count: '1', ratio: '1.5'},
+    {grouped: '2,345', groupedDecimal: '2,345.25', code: '02345', count: '20', ratio: '-2.25'}
+  ];
+  const expectedRows = rows.map(row => ({...row}));
+  const result = await processCsvRowObject(rows);
+
+  const text = {type: 'string', analyzerType: 'STRING', format: '', duckDBColumnType: 'VARCHAR'};
+  expect(result.fields).toMatchObject([
+    {name: 'grouped', ...text},
+    {name: 'groupedDecimal', ...text},
+    {name: 'code', ...text},
+    {name: 'count', type: 'integer', analyzerType: 'INT', duckDBColumnType: 'INTEGER'},
+    {name: 'ratio', type: 'real', analyzerType: 'FLOAT', duckDBColumnType: 'DOUBLE'}
+  ]);
+  expect(result.rows).toEqual(expectedRows);
+});
+
+it('keeps the analyzed type of other CSV columns that DuckDB keeps as text', async () => {
+  const row = {
+    time: '2016-10-01 09:41:39+05:00',
+    flag: 'true',
+    shape: 'POINT (1 2)',
+    hex: '8a2a1072b59ffff'
+  };
+  configureSchema(Object.keys(row).map(name => ({name, type: 'VARCHAR'})));
+  const result = await processCsvRowObject([row]);
+
+  expect(result.fields).toMatchObject([
+    {name: 'time', type: 'timestamp', format: 'YYYY-M-D HH:mm:ssZZ', duckDBColumnType: 'VARCHAR'},
+    {name: 'flag', type: 'boolean', duckDBColumnType: 'VARCHAR'},
+    {name: 'shape', type: 'geojson', duckDBColumnType: 'VARCHAR'},
+    {name: 'hex', type: 'h3', duckDBColumnType: 'VARCHAR'}
+  ]);
+});
+
+it('keeps numeric field types when extending fields stored as text', async () => {
+  const fields = [
+    {name: 'count', type: 'integer', analyzerType: 'INT', format: ''},
+    {name: 'ratio', type: 'real', analyzerType: 'FLOAT', format: ''}
+  ];
+  const expected = fields.map(field => ({...field, duckDBColumnType: 'VARCHAR'}));
+  expect(consolidateFieldTypes(fields, {count: 'VARCHAR', ratio: 'VARCHAR'})).toEqual(expected);
+  expect(
+    await extendFieldsWithDuckDBColumnType(fields as any, {INTEGER: 'VARCHAR', DOUBLE: 'VARCHAR'})
+  ).toEqual(expected);
+});
+
 it('samples cells and headers with line breaks, quotes and commas as standard CSV', async () => {
   const quotedHeader = 'the "note",\r\nlong';
   const {registerFileText, query} = configureSchema([
@@ -240,6 +296,30 @@ it('adds DuckDB schema to saved maps without changing saved field semantics', as
     duckDBColumnType: 'VARCHAR'
   });
   expect(result?.datasets?.[0].data.rows).toEqual([['2020-01-01 00:00:00']]);
+});
+
+it('keeps saved numeric field types when DuckDB detects their values as text', async () => {
+  configureSchema([{name: 'code', type: 'VARCHAR'}]);
+  const result = await processKeplerglJSONforDuckDb({
+    datasets: [
+      {
+        version: 'v1',
+        data: {
+          id: 'saved',
+          label: 'Saved',
+          color: [1, 2, 3],
+          fields: [{name: 'code', type: 'integer', format: ''}],
+          allData: [['01001']]
+        }
+      }
+    ],
+    config: {version: 'v1', config: {}}
+  });
+  expect(result?.datasets?.[0].data.fields[0]).toMatchObject({
+    name: 'code',
+    type: 'integer',
+    duckDBColumnType: 'VARCHAR'
+  });
 });
 
 it('uses saved types for empty maps and does not query the database', async () => {
