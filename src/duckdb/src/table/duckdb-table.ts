@@ -29,7 +29,8 @@ import {
   compactArrowTable,
   isArrowTable,
   isArrowVector,
-  timeToUnixMilli
+  timeToUnixMilli,
+  uint8ArrayToHex
 } from '@kepler.gl/utils';
 
 import {
@@ -272,8 +273,11 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         // column needs the spatial extension and can't be read from GeoJSON.
         const textGeometry =
           field.type === ALL_FIELD_TYPES.geojson && explicitDuckDBColumnType === undefined;
+        const wkb =
+          field.type === ALL_FIELD_TYPES.geoarrow &&
+          field.metadata?.get?.(GEOARROW_METADATA_KEY) === GEOARROW_EXTENSIONS.WKB;
         const duckDBColumnType =
-          savedGeometryColumn || textGeometry
+          savedGeometryColumn || textGeometry || wkb
             ? 'VARCHAR'
             : savedArrowTimestamp
             ? 'TIMESTAMP'
@@ -309,6 +313,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
 
         const readValue = (row: unknown[] | Record<string, unknown>) => {
           const value = getValue(row);
+          if (wkb && value instanceof Uint8Array) return uint8ArrayToHex(value);
           if (typeof value !== 'string') return value;
           if (isDate) return toYearFirstDate(value, field.format) ?? value;
           return isNumber && GROUPED_NUMBER.test(value) ? value.replace(/,/g, '') : value;
@@ -319,6 +324,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         return {
           duckDBColumnType: widenIntegerColumnType(duckDBColumnType, rows, readValue),
           savedGeometry,
+          wkb,
           normalizeTimestamp,
           getValue,
           readValue,
@@ -386,13 +392,15 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       const tryCastColumns = fields
         .map(({name}, index) => ({name, ...columnTypes[index]}))
         .filter(column => column.tryCast);
-      const hasProjection = hasSavedGeometry || tryCastColumns.length > 0;
+      const hasProjection =
+        hasSavedGeometry || tryCastColumns.length > 0 || columnTypes.some(column => column.wkb);
       const projection = hasProjection
         ? fields
             .map((field, index) => {
               const {duckDBColumnType, savedGeometry, tryCast} = columnTypes[index];
               const column = quoteColumnName(field.name);
               if (tryCast) return `TRY_CAST(${column} AS ${duckDBColumnType}) AS ${column}`;
+              if (columnTypes[index].wkb) return `from_hex(${column}) AS ${column}`;
               if (!savedGeometry) return column;
               return `CASE WHEN starts_with(ltrim(${column}), '{') THEN
                 ST_GeomFromGeoJSON(NULLIF(

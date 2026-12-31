@@ -5,10 +5,12 @@ import path from 'path';
 import test from 'tape';
 import * as arrow from 'apache-arrow';
 import * as duckdb from '@duckdb/duckdb-wasm/dist/duckdb-node-blocking.cjs';
+import {WKBWriter} from '@loaders.gl/wkt';
 import Console from 'global/console';
 import {ActionTypes, replaceDataInMap, VisStateActions} from '@kepler.gl/actions';
 import {processCsvData, processKeplerglJSON} from '@kepler.gl/processors';
 import {INITIAL_VIS_STATE, keplerGlReducerCore, visStateReducer} from '@kepler.gl/reducers';
+import {KeplerTable, spatialJoinDatasets} from '@kepler.gl/table';
 import {drainTasksForTesting} from '@kepler.gl/tasks';
 import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
@@ -1358,6 +1360,47 @@ async function getDuckDb() {
   }
   return duckDbAdapter;
 }
+
+test('KeplerGlDuckDbTable -> keeps polygons and aggregates from a spatial join', async t => {
+  const polygons = [0, 2, 4].map(x => {
+    const ring = [
+      [x, 0],
+      [x + 1, 0],
+      [x, 1],
+      [x, 0]
+    ];
+    return new Uint8Array(WKBWriter.encodeSync({type: 'Polygon', coordinates: [ring]}));
+  });
+  const metadata = new Map([['ARROW:extension:name', 'geoarrow.wkb']]);
+  const left = new KeplerTable({info: {id: 'zones'}}).updateSchema({
+    fields: [{name: '_geojson', type: 'geoarrow', metadata}],
+    cols: [arrow.vectorFromArray(polygons, new arrow.Binary())]
+  });
+  const right = new KeplerTable({info: {id: 'points'}}).updateSchema(
+    processCsvData('latitude,longitude,value\n0.2,0.2,3\n0.3,0.3,5\n0.2,2.2,7')
+  );
+  const {data} = spatialJoinDatasets(left, right, {
+    leftGeo: {kind: 'geojson', fieldName: '_geojson'},
+    rightGeo: {kind: 'latlng', latField: 'latitude', lngField: 'longitude'},
+    aggregations: {value: 'sum'}
+  });
+
+  await withDatabase(await getDuckDb(), async () => {
+    const table = await addTable('joined', 'Joined', data);
+    t.equal(table.dataContainer.numRows(), 3, 'one row per polygon');
+    t.deepEqual(
+      polygons.map((_, i) => table.dataContainer.rowAsArray(i)),
+      [
+        [polygons[0], 2, 8],
+        [polygons[1], 1, 7],
+        [polygons[2], 0, null]
+      ],
+      'keeps WKB, point count and sum even for an unmatched polygon'
+    );
+    await table.dispose();
+  });
+  t.end();
+});
 
 /** Load data into DuckDB and return the values of its first column and the logged warnings. */
 async function loadFirstColumn(getData, format = 'row') {
