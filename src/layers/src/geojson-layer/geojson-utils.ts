@@ -660,14 +660,15 @@ export function groupColumnsAsGeoJson(
     // Adding references to the original data to the coordinates array
     coords.datumIndex = index;
     coords.datum = datum;
-    if (!groupedById[id]) groupedById[id] = [];
 
     if (
       Number.isFinite(lon) &&
       Number.isFinite(lat) &&
       (!sortByRequired || sortBy || sortBy === 0)
     ) {
-      // only push points if lat,lng,and sortby exist
+      // Only push points if lat, lng and sortBy exist. Create the group here too, so an id
+      // without usable rows does not become an empty feature that layers cannot read values from.
+      if (!groupedById[id]) groupedById[id] = [];
       groupedById[id].push(coords);
     }
   }
