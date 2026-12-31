@@ -294,6 +294,11 @@ describe('swipe preview frame lifecycle', () => {
     );
   });
 
+  test('does not let either map insert the attribution HTML of a style', () => {
+    render(<SwipeExportVideoPreview {...props({disableBaseMap: false})} />);
+    expect(mockMaps.map(({props}) => props.attributionControl)).toEqual([false, false]);
+  });
+
   test('paints basemap previews after both maps report a render', () => {
     render(<SwipeExportVideoPreview {...props({disableBaseMap: false})} />);
     act(() => mockMaps.forEach(record => record.props.onLoad()));

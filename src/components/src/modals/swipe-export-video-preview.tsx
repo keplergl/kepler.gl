@@ -407,6 +407,8 @@ export class SwipeExportVideoPreview extends Component<SwipeExportVideoPreviewPr
           style={{width, height}}
           antialias
           mapLib={mapLib}
+          // The native control inserts the style's attribution as raw HTML.
+          attributionControl={false}
           transformRequest={transformRequest}
           preserveDrawingBuffer
           {...viewState}

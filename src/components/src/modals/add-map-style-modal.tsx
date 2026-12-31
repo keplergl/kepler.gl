@@ -208,6 +208,8 @@ function AddMapStyleModalFactory() {
     const mapProps: Record<string, any> = {
       ...mapState,
       mapboxAccessToken: mapboxApiAccessTokenToUse,
+      // The native control inserts the style's attribution as raw HTML.
+      attributionControl: false,
       preserveDrawingBuffer: true,
       transformRequest:
         customTransformRequest?.(mapboxApiAccessTokenToUse) ||

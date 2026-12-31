@@ -184,6 +184,8 @@ export function getStaticMapProps(
 
   return {
     ...keplerState.mapState,
+    // The native control inserts the style's attribution as raw HTML.
+    attributionControl: false,
     preserveDrawingBuffer: true,
     mapboxApiAccessToken: accessToken,
     mapboxApiUrl,

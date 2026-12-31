@@ -297,6 +297,11 @@ describe('hubble-utils', () => {
       expect(result.mapboxApiAccessToken).toBe('global-token');
     });
 
+    test('does not let the map insert the attribution HTML of a style', () => {
+      const result = getStaticMapProps(mockKeplerState, onViewChange, 'global-token');
+      expect(result.attributionControl).toBe(false);
+    });
+
     test('sets preserveDrawingBuffer to true', () => {
       const result = getStaticMapProps(mockKeplerState, onViewChange, 'token');
       expect(result.preserveDrawingBuffer).toBe(true);
