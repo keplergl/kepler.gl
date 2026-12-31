@@ -40,7 +40,13 @@ const adapter = {
   connect: async () => {
     const connection = database.connect();
     return {
-      query: async sql => connection.query(sql),
+      // The spatial extension has to be downloaded, so a stand-in for one function replaces it.
+      query: async sql =>
+        connection.query(
+          sql === 'INSTALL spatial; LOAD spatial;'
+            ? "CREATE OR REPLACE MACRO st_point(x, y) AS x || ' ' || y"
+            : sql
+        ),
       insertArrowTable: async (table, options) => connection.insertArrowTable(table, options),
       close: async () => connection.close()
     };
@@ -333,6 +339,96 @@ test('calculated columns read columns that were changed to timestamps on the map
   expect(valuesOf(table, 'later')[0]).toBe(Date.UTC(2024, 0, 2, 4, 4, 5));
   expect(valuesOf(table, 'minutes')).toEqual([0, null, 0]);
   expect(valuesOf(table, 'month')).toEqual([1, null, 2]);
+  await table.dispose();
+});
+
+test('calculated columns read text that was changed to integers on the map', async () => {
+  const table = await createTable("SELECT * FROM (VALUES ('42'), (NULL), ('7')) t(id)", 'codes');
+  const converted = buildChangeColumnTypeData(table, 'id', ALL_FIELD_TYPES.integer);
+  table.updateSchema(converted!.payload!.data);
+  await addColumn(table, 'text', "'id-' || id");
+  await addColumn(table, 'tens', 'id // 10');
+
+  expect(valuesOf(table, 'text')).toEqual(['id-42', null, 'id-7']);
+  expect(valuesOf(table, 'tens')).toEqual([4, null, 0]);
+  await table.dispose();
+});
+
+test('calculated columns do not round values to a type the column had before a refresh', async () => {
+  const table = await createTable('SELECT 3000000000::BIGINT AS a', 'readings');
+  runSql('CREATE OR REPLACE TABLE imported AS FROM (VALUES (10.5::DOUBLE), (21.7)) t(a)');
+  await table.update({fields: [], rows: [{}]});
+  await addColumn(table, 'double', 'a * 2');
+
+  expect(valuesOf(table, 'double')).toEqual([21, 43.4]);
+  await table.dispose();
+});
+
+test('calculated columns reject column names that differ only in letter case', async () => {
+  const table = await createTable('SELECT 1 AS price, 100 AS total, 5 AS area', 'homes');
+  table.updateSchema(buildRenameColumnData(table, 'price', 'Total')!.data);
+
+  await expect(addColumn(table, 'x', 'total * 2')).rejects.toThrow('differ only in letter case');
+  await addColumn(table, 'y', 'area * 2');
+  expect(valuesOf(table, 'y')).toEqual([10]);
+  await table.dispose();
+});
+
+test('calculated columns load the spatial extension when the expression needs it', async () => {
+  const table = await createTable('SELECT 1 AS lng, 2 AS lat', 'places');
+  try {
+    await addColumn(table, 'point', 'ST_Point(lng, lat)');
+    expect(valuesOf(table, 'point')).toEqual(['1 2']);
+  } finally {
+    runSql('DROP MACRO IF EXISTS st_point');
+  }
+  await table.dispose();
+});
+
+test('calculated columns can use a dataset that holds rows', async () => {
+  const table = await createTable('SELECT 1 AS replaced', 'events');
+  const time = Date.UTC(2024, 0, 2, 3);
+  table.updateSchema({
+    fields: [
+      {name: 'name', type: ALL_FIELD_TYPES.string},
+      {name: 'count', type: ALL_FIELD_TYPES.integer},
+      {name: 'share', type: ALL_FIELD_TYPES.real},
+      {name: 'open', type: ALL_FIELD_TYPES.boolean},
+      {name: 'day', type: ALL_FIELD_TYPES.date, format: 'YYYY-MM-DD'},
+      {name: 'time', type: ALL_FIELD_TYPES.timestamp, format: 'X'}
+    ],
+    rows: [
+      ['a', 7, 0.5, true, '2024-01-02', time],
+      [null, null, null, null, null, null]
+    ]
+  } as never);
+  await addColumn(table, 'text', "name || '-' || count");
+  await addColumn(table, 'half', 'count * share');
+  await addColumn(table, 'closed', 'NOT open');
+  await addColumn(table, 'next_day', 'day + 1');
+  await addColumn(table, 'next_hour', "time + INTERVAL '1 hour'");
+
+  expect(valuesOf(table, 'text')).toEqual(['a-7', null]);
+  expect(valuesOf(table, 'half')).toEqual([3.5, null]);
+  expect(valuesOf(table, 'closed')).toEqual([false, null]);
+  expect(valuesOf(table, 'next_day')).toEqual([Date.UTC(2024, 0, 3), null]);
+  expect(valuesOf(table, 'next_hour')).toEqual([time + 3600000, null]);
+  expect(valuesOf(table, 'name')).toEqual(['a', null]);
+  await table.dispose();
+});
+
+test('calculated columns keep the SQL type of numbers that look like timestamps', async () => {
+  const table = await createTable('SELECT 3000000001::BIGINT AS id', 'users');
+  await addColumn(table, 'next', 'id + 1');
+  expect(table.fields[1].type).toBe(ALL_FIELD_TYPES.timestamp);
+  // The map.add-column command replaces the Arrow columns with rows.
+  table.updateSchema({fields: table.fields, rows: [[3000000001, 3000000002]]} as never);
+  await addColumn(table, 'text', "next || ''");
+
+  expect(valuesOf(table, 'text')).toEqual(['3000000002']);
+  // The map reads these numbers as seconds, and must convert them only once.
+  await addColumn(table, 'later', 'next + 1');
+  expect(table.getValue('later', 0)).toBe(3000000003000);
   await table.dispose();
 });
 

@@ -7,10 +7,12 @@ import Console from 'global/console';
 import {generateHashId} from '@kepler.gl/common-utils';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {arrowSchemaToFields} from '@kepler.gl/processors';
-import {ColumnEditDataset, projectDatasetColumns} from '@kepler.gl/table';
+import {ColumnEditDataset, getFieldValueAccessor, projectDatasetColumns} from '@kepler.gl/table';
 import {Field, ProtoDataset} from '@kepler.gl/types';
 import {
   compactArrowTable,
+  createDataContainer,
+  DataForm,
   DatabaseAdapter,
   DatabaseConnection,
   timeToUnixMilli
@@ -41,6 +43,10 @@ type DuckDBField = Field & {duckDBSource?: {type: string; fieldType: string}};
 
 const NOT_ONE_VALUE_PER_ROW = 'The expression must return exactly one value per row.';
 const NOT_A_SINGLE_VALUE = 'The expression must return a single value, not a list or a structure.';
+
+const LOAD_SPATIAL = 'INSTALL spatial; LOAD spatial;';
+/** DuckDB's error for a function or type of an extension that is not loaded yet. */
+const NEEDS_SPATIAL = /exists in the spatial extension/i;
 
 /** DuckDB's built-in row position. A column with this name hides it. */
 const ROW_ID = 'rowid';
@@ -120,39 +126,124 @@ function findUsedColumns(fields: Field[], expression: string, alias: string): nu
   return indexes.length ? indexes : [0];
 }
 
-/**
- * A column changed to a timestamp on the map still holds text or numbers. Read them in the
- * format of the field, as the map does.
- */
-function toDuckDBVector(dataset: ColumnEditDataset, index: number, vector: arrow.Vector) {
+/** DuckDB can't tell column names apart by letter case, so it would read the wrong column. */
+function assertDistinctNames(fields: Field[]) {
+  const names = new Map<string, string>();
+  for (const {name} of fields) {
+    const other = names.get(name.toLowerCase());
+    if (other !== undefined) {
+      throw new Error(
+        `Columns "${other}" and "${name}" differ only in letter case. Rename one of them to use it in an expression.`
+      );
+    }
+    names.set(name.toLowerCase(), name);
+  }
+}
+
+const isNumber = (value: unknown): value is number => typeof value === 'number';
+
+/** Read a column of a dataset that holds rows, for example after the map.add-column command. */
+function rowsToVector(field: Field, values: unknown[]): arrow.Vector {
+  const isEmpty = (value: unknown) => value === null || value === undefined;
+  // A number that was only recognized as a timestamp keeps its SQL type.
+  const isNumericTimestamp =
+    field.type === ALL_FIELD_TYPES.timestamp &&
+    values.every(value => isEmpty(value) || isNumber(value));
+  switch (isNumericTimestamp ? ALL_FIELD_TYPES.real : field.type) {
+    case ALL_FIELD_TYPES.integer:
+    case ALL_FIELD_TYPES.real:
+      return arrow.vectorFromArray(
+        values.map(value => (isEmpty(value) || value === '' ? null : Number(value))),
+        new arrow.Float64()
+      );
+    case ALL_FIELD_TYPES.boolean:
+      return arrow.vectorFromArray(
+        values.map(value => (isEmpty(value) ? null : value === true || value === 'true')),
+        new arrow.Bool()
+      );
+    case ALL_FIELD_TYPES.date:
+      return arrow.vectorFromArray(
+        toTimes(values, field.format || 'YYYY-MM-DD').map(time =>
+          time === null ? null : new Date(time)
+        ),
+        new arrow.DateDay()
+      );
+    case ALL_FIELD_TYPES.geoarrow:
+      if (values.every(value => isEmpty(value) || value instanceof Uint8Array)) {
+        return arrow.vectorFromArray(values as (Uint8Array | null)[], new arrow.Binary());
+      }
+  }
+  return arrow.vectorFromArray(
+    values.map(value => {
+      if (isEmpty(value)) return null;
+      return typeof value === 'object' ? JSON.stringify(value) : String(value);
+    }),
+    new arrow.Utf8()
+  );
+}
+
+function toTimes(values: unknown[], format: string): (number | null)[] {
+  return values.map(value => {
+    const time = timeToUnixMilli(value as string | number | Date, format);
+    return Number.isFinite(time) ? time : null;
+  });
+}
+
+/** Get the values of a map column in a form that DuckDB can read. */
+function toDuckDBVector(dataset: ColumnEditDataset, index: number, vector?: arrow.Vector) {
   const field = dataset.fields[index];
+  const sourceType = getDuckDBSourceType(field);
   const {isTimestamp, isDate, isTime} = arrow.DataType;
   if (
-    field.type !== ALL_FIELD_TYPES.timestamp ||
-    getDuckDBSourceType(field) ||
-    [isTimestamp, isDate, isTime].some(isType => isType(vector.type))
+    vector &&
+    (field.type !== ALL_FIELD_TYPES.timestamp ||
+      sourceType ||
+      [isTimestamp, isDate, isTime].some(isType => isType(vector.type)))
   ) {
     return vector;
   }
-  const times = Array.from({length: dataset.dataContainer.numRows()}, (_, row) => {
-    const time = timeToUnixMilli(dataset.dataContainer.valueAt(row, index), field.format);
-    return Number.isFinite(time) ? time : null;
-  });
-  return arrow.vectorFromArray(times, new arrow.TimestampMillisecond());
+
+  const values = Array.from({length: dataset.dataContainer.numRows()}, (_, row) =>
+    dataset.dataContainer.valueAt(row, index)
+  );
+  // A column changed to a timestamp on the map still holds text or numbers. In rows, text that
+  // was recognized as a timestamp can also have been replaced with milliseconds.
+  const isConverted = !sourceType || (sourceType === 'VARCHAR' && values.some(isNumber));
+  return field.type === ALL_FIELD_TYPES.timestamp && isConverted
+    ? arrow.vectorFromArray(toTimes(values, field.format), new arrow.TimestampMillisecond())
+    : rowsToVector(field, values);
+}
+
+/**
+ * The map keeps many numbers as DOUBLE. Without a cast, an integer such as 42 turns into the
+ * text "42.0", and `//` does not round.
+ */
+function getExactNumberType(field: Field, vector: arrow.Vector): string | undefined {
+  if (!arrow.DataType.isFloat(vector.type)) return undefined;
+  return (
+    getDuckDBSourceType(field) ?? (field.type === ALL_FIELD_TYPES.integer ? 'BIGINT' : undefined)
+  );
 }
 
 /** Read a map column with the DuckDB type it had before it was prepared for the map. */
-function selectMapColumn(field: Field, vector: arrow.Vector): string {
+async function selectMapColumn(
+  c: DatabaseConnection,
+  sourceTable: string,
+  field: Field,
+  vector: arrow.Vector
+): Promise<string> {
   const column = quoteColumnName(field.name);
-  const sourceType = getDuckDBSourceType(field);
   if (field.type === ALL_FIELD_TYPES.geoarrow && arrow.DataType.isBinary(vector.type)) {
     return `ST_GeomFromWKB(${column}) AS ${column}`;
   }
-  // Without the cast, an integer such as 42 turns into the text "42.0".
-  if (sourceType && arrow.DataType.isFloat(vector.type)) {
-    return `CAST(${column} AS ${sourceType}) AS ${column}`;
-  }
-  return column;
+  const type = getExactNumberType(field, vector);
+  if (!type) return column;
+  // The data can have changed since the type was detected, so never round a value to fit it.
+  const check = await c.query(
+    `SELECT bool_and(TRY_CAST(${column} AS ${type})::DOUBLE IS NOT DISTINCT FROM ${column}::DOUBLE)
+       AS exact FROM ${sourceTable}`
+  );
+  return check.getChild('exact')?.get(0) ? `CAST(${column} AS ${type}) AS ${column}` : column;
 }
 
 function toReadableError(error: unknown): Error {
@@ -229,6 +320,20 @@ async function addColumnToSqlTable(
   }
 }
 
+/** Add a column to a dataset that holds rows. */
+function addToRows(rows: unknown[][], field: Field, vector: arrow.Vector): unknown[][] {
+  const container = createDataContainer([vector], {
+    fields: [field],
+    inputDataFormat: DataForm.COLS_ARRAY
+  });
+  // Rows can't tell the unit of an Arrow time, so store it as milliseconds. Other values stay
+  // as they are, because the map reads them in the format of the field.
+  const getValue = arrow.DataType.isTime(vector.type)
+    ? getFieldValueAccessor(field, 0, container)
+    : ({index}: {index: number}) => container.valueAt(index, 0);
+  return rows.map((row, index) => [...row, getValue({index})]);
+}
+
 /**
  * Calculate a column with a DuckDB SQL expression.
  *
@@ -260,22 +365,22 @@ export async function calculateColumnWithDuckDb({
     dataset,
     dataset.fields.map((field, sourceIndex) => ({sourceIndex, name: field.name}))
   );
+  // Undefined for a dataset that holds rows instead of Arrow columns.
   const vectors = existing.cols as arrow.Vector[] | undefined;
-  if (!vectors) throw new Error('The dataset has no rows to calculate a column for.');
   const rowCount = dataset.dataContainer.numRows();
+  if (!rowCount) throw new Error('The dataset has no rows to calculate a column for.');
 
   const used = findUsedColumns(dataset.fields, expression, alias);
-  const usedVectors = used.map(index => toDuckDBVector(dataset, index, vectors[index]));
-  const sourceColumns = used.map((index, i) =>
-    selectMapColumn(dataset.fields[index], usedVectors[i])
-  );
+  const usedFields = used.map(index => dataset.fields[index]);
+  assertDistinctNames(usedFields);
+  const usedVectors = used.map(index => toDuckDBVector(dataset, index, vectors?.[index]));
 
   const id = generateHashId(8);
   const sourceTable = `kepler_calculated_source_${id}`;
   const rowColumn = `kepler_calculated_row_${id}`;
   const sourceData = new arrow.Table({
     [rowColumn]: arrow.makeVector(Int32Array.from({length: rowCount}, (_, row) => row)),
-    ...Object.fromEntries(used.map((index, i) => [dataset.fields[index].name, usedVectors[i]]))
+    ...Object.fromEntries(usedFields.map((field, i) => [field.name, usedVectors[i]]))
   });
   const inputTable = `kepler_calculated_input_${id}`;
   const resultTable = `kepler_calculated_result_${id}`;
@@ -284,16 +389,20 @@ export async function calculateColumnWithDuckDb({
   let c: DatabaseConnection | undefined;
   try {
     c = await db.connect();
-    if (sourceColumns.some(column => column.startsWith('ST_'))) {
-      await c.query('INSTALL spatial; LOAD spatial;');
-    }
     await c.insertArrowTable(sourceData, {name: sourceTable});
+    const sourceColumns: string[] = [];
+    for (const [i, field] of usedFields.entries()) {
+      sourceColumns.push(await selectMapColumn(c, sourceTable, field, usedVectors[i]));
+    }
+    if (sourceColumns.some(column => column.startsWith('ST_'))) {
+      await c.query(LOAD_SPATIAL);
+    }
 
     const tableAlias = quoteColumnName(alias);
     let input = inputTable;
     // DuckDB's own row position stays out of COLUMNS(*) and other uses of all columns.
     let row = `${tableAlias}.${ROW_ID}`;
-    if (used.some(index => dataset.fields[index].name.toLowerCase() === ROW_ID)) {
+    if (usedFields.some(field => field.name.toLowerCase() === ROW_ID)) {
       if (canUseUnnamedColumns(expression, alias)) {
         throw new Error(`Rename the column "${ROW_ID}" to use all columns in an expression.`);
       }
@@ -311,9 +420,17 @@ export async function calculateColumnWithDuckDb({
     const select = `SELECT ${row} AS ${rowColumn}, (\n${expression}\n) AS ${quoteColumnName(name)}
       FROM ${input} AS ${tableAlias}`;
     // query() accepts a single SELECT, so an expression can't smuggle in other statements.
-    await c.query(
-      `CREATE TEMP TABLE ${resultTable} AS FROM query('${select.replace(/'/g, "''")}')`
-    );
+    const calculate = `CREATE TEMP TABLE ${resultTable} AS FROM query('${select.replace(
+      /'/g,
+      "''"
+    )}')`;
+    try {
+      await c.query(calculate);
+    } catch (error) {
+      if (!NEEDS_SPATIAL.test(String(error))) throw error;
+      await c.query(LOAD_SPATIAL);
+      await c.query(calculate);
+    }
 
     const columns = (await getDuckDBColumnTypes(c, resultTable)).filter(
       column => column.name !== rowColumn
@@ -344,10 +461,11 @@ export async function calculateColumnWithDuckDb({
     const compacted = compactArrowTable(result);
     const [field] = arrowSchemaToFields(compacted, getDuckDBColumnTypesMap(columns));
 
+    const vector = compacted.getChildAt(0) as arrow.Vector;
     apply({
       ...existing,
       fields: [...existing.fields, ...withDuckDBSourceTypes([field], columns)],
-      cols: [...vectors, compacted.getChildAt(0) as arrow.Vector]
+      ...(vectors ? {cols: [...vectors, vector]} : {rows: addToRows(existing.rows, field, vector)})
     });
     if (sqlTable) {
       await addColumnToSqlTable(c, sqlTable, resultTable, rowColumn, columns[0], rowCount);
