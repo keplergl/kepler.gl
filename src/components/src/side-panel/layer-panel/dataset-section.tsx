@@ -112,6 +112,7 @@ function DatasetSectionFactory(
             addJoin={visStateActions?.addJoin}
             addSpatialJoin={visStateActions?.addSpatialJoin}
             addSuitability={visStateActions?.addSuitability}
+            addCentroids={visStateActions?.addCentroids}
           />
         )}
       </StyledDatasetSection>

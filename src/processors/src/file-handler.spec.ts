@@ -20,6 +20,7 @@ import {
   isGeoJsonFeatureArray,
   processFileData
 } from './file-handler';
+import {KeplerCSVLoader} from './kepler-csv-loader';
 
 // Check the narrowed type at compile time and the predicate at runtime.
 function expectGuardAccepts<T>(guard: (input: unknown) => input is T, input: NoInfer<T>) {
@@ -182,6 +183,12 @@ describe('chosen column types', () => {
   test('finds the format of the chosen timestamps', () => {
     expect(column(['946684800', 'soon'], 'timestamp').field.format).toBe('x');
     expect(column(['13/01/2020', 'soon'], 'timestamp').field.format).toBe('D/M/YYYY');
+    expect(column(['17/09/2016 11:30:00', 'soon'], 'timestamp').field.format).toBe(
+      'D/M/YYYY H:m:s'
+    );
+    expect(column(['9/17/2016 10:30:00 PM', 'soon'], 'timestamp').field.format).toBe(
+      'M/D/YYYY h:m:s a'
+    );
   });
 
   test('does not count empty cells, and ignores types that can not be chosen', () => {
@@ -221,5 +228,137 @@ describe('chosen column types', () => {
     })!;
     expect(fields.map(({type}) => type)).toEqual(['integer', 'string']);
     expect(rows).toEqual([[7, '{"type":"Feature","geometry":null,"properties":{"code":"7"}}']]);
+  });
+});
+
+describe('CSV delimiter detection', () => {
+  type CsvOptions = Parameters<NonNullable<typeof KeplerCSVLoader.parseText>>[1];
+
+  async function readBatches(chunks: Uint8Array[], options?: CsvOptions) {
+    const rows: Record<string, string>[] = [];
+    for await (const batch of KeplerCSVLoader.parseInBatches!(chunks, options)) {
+      rows.push(...batch.data);
+    }
+    return rows;
+  }
+
+  // Every entry point has to agree on the columns.
+  async function expectRows(text: string, expected: object[], options?: CsvOptions) {
+    const bytes = new TextEncoder().encode(text);
+    // A chunk boundary after every byte also splits the header and multi-byte characters.
+    const singleBytes = Array.from(bytes, byte => Uint8Array.of(byte));
+    expect(await readBatches([bytes], options)).toEqual(expected);
+    expect(await readBatches(singleBytes, options)).toEqual(expected);
+    expect((await KeplerCSVLoader.parse(bytes.buffer, options)).data).toEqual(expected);
+    expect((await KeplerCSVLoader.parseText!(text, options)).data).toEqual(expected);
+  }
+
+  test.each([
+    ['semicolons in a cell', ',', 'a;b;c;d;e;f', 'a;b;c;d;e;f'],
+    ['semicolons in a quoted cell', ',', '"a;b;c;d;e;f"', 'a;b;c;d;e;f'],
+    ['pipe-separated tags', ',', 'a|b|c|d|e|f', 'a|b|c|d|e|f'],
+    [
+      'commas in a TSV address',
+      '\t',
+      '1 Main St, Apt 2, Rome, NY, US',
+      '1 Main St, Apt 2, Rome, NY, US'
+    ]
+  ])('keeps the header columns with %s', async (_, delimiter, cell, value) => {
+    const text = [
+      ['lat', 'lng', 'name'],
+      ['1', '2', cell],
+      ['3', '4', cell]
+    ]
+      .map(row => row.join(delimiter))
+      .join('\n');
+    await expectRows(text, [
+      {name: value, lat: '1', lng: '2'},
+      {name: value, lat: '3', lng: '4'}
+    ]);
+  });
+
+  test.each([',', '\t', ';', '|'])('reads files separated by %j', async delimiter => {
+    const expected = [{name: 'é', lat: '1', lng: '2'}];
+    const join = (header: string[], newline = '\n') =>
+      [header, ['é', '1', '2']].map(row => row.join(delimiter)).join(newline);
+    const header = ['name', 'lat', 'lng'];
+    await expectRows(join(header), expected);
+    await expectRows(join(['"name"', '"lat"', '"lng"']), expected);
+
+    // File import also accepts CRLF and skips blank lines before the header.
+    const encoder = new TextEncoder();
+    expect(await readBatches([encoder.encode(join(header, '\r\n'))])).toEqual(expected);
+    expect(await readBatches([encoder.encode(`\n \n${join(header)}`)])).toEqual(expected);
+  });
+
+  test.each([
+    ['as many commas as tabs', '\t', ['name', 'lat, deg', 'area, km2']],
+    ['more commas than semicolons', ';', ['name', 'lat, deg', 'area, km2, est']],
+    ['more semicolons than commas', ',', ['a;b;d;f', 'c', 'e']]
+  ])('keeps the columns of a header with %s', async (_, delimiter, header) => {
+    // The other delimiter in the last cells is not in the header, so it cannot be the separator.
+    const rows = Array.from({length: 10}, (__, i) => [`p${i}`, '40', 'a|b|c|d|e|f']);
+    const text = [header, ...rows].map(row => row.join(delimiter)).join('\n');
+    const expected = rows.map(row => Object.fromEntries(header.map((name, i) => [name, row[i]])));
+    // The parser picks between the header's delimiters using the rows in its first chunk.
+    expect(await readBatches([new TextEncoder().encode(text)])).toEqual(expected);
+    expect((await KeplerCSVLoader.parseText!(text)).data).toEqual(expected);
+  });
+
+  test('reads a quote within an unquoted name as text', async () => {
+    const text = 'Length,"inches\tlat\tlng\nP1\t40\t5\nP2\t41\t6';
+    const expected = [
+      {'Length,"inches': 'P1', lat: '40', lng: '5'},
+      {'Length,"inches': 'P2', lat: '41', lng: '6'}
+    ];
+    expect(await readBatches([new TextEncoder().encode(text)])).toEqual(expected);
+    expect((await KeplerCSVLoader.parseText!(text)).data).toEqual(expected);
+  });
+
+  test('ignores another delimiter inside fully quoted names', async () => {
+    await expectRows('"name";"lat, deg";"area, km2"\nP1;40;5', [
+      {name: 'P1', 'lat, deg': '40', 'area, km2': '5'}
+    ]);
+  });
+
+  test('ignores delimiters, escaped quotes and line breaks inside quoted header names', async () => {
+    await expectRows('"a,b,c,d ""x"", e\nf";lat\n1;2', [{'a,b,c,d "x", e\nf': '1', lat: '2'}]);
+  });
+
+  test('detects the delimiter after a byte order mark', async () => {
+    const bytes = new TextEncoder().encode('\uFEFF"a,b,c";lat\n1;2');
+    const expected = [{'a,b,c': '1', lat: '2'}];
+    expect(await readBatches([bytes.slice(0, 2), bytes.slice(2)])).toEqual(expected);
+    expect((await KeplerCSVLoader.parse(bytes.buffer)).data).toEqual(expected);
+  });
+
+  test('uses an explicit delimiter from the caller', async () => {
+    const options = {csv: {delimiter: ';'}};
+    await expectRows('a,b,c;d\n1;2', [{'a,b,c': '1', d: '2'}], options);
+  });
+
+  test('closes the source when parsing fails on the header chunk', async () => {
+    const close = jest.fn();
+    const closed = new Promise<void>(resolve => close.mockImplementation(resolve));
+    async function* source() {
+      try {
+        yield new TextEncoder().encode('a,b\n1,2\n');
+        yield new TextEncoder().encode('3,4\n');
+      } finally {
+        close();
+      }
+    }
+    // The parser rejects a comment character that equals the delimiter.
+    const options = {csv: {comments: ','}} as unknown as CsvOptions;
+    // The parser reports no error to its consumer, so only wait for the source.
+    void KeplerCSVLoader.parseInBatches!(source(), options)[Symbol.asyncIterator]().next();
+    await closed;
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  test('reads single-column and empty files', async () => {
+    await expectRows('tags\na;b;c;d\ne;f;g;h', [{tags: 'a;b;c;d'}, {tags: 'e;f;g;h'}]);
+    expect(await readBatches([])).toEqual([]);
+    expect(await readBatches([new Uint8Array()])).toEqual([]);
   });
 });

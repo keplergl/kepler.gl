@@ -43,7 +43,7 @@ import {
   detectDelimiter
 } from '@kepler.gl/processors';
 
-import {validateInputData, createDataContainer} from '@kepler.gl/utils';
+import {validateInputData, createDataContainer, timeToUnixMilli} from '@kepler.gl/utils';
 
 import {
   ACCEPTED_ANALYZER_TYPES,
@@ -577,6 +577,100 @@ test('Processor -> detectDelimiter -> ambiguous cases', t => {
     detectDelimiter('a;b;c;d|e\n1;2;3;4|5'),
     ';',
     'should prefer semicolon when it produces more columns than pipe'
+  );
+
+  t.end();
+});
+
+test('Processor -> processCsvData -> quoted headers', t => {
+  for (const delimiter of [',', '\t', ';', '|']) {
+    const join = rows => rows.map(row => row.join(delimiter)).join('\n');
+    const quoted = processCsvData(
+      join([
+        ['"name"', '"lat"', '"lng"'],
+        ['a', '1', '2']
+      ])
+    );
+    t.deepEqual(
+      quoted.fields.map(f => f.name),
+      ['name', 'lat', 'lng'],
+      `should split a fully quoted header on ${JSON.stringify(delimiter)}`
+    );
+    t.deepEqual(quoted.rows, [['a', 1, 2]], 'should split the rows too');
+
+    const multiline = processCsvData(
+      join([
+        ['"say ""a,b;c|d""\n(x\ty)"', 'lat'],
+        ['a', '1']
+      ])
+    );
+    t.deepEqual(
+      multiline.fields.map(f => f.name),
+      ['say "a,b;c|d"\n(x\ty)', 'lat'],
+      'should ignore delimiters, quotes and line breaks inside a quoted name'
+    );
+    t.deepEqual(multiline.rows, [['a', 1]], 'should read the rows below a multiline header');
+  }
+
+  t.end();
+});
+
+test('Processor -> processCsvData -> header names with other delimiters', t => {
+  for (const [delimiter, header] of [
+    ['\t', ['name', 'lat, deg', 'area, km2']],
+    [';', ['name', 'lat, deg', 'area, km2, est']],
+    [',', ['a;b;c;d', 'lat', 'area']]
+  ]) {
+    // A few cells also contain the other delimiter.
+    const rows = [
+      ['x', '1', '2'],
+      ['y, z', '3', '4'],
+      ['w', '5', '6']
+    ];
+    const quote = value => (value.includes(delimiter) ? `"${value}"` : value);
+    const text = [header, ...rows].map(row => row.map(quote).join(delimiter)).join('\n');
+    const result = processCsvData(text);
+    t.deepEqual(
+      result.fields.map(f => f.name),
+      header,
+      `should keep the columns separated by ${JSON.stringify(delimiter)}`
+    );
+    t.deepEqual(
+      result.rows,
+      rows.map(([name, ...values]) => [name, ...values.map(Number)]),
+      'should keep the cells'
+    );
+  }
+
+  t.equal(
+    detectDelimiter('tags\na;b;c;d\ne;f;g;h'),
+    ',',
+    'should not use a delimiter that a single-column header does not contain'
+  );
+
+  t.end();
+});
+
+test('Processor -> detectDelimiter -> unquoted quotes and unnamed columns', t => {
+  t.equal(
+    detectDelimiter('Length,"inches\tlat\tlng\nP1\t40\t5'),
+    '\t',
+    'should read a quote within a tab-separated name as text'
+  );
+  t.equal(
+    detectDelimiter('"name";"lat, deg";"area, km2"'),
+    ';',
+    'should not split on a delimiter inside quoted names'
+  );
+  t.equal(
+    detectDelimiter('id|lat, deg|note\n1|2|"a, b\nc, d\ne, f"'),
+    '|',
+    'should not count the lines of a quoted cell as rows'
+  );
+  t.equal(
+    detectDelimiter('\t\nAlice, Smith, Jr\t12'),
+    '\t',
+    'should detect tab from a header of unnamed columns'
   );
 
   t.end();
@@ -1804,6 +1898,61 @@ test('Processor -> getFieldsFromData uses complete slash-date samples', t => {
     t.equal(field.format, format, `format for ${JSON.stringify(values)}`);
     t.equal(field.type, 'date', 'preserves date type');
   }
+  t.end();
+});
+
+test('Processor -> getFieldsFromData reads day-first and AM/PM date-times', t => {
+  const day = (month, date, hour = 0, minute = 0, second = 0, ms = 0) =>
+    Date.UTC(2016, month - 1, date, hour, minute, second, ms);
+  for (const [values, format, times] of [
+    // Day first, when a day above 12 shows it
+    [
+      ['05/06/2016 10:00:00', null, '17/09/2016 11:30:00'],
+      'D/M/YYYY H:m:s',
+      [day(6, 5, 10), null, day(9, 17, 11, 30)]
+    ],
+    [['17/09/2016T10:00:00'], 'D/M/YYYYTH:m:s', [day(9, 17, 10)]],
+    [['17/09/2016 10:00:00+02:00'], 'D/M/YYYY HH:mm:ssZZ', [day(9, 17, 8)]],
+    // Month first, also when no sample or conflicting samples decide the order
+    [['05/06/2016 10:00', '09/17/2016 11:30'], 'M/D/YYYY H:m', [day(5, 6, 10), day(9, 17, 11, 30)]],
+    [['05/06/2016 10:00', '06/07/2016 11:30'], 'M/D/YYYY H:m', [day(5, 6, 10), day(6, 7, 11, 30)]],
+    [['17/09/2016 10:00', '09/17/2016 11:30'], 'M/D/YYYY H:m', [NaN, day(9, 17, 11, 30)]],
+    // AM and PM in upper case, with or without a space
+    [
+      ['9/17/2016 12:00 AM', '9/17/2016 12:00 PM', '9/17/2016 1:05PM'],
+      'M/D/YYYY h:m a',
+      [day(9, 17), day(9, 17, 12), day(9, 17, 13, 5)]
+    ],
+    [['09/17/2016 10:00:00 PM'], 'M/D/YYYY h:m:s a', [day(9, 17, 22)]],
+    [['17/09/2016 1:05 PM'], 'D/M/YYYY h:m a', [day(9, 17, 13, 5)]],
+    [['2016-09-17 01:05:00.123 PM'], 'YYYY-M-D hh:mm:ss.SSSS a', [day(9, 17, 13, 5, 0, 123)]],
+    // Zoned ISO values keep their offset and milliseconds next to AM and PM
+    [
+      ['2016-09-17 1:05:00 PM', '2016-09-17T02:00:00.125+02:00'],
+      'YYYY-M-D h:m:s a',
+      [day(9, 17, 13, 5), day(9, 17, 0, 0, 0, 125)]
+    ],
+    [
+      ['09/17/2016 13:00', '09/17/2016 1:05 PM'],
+      'M/D/YYYY h:m a',
+      [day(9, 17, 13), day(9, 17, 13, 5)]
+    ]
+  ]) {
+    const [field] = getFieldsFromData(
+      values.map(time => ({time})),
+      ['time']
+    );
+    t.equal(field.type, 'timestamp', `type for ${JSON.stringify(values)}`);
+    t.equal(field.format, format, `format for ${JSON.stringify(values)}`);
+    t.deepEqual(
+      values.map(value => timeToUnixMilli(value, field.format)),
+      times,
+      `times for ${JSON.stringify(values)}`
+    );
+  }
+
+  const [timeOnly] = getFieldsFromData([{time: '1:05 PM'}], ['time']);
+  t.equal(timeOnly.format, 'h:m a', 'reads AM and PM in a time without a date');
   t.end();
 });
 

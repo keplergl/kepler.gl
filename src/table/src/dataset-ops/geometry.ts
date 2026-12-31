@@ -13,6 +13,8 @@ import {parseSync} from '@loaders.gl/core';
 import {WKBLoader, WKTLoader} from '@loaders.gl/wkt';
 import type {Feature, Geometry, Position} from 'geojson';
 
+import {toOrdinate} from './centroid-geometry';
+
 const WKT_PREFIX_RE =
   /^\s*(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\s*[(ZME]/i;
 
@@ -20,8 +22,9 @@ function isLngLat(pos: unknown): pos is Position {
   return (
     Array.isArray(pos) &&
     pos.length >= 2 &&
-    Number.isFinite(Number(pos[0])) &&
-    Number.isFinite(Number(pos[1]))
+    // Number() alone would read null and blank ordinates as 0.
+    Number.isFinite(toOrdinate(pos[0])) &&
+    Number.isFinite(toOrdinate(pos[1]))
   );
 }
 

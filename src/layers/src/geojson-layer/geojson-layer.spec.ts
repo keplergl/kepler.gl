@@ -906,6 +906,30 @@ describe('GeoJsonLayer source revisions', () => {
     }
   );
 
+  test('hides the far walls of 3D polygons, unless their walls can face the other way', () => {
+    const wkb = convertGeometryToWKB({type: 'Polygon', coordinates: polygon(0).coordinates});
+    const column = arrow.vectorFromArray([new Uint8Array(wkb)], new arrow.Binary());
+    const cullMode = (dataset: KeplerTable, enable3d: boolean) => {
+      const layer = layerFor(dataset);
+      layer.updateLayerVisConfig({enable3d});
+      const [rendered] = layer.renderLayer({
+        data: layer.formatLayerData({[dataset.id]: dataset}, {}),
+        gpuFilter: dataset.gpuFilter,
+        interactionConfig: {tooltip: {enabled: false}},
+        mapState: {zoom: 4},
+        visible: true
+      });
+      return (rendered.props as any)._subLayerProps['polygons-fill'].parameters?.cullMode;
+    };
+    expect(cullMode(rowTable(polygon(0)), true)).toBe('back');
+    expect(cullMode(rowTable(polygon(0)), false)).toBeUndefined();
+    const raised = (elevation: number) =>
+      rowTable({type: 'Feature', geometry: polygon(0), properties: {elevation}});
+    expect(cullMode(raised(5), true)).toBe('back');
+    expect(cullMode(raised(-5), true)).toBeUndefined();
+    expect(cullMode(arrowTable(column, GEOARROW_EXTENSIONS.WKB), true)).toBeUndefined();
+  });
+
   test.each([true, false])('defaults Arrow polygon strokes in progressive mode %s', enabled => {
     const config = getApplicationConfig();
     const setting = jest.replaceProperty(config, 'useArrowProgressiveLoading', enabled);

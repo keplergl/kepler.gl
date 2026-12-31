@@ -31,7 +31,8 @@ import {
   suggestSpatialGeo,
   defaultSuitabilityWeights,
   isSuitabilityWeightField,
-  suitabilityDataset
+  suitabilityDataset,
+  centroidsDataset
 } from './dataset-ops';
 
 function makeTable({
@@ -2271,6 +2272,350 @@ describe('dataset-ops engine', () => {
     expect(
       defaultAggregationsForFields([{name: 'geom', type: ALL_FIELD_TYPES.geojson} as any])
     ).toEqual({geom: 'merge'});
+  });
+});
+
+describe('centroids engine', () => {
+  // The WKT loader needs a Response global, which jsdom does not provide.
+  const originalResponse = globalThis.Response;
+  beforeAll(() => {
+    globalThis.Response = Response as any;
+  });
+  afterAll(() => {
+    globalThis.Response = originalResponse;
+  });
+
+  const ring = (...positions: number[][]) => [...positions, positions[0]];
+  const square = ring([0, 0], [10, 0], [10, 10], [0, 10]);
+  const polygon = (...coordinates: number[][][]) => ({type: 'Polygon', coordinates});
+  // About 3 m, and exact when added to a whole number of degrees.
+  const tiny = 2 ** -15;
+  // A box with a vertex about every 7 degrees along its parallels, and none at longitude 0.
+  const denseBox = (west: number, south: number, east: number, north: number) => {
+    const steps = 2 * Math.ceil((east - west) / 14) + 1;
+    const lngs = Array.from({length: steps + 1}, (_, i) => west + ((east - west) * i) / steps);
+    return ring(...lngs.map(lng => [lng, south]), ...lngs.reverse().map(lng => [lng, north]));
+  };
+
+  const centroidsOf = (values: unknown[], type: string = ALL_FIELD_TYPES.geojson) =>
+    centroidsDataset(
+      makeTable({id: 'zones', fields: [{name: 'geom', type}], rows: values.map(v => [v])}),
+      {fieldName: 'geom'}
+    ).data.rows.map(([lat, lng]) => [lng, lat]);
+
+  test.each<[string, unknown, [number, number]]>([
+    ['a square', polygon(square), [5, 5]],
+    ['a clockwise square', polygon([...square].reverse()), [5, 5]],
+    [
+      'an edge with many vertices',
+      polygon(ring([0, 0], [10, 0], [10, 10], [0, 10], [0, 8], [0, 6], [0, 4], [0, 2])),
+      [5, 5]
+    ],
+    // 100 - 16 = 84 of area; the hole pulls the centroid away from its own center at (2, 5)
+    [
+      'a hole with the same winding as the shell',
+      polygon(square, ring([0, 3], [4, 3], [4, 7], [0, 7])),
+      [(100 * 5 - 16 * 2) / 84, 5]
+    ],
+    [
+      'polygons of different sizes',
+      {
+        type: 'MultiPolygon',
+        coordinates: [[square], [ring([20, 0], [25, 0], [25, 10], [20, 10])]]
+      },
+      [(100 * 5 + 50 * 22.5) / 150, 5]
+    ],
+    [
+      'a box across the antimeridian',
+      polygon(ring([178, 0], [-178, 0], [-178, 2], [178, 2])),
+      [180, 1]
+    ],
+    [
+      'parts split at the antimeridian',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [ring([-180, 0], [-174, 0], [-174, 2], [-180, 2])],
+          [ring([178, 0], [180, 0], [180, 2], [178, 2])]
+        ]
+      },
+      [-178, 1]
+    ],
+    ['a world-wide box', polygon(ring([-180, -80], [180, -80], [180, 80], [-180, 80])), [0, 0]],
+    ['a world-wide band with many vertices', polygon(denseBox(-180, -60, 180, 60)), [0, 0]],
+    [
+      'a polar cap closed along the pole',
+      polygon(
+        ring([-180, -90], [-180, -72], [-100, -72], [-30, -72], [50, -72], [180, -72], [180, -90])
+      ),
+      [0, -81]
+    ],
+    [
+      'parts split at the antimeridian beside a part across Greenwich',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [denseBox(30, 50, 180, 70)],
+          [ring([-180, 60], [-170, 60], [-170, 70], [-180, 70])],
+          [ring([-8, 50], [2, 50], [2, 60], [-8, 60])]
+        ]
+      },
+      [(3000 * 105 + 100 * 185 + 100 * -3) / 3200, (3000 * 60 + 100 * 65 + 100 * 55) / 3200]
+    ],
+    [
+      'a box with vertices on both sides of the antimeridian',
+      polygon(
+        ring([178, 0], [180, 0], [-180, 0], [-176, 0], [-176, 2], [-180, 2], [180, 2], [178, 2])
+      ),
+      [-179, 1]
+    ],
+    // 40 - 4 = 36 of area; the hole is centered at -177, which is 183 eastward
+    [
+      'a hole on the other side of the antimeridian',
+      polygon(
+        ring([175, 0], [-175, 0], [-175, 4], [175, 4]),
+        ring([-178, 1], [-176, 1], [-176, 3], [-178, 3])
+      ),
+      [(40 * 180 - 4 * 183) / 36, 2]
+    ],
+    // The band has an area of 7200 around 0; the notch removes 100 around 530 / 3
+    [
+      'a world-wide band with a notch at the antimeridian',
+      polygon(ring([-180, -10], [180, -10], [170, 0], [180, 10], [-180, 10])),
+      [(-100 * (530 / 3)) / 7100, 0]
+    ],
+    [
+      'a box with both 180 and -180 on its edge',
+      polygon(ring([176, 0], [180, 0], [-180, 2], [176, 2])),
+      [178, 1]
+    ],
+    // The widest empty longitudes are not at the antimeridian, but no part reaches it
+    [
+      'distant parts that do not meet at the antimeridian',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [ring([-5, 42], [7, 42], [7, 50], [-5, 50])],
+          [ring([164, -22], [166, -22], [166, -20], [164, -20])],
+          [ring([-150, -18], [-149, -18], [-149, -16], [-150, -16])]
+        ]
+      },
+      [(96 * 1 + 4 * 165 + 2 * -149.5) / 102, (96 * 46 + 4 * -21 + 2 * -17) / 102]
+    ],
+    [
+      'points around the world',
+      {
+        type: 'MultiPoint',
+        coordinates: [
+          [-160, 20],
+          [-74, 40],
+          [0, 50],
+          [140, 35],
+          [150, -35]
+        ]
+      },
+      [56 / 5, 22]
+    ],
+    // Lengths of 360 around 0 and 300 around -50 leave no empty longitude
+    [
+      'lines that cover every longitude',
+      {
+        type: 'MultiLineString',
+        coordinates: [
+          [
+            [-180, 0],
+            [-60, 0],
+            [60, 0],
+            [180, 0]
+          ],
+          [
+            [100, 1],
+            [0, 1],
+            [-100, 1],
+            [160, 1]
+          ]
+        ]
+      },
+      [(300 * -50) / 660, 300 / 660]
+    ],
+    [
+      'a line across the antimeridian',
+      {
+        type: 'LineString',
+        coordinates: [
+          [170, 0],
+          [-170, 0],
+          [-160, 0]
+        ]
+      },
+      [-175, 0]
+    ],
+    [
+      'points around the antimeridian',
+      {
+        type: 'MultiPoint',
+        coordinates: [
+          [170, 0],
+          [-170, 0],
+          [-150, 6]
+        ]
+      },
+      [-170, 2]
+    ],
+    ['a collapsed polygon', polygon(ring([0, 0], [4, 4], [2, 2])), [2, 2]],
+    ['a repeated position', polygon(ring([3, 4], [3, 4], [3, 4])), [3, 4]],
+    [
+      'a line, weighted by length',
+      {
+        type: 'LineString',
+        coordinates: [
+          [0, 0],
+          [9, 0],
+          [10, 0]
+        ]
+      },
+      [5, 0]
+    ],
+    ['a point', {type: 'Point', coordinates: [7, 8, 100]}, [7, 8]],
+    [
+      'a collection, by its polygon only',
+      {
+        type: 'GeometryCollection',
+        geometries: [{type: 'Point', coordinates: [90, 40]}, polygon(square)]
+      },
+      [5, 5]
+    ],
+    [
+      'a wide polygon, whatever the ignored point beside it',
+      {
+        type: 'GeometryCollection',
+        geometries: [
+          polygon(ring([-100, 0], [60, 0], [60, 10], [-100, 10])),
+          {type: 'Point', coordinates: [175, 0]}
+        ]
+      },
+      [-20, 5]
+    ],
+    [
+      'a tiny polygon far from an ignored point',
+      {
+        type: 'GeometryCollection',
+        geometries: [
+          polygon(ring([0, 0], [tiny, 0], [0, tiny])),
+          {type: 'Point', coordinates: [100, 70]}
+        ]
+      },
+      [tiny / 3, tiny / 3]
+    ],
+    [
+      'tiny polygons far from each other',
+      {
+        type: 'MultiPolygon',
+        coordinates: [
+          [ring([0, 0], [tiny, 0], [0, tiny])],
+          [ring([100, 70], [100 + tiny, 70], [100, 70 + tiny])]
+        ]
+      },
+      [50 + tiny / 3, 35 + tiny / 3]
+    ],
+    ['a feature', {type: 'Feature', properties: {}, geometry: polygon(square)}, [5, 5]],
+    ['WKT', 'POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))', [5, 5]],
+    ['WKB', new Uint8Array(convertGeometryToWKB(polygon(square) as any)), [5, 5]]
+  ])('finds the centroid of %s', (_, geometry, expected) => {
+    const [[lng, lat]] = centroidsOf([geometry]);
+    expect(lng).toBeCloseTo(expected[0], 9);
+    expect(lat).toBeCloseTo(expected[1], 9);
+  });
+
+  test('keeps precision for a building-sized polygon', () => {
+    const [x, y, d] = [-122.4194, 37.7749, 1e-5];
+    const [[lng, lat]] = centroidsOf([
+      polygon(ring([x, y], [x + d, y], [x + d, y + d], [x, y + d]))
+    ]);
+    expect(lng).toBeCloseTo(x + d / 2, 10);
+    expect(lat).toBeCloseTo(y + d / 2, 10);
+  });
+
+  test('keeps rows without a usable geometry and does not place them at 0, 0', () => {
+    expect(
+      centroidsOf([
+        polygon(square),
+        null,
+        '',
+        'not geometry',
+        {type: 'Polygon', coordinates: []},
+        {type: 'Point', coordinates: [null, null]},
+        [null, null],
+        ['', ''],
+        '[null, null]',
+        {type: 'GeometryCollection', geometries: []}
+      ])
+    ).toEqual([[5, 5], ...Array(9).fill([null, null])]);
+  });
+
+  const zones = () =>
+    makeTable({
+      id: 'zones',
+      fields: [
+        {name: 'name', type: ALL_FIELD_TYPES.string},
+        {name: 'geom', type: ALL_FIELD_TYPES.geojson},
+        {name: 'pop', type: ALL_FIELD_TYPES.integer}
+      ],
+      rows: [['a', polygon(square), 3]]
+    });
+
+  test('replaces the geometry with coordinate columns and keeps the other columns', () => {
+    const result = centroidsDataset(zones(), {
+      fieldName: 'geom',
+      resultId: 'zones-centroids',
+      operationId: 'ce-1'
+    });
+
+    expect(result.info.id).toBe('zones-centroids');
+    expect(result.metadata.derivedDataset).toEqual({
+      type: 'centroids',
+      sourceDataIds: ['zones'],
+      operationId: 'ce-1'
+    });
+    expect(result.data.fields.map(({name, type}) => [name, type])).toEqual([
+      ['centroid_lat', 'real'],
+      ['centroid_lng', 'real'],
+      ['name', 'string'],
+      ['pop', 'integer']
+    ]);
+    expect(result.data.rows).toEqual([[5, 5, 'a', 3]]);
+  });
+
+  test('includes the geometry only when it is selected', () => {
+    const result = centroidsDataset(zones(), {fieldName: 'geom', columns: ['geom']});
+    expect(result.data.rows).toEqual([[5, 5, polygon(square)]]);
+  });
+
+  test('renames both coordinates when either name is taken', () => {
+    const table = makeTable({
+      id: 'zones',
+      fields: [
+        {name: 'Centroid_Lng', type: ALL_FIELD_TYPES.real},
+        {name: 'geom', type: ALL_FIELD_TYPES.geojson}
+      ],
+      rows: [[1, polygon(square)]]
+    });
+    const result = centroidsDataset(table, {fieldName: 'geom'});
+    expect(result.data.fields.map(field => field.name)).toEqual([
+      'centroid_1_lat',
+      'centroid_1_lng',
+      'Centroid_Lng'
+    ]);
+  });
+
+  test('rejects columns that cannot produce a centroid', () => {
+    expect(() => centroidsDataset(zones(), {fieldName: 'nope'})).toThrow(
+      'Geometry column "nope" was not found'
+    );
+    expect(() => centroidsDataset(zones(), {fieldName: 'name'})).toThrow(
+      'Column "name" does not contain geometry'
+    );
+    expect(() => centroidsOf([null, 'bad'])).toThrow('Column "geom" has no valid geometry');
   });
 });
 

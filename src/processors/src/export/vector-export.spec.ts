@@ -972,6 +972,125 @@ describe('dataset export', () => {
     expect(geo.columns.geometry.geometry_types).toEqual([]);
   });
 
+  test.each<{
+    name: string;
+    geometries: (Geometry | null)[];
+    expectedGeometries?: (Geometry | null)[];
+    expectedTypes: string[];
+  }>([
+    {
+      name: '3D Point, LineString and Polygon',
+      geometries: [
+        {type: 'Point', coordinates: [1, 2, 100]},
+        {
+          type: 'LineString',
+          coordinates: [
+            [1, 2, 0],
+            [3, 4, -50.5]
+          ]
+        },
+        {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [0, 0, 10],
+              [10, 0, 20],
+              [10, 10, 30],
+              [0, 0, 10]
+            ]
+          ]
+        }
+      ],
+      expectedTypes: ['Point Z', 'LineString Z', 'Polygon Z']
+    },
+    {
+      name: 'mixed 2D and 3D rows with a null geometry',
+      geometries: [
+        {type: 'Point', coordinates: [1, 2]},
+        null,
+        {type: 'Point', coordinates: [3, 4, 100]},
+        {type: 'Point', coordinates: [5, 6, 200]}
+      ],
+      expectedTypes: ['Point', 'Point Z']
+    },
+    {
+      name: 'a LineString that misses one altitude',
+      geometries: [
+        {
+          type: 'LineString',
+          coordinates: [
+            [1, 2],
+            [3, 4, 100]
+          ]
+        }
+      ],
+      expectedGeometries: [
+        {
+          type: 'LineString',
+          coordinates: [
+            [1, 2, 0],
+            [3, 4, 100]
+          ]
+        }
+      ],
+      expectedTypes: ['LineString Z']
+    }
+  ])(
+    'keeps GeoParquet altitude for $name',
+    async ({geometries, expectedGeometries = geometries, expectedTypes}) => {
+      const original = JSON.parse(JSON.stringify(geometries));
+      const exported = await encodeDatasetExport({
+        data: createDataContainer(geometries.map(geometry => [geometry])),
+        fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}] as Field[],
+        dataType: EXPORT_DATA_TYPE.GEOPARQUET,
+        layerName: 'altitude'
+      });
+      const {readParquet} = jest.requireActual<typeof import('parquet-wasm')>('parquet-wasm/node');
+      const table = tableFromIPC(readParquet(exported.data as Uint8Array).intoIPCStream());
+      const geo = JSON.parse(table.schema.metadata.get('geo') ?? '{}');
+      expect(geo.columns.geometry.geometry_types).toEqual(expectedTypes);
+
+      // Read the file back the way the Parquet import does.
+      const imported = processArrowTable({shape: 'arrow-table', data: table});
+      if (!imported) throw new Error('Parquet import failed');
+      const dataset = new KeplerTable({color: [1, 2, 3]});
+      await dataset.importData({data: imported});
+      const {features} = datasetToFeatureCollection(dataset.dataContainer, dataset.fields);
+      expect(features.map(({geometry}) => geometry)).toEqual(expectedGeometries);
+      expect(geometries).toEqual(original);
+    }
+  );
+
+  test('writes 2D WKB and metadata for GeoParquet data without altitude', async () => {
+    const geometries: Geometry[] = [
+      {type: 'Point', coordinates: [1, 2]},
+      {
+        type: 'LineString',
+        coordinates: [
+          [1, 2],
+          [3, 4]
+        ]
+      }
+    ];
+    const exported = await encodeDatasetExport({
+      data: createDataContainer(geometries.map(geometry => [geometry])),
+      fields: [{name: '_geojson', type: ALL_FIELD_TYPES.geojson}] as Field[],
+      dataType: EXPORT_DATA_TYPE.GEOPARQUET,
+      layerName: 'flat'
+    });
+    const {readParquet} = jest.requireActual<typeof import('parquet-wasm')>('parquet-wasm/node');
+    const table = tableFromIPC(readParquet(exported.data as Uint8Array).intoIPCStream());
+
+    expect(table.getChild('geometry')?.toArray()).toEqual(
+      geometries.map(geometry => new Uint8Array(convertGeometryToWKB(geometry)))
+    );
+    expect(JSON.parse(table.schema.metadata.get('geo') ?? '{}')).toEqual({
+      version: '1.1.0',
+      primary_column: 'geometry',
+      columns: {geometry: {encoding: 'WKB', geometry_types: ['Point', 'LineString']}}
+    });
+  });
+
   test('writes geoparquet string columns the importer can read', async () => {
     const geoparquet = await encodeDatasetExport({
       data: container(),
@@ -1492,6 +1611,69 @@ describe('geometry export fidelity', () => {
       expect(shp.getInt32(104)).toBe(10); // 20-byte XY record
     }
   });
+
+  test.each([
+    {encoding: 'geoarrow.wkb', type: 'Point', layout: 'xym'},
+    {encoding: 'geoarrow.wkb', type: 'LineString', layout: 'xym'},
+    {encoding: 'geoarrow.wkb', type: 'LineString', layout: 'xyzm'},
+    {encoding: 'geoarrow.point', type: 'Point', layout: 'xym'},
+    {encoding: 'geoarrow.point', type: 'Point', layout: 'xyz'},
+    {encoding: 'geoarrow.linestring', type: 'LineString', layout: 'xym'},
+    {encoding: 'geoarrow.linestring', type: 'LineString', layout: 'xyz'},
+    {encoding: 'hex WKB', type: 'Point', layout: 'xym'}
+  ])(
+    'GeoParquet omits measures from $encoding $layout $type input',
+    async ({encoding, type, layout}) => {
+      const hasZ = layout.includes('z');
+      const hasM = layout.includes('m');
+      const path = [
+        [12, 34, 78, 56],
+        [13, 35, 79, 57]
+      ];
+      const geometryOf = (positions: number[][]) =>
+        ({type, coordinates: type === 'Point' ? positions[0] : positions} as Geometry);
+      const wkb = new Uint8Array(convertGeometryToWKB(geometryOf(path), {hasZ, hasM}));
+      let data;
+      if (encoding === 'hex WKB') {
+        data = processRowObject([{geometry: Buffer.from(wkb).toString('hex')}]);
+      } else {
+        const positions = path.map(([x, y, z, m]) => [x, y, hasZ ? z : m]);
+        const positionType = new arrow.FixedSizeList(
+          3,
+          new arrow.Field(layout, new arrow.Float64())
+        );
+        const columns: Record<string, () => arrow.Vector> = {
+          'geoarrow.wkb': () => arrow.vectorFromArray([wkb], new arrow.Binary()),
+          'geoarrow.point': () => arrow.vectorFromArray([positions[0]], positionType),
+          'geoarrow.linestring': () =>
+            arrow.vectorFromArray(
+              [positions],
+              new arrow.List(new arrow.Field('vertices', positionType))
+            )
+        };
+        const table = new arrow.Table({geometry: columns[encoding]()});
+        table.schema.fields[0].metadata.set('ARROW:extension:name', encoding);
+        data = processArrowTable({shape: 'arrow-table', data: table} as any);
+      }
+      if (!data) throw new Error('Geometry import failed');
+      const dataset = new KeplerTable({color: [1, 2, 3]});
+      await dataset.importData({data});
+
+      const exported = await encodeDatasetExport({
+        data: dataset.dataContainer,
+        fields: dataset.fields,
+        dataType: EXPORT_DATA_TYPE.GEOPARQUET,
+        layerName: 'measures'
+      });
+      const {readParquet} = jest.requireActual<typeof import('parquet-wasm')>('parquet-wasm/node');
+      const result = tableFromIPC(readParquet(exported.data as Uint8Array).intoIPCStream());
+      const geo = JSON.parse(result.schema.metadata.get('geo') ?? '{}');
+      expect(geo.columns.geometry.geometry_types).toEqual([hasZ ? `${type} Z` : type]);
+      expect(result.getChild('geometry')?.get(0)).toEqual(
+        new Uint8Array(convertGeometryToWKB(geometryOf(path), {hasZ}))
+      );
+    }
+  );
 
   test('Shapefile keeps null records and their SHX entries in PointZ output', () => {
     const parts = writeShapefile(

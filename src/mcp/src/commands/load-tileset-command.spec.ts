@@ -119,6 +119,44 @@ it.each([
   if (type === 'bitmap') expect(payload.datasets[0].metadata.bounds).toEqual([-10, -10, 10, 10]);
 });
 
+it.each([
+  ['missing', () => (getMVTMetadata as jest.Mock).mockResolvedValue(null)],
+  ['unreadable', () => (getMVTMetadata as jest.Mock).mockRejectedValue(new Error('Bad JSON'))]
+])('imports vector tiles with %s metadata, but not PMTiles', async (_name, failMetadata) => {
+  failMetadata();
+  const {dispatch, execute} = setup();
+  const url = 'https://example.com/{z}/{x}/{y}.pbf';
+  const result = await execute({datasetName: 'Roads', type: 'vectorTile', url});
+  expect(result).toMatchObject({
+    success: true,
+    data: {fields: [], warning: expect.stringContaining('metadata')}
+  });
+  const {metadata} = dispatch.mock.calls[0][0].payload.datasets[0];
+  expect(metadata).toMatchObject({tilesetDataUrl: url});
+  expect(metadata).not.toHaveProperty('tilesetMetadataUrl');
+
+  dispatch.mockClear();
+  (PMTilesSource.createDataSource as jest.Mock).mockReturnValue({metadata: Promise.resolve(null)});
+  const archive = {datasetName: 'Roads', type: 'vectorTile', url: 'https://example.com/a.pmtiles'};
+  expect((await execute(archive)).success).toBe(false);
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it('keeps the host elevation source with raster datasets', async () => {
+  const rasterElevationSource = {url: 'https://example.com/dem/{z}/{x}/{y}.png'};
+  (getApplicationConfig as jest.Mock).mockReturnValue({
+    ...appConfig,
+    rasterServerUrls: ['https://example.com/titiler'],
+    rasterElevationSource
+  });
+  const {dispatch, execute} = setup();
+  const args = {datasetName: 'STAC', type: 'rasterTile', url: 'https://example.com/data'};
+  expect(await execute(args)).toMatchObject({success: true});
+  expect(dispatch.mock.calls[0][0].payload.datasets[0].metadata).toMatchObject({
+    rasterElevationSource
+  });
+});
+
 it('validates 3D Tiles metadata before dispatch', async () => {
   const {execute, dispatch} = setup();
   const args = {datasetName: 'Buildings', type: 'tile3d', url: 'https://example.com/tileset.json'};

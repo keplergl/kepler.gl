@@ -284,16 +284,19 @@ import {
 import {getPropValueToMerger, hasPropsToMerge} from './merger-handler';
 import {mergeDatasetsByOrder} from './vis-state-merger';
 import {
+  addCentroidsUpdater,
   addGroupByUpdater,
   addJoinUpdater,
   addSpatialJoinUpdater,
   addSuitabilityUpdater,
+  executeCentroids,
   executeGroupBy,
   executeJoin,
   executeSpatialJoin,
   executeSuitability,
   removeDatasetOpUpdater,
   removeOpsForDatasets,
+  setCentroidsConfigUpdater,
   setGroupByConfigUpdater,
   setJoinConfigUpdater,
   setSpatialJoinConfigUpdater,
@@ -476,6 +479,7 @@ export const INITIAL_VIS_STATE: VisState = {
   groupBys: [],
   joins: [],
   suitabilities: [],
+  centroids: [],
 
   // effects
   effects: [],
@@ -8574,12 +8578,22 @@ export function runSuitabilityUpdater(
   return proto ? applyDerivedProtoDataset(nextState, proto) : nextState;
 }
 
+export function runCentroidsUpdater(
+  state: VisState,
+  action: VisStateActions.RunCentroidsUpdaterAction
+): VisState {
+  const {state: nextState, proto} = executeCentroids(state, action);
+  return proto ? applyDerivedProtoDataset(nextState, proto) : nextState;
+}
+
 export {
+  addCentroidsUpdater,
   addGroupByUpdater,
   addJoinUpdater,
   addSpatialJoinUpdater,
   addSuitabilityUpdater,
   removeDatasetOpUpdater,
+  setCentroidsConfigUpdater,
   setGroupByConfigUpdater,
   setJoinConfigUpdater,
   setSpatialJoinConfigUpdater,

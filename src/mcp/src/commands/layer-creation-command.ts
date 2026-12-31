@@ -10,7 +10,7 @@ import {
   FIELD_OPTS,
   GEOJSON_FIELDS
 } from '@kepler.gl/constants';
-import {KeplerGlLayers, LayerClasses} from '@kepler.gl/layers';
+import {COLUMN_MODE_GEOJSON, KeplerGlLayers, LayerClasses} from '@kepler.gl/layers';
 import type KeplerTable from '@kepler.gl/table';
 import type {Datasets} from '@kepler.gl/table';
 import {findDefaultLayer, findMapBounds} from '@kepler.gl/reducers';
@@ -183,6 +183,18 @@ function buildGeojsonLayer(dataset: KeplerTable, geometryColumn: string) {
     throw new Error(`Column "${geometryColumn}" does not contain supported geometry.`);
   }
   return layer;
+}
+
+/** Points at the point geometries of a column, or at the centroids of its lines and polygons. */
+function buildGeometryPointLayer(dataset: KeplerTable, geometryColumn: string) {
+  const {columns} = buildGeojsonLayer(dataset, geometryColumn).config;
+  const layer = new KeplerGlLayers.PointLayer({
+    id: uniqueLayerId(),
+    dataId: dataset.id,
+    columnMode: COLUMN_MODE_GEOJSON,
+    columns: {geojson: columns.geojson}
+  });
+  return layer.setInitialLayerConfig(dataset);
 }
 
 const additionalLayerTypes = [
@@ -638,7 +650,9 @@ COLOR MAPPING:
 - If the user doesn't specify colors, omit colorBy/colorMap — kepler.gl applies its default color range automatically
 
 For geojson datasets:
-- Use geometryColumn: '_geojson' and layerType: 'geojson' even for point collections
+- Use geometryColumn: '_geojson' and layerType: 'geojson' to draw the geometries themselves
+- Use geometryColumn: '_geojson' and layerType: 'point' for point styling such as radius by
+  field, glow or neighbors. Lines and polygons are drawn at their centroid.
 `,
     metadata: {readOnly: false, riskLevel: 'medium', idempotent: false},
     inputSchema: z.object({
@@ -650,7 +664,7 @@ For geojson datasets:
       geometryColumn: z
         .string()
         .optional()
-        .describe('Geometry field for GeoJSON, contour or Voronoi.'),
+        .describe('Geometry field for GeoJSON, point, contour or Voronoi.'),
       columns: explicitColumns
         .optional()
         .describe(
@@ -811,6 +825,13 @@ For geojson datasets:
         // one of three modes), so it does not go through guessDefaultLayer —
         // that path only auto-detects the u/v case and would ignore explicit
         // column names.
+        if (
+          layerType === 'point' &&
+          geometryColumn !== undefined &&
+          (latitudeColumn !== undefined || longitudeColumn !== undefined)
+        ) {
+          throw new Error('Choose geometry or latitude/longitude columns.');
+        }
         const layer = additionalLayerTypes.includes(layerType as any)
           ? buildAdditionalLayer(dataset, layerType, args)
           : layerType === 'contour' || layerType === 'voronoi'
@@ -821,6 +842,8 @@ For geojson datasets:
           ? buildFlowFieldLayer(dataset, {latitudeColumn, longitudeColumn}, flowField)
           : layerType === 'point' && (latitudeColumn !== undefined || longitudeColumn !== undefined)
           ? buildPointLayer(dataset, latitudeColumn, longitudeColumn)
+          : layerType === 'point' && geometryColumn !== undefined
+          ? buildGeometryPointLayer(dataset, geometryColumn)
           : layerType === 'geojson' && geometryColumn !== undefined
           ? buildGeojsonLayer(dataset, geometryColumn)
           : guessDefaultLayer(dataset, layerType, {countColumn});

@@ -22,7 +22,7 @@ import {
   MapStateActions,
   UIStateActions
 } from '@kepler.gl/actions';
-import {Datasets, GroupByOp, JoinOp, SuitabilityOp} from '@kepler.gl/table';
+import {CentroidsOp, Datasets, GroupByOp, JoinOp, SuitabilityOp} from '@kepler.gl/table';
 
 export type BaseComponentProps = PropsWithChildren<HTMLAttributes<unknown>>;
 
@@ -54,6 +54,7 @@ export type SidePanelProps = {
   datasets: Datasets;
   groupBys?: GroupByOp[];
   suitabilities?: SuitabilityOp[];
+  centroids?: CentroidsOp[];
   joins?: JoinOp[];
   uiStateActions: typeof UIStateActions;
   visStateActions: typeof VisStateActions;

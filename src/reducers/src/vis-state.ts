@@ -263,6 +263,9 @@ const actionHandler = {
   [ActionTypes.ADD_SUITABILITY]: visStateUpdaters.addSuitabilityUpdater,
   [ActionTypes.SET_SUITABILITY_CONFIG]: visStateUpdaters.setSuitabilityConfigUpdater,
   [ActionTypes.RUN_SUITABILITY]: visStateUpdaters.runSuitabilityUpdater,
+  [ActionTypes.ADD_CENTROIDS]: visStateUpdaters.addCentroidsUpdater,
+  [ActionTypes.SET_CENTROIDS_CONFIG]: visStateUpdaters.setCentroidsConfigUpdater,
+  [ActionTypes.RUN_CENTROIDS]: visStateUpdaters.runCentroidsUpdater,
   [ActionTypes.REMOVE_DATASET_OP]: visStateUpdaters.removeDatasetOpUpdater
 };
 

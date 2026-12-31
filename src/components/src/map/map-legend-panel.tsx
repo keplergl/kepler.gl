@@ -146,12 +146,13 @@ const StyledFixedLegendContent = styled.div<{$contentHeight?: number}>`
     ${props => (props.$contentHeight ? `height: ${props.$contentHeight}px;` : '')};
   }
 
-  /* Hide scrollbars in export to avoid OS default styling differences */
-  .styled-color-legend {
+  /* An exported image cannot scroll. Rounded sizes in the image also give rows that fit
+     a scrollbar, so hide the scrollbars of every element and not only of color legends. */
+  * {
     -ms-overflow-style: none; /* IE and old Edge */
     scrollbar-width: none; /* Firefox */
   }
-  .styled-color-legend::-webkit-scrollbar {
+  *::-webkit-scrollbar {
     width: 0 !important; /* Chrome, Safari, new Edge */
     height: 0 !important;
   }

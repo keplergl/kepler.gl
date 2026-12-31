@@ -115,6 +115,7 @@ export type DatasetTitleProps = {
   addJoin?: ActionHandler<typeof VisStateActions.addJoin>;
   addSpatialJoin?: ActionHandler<typeof VisStateActions.addSpatialJoin>;
   addSuitability?: ActionHandler<typeof VisStateActions.addSuitability>;
+  addCentroids?: ActionHandler<typeof VisStateActions.addCentroids>;
   renameDataset?: ActionHandler<typeof VisStateActions.renameDataset>;
   replaceDataset?: ActionHandler<typeof openReplaceDatasetModal>;
 };
@@ -186,6 +187,7 @@ export default function DatasetTitleFactory(
     addJoin,
     addSpatialJoin,
     addSuitability,
+    addCentroids,
     renameDataset,
     replaceDataset
   }) => {
@@ -321,6 +323,7 @@ export default function DatasetTitleFactory(
               addJoin={addJoin}
               addSpatialJoin={addSpatialJoin}
               addSuitability={addSuitability}
+              addCentroids={addCentroids}
               replaceDataset={replaceDataset}
               onRename={renameDataset && !dataset.disableDataOperation ? startRename : undefined}
               toggleRef={menuToggle}

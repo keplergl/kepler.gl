@@ -3,14 +3,17 @@
 
 import {generateHashId} from '@kepler.gl/common-utils';
 import {
+  centroidsDataset,
   defaultAggregationsForFields,
   defaultSuitabilityWeights,
   groupByDataset,
+  isCentroidGeometryField,
   isTabularDatasetForOps,
   joinDatasets,
   spatialJoinDatasets,
   suggestSpatialGeo,
   suitabilityDataset,
+  CentroidsOp,
   DEFAULT_SUITABILITY_SCORE_FIELD,
   GroupByOp,
   JoinOp,
@@ -49,6 +52,10 @@ function defaultSuitabilityLabel(): string {
   return `suitability-${randomTwoDigitSuffix()}`;
 }
 
+function defaultCentroidsLabel(): string {
+  return `centroids-${randomTwoDigitSuffix()}`;
+}
+
 export function addGroupByUpdater(
   state: VisState,
   action: VisStateActions.AddGroupByUpdaterAction
@@ -73,7 +80,8 @@ export function addGroupByUpdater(
     ...state,
     groupBys: [...deactivateOps(state.groupBys), op],
     joins: deactivateOps(state.joins),
-    suitabilities: deactivateOps(state.suitabilities)
+    suitabilities: deactivateOps(state.suitabilities),
+    centroids: deactivateOps(state.centroids)
   };
 }
 
@@ -162,7 +170,8 @@ export function addJoinUpdater(
     ...state,
     joins: [...deactivateOps(state.joins), op],
     groupBys: deactivateOps(state.groupBys),
-    suitabilities: deactivateOps(state.suitabilities)
+    suitabilities: deactivateOps(state.suitabilities),
+    centroids: deactivateOps(state.centroids)
   };
 }
 
@@ -304,7 +313,8 @@ export function addSuitabilityUpdater(
     ...state,
     suitabilities: [...deactivateOps(state.suitabilities), op],
     groupBys: deactivateOps(state.groupBys),
-    joins: deactivateOps(state.joins)
+    joins: deactivateOps(state.joins),
+    centroids: deactivateOps(state.centroids)
   };
 }
 
@@ -365,6 +375,84 @@ export function executeSuitability(
   }
 }
 
+export function addCentroidsUpdater(
+  state: VisState,
+  action: VisStateActions.AddCentroidsUpdaterAction
+): VisState {
+  const dataset = state.datasets[action.dataId];
+  if (!isTabularDatasetForOps(dataset)) {
+    return state;
+  }
+  const op: CentroidsOp = {
+    id: generateHashId(6),
+    dataId: action.dataId,
+    fieldName: dataset.fields.find(isCentroidGeometryField)?.name ?? null,
+    resultId: generateHashId(6),
+    resultLabel: defaultCentroidsLabel(),
+    isConfigActive: true,
+    error: null
+  };
+  return {
+    ...state,
+    centroids: [...deactivateOps(state.centroids), op],
+    groupBys: deactivateOps(state.groupBys),
+    joins: deactivateOps(state.joins),
+    suitabilities: deactivateOps(state.suitabilities)
+  };
+}
+
+export function setCentroidsConfigUpdater(
+  state: VisState,
+  action: VisStateActions.SetCentroidsConfigUpdaterAction
+): VisState {
+  return {
+    ...state,
+    centroids: state.centroids.map(op =>
+      op.id === action.id ? {...op, ...action.config, error: action.config.error ?? null} : op
+    )
+  };
+}
+
+export function executeCentroids(
+  state: VisState,
+  action: VisStateActions.RunCentroidsUpdaterAction
+): DerivedDatasetOpResult {
+  const op = state.centroids.find(item => item.id === action.id);
+  const dataset = op ? state.datasets[op.dataId] : undefined;
+  if (!op || !dataset || !op.fieldName) {
+    return {
+      state: setCentroidsConfigUpdater(state, {
+        id: action.id,
+        config: {error: 'Select a geometry column'}
+      })
+    };
+  }
+
+  try {
+    const proto = centroidsDataset(dataset, {
+      fieldName: op.fieldName,
+      columns: op.columns,
+      label: op.resultLabel,
+      resultId: op.resultId,
+      operationId: op.id
+    });
+    return {
+      state: {
+        ...state,
+        centroids: state.centroids.filter(item => item.id !== op.id)
+      },
+      proto
+    };
+  } catch (error) {
+    return {
+      state: setCentroidsConfigUpdater(state, {
+        id: action.id,
+        config: {error: error instanceof Error ? error.message : String(error)}
+      })
+    };
+  }
+}
+
 export function removeDatasetOpUpdater(
   state: VisState,
   action: VisStateActions.RemoveDatasetOpUpdaterAction
@@ -373,7 +461,8 @@ export function removeDatasetOpUpdater(
     ...state,
     groupBys: state.groupBys.filter(op => op.id !== action.id),
     joins: state.joins.filter(op => op.id !== action.id),
-    suitabilities: state.suitabilities.filter(op => op.id !== action.id)
+    suitabilities: state.suitabilities.filter(op => op.id !== action.id),
+    centroids: state.centroids.filter(op => op.id !== action.id)
   };
 }
 
@@ -388,6 +477,7 @@ export function removeOpsForDatasets(state: VisState, dataIds: string[]): VisSta
         !(op.rightDataId && ids.has(op.rightDataId)) &&
         !ids.has(op.resultId)
     ),
-    suitabilities: state.suitabilities.filter(op => !ids.has(op.dataId) && !ids.has(op.resultId))
+    suitabilities: state.suitabilities.filter(op => !ids.has(op.dataId) && !ids.has(op.resultId)),
+    centroids: state.centroids.filter(op => !ids.has(op.dataId) && !ids.has(op.resultId))
   };
 }

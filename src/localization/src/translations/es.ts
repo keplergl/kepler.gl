@@ -100,6 +100,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'Panel lateral',
     panels: {
       layer: 'Capas',
       filter: 'Filtros',
@@ -760,6 +761,11 @@ export default {
       countUnique: 'Únicos',
       merge: 'Combinar'
     },
+    centroids: 'Polígonos a centroides',
+    centroidsHelp:
+      'Crea un punto por fila en el centroide de su geometría. El resultado se añade como un nuevo conjunto de datos con columnas de latitud y longitud.',
+    centroidsGeometryHelp:
+      'Columna con las formas que se convertirán. Los polígonos usan su centro de área, que puede quedar fuera de una forma cóncava. Las filas sin una geometría válida conservan coordenadas vacías.',
     suitability: 'Análisis de idoneidad',
     suitabilityHelp:
       'Clasifica las filas mediante una combinación ponderada de columnas numéricas. El resultado se añade como un nuevo conjunto de datos con una columna de puntuación. Cuando es posible, la nueva capa se colorea según esa columna.',

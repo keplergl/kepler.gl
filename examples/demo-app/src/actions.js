@@ -14,6 +14,11 @@ import {
   LOADING_SAMPLE_LIST_ERROR_MESSAGE,
   getMapConfigUrl
 } from './constants/default-settings';
+import {isDuckDbEnabled, keepDuckDbParam} from './utils/duckdb-mode';
+
+// GeoJSON trips store time as the 4th coordinate, which DuckDB geometry drops, so this sample
+// loads without its animation.
+const SAMPLES_HIDDEN_IN_DUCKDB = ['world_flights'];
 
 // CONSTANTS
 export const INIT = 'INIT';
@@ -83,9 +88,9 @@ export function setLoadingMapStatus(isMapLoading) {
 export function onExportFileSuccess({provider, options}) {
   return () => {
     if (options.isPublic && provider.getShareUrl) {
-      window.history.pushState(null, '', provider.getShareUrl(false));
+      window.history.pushState(null, '', keepDuckDbParam(provider.getShareUrl(false)));
     } else if (!options.isPublic && provider.getMapUrl) {
-      window.history.pushState(null, '', provider.getMapUrl(false));
+      window.history.pushState(null, '', keepDuckDbParam(provider.getMapUrl(false)));
     }
   };
 }
@@ -95,7 +100,7 @@ export function onLoadCloudMapSuccess({provider, loadParams}) {
     const mapUrl = provider?.getMapUrl(loadParams);
     if (mapUrl) {
       const url = `/demo/map/${provider.name}?path=${mapUrl}`;
-      window.history.pushState(null, '', url);
+      window.history.pushState(null, '', keepDuckDbParam(url));
     }
   };
 }
@@ -299,7 +304,13 @@ export function loadSampleConfigurations(sampleMapId = null) {
         }
       })
       .then(samples => {
-        dispatch(loadMapSampleFile(samples));
+        dispatch(
+          loadMapSampleFile(
+            isDuckDbEnabled()
+              ? samples.filter(s => !SAMPLES_HIDDEN_IN_DUCKDB.includes(s.id))
+              : samples
+          )
+        );
         // Load the specified map
         const map = sampleMapId && samples.find(s => s.id === sampleMapId);
         if (map) {

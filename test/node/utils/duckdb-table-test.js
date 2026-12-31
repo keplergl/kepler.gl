@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import path from 'path';
 import test from 'tape';
 import * as arrow from 'apache-arrow';
+import * as duckdb from '@duckdb/duckdb-wasm/dist/duckdb-node-blocking.cjs';
+import Console from 'global/console';
 import {ActionTypes, replaceDataInMap, VisStateActions} from '@kepler.gl/actions';
 import {processCsvData, processKeplerglJSON} from '@kepler.gl/processors';
 import {INITIAL_VIS_STATE, keplerGlReducerCore, visStateReducer} from '@kepler.gl/reducers';
@@ -13,6 +16,10 @@ import {
   KeplerGlDuckDbTable,
   restoreGeoarrowMetadata
 } from '../../../src/duckdb/src/table/duckdb-table';
+import {
+  processCsvRowObject,
+  processKeplerglJSONforDuckDb
+} from '../../../src/duckdb/src/processors/data-processor';
 
 const importRowData = (data, {db, c}) =>
   KeplerGlDuckDbTable.prototype.importRowData.call(
@@ -1325,5 +1332,195 @@ test('KeplerGlDuckDbTable -> Arrow import keeps multipoint and multilinestring c
     ],
     'reads the geometry types saved before the import'
   );
+  t.end();
+});
+
+let duckDbAdapter;
+
+/** A real in-memory DuckDB, because mocks can't tell which values it is able to read. */
+async function getDuckDb() {
+  if (!duckDbAdapter) {
+    const dist = path.dirname(require.resolve('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm'));
+    const bundle = name => ({mainModule: path.join(dist, `duckdb-${name}.wasm`), mainWorker: ''});
+    const db = await duckdb.createDuckDB(
+      {mvp: bundle('mvp'), eh: bundle('eh')},
+      new duckdb.VoidLogger(),
+      duckdb.NODE_RUNTIME
+    );
+    await db.instantiate(() => undefined);
+    duckDbAdapter = {
+      registerFileText: async (name, text) => db.registerFileText(name, text),
+      connect: async () => {
+        const c = db.connect();
+        return {query: async sql => c.query(sql), close: async () => c.close()};
+      }
+    };
+  }
+  return duckDbAdapter;
+}
+
+/** Load data into DuckDB and return the values of its first column and the logged warnings. */
+async function loadFirstColumn(getData, format = 'row') {
+  const originalWarn = Console.warn;
+  const warnings = [];
+  Console.warn = message => warnings.push(message);
+  try {
+    return await withDatabase(await getDuckDb(), async () => {
+      const table = new KeplerGlDuckDbTable({
+        info: {id: 'csv-values', label: 'CSV values'},
+        metadata: {format}
+      });
+      const {cols} = await table.createTableAndGetArrow(await getData());
+      await table.dispose();
+      return {values: Array.from(cols[0]), warnings};
+    });
+  } finally {
+    Console.warn = originalWarn;
+  }
+}
+
+const loadCsvColumn = values =>
+  loadFirstColumn(() => processCsvRowObject(values.map((value, i) => ({value, i: String(i)}))));
+
+const repeat = (value, count = 60) => Array.from({length: count}, () => value);
+
+test('KeplerGlDuckDbTable -> loads CSV dates in the format of their field', async t => {
+  const sep17 = Date.UTC(2016, 8, 17);
+  const oct5 = Date.UTC(2016, 9, 5);
+  const cases = [
+    ['US dates', ['09/17/2016', null, '10/05/2016'], [sep17, null, oct5]],
+    ['US dates with a two-digit year', ['9/17/16', '10/5/16'], [sep17, oct5]],
+    ['day-first dates', ['05/10/2016', '17/09/2016'], [oct5, sep17]],
+    ['ISO dates', ['2016-09-17', '2016-10-05'], [sep17, oct5]],
+    ['year-first dates with slashes', ['2016/09/17', '2016/10/05'], [sep17, oct5]],
+    [
+      'a late ISO date among US dates',
+      [...repeat('09/17/2016'), '2016-10-05'],
+      [...repeat(sep17), oct5]
+    ],
+    [
+      'ISO date-times',
+      ['2016-09-17 10:00:00', '2016-10-05 00:00:00'],
+      [sep17 + 10 * 3600 * 1000, oct5]
+    ]
+  ];
+  for (const [name, input, expected] of cases) {
+    const {values, warnings} = await loadCsvColumn(input);
+    t.deepEqual(values, expected, `loads ${name}`);
+    t.deepEqual(warnings, [], `does not warn about ${name}`);
+  }
+  t.end();
+});
+
+const dayFirstTimes = ['05/06/2016 10:00:00', '17/09/2016 11:30:00'];
+
+test('KeplerGlDuckDbTable -> keeps CSV dates as text when the field format cannot read them', async t => {
+  const cases = [
+    ['US date-times', ['09/17/2016 10:00', '10/05/2016 11:30']],
+    // Kepler detects these as strings without a format.
+    ['dates with dashes', ['17-09-2016', '18-10-2016']],
+    ['dates with dots', ['17.09.2016', '18.10.2016']]
+  ];
+  for (const [name, input] of cases) {
+    const {values, warnings} = await loadCsvColumn(input);
+    t.deepEqual(values, input, `keeps ${name}`);
+    t.deepEqual(warnings, [], `does not warn about ${name}`);
+  }
+
+  // Set the format, so that these don't depend on what Kepler detects.
+  const field = {name: 'value', type: 'timestamp', format: 'M/D/YYYY H:m:s'};
+  for (const [name, input] of [
+    ['AM and PM that the format lacks', ['09/17/2016 10:00:00 PM', '10/18/2016 11:30:00 AM']],
+    ['day-first date-times with a month-first format', dayFirstTimes]
+  ]) {
+    const {values, warnings} = await loadFirstColumn(() => ({
+      fields: [{...field, duckDBColumnType: 'TIMESTAMP'}],
+      rows: input.map(value => [value])
+    }));
+    t.deepEqual(values, input, `keeps ${name}`);
+    t.deepEqual(warnings, [], `does not warn about ${name}`);
+  }
+  const pasted = await loadFirstColumn(
+    () => ({fields: [field], rows: dayFirstTimes.map(value => [value])}),
+    'csv'
+  );
+  t.deepEqual(pasted.values, dayFirstTimes, 'keeps unreadable pasted timestamps');
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> loads stray text after the CSV sample as empty values', async t => {
+  const day = Date.UTC(2020, 0, 1);
+  const cases = [
+    // [name, sampled value, later values, loaded sample, loaded later values, warned count]
+    ['N/A in integers', '7', ['N/A', '8', 'N/A'], 7, [null, 8, null], 2],
+    ['a blank in integers', '7', [' ', null, '8'], 7, [null, null, 8], 1],
+    ['N/A in decimals', '1.5', ['N/A', '-2.5'], 1.5, [null, -2.5], 1],
+    ['an unknown date', '2020-01-01', ['unknown', '2020-01-01'], day, [null, day], 1],
+    ['an unknown US date', '01/01/2020', ['unknown', '01/01/2020'], day, [null, day], 1],
+    ['a month that contains text', '01/01/2020', ['TBD 10/2020'], day, [null], 1],
+    ['a US date without a year', '01/01/2020', ['09/17'], day, [null], 1],
+    ['a US date with extra parts', '01/01/2020', ['1/2/3/2020'], day, [null], 1],
+    ['a day-first date among US dates', '01/01/2020', ['13/01/16'], day, [null], 1],
+    ['a US date with a time', '01/01/2020', ['01/01/2020 10:00'], day, [day], 0],
+    ['an impossible date', '2020-01-01', ['2020-02-30'], day, [null], 1],
+    ['integers', '7', ['-8', '2147483647', ' 9'], 7, [-8, 2147483647, 9], 0],
+    ['late decimals', '7', ['2.25'], 7, [2.25], 0],
+    ['exponents', '1.5', ['1e3', '2.5E-1'], 1.5, [1000, 0.25], 0],
+    ['signs and grouped digits', '7', ['+8', '1,234'], 7, [8, 1234], 0]
+  ];
+  for (const [name, sampled, later, loadedSample, loadedLater, count] of cases) {
+    const {values, warnings} = await loadCsvColumn([...repeat(sampled), ...later]);
+    t.deepEqual(values, [...repeat(loadedSample), ...loadedLater], `loads ${name}`);
+    t.equal(warnings.length, count ? 1 : 0, `warns at most once about ${name}`);
+    if (count) t.ok(warnings[0].includes(`${count} value(s)`), `reports the count for ${name}`);
+  }
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> loads non-ISO dates from pasted CSV and saved maps', async t => {
+  const dates = [...repeat('09/17/2016'), '10/05/2016', 'unknown'];
+  const expected = [...repeat(Date.UTC(2016, 8, 17)), Date.UTC(2016, 9, 5), null];
+
+  const pasted = await loadFirstColumn(() => processCsvData(['day', ...dates].join('\n')), 'csv');
+  t.deepEqual(pasted.values, expected, 'loads pasted dates');
+  t.equal(pasted.warnings.length, 1, 'warns about the unknown pasted date');
+
+  const times = [...repeat('2023-01-15 10:30:00'), 'unknown', '2023-01-15T12:30:00+02:00'];
+  const time = Date.UTC(2023, 0, 15, 10, 30);
+  const pastedTimes = await loadFirstColumn(
+    () => processCsvData(['time', ...times].join('\n')),
+    'csv'
+  );
+  t.deepEqual(pastedTimes.values, [...repeat(time), null, time], 'loads pasted timestamps');
+  t.equal(pastedTimes.warnings.length, 1, 'warns about the unknown pasted timestamp');
+
+  const saved = await loadFirstColumn(async () => {
+    const {datasets} = await processKeplerglJSONforDuckDb({
+      datasets: [
+        {
+          version: 'v1',
+          data: {
+            id: 'saved',
+            label: 'Saved',
+            fields: [{name: 'day', type: 'date', format: 'M/D/YYYY', analyzerType: 'DATE'}],
+            allData: dates.map(date => [date])
+          }
+        }
+      ],
+      config: {version: 'v1', config: {}}
+    });
+    return datasets[0].data;
+  });
+  t.deepEqual(saved.values, expected, 'loads saved dates');
+  t.end();
+});
+
+test('KeplerGlDuckDbTable -> still rejects text that does not fit a declared field type', async t => {
+  try {
+    await loadFirstColumn(() => ({fields: [{name: 'a', type: 'integer'}], rows: [['x']]}));
+    t.fail('should reject the import');
+  } catch (error) {
+    t.ok(/Failed to cast/.test(error.message), 'reports the DuckDB error');
+  }
   t.end();
 });

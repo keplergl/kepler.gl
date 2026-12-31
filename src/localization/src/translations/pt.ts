@@ -100,6 +100,7 @@ export default {
     }
   },
   sidebar: {
+    togglePanel: 'Painel lateral',
     panels: {
       layer: 'Camadas',
       filter: 'Filtros',
@@ -762,6 +763,11 @@ export default {
       countUnique: 'Únicos',
       merge: 'Mesclar'
     },
+    centroids: 'Polígonos para centroides',
+    centroidsHelp:
+      'Cria um ponto por linha no centroide de sua geometria. O resultado é adicionado como um novo conjunto de dados com colunas de latitude e longitude.',
+    centroidsGeometryHelp:
+      'Coluna com as formas a converter. Os polígonos usam o centro de área, que pode ficar fora de uma forma côncava. Linhas sem geometria válida mantêm coordenadas vazias.',
     suitability: 'Análise de adequação',
     suitabilityHelp:
       'Classifique as linhas por uma combinação ponderada de colunas numéricas. O resultado é adicionado como um novo conjunto de dados com uma coluna de pontuação. Quando possível, a nova camada é colorida por essa coluna.',

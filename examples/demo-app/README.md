@@ -110,3 +110,9 @@ The demo app enables the experimental Zarr layer by default. To hide Zarr from *
 ```
 
 Runtime configuration overrides the demo defaults before the app starts. Existing Zarr layers in saved maps can still render; this flag controls the UI for adding layers. See the [Zarr layer guide](../../docs/user-guides/c-types-of-layers/s-zarr-layer.md) for usage and library configuration.
+
+#### DuckDB mode
+
+Open the demo with `?duckdb=true` to store datasets in DuckDB and query them in the SQL panel, for example `http://localhost:8080/demo?duckdb=true`. To make it the default, set `"duckdb": true` at the top level of `config.json`; `?duckdb=false` then opens the regular mode. The mode is chosen when the page loads, so switching reloads the app and drops unsaved work.
+
+DuckDB is downloaded from jsDelivr only when the mode is on. GeoJSON trips lose their timestamps in this mode, so the flights sample is left out of the gallery. See the [SQL data explorer guide](../../docs/user-guides/sql-data-explorer.md).
