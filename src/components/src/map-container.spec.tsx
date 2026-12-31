@@ -4424,6 +4424,7 @@ describe('connecting the map to its state', () => {
     attributions: Record<string, string> = {};
     data: Record<string, any> = {};
     layers: Record<string, any> = {};
+    styleLoaded = false;
     on = (type: string, listener: (event?: any) => void) => {
       this.listeners.push([type, listener]);
     };
@@ -4434,13 +4435,17 @@ describe('connecting the map to its state', () => {
     };
     fire = (type: string, event?: any) =>
       act(() => {
+        if (type === 'style.load') this.styleLoaded = true;
         for (const [itemType, listener] of [...this.listeners]) {
           if (itemType === type) listener(event);
         }
       });
     count = (type: string) => this.listeners.filter(([itemType]) => itemType === type).length;
-    isStyleLoaded = () => true;
-    getStyle = () => ({sources: this.sources});
+    isStyleLoaded = () => this.styleLoaded;
+    getStyle = () => {
+      if (!this.styleLoaded) throw new Error('Style is not done loading');
+      return {sources: this.sources};
+    };
     getSource = (id: string) =>
       this.data[id] ?? (this.sources[id] && {attribution: this.attributions[id]});
     getTerrain = () => null;
@@ -4561,6 +4566,27 @@ describe('connecting the map to its state', () => {
       map.fire('sourcedata', {sourceDataType: 'metadata'});
       expect(provider()).toHaveAttribute('href', 'https://example.com/credits');
       expect(map.count('sourcedata')).toBe(0);
+    });
+
+    test('credits a basemap that loaded before the container got the map', () => {
+      const map = new FakeMap();
+      map.sources = {base: {url: 'mapbox://mapbox.mapbox-streets-v7'}};
+      map.attributions.base = PROVIDER;
+      map.fire('style.load', {});
+
+      const getMapboxRef = jest.fn();
+      const onMapStyleLoaded = jest.fn();
+      // The logo of a custom style is only shown when the style uses Mapbox tiles.
+      const styleType = INITIAL_MAP_STYLE.styleType;
+      const mapStyles = {[styleType]: {id: styleType, custom: 'LOCAL'}};
+      const mapStyle = {...INITIAL_MAP_STYLE, mapStyles};
+      renderPane({getMapboxRef, onMapStyleLoaded, mapStyle}).attach(map);
+      expect(provider()).toBeInTheDocument();
+      expect(screen.getByText(/Basemap by/)).toBeInTheDocument();
+      expect(onMapStyleLoaded).toHaveBeenCalledTimes(1);
+      expect(getMapboxRef.mock.invocationCallOrder[0]).toBeLessThan(
+        onMapStyleLoaded.mock.invocationCallOrder[0]
+      );
     });
 
     test('credits the provider when the map settles without a metadata event', () => {

@@ -1134,6 +1134,20 @@ export default function MapContainerFactory(
       }
     };
 
+    // react-map-gl creates the map before it hands over the ref. A style that needs no
+    // download can load in between, and its style.load event is not sent again.
+    _catchUpWithLoadedStyle = () => {
+      let stylesheet;
+      try {
+        stylesheet = this._map?.getStyle?.();
+      } catch {
+        // Mapbox throws until the style has loaded. MapLibre returns nothing.
+      }
+      if (stylesheet) {
+        this._onMapboxStyleUpdate({style: {stylesheet}});
+      }
+    };
+
     _updateAttribution = (update?: any) => {
       this._removeBasemapAttributionListeners();
 
@@ -1255,6 +1269,7 @@ export default function MapContainerFactory(
     };
 
     _setMapRef = mapRef => {
+      let attached = false;
       // Handle change of the map library
       if (this._map && mapRef) {
         const map = mapRef.getMap();
@@ -1278,6 +1293,7 @@ export default function MapContainerFactory(
         this._map.on(MAPBOXGL_RENDER, this._onMapRender);
         this._map.on('idle', this._resolveAnnotationTerrain);
         this._resolveAnnotationTerrain();
+        attached = true;
       }
 
       if (this.props.getMapboxRef) {
@@ -1285,6 +1301,11 @@ export default function MapContainerFactory(
         // providing this callback. Note that 'mapbox' will be null when the
         // ref is unset (e.g. when a split map is closed).
         this.props.getMapboxRef(mapRef, this.props.index);
+      }
+
+      // onMapStyleLoaded must follow getMapboxRef, as it does for a style.load event.
+      if (attached) {
+        this._catchUpWithLoadedStyle();
       }
     };
 
