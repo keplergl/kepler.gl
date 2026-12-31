@@ -66,7 +66,12 @@ export async function encodeDatasetExport(options: {
       mimeType: 'application/geo+json'
     };
   }
-  const mode = options.dataType === EXPORT_DATA_TYPE.SHAPEFILE ? 'shapefile' : 'flat';
+  const mode =
+    options.dataType === EXPORT_DATA_TYPE.SHAPEFILE
+      ? 'shapefile'
+      : options.dataType === EXPORT_DATA_TYPE.GEOPARQUET
+      ? 'geoparquet'
+      : 'flat';
   const geojson = buildFeatureCollection(options.data, options.fields, collectionOptions, mode);
 
   switch (options.dataType) {
