@@ -326,6 +326,40 @@ describe('cell input', () => {
     expect(parseCellInput(text, {format: '', ...field})).toEqual({error: expect.any(String)});
   });
 
+  test.each([
+    ['D/M/YYYY H:m:s', '13/02/2026 10:00:00'],
+    ['D/M/YYYY H:m:s', '05/02/2026 10:00:00'],
+    ['M/D/YYYY H:m:s', '02/13/2026 10:00:00'],
+    ['M/D/YYYY h:m:s a', '02/13/2026 10:00:00 PM'],
+    ['M/D/YYYY h:m a', '2/13/2026 1:05 am'],
+    ['YYYY-M-D H:m:s', '2024-02-29 10:00:00'],
+    ['YYYY-M-DTH:m:s', '2026-01-03T10:00:00Z'],
+    ['YYYY-M-DTHH:mm:ss.SSSS', '2026-01-03T10:00:00.123Z'],
+    ['YYYY-M-DTHH:mm:ssZZ', '2026-01-03T10:00:00+0200'],
+    ['H:m:s', '10:05:00']
+  ])('accepts a time in the %s format of the column: %s', (format, text) => {
+    expect(parseCellInput(` ${text} `, {type: 'timestamp', format, analyzerType: ''})).toEqual({
+      value: text
+    });
+  });
+
+  test.each([
+    ['D/M/YYYY H:m:s', '02/13/2026 10:00:00'],
+    ['M/D/YYYY H:m:s', '13/02/2026 10:00:00'],
+    ['M/D/YYYY H:m:s', '02/13/2026 10:00:00 PM'],
+    ['M/D/YYYY H:m:s', '02/13/2026 10:00:00+02:00'],
+    ['M/D/YYYY h:m:s a', '02/13/2026 10:00:00'],
+    ['YYYY-M-D H:m:s', '2026-02-31 10:00:00'],
+    ['YYYY-M-D H:m:s', '2026-02-28 25:00:00'],
+    ['YYYY-M-D H:m:s', '2026-02-28'],
+    ['YYYY-M-D H:m:s', '2026'],
+    ['YYYY-M-DTH:m:s', '2026-02-31T10:00:00Z']
+  ])('rejects a time that does not fit the %s format of the column: %s', (format, text) => {
+    expect(parseCellInput(text, {type: 'timestamp', format, analyzerType: ''})).toEqual({
+      error: expect.any(String)
+    });
+  });
+
   test('offers no text for values a text input cannot hold', () => {
     expect(formatCellInput(null, {type: 'integer'})).toBe('');
     expect(formatCellInput(0, {type: 'integer'})).toBe('0');

@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import moment from 'moment';
 import {Analyzer, DATA_TYPES as AnalyzerDataTypes} from 'type-analyzer';
 import {ALL_FIELD_TYPES} from '@kepler.gl/constants';
 import {Field, ProtoDataset} from '@kepler.gl/types';
-import {createArrowVector, DataContainerInterface} from '@kepler.gl/utils';
+import {
+  createArrowVector,
+  DataContainerInterface,
+  isNumber,
+  timeToUnixMilli
+} from '@kepler.gl/utils';
 import {clearBigIntColumn} from './normalize-bigint-columns';
 
 export type ColumnEditDataset = {
@@ -271,6 +277,20 @@ export function formatCellInput(value: unknown, field: Pick<Field, 'type'>): str
 }
 
 /**
+ * Whether the format of a column reads the whole text as a real time. One value cannot tell
+ * which format it has: 05/02/2026 is in May or in February, depending on the other rows.
+ */
+function isTimeInFormat(text: string, format: string): boolean {
+  const {unusedInput, unusedTokens} = moment.utc(text, format).parsingFlags();
+  // The detected format leaves out the zone of ISO timestamps, but timeToUnixMilli reads it.
+  const isRead =
+    !unusedInput.length ||
+    (/^(?:Z|[+-]\d{2}:?\d{2})$/.test(unusedInput.join('')) &&
+      moment.utc(text, moment.ISO_8601, true).isValid());
+  return isRead && !unusedTokens.length && isNumber(timeToUnixMilli(text, format));
+}
+
+/**
  * Read a typed value as the type of its column. Empty text clears the cell.
  * Timestamps have to use the format the rest of the column has.
  */
@@ -289,6 +309,12 @@ export function parseCellInput(
   }
   if (!isEditableFieldType(field.type)) {
     return {error: 'cannot be edited'};
+  }
+  if (field.type === ALL_FIELD_TYPES.timestamp && field.format && !/^x$/i.test(field.format)) {
+    const time = text.trim();
+    return isTimeInFormat(time, field.format)
+      ? {value: time}
+      : {error: 'is not a time in the format of the column'};
   }
   const values: unknown[] = [];
   const state =
