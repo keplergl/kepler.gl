@@ -7,6 +7,7 @@ import copy from 'copy-to-clipboard';
 import styled from 'styled-components';
 
 import {EDITOR_MODES} from '@kepler.gl/constants';
+import {uiStateUpdaters} from '@kepler.gl/reducers';
 import {editorFeaturesToFeatureCollection, getApplicationConfig} from '@kepler.gl/utils';
 import {
   Copy,
@@ -93,12 +94,21 @@ function MapDrawPanelFactory(
       const isActive = mapControls?.mapDraw?.active;
       const hasSketchFeatures = Boolean(editor?.features?.length);
       const enableSketches = getApplicationConfig().enableDrawOnMapSketches;
+      // A menu opens where the draw toolbar does. Drawing stays on while the menu covers it.
+      const openMenu = uiStateUpdaters.MUTUALLY_EXCLUSIVE_MAP_CONTROLS.find(
+        id => mapControls?.[id]?.active
+      );
       const onToggleMenuPanel = useCallback(() => {
+        if (isActive && openMenu) {
+          // Bring the draw toolbar back instead of ending the drawing.
+          onToggleMapControl(openMenu);
+          return;
+        }
         if (!isActive) {
           onSetEditorMode(EDITOR_MODES.DRAW_RECTANGLE);
         }
         onToggleMapControl('mapDraw');
-      }, [isActive, onToggleMapControl, onSetEditorMode]);
+      }, [isActive, openMenu, onToggleMapControl, onSetEditorMode]);
       const onCopyAllGeometry = useCallback(() => {
         if (!editor?.features?.length) {
           return;
@@ -110,7 +120,7 @@ function MapDrawPanelFactory(
       }
       return (
         <DrawControls className="map-draw-controls">
-          {isActive ? (
+          {isActive && !openMenu ? (
             <MapControlToolbar $show={isActive}>
               <ToolbarItem
                 className="edit-feature"

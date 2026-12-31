@@ -124,6 +124,11 @@ function SplitMapButtonFactory(
 
     useEffect(() => {
       const handleClickOutside = (event: MouseEvent) => {
+        // The Draw on Map button closes the shared menu itself. Closing it on mousedown would
+        // make the click that follows look like a request to stop drawing.
+        if (useReduxMenuState && (event.target as Element).closest?.('.map-draw')) {
+          return;
+        }
         if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
           closeMenu();
         }
@@ -134,7 +139,7 @@ function SplitMapButtonFactory(
       return () => {
         document.removeEventListener('mousedown', handleClickOutside);
       };
-    }, [menuOpen, closeMenu]);
+    }, [menuOpen, closeMenu, useReduxMenuState]);
 
     const isVisible = useMemo(() => splitMap.show && readOnly !== true, [splitMap.show, readOnly]);
 

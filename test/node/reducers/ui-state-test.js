@@ -239,6 +239,39 @@ test('#uiStateReducer -> TOGGLE_MAP_CONTROL', t => {
   t.end();
 });
 
+test('#uiStateReducer -> TOGGLE_MAP_CONTROL -> one tool and one menu at a time', t => {
+  const controls = ['mapDraw', 'annotation', 'splitMap', 'toggle3d', 'mapLocale', 'mapLegend'];
+  const activeAfter = (...toggled) => {
+    const {mapControls} = toggled.reduce(
+      (state, panelId) => reducer(state, toggleMapControl(panelId)),
+      INITIAL_UI_STATE
+    );
+    return controls.filter(id => mapControls[id].active);
+  };
+
+  t.deepEqual(activeAfter('mapDraw', 'annotation'), ['annotation'], 'annotations turn draw off');
+  t.deepEqual(activeAfter('annotation', 'mapDraw'), ['mapDraw'], 'draw turns annotations off');
+
+  ['splitMap', 'toggle3d', 'mapLocale'].forEach(menu => {
+    t.deepEqual(activeAfter('mapDraw', menu), ['mapDraw', menu], `${menu} menu keeps draw on`);
+    t.deepEqual(
+      activeAfter('mapDraw', menu, menu),
+      ['mapDraw'],
+      `draw is still on after the ${menu} menu closes`
+    );
+    t.deepEqual(activeAfter(menu, 'mapDraw'), ['mapDraw'], `draw closes the ${menu} menu`);
+  });
+  t.deepEqual(activeAfter('splitMap', 'toggle3d'), ['toggle3d'], 'menus close each other');
+  t.deepEqual(
+    activeAfter('annotation', 'mapLegend'),
+    ['annotation', 'mapLegend'],
+    'the legend keeps the tool on'
+  );
+  t.deepEqual(activeAfter('mapDraw', 'mapDraw'), [], 'toggling a tool twice turns it off');
+
+  t.end();
+});
+
 test('#uiStateReducer -> SET_MAP_CONTROL_VISIBILITY', t => {
   const newReducer = reducer(INITIAL_UI_STATE, setMapControlVisibility('mapLegend', false));
 

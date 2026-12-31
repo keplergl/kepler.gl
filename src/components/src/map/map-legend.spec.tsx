@@ -21,7 +21,8 @@ import {ThemeProvider} from 'styled-components';
 import {IntlWrapper} from 'test/helpers/component-jest-utils';
 
 import MapControlPanelFactory from './map-control-panel';
-import {DraggableLegend} from './map-legend-panel';
+import MapControlTooltipFactory from './map-control-tooltip';
+import MapLegendPanelFactory, {DraggableLegend} from './map-legend-panel';
 import MapLegendFactory, {
   LayerColorLegendFactory,
   LayerLegendContentFactory,
@@ -668,6 +669,27 @@ test('a renamed category group matches its members and label-only overrides stay
 });
 
 const MapControlPanel = MapControlPanelFactory();
+
+test('the legend button leaves Draw on Map on', () => {
+  const MapLegendPanel: React.FC<any> = MapLegendPanelFactory(
+    MapControlTooltipFactory(),
+    MapControlPanel,
+    MapLegend
+  );
+  const onToggleMapControl = jest.fn();
+  const {container} = renderLegend(
+    <MapLegendPanel
+      layers={[]}
+      mapControls={{
+        mapLegend: {show: true, active: false},
+        mapDraw: {show: true, active: true}
+      }}
+      onToggleMapControl={onToggleMapControl}
+    />
+  );
+  fireEvent.click(container.querySelector('.show-legend') as Element);
+  expect(onToggleMapControl.mock.calls).toEqual([['mapLegend']]);
+});
 
 describe('floating legend bounds', () => {
   const frameHeight = 58;
