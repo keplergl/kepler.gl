@@ -25,7 +25,12 @@ import {
   ArrowDataContainer
 } from '@kepler.gl/utils';
 import ArcLayerIcon from './arc-layer-icon';
-import {isLayerHoveredFromArrow, createGeoArrowPointVector, getFilteredIndex} from '../layer-utils';
+import {
+  isLayerHoveredFromArrow,
+  createGeoArrowPointVector,
+  getFilteredIndex,
+  getGeoArrowPointCoords
+} from '../layer-utils';
 import {
   DEFAULT_LAYER_COLOR,
   PROJECTED_PIXEL_SIZE_MULTIPLIER,
@@ -223,21 +228,22 @@ function isH3Field(columns, allFields, key) {
   return field?.type === ALL_FIELD_TYPES.h3;
 }
 
+/** Reads an endpoint from a live Arrow point, or from the text a saved map stores instead. */
+export function getGeoArrowEndpoint(point: any): [number, number, number] {
+  return typeof point === 'string'
+    ? getGeoArrowPointCoords(point)
+    : [point?.get(0), point?.get(1), point?.get(2) ?? 0];
+}
+
 export const arcPosAccessor =
   ({lat0, lng0, lat1, lng1, lat, lng, geoarrow0, geoarrow1}: ArcLayerColumnsConfig, columnMode) =>
   (dc: DataContainerInterface) => {
     switch (columnMode) {
       case COLUMN_MODE_GEOARROW:
         return d => {
-          const start = dc.valueAt(d.index, geoarrow0.fieldIdx);
-          const end = dc.valueAt(d.index, geoarrow1.fieldIdx);
           return [
-            start?.get(0),
-            start?.get(1),
-            start?.get(2) ?? 0,
-            end?.get(0),
-            end?.get(1),
-            end?.get(2) ?? 0
+            ...getGeoArrowEndpoint(dc.valueAt(d.index, geoarrow0.fieldIdx)),
+            ...getGeoArrowEndpoint(dc.valueAt(d.index, geoarrow1.fieldIdx))
           ];
         };
       case COLUMN_MODE_NEIGHBORS:
@@ -542,7 +548,8 @@ export default class ArcLayer extends Layer {
     this.geoArrowVector1 = undefined;
     this.filteredIndex = null;
 
-    if (this.config.columnMode === COLUMN_MODE_POINTS) {
+    // GeoArrow columns are plain rows after a saved map is loaded.
+    if (columnMode === COLUMN_MODE_POINTS || columnMode === COLUMN_MODE_GEOARROW) {
       return this.calculateDataAttributeForPoints({dataContainer, filteredIndex}, getPosition);
     }
     return this.calculateDataAttributeForPointNNeighbors(

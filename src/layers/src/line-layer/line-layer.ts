@@ -13,7 +13,7 @@ import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
 import {EnhancedLineLayer} from '@kepler.gl/deckgl-layers';
 import LineLayerIcon from './line-layer-icon';
 import {VisualChannel} from '../base-layer';
-import ArcLayer, {ArcLayerConfig} from '../arc-layer/arc-layer';
+import ArcLayer, {ArcLayerConfig, getGeoArrowEndpoint} from '../arc-layer/arc-layer';
 import {LAYER_VIS_CONFIGS, PROJECTED_PIXEL_SIZE_MULTIPLIER} from '@kepler.gl/constants';
 import {
   ColorRange,
@@ -170,15 +170,9 @@ export const linePosAccessor =
     switch (columnMode) {
       case COLUMN_MODE_GEOARROW:
         return d => {
-          const start = dc.valueAt(d.index, geoarrow0.fieldIdx);
-          const end = dc.valueAt(d.index, geoarrow1.fieldIdx);
           return [
-            start?.get(0),
-            start?.get(1),
-            start?.get(2) ?? 0,
-            end?.get(0),
-            end?.get(1),
-            end?.get(2) ?? 0
+            ...getGeoArrowEndpoint(dc.valueAt(d.index, geoarrow0.fieldIdx)),
+            ...getGeoArrowEndpoint(dc.valueAt(d.index, geoarrow1.fieldIdx))
           ];
         };
       case COLUMN_MODE_NEIGHBORS:

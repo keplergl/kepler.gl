@@ -385,10 +385,19 @@ export function getGeoArrowPointFields(fields: Field[]): Field[] {
 /**
  * Reads lng/lat from a GeoArrow point cell. Arrow may return a FixedSizeList
  * (with .get), a typed array, a plain [lng, lat] array, or a {x,y} struct.
+ * Saved maps store the column as GeoJSON or WKB text; those points keep their altitude.
  */
 export function getGeoArrowPointCoords(row: any): [number, number, number] {
   if (row == null) {
     return [NaN, NaN, 0];
+  }
+  if (typeof row === 'string') {
+    const geometry = parseGeoJsonRawFeature(row)?.geometry;
+    if (geometry?.type !== 'Point') {
+      return [NaN, NaN, 0];
+    }
+    const [x, y, z] = geometry.coordinates;
+    return [x, y, z ?? 0];
   }
   if (typeof row.get === 'function') {
     const x = row.get(0) ?? row.get('x') ?? row.get('lng') ?? row.get('lon');

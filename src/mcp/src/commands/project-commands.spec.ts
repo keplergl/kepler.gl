@@ -365,6 +365,84 @@ it.each([
   }
 );
 
+it.each([
+  ['arc', {geoarrow0: 'source', geoarrow1: 'target'}],
+  ['line', {geoarrow0: 'source', geoarrow1: 'target'}],
+  ['heatmap', {geoarrow: 'source'}]
+])(
+  'keeps a native GeoArrow %s layer renderable after an embedded project round trip',
+  async (type, columns) => {
+    const {ctx} = setup();
+    const source = [-122.4, 37.8, 125];
+    const target = [-73.9, 40.7, 60];
+    const pointType = new FixedSizeList(3, new Field('xyz', new Float64()));
+    // Rows 1 and 2 miss an endpoint; row 3 repeats row 0 in reverse.
+    const table = new Table({
+      source: vectorFromArray([source, null, source, target], pointType),
+      target: vectorFromArray([target, target, null, source], pointType)
+    });
+    table.schema.fields.forEach(field =>
+      field.metadata.set('ARROW:extension:name', 'geoarrow.point')
+    );
+    const data = processArrowTable({shape: 'arrow-table', data: table});
+    if (!data) throw new Error('Could not process native GeoArrow fixture');
+
+    await ctx.dispatch(
+      addDataToMap({
+        datasets: [{info: {id: 'arrow', label: 'Arrow'}, data, metadata: {format: 'arrow'}}],
+        options: {autoCreateLayers: false, centerMap: false},
+        config: {
+          visState: {
+            layers: [
+              {
+                id: 'native-layer',
+                type,
+                config: {dataId: 'arrow', columnMode: 'geoarrow', columns, isVisible: true}
+              }
+            ]
+          }
+        }
+      })
+    );
+    const originalLayer = ctx.getVisState().layers.find(({id}) => id === 'native-layer')!;
+    expect(originalLayer.config.columnMode).toBe('geoarrow');
+    expect(originalLayer.meta.bounds).toEqual([-122.4, 37.8, -73.9, 40.7]);
+
+    const saved = await execute(getSaveProjectCommand(ctx), {
+      dataMode: 'embedded',
+      includeCredentials: false
+    });
+    expect(saved.success).toBe(true);
+
+    const other = setup();
+    serve(JSON.parse(saved.data.artifact.text));
+    expect(await execute(getOpenProjectCommand(other.ctx), {url: '/geoarrow.json'})).toMatchObject({
+      success: true
+    });
+    const {layers, layerData} = other.ctx.getVisState();
+    const layerIndex = layers.findIndex(({id}) => id === 'native-layer');
+    expect(layerIndex).toBeGreaterThanOrEqual(0);
+    const layer = layers[layerIndex];
+    expect(layer.errorMessage).toBeFalsy();
+    expect(layer.config.isVisible).toBe(true);
+    expect(layer.meta.bounds).toEqual(originalLayer.meta.bounds);
+
+    const {data: rows, getPosition} = layerData[layerIndex];
+    if (type === 'heatmap') {
+      expect(rows.map(row => [row.index, ...getPosition(row).slice(0, 2)])).toEqual([
+        [0, -122.4, 37.8],
+        [2, -122.4, 37.8],
+        [3, -73.9, 40.7]
+      ]);
+    } else {
+      expect(rows).toEqual([
+        {index: 0, sourcePosition: source, targetPosition: target},
+        {index: 3, sourcePosition: target, targetPosition: source}
+      ]);
+    }
+  }
+);
+
 it('reports the legacy Surface Fog parameter without inventing animation timing', async () => {
   const project = fixture();
   (project.config.config.visState.effects[0].animation as any).height = {
