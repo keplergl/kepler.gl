@@ -7,12 +7,15 @@ import {applyMiddleware, createStore, Store} from 'redux';
 import {
   addDataToMap,
   addFilter,
+  clearStagedLoadedFiles,
   confirmReplaceDataset,
   createOrUpdateFilter,
   globeConfigChange,
   layerConfigChange,
   layerTextLabelChange,
   layerTypeChange,
+  loadFiles,
+  loadFilesSuccess,
   mapStyleChange,
   reorderLayer,
   replaceDataInMap,
@@ -21,14 +24,17 @@ import {
   setMapSplitMode,
   setMapViewMode,
   setPolygonFilterLayer,
-  syncTimeFilterWithLayerTimeline
+  stageLoadedFiles,
+  syncTimeFilterWithLayerTimeline,
+  toggleModal
 } from '@kepler.gl/actions';
 import {MapSplitMode, MapViewMode, NO_MAP_ID, OVERLAY_BLENDINGS} from '@kepler.gl/constants';
 import {DEFAULT_BASEMAP_COLOR} from '@kepler.gl/deckgl-layers';
 import {createPointCountLabelField} from '@kepler.gl/layers';
 import {processCsvData, processGeojson} from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
-import {drainTasksForTesting, taskMiddleware} from '@kepler.gl/tasks';
+import {drainTasksForTesting, succeedTaskInTest, taskMiddleware} from '@kepler.gl/tasks';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
 import {
   combinedLayerTypeChangeUpdater,
@@ -302,6 +308,123 @@ describe('combined updaters', () => {
       );
       expect(single.visState.splitMaps).toEqual([]);
       expect(single.mapState.mapSplitMode).toBe(MapSplitMode.SINGLE_MAP);
+    });
+  });
+
+  describe('an Arrow file shown while it loads', () => {
+    const {useArrowProgressiveLoading} = getApplicationConfig();
+    const reducer = coreReducerFactory() as any;
+    const gen = {next: () => Promise.resolve()};
+    const batch = (rows: number) => ({
+      done: false,
+      value: {fileName: 'one.arrow', data: Array(rows).fill(1)}
+    });
+    const table = [{info: {id: 'one', label: 'one', format: 'arrow'}, data: csvData()}];
+
+    beforeEach(() => {
+      drainTasksForTesting();
+      initApplicationConfig({useArrowProgressiveLoading: true});
+    });
+    afterEach(() => {
+      drainTasksForTesting();
+      initApplicationConfig({useArrowProgressiveLoading});
+    });
+
+    // Read one batch, which can be shown while the next one is read.
+    const readFirstBatch = () => {
+      let state = reducer(createState(), loadFiles([new File(['a'], 'one.arrow')]));
+      const [loadTask] = drainTasksForTesting();
+      state = reducer(state, succeedTaskInTest(loadTask, gen));
+      const [readTask] = drainTasksForTesting();
+      state = reducer(state, succeedTaskInTest(readTask, batch(1)));
+      const [showTask, nextReadTask] = drainTasksForTesting();
+      return {
+        state,
+        show: succeedTaskInTest(showTask, table),
+        nextBatch: succeedTaskInTest(nextReadTask, batch(2))
+      };
+    };
+    const expectIgnored = (state: KeplerGlState, action: unknown) => {
+      expect(reducer(state, action) === state).toBe(true);
+      expect(drainTasksForTesting()).toHaveLength(0);
+    };
+    const expectTableCreated = () =>
+      expect(drainTasksForTesting().map(task => String(task.label))).toContainEqual(
+        expect.stringContaining('CREATE_TABLE_TASK')
+      );
+
+    test('keeps showing batches after the first one is on the map', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const shown = reducer(state, show);
+      expectTableCreated();
+
+      const reading = reducer(shown, nextBatch);
+      const [showTask, ...rest] = drainTasksForTesting();
+      expect(rest).toHaveLength(1);
+      reducer(reading, succeedTaskInTest(showTask, table));
+      expectTableCreated();
+    });
+
+    test('shows nothing from a load that was canceled', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const canceled = reducer(state, clearStagedLoadedFiles());
+      expectIgnored(canceled, show);
+      expectIgnored(canceled, nextBatch);
+    });
+
+    test('stops when another load replaces it before the first batch is shown', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const replaced = reducer(state, loadFiles([new File(['a'], 'one.arrow')]));
+      drainTasksForTesting();
+      expectIgnored(replaced, show);
+      expectIgnored(replaced, nextBatch);
+    });
+
+    // The rest of the file still reaches the map, and nothing else in `state` changes.
+    const expectFinishes = (state: KeplerGlState, nextBatch: unknown) => {
+      const reading = reducer(state, nextBatch);
+      const [showTask, ...rest] = drainTasksForTesting();
+      expect(rest).toHaveLength(1);
+      const shown = reducer(reading, succeedTaskInTest(showTask, table));
+      expectTableCreated();
+      expect(shown.uiState.currentModal).toBe(state.uiState.currentModal);
+      ['fileLoading', 'fileLoadingProgress', 'stagedToAdd'].forEach(key =>
+        expect(shown.visState[key]).toEqual(state.visState[key])
+      );
+    };
+
+    test('finishes when Add Data is closed after the first batch', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const closed = reducer(reducer(state, show), clearStagedLoadedFiles());
+      drainTasksForTesting();
+      expectFinishes(closed, nextBatch);
+    });
+
+    test.each([
+      ['staged', {deferAddToMap: true}],
+      ['added to the map', undefined]
+    ])('finishes while a file with the same name is %s', (_, options) => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const open = reducer(reducer(state, show), toggleModal('addData'));
+      const loading = reducer(
+        open,
+        loadFiles([new File(['a'], 'one.arrow')], undefined, options as any)
+      );
+      drainTasksForTesting();
+      expectFinishes(loading, nextBatch);
+
+      const {loadId} = loading.visState.fileLoading;
+      const staged = reducer(loading, {...stageLoadedFiles(table as any), loadId});
+      expect(staged.visState.stagedToAdd).toHaveLength(1);
+      expectFinishes(staged, nextBatch);
+    });
+
+    test('is not canceled by data added from elsewhere before the first batch', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const added = reducer(state, loadFilesSuccess([]));
+      const shown = reducer(added, show);
+      expectTableCreated();
+      expectFinishes(shown, nextBatch);
     });
   });
 
