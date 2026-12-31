@@ -3,6 +3,7 @@
 
 import React, {Component} from 'react';
 import {css} from 'styled-components';
+import get from 'es-toolkit/compat/get';
 import document from 'global/document';
 
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
@@ -37,7 +38,7 @@ import ExportDataModalFactory from './modals/export-data-modal';
 import ExportMapModalFactory, {
   ExportMapDestination
 } from './modals/export-map-modal/export-map-modal';
-import {getExposedKeySources} from './modals/export-map-modal/exposed-keys';
+import {getExposedKeySources, hasLayerApiKeys} from './modals/export-map-modal/exposed-keys';
 import type {OnPublishHtml} from './modals/export-map-modal/publish-html-map';
 import ExportVideoModalFactory from './modals/export-video-modal';
 import type {MapContainerProps} from './map-container';
@@ -454,9 +455,12 @@ export default function ModalContainerFactory(
         const {defaultExportJsonSettings} = getApplicationConfig();
         toSave = exportMap(
           this._propsWithMapInfoDraft(),
-          // Anyone with the link can read a shared map, so it must not contain private keys.
+          // Anyone with the link can read a shared map, so layer keys need the user's consent
           isPublic
-            ? {...defaultExportJsonSettings, includeLayerApiKeys: false}
+            ? {
+                ...defaultExportJsonSettings,
+                includeLayerApiKeys: Boolean(this.props.uiState.exportMap?.includeLayerApiKeys)
+              }
             : defaultExportJsonSettings
         );
       } catch (error) {
@@ -477,16 +481,6 @@ export default function ModalContainerFactory(
         closeModal,
         onSuccess: this.props.onExportToCloudSuccess,
         onError: this.props.onExportToCloudError
-      });
-    };
-
-    /** Names what still carries access keys in a map that is shared through a cloud provider */
-    _getPublicKeySources = () => {
-      const {mapStyle, visState, mapState, uiState} = this.props;
-      return getExposedKeySources({
-        datasets: visState.datasets,
-        config: visState.schema.getConfigToSave({mapStyle, visState, mapState, uiState}),
-        includeStylePreviewKeys: true
       });
     };
 
@@ -822,10 +816,7 @@ export default function ModalContainerFactory(
             template = (
               <OverWriteMapModal
                 {...providerState}
-                // The names that the map is uploaded under
-                title={this._propsWithMapInfoDraft().visState.mapInfo?.title ?? ''}
-                fileName={uiState.exportMap?.fileName}
-                exposedKeySources={this._getPublicKeySources()}
+                title={get(visState, ['mapInfo', 'title']) ?? ''}
                 onUpdateImageSetting={uiStateActions.setExportImageSetting}
                 cleanupExportImage={uiStateActions.cleanupExportImage}
                 onConfirm={this._onOverwriteMap}
@@ -842,7 +833,15 @@ export default function ModalContainerFactory(
             template = (
               <ShareMapModal
                 {...providerState}
-                exposedKeySources={this._getPublicKeySources()}
+                exposedKeySources={getExposedKeySources({
+                  datasets: visState.datasets,
+                  config: visState.schema.getConfigToSave({mapStyle, visState, mapState, uiState}),
+                  includeLayerApiKeys: uiState.exportMap?.includeLayerApiKeys,
+                  includeStylePreviewKeys: true
+                })}
+                hasLayerApiKeys={hasLayerApiKeys(visState.datasets)}
+                includeLayerApiKeys={uiState.exportMap?.includeLayerApiKeys}
+                onChangeIncludeLayerApiKeys={uiStateActions.setExportIncludeLayerApiKeys}
                 onExport={this._onShareMapUrl}
                 cleanupExportImage={uiStateActions.cleanupExportImage}
                 onUpdateImageSetting={uiStateActions.setExportImageSetting}

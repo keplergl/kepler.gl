@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
-import {act, fireEvent, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, screen} from '@testing-library/react';
 import {PMTilesSource} from '@loaders.gl/pmtiles';
 
 import {
@@ -42,7 +42,6 @@ jest.mock('./side-panel/common/dataset-tag', () => () => () => null);
 
 import ModalContainerFactory, {exportDataFromModal, ExportMapModalStyle} from './modal-container';
 import ModalDialogFactory from './modals/modal-dialog';
-import OverwriteMapModalFactory from './modals/overwrite-map-modal';
 import NewFilterPanelFactory, {
   getSupportedFilterFields
 } from './filters/filter-panels/new-filter-panel';
@@ -1059,16 +1058,18 @@ describe('modal container actions', () => {
     });
 
     test.each([
-      ['a shared map leaves out', SHARE_MAP_ID, MODALS.shareMap, 'onExport', false],
-      ['a private save keeps', SAVE_MAP_ID, MODALS.saveMap, 'onConfirm', true],
-      ['an overwrite keeps', OVERWRITE_MAP_ID, MODALS.overwriteMap, 'onConfirm', true]
-    ])('%s the layer API key', (_, id, modal, callback, keepsKey) => {
+      ['a shared map leaves out', SHARE_MAP_ID, MODALS.shareMap, 'onExport', false, false],
+      ['a shared map can include', SHARE_MAP_ID, MODALS.shareMap, 'onExport', true, true],
+      ['a private save keeps', SAVE_MAP_ID, MODALS.saveMap, 'onConfirm', false, true],
+      ['an overwrite keeps', OVERWRITE_MAP_ID, MODALS.overwriteMap, 'onConfirm', false, true]
+    ])('%s the layer API key', (_, id, modal, callback, includeLayerApiKeys, keepsKey) => {
       const metadata = {tile3dUrl: 'https://tiles.test/tileset.json', tile3dProvider: 'google'};
       const apiKey = {tile3dAccessToken: 'fake-api-key'};
       const dataset = {version: 'v1', data: {id: 'tiles', metadata: {...metadata, ...apiKey}}};
       const map = {...saved, datasets: [dataset]};
       const {content, providerActions} = openModal(id, {
         modal,
+        uiState: {exportMap: {...INITIAL_UI_STATE.exportMap, includeLayerApiKeys}},
         visState: {schema: {getConfigToSave: () => ({}), save: () => map}}
       });
       content()[callback](provider);
@@ -1084,7 +1085,7 @@ describe('modal container actions', () => {
       });
     });
 
-    test('names what puts access keys into a shared map, except for removed layer keys', () => {
+    test('names what puts access keys into a shared map', () => {
       const mapStyles = {
         token: {label: 'Token style', accessToken: 'fake-token'},
         preview: {
@@ -1094,64 +1095,26 @@ describe('modal container actions', () => {
         },
         plain: {label: 'Plain style', url: 'https://m.test/style.json'}
       };
-      const {content} = openModal(SHARE_MAP_ID, {
-        modal: MODALS.shareMap,
-        visState: {
-          datasets: {
-            tiles: {label: 'Tiles', metadata: {tile3dAccessToken: 'fake-api-key'}},
-            signed: {label: 'Signed', metadata: {source: 'https://f.test/a.csv?token=fake'}}
-          },
-          schema: {getConfigToSave: () => ({config: {mapStyle: {mapStyles}}}), save: () => saved}
-        }
-      });
-      expect(content().exposedKeySources).toEqual(['Signed', 'Token style', 'Preview style']);
-    });
-
-    test('tells the overwrite dialog what it replaces and which keys the map contains', () => {
-      const {content} = openModal(OVERWRITE_MAP_ID, {
-        modal: MODALS.overwriteMap,
-        uiState: {exportMap: {...INITIAL_UI_STATE.exportMap, fileName: 'harbour'}},
-        visState: {
-          mapInfo: {title: 'Town', description: ''},
-          datasets: {
-            tiles: {label: 'Tiles', metadata: {tile3dAccessToken: 'fake-api-key'}},
-            signed: {label: 'Signed', metadata: {source: 'https://f.test/a.csv?token=fake'}}
+      const openShare = includeLayerApiKeys =>
+        openModal(SHARE_MAP_ID, {
+          modal: MODALS.shareMap,
+          uiState: {exportMap: {...INITIAL_UI_STATE.exportMap, includeLayerApiKeys}},
+          visState: {
+            datasets: {
+              tiles: {label: 'Tiles', metadata: {tile3dAccessToken: 'fake-api-key'}},
+              signed: {label: 'Signed', metadata: {source: 'https://f.test/a.csv?token=fake'}}
+            },
+            schema: {getConfigToSave: () => ({config: {mapStyle: {mapStyles}}}), save: () => saved}
           }
-        }
+        });
+      const others = ['Signed', 'Token style', 'Preview style'];
+      const withoutLayerKeys = openShare(false);
+      expect(withoutLayerKeys.content()).toMatchObject({
+        exposedKeySources: others,
+        hasLayerApiKeys: true
       });
-      expect(content()).toMatchObject({
-        title: 'Town',
-        fileName: 'harbour',
-        exposedKeySources: ['Signed']
-      });
-    });
-
-    test('explains why a map could not be overwritten', () => {
-      // Render the real body of the dialog
-      const deps = ModalContainerFactory.deps.map(() => () => null) as unknown as Parameters<
-        typeof ModalContainerFactory
-      >;
-      deps[MODALS.overwriteMap] = OverwriteMapModalFactory();
-      deps[9] = (({children}) => children) as any;
-      renderWithTheme(
-        React.createElement(
-          IntlWrapper,
-          null,
-          React.createElement(ModalContainerFactory(...deps), {
-            rootNode: document.body,
-            uiState: {...INITIAL_UI_STATE, currentModal: OVERWRITE_MAP_ID},
-            visState: INITIAL_VIS_STATE,
-            providerState: {providerError: 'Links cannot be checked'},
-            visStateActions: {},
-            uiStateActions: {
-              toggleModal: jest.fn(),
-              setExportImageSetting: jest.fn(),
-              cleanupExportImage: jest.fn()
-            }
-          } as any)
-        )
-      );
-      expect(screen.getByText('Links cannot be checked')).toBeVisible();
+      cleanup();
+      expect(openShare(true).content().exposedKeySources).toEqual(['Tiles', ...others]);
     });
 
     test('forgets the shared link when the share dialog closes', () => {

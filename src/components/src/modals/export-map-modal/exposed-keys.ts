@@ -63,6 +63,11 @@ function hasKey(
   });
 }
 
+/** Whether the map has layer API keys, which are only exported or shared if the user includes them */
+export function hasLayerApiKeys(datasets?: Record<string, {metadata?: any}>): boolean {
+  return Object.values(datasets || {}).some(({metadata}) => Boolean(metadata?.tile3dAccessToken));
+}
+
 type ExposedKeysParams = {
   datasets?: Record<string, {label?: string; metadata?: unknown}>;
   /** Map config as saved in the exported or shared map */

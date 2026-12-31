@@ -31,7 +31,6 @@ Cloud-providers providers can implement the following properties
 | `login` | Method called to perform user login | required |
 | `logout` | Method called to logout an user | required |
 | `uploadMap` | Method called to upload map to storage | required |
-| `isMapPublic` | To warn about access keys in the map before a save replaces a file that others can already open. Receives `{title, fileName}` and resolves to a boolean |
 | `listMaps` | Method called to load a catalog of maps saved by the current user | required |
 | `downloadMap` | Method called to download a specific map | required |
 | `canPublishHtml` | To offer the provider when the destination of an HTML map export is "Publish" |

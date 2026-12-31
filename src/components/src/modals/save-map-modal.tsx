@@ -72,7 +72,7 @@ type SaveMapModalProps = {
   mapInfo: MapInfo;
   exportImage: ExportImage;
   isProviderLoading: boolean;
-  providerError?: Error | string | null;
+  providerError?: Error;
   characterLimits?: CharacterLimits;
   fileName?: string;
   onChangeFileName?: (fileName: string) => void;
@@ -277,7 +277,7 @@ function SaveMapModalFactory() {
             {providerError ? (
               <StatusPanel
                 isLoading={false}
-                error={typeof providerError === 'string' ? providerError : providerError.message}
+                error={providerError.message}
                 providerIcon={provider && provider.icon}
               />
             ) : null}

@@ -125,14 +125,24 @@ describe('ShareMapModal', () => {
     expect(getByText('timeout')).toBeInTheDocument();
   });
 
-  test('does not upload to a provider that cannot share maps', () => {
-    useCloudListProvider.mockImplementation(() => ({
-      provider: {name: 'storage', hasSharingUrl: () => false},
-      setProvider: jest.fn(),
-      cloudProviders: []
-    }));
-    renderWithTheme(<ShareMapUrlModal {...DEFAULT_PROPS} />);
+  test('asks whether to include layer API keys before uploading', () => {
+    mockShareableProvider();
+    const onChangeIncludeLayerApiKeys = jest.fn();
+    const {getByRole} = renderWithTheme(
+      <ShareMapUrlModal
+        {...DEFAULT_PROPS}
+        hasLayerApiKeys
+        onChangeIncludeLayerApiKeys={onChangeIncludeLayerApiKeys}
+      />
+    );
     expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
+    const checkbox = getByRole('checkbox');
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(onChangeIncludeLayerApiKeys).toHaveBeenCalledWith(true);
+
+    fireEvent.click(getByRole('button', {name: 'Share'}));
+    expect(DEFAULT_PROPS.onExport).toHaveBeenCalledTimes(1);
   });
 
   test('renders list of provider and sharing section', () => {

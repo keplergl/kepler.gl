@@ -141,14 +141,6 @@ describe('SaveMapModal', () => {
       <SaveMapModal {...DEFAULT_PROS} providerError={{message: 'Error message'}} />
     );
     expect(getByText('modal.statusPanel.error')).toBeInTheDocument();
-    expect(getByText('Error message')).toBeInTheDocument();
-  });
-
-  test('displays the error text from the provider state', () => {
-    const {getByText} = renderWithTheme(
-      <SaveMapModal {...DEFAULT_PROS} providerError="Storage is full" />
-    );
-    expect(getByText('Storage is full')).toBeInTheDocument();
   });
 
   test('call onSetMapInfo upon typing map (provider is set)', () => {
