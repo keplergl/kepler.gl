@@ -699,7 +699,8 @@ export const getPolygonFilterFunctor = (layer, filter, dataContainer) => {
         return hasFiniteLngLat(pos) && isInPolygon(pos, filter.value);
       };
     default:
-      return () => true;
+      // Layers without polygon support keep all rows, also when the caller inverts the result.
+      return () => !filter.inverted;
   }
 };
 

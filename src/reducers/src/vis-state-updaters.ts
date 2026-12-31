@@ -783,16 +783,13 @@ export function layerConfigChangeUpdater(
       : stateWithDataId;
   }
 
-  // A type change can leave columns to pick. No row passes a polygon filter until then.
-  const isWaitingForColumns =
-    !oldLayer.hasAllColumns() &&
-    !state.datasets[oldLayer.config.dataId as string]?.filteredIndexByLayer?.[oldLayer.id]?.length;
   let newLayer = oldLayer.updateLayerConfig(action.newConfig);
   let newState = state;
   const {dataId} = newLayer.config;
   const polygon =
-    (getApplicationConfig().enablePolygonFilteredLayerDomains || isWaitingForColumns) &&
     dataId &&
+    (getApplicationConfig().enablePolygonFilteredLayerDomains ||
+      isPolygonFilterWithoutMatches(state, newLayer)) &&
     (props.includes('columns') || props.includes('columnMode')) &&
     state.filters.find(
       filter =>
@@ -818,7 +815,9 @@ export function layerConfigChangeUpdater(
     const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
     const datasets = applyFiltersToDatasets([dataId], state.datasets, state.filters, layers);
     newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
-    newLayer = newLayer.updateLayerDomain(datasets, polygon);
+    if (getApplicationConfig().enablePolygonFilteredLayerDomains) {
+      newLayer = newLayer.updateLayerDomain(datasets, polygon);
+    }
   }
 
   let layerData;
@@ -1266,6 +1265,30 @@ function maybeFitManualLayerBounds(
   return withTask(
     state,
     ACTION_TASK_FIT_BOUNDS().map(() => fitMapBounds(bounds))
+  );
+}
+
+/**
+ * Whether the polygons that filter a layer match none of its rows. This is so while a layer
+ * still needs columns, for example after a type change. `hasAllColumns` cannot tell: arcs and
+ * lines accept a latitude alone, because it can hold H3 cells.
+ */
+function isPolygonFilterWithoutMatches(state: VisState, layer: Layer): boolean {
+  const dataset = layer.config.dataId ? state.datasets[layer.config.dataId] : undefined;
+  const rows = dataset?.filteredIndexByLayer?.[layer.id];
+  if (!dataset || !rows?.length) {
+    return true;
+  }
+  // Without a match, inverted filters keep every row.
+  return (
+    rows.length === dataset.filteredIndex.length &&
+    state.filters.every(
+      filter =>
+        filter.type !== FILTER_TYPES.polygon ||
+        filter.enabled === false ||
+        !filter.layerId?.includes(layer.id) ||
+        filter.inverted
+    )
   );
 }
 
