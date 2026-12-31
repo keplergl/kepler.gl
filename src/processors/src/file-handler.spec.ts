@@ -207,6 +207,20 @@ describe('CSV delimiter detection', () => {
     expect(await readBatches([encoder.encode(`\n \n${join(header)}`)])).toEqual(expected);
   });
 
+  test.each([
+    ['as many commas as tabs', '\t', ['name', 'lat, deg', 'area, km2']],
+    ['more commas than semicolons', ';', ['name', 'lat, deg', 'area, km2, est']],
+    ['more semicolons than commas', ',', ['a;b;d;f', 'c', 'e']]
+  ])('keeps the columns of a header with %s', async (_, delimiter, header) => {
+    // The other delimiter in the last cells is not in the header, so it cannot be the separator.
+    const rows = Array.from({length: 10}, (__, i) => [`p${i}`, '40', 'a|b|c|d|e|f']);
+    const text = [header, ...rows].map(row => row.join(delimiter)).join('\n');
+    const expected = rows.map(row => Object.fromEntries(header.map((name, i) => [name, row[i]])));
+    // The parser picks between the header's delimiters using the rows in its first chunk.
+    expect(await readBatches([new TextEncoder().encode(text)])).toEqual(expected);
+    expect((await KeplerCSVLoader.parseText!(text)).data).toEqual(expected);
+  });
+
   test('ignores delimiters, escaped quotes and line breaks inside quoted header names', async () => {
     await expectRows('"a,b,c,d ""x"", e\nf";lat\n1;2', [{'a,b,c,d "x", e\nf': '1', lat: '2'}]);
   });

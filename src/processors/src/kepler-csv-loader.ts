@@ -5,8 +5,6 @@ import {toArrayBufferIterator} from '@loaders.gl/loader-utils';
 import type {LoaderContext, LoaderWithParser} from '@loaders.gl/loader-utils';
 import type {CSVLoaderOptions as LoadersCSVLoaderOptions} from '@loaders.gl/csv';
 
-import {detectDelimiter} from './data-processor';
-
 // loaders.gl passes the delimiter to its parser but does not declare it.
 type CSVLoaderOptions = LoadersCSVLoaderOptions & {csv?: {delimiter?: string}};
 
@@ -31,40 +29,64 @@ async function getCSVLoader(): Promise<KeplerCSVLoaderType> {
 }
 
 /**
- * Read the first non-blank record without its quoted text, which can contain
- * line breaks and other delimiters.
- * Returns null if the record does not end within the text.
+ * Collects the delimiters used in the first non-blank record, ignoring quoted
+ * text, which can contain line breaks and other delimiters.
  */
-function readUnquotedHeader(text: string, isLastChunk: boolean): string | null {
-  const start = text.match(/^\uFEFF?(?:\s*[\r\n])?/)?.[0].length ?? 0;
-  let header = '';
-  let quoted = false;
-  for (let i = start; i < text.length; i++) {
-    const char = text[i];
-    if (quoted) {
-      if (char === '"' && text[i + 1] === '"') {
-        i++;
-      } else if (char === '"') {
-        quoted = false;
+class HeaderScanner {
+  private found = new Set<string>();
+  private isBlank = true;
+  private isQuoted = false;
+  // A quote opens a quoted name only at the start of a name, or as an escaped quote.
+  private canOpenQuote = true;
+
+  /** Scan the next part of the text. Returns true once the header has ended. */
+  scan(text: string): boolean {
+    for (const char of text) {
+      if (this.isQuoted) {
+        if (char === '"') {
+          this.isQuoted = false;
+          this.canOpenQuote = true;
+        }
+      } else if (char === '\n' || char === '\r') {
+        if (!this.isBlank) return true;
+        this.found.clear();
+        this.canOpenQuote = true;
+      } else if (char === '"' && this.canOpenQuote) {
+        this.isQuoted = true;
+        this.isBlank = false;
+      } else if (char !== '\uFEFF') {
+        const isDelimiter = DELIMITERS.includes(char);
+        if (isDelimiter) this.found.add(char);
+        if (char.trim()) this.isBlank = false;
+        this.canOpenQuote = isDelimiter;
       }
-    } else if (char === '\n' || char === '\r') {
-      return header;
-    } else if (char === '"' && (i === start || DELIMITERS.includes(text[i - 1]))) {
-      quoted = true;
-    } else {
-      header += char;
     }
+    return false;
   }
-  return isLastChunk ? header : null;
+
+  get delimiters(): string[] {
+    return DELIMITERS.filter(delimiter => this.found.has(delimiter));
+  }
+}
+
+function getHeaderDelimiters(text: string): string[] {
+  const scanner = new HeaderScanner();
+  scanner.scan(text);
+  return scanner.delimiters;
 }
 
 /**
- * Detect the delimiter from the header, like pasted text. The parser's own guess
- * also counts delimiters inside data cells and can split on the wrong one.
+ * Take the delimiter from the header. The parser's own guess also counts
+ * punctuation inside data cells, so let it choose only between delimiters that
+ * the header contains.
  */
-function getOptions(options?: CSVLoaderOptions, text = ''): CSVLoaderOptions {
+function getOptions(
+  options: CSVLoaderOptions | undefined,
+  headerDelimiters: string[]
+): CSVLoaderOptions {
+  const isAmbiguous = headerDelimiters.length > 1;
   const delimiter =
-    options?.csv?.delimiter || detectDelimiter(readUnquotedHeader(text, true) || '');
+    options?.csv?.delimiter || (isAmbiguous ? undefined : headerDelimiters[0] || ',');
   return {
     ...options,
     csv: {
@@ -72,7 +94,7 @@ function getOptions(options?: CSVLoaderOptions, text = ''): CSVLoaderOptions {
       ...options?.csv,
       // Kepler performs its own type inference after parsing.
       dynamicTyping: false,
-      delimitersToGuess: DELIMITERS,
+      delimitersToGuess: isAmbiguous ? headerDelimiters : DELIMITERS,
       delimiter
     }
   };
@@ -81,16 +103,17 @@ function getOptions(options?: CSVLoaderOptions, text = ''): CSVLoaderOptions {
 /** Read ahead to the end of the header, then replay those chunks. */
 async function peekHeader(
   iterator: Parameters<typeof toArrayBufferIterator>[0]
-): Promise<{text: string; chunks: AsyncIterable<ArrayBuffer>}> {
+): Promise<{headerDelimiters: string[]; chunks: AsyncIterable<ArrayBuffer>}> {
   const source = toArrayBufferIterator(iterator)[Symbol.asyncIterator]();
   const decoder = new TextDecoder();
+  const scanner = new HeaderScanner();
   const buffered: ArrayBuffer[] = [];
-  let text = '';
-  while (readUnquotedHeader(text, false) === null) {
+  let isComplete = false;
+  while (!isComplete) {
     const {value, done} = await source.next();
     if (done) break;
     buffered.push(value);
-    text += decoder.decode(value, {stream: true});
+    isComplete = scanner.scan(decoder.decode(value, {stream: true}));
   }
   const chunks = (async function* () {
     try {
@@ -101,7 +124,7 @@ async function peekHeader(
       await source.return?.();
     }
   })();
-  return {text, chunks};
+  return {headerDelimiters: scanner.delimiters, chunks};
 }
 
 /**
@@ -127,8 +150,8 @@ export const KeplerCSVLoader: KeplerCSVLoaderType = {
     if (!loader.parse) {
       throw new Error('KeplerCSVLoader: CSV loader does not support parse');
     }
-    const text = new TextDecoder().decode(arrayBuffer);
-    return loader.parse(arrayBuffer, getOptions(options, text), context);
+    const headerDelimiters = getHeaderDelimiters(new TextDecoder().decode(arrayBuffer));
+    return loader.parse(arrayBuffer, getOptions(options, headerDelimiters), context);
   },
 
   parseInBatches: (
@@ -140,8 +163,12 @@ export const KeplerCSVLoader: KeplerCSVLoaderType = {
   ) => {
     const batches = (async function* () {
       const loader = await getCSVLoader();
-      const {text, chunks} = await peekHeader(iterator);
-      const output = loader.parseInBatches?.(chunks, getOptions(options, text), context);
+      const {headerDelimiters, chunks} = await peekHeader(iterator);
+      const output = loader.parseInBatches?.(
+        chunks,
+        getOptions(options, headerDelimiters),
+        context
+      );
       if (!output) {
         throw new Error('KeplerCSVLoader: CSV loader does not support parseInBatches');
       }
@@ -155,6 +182,6 @@ export const KeplerCSVLoader: KeplerCSVLoaderType = {
     if (!loader.parseText) {
       throw new Error('KeplerCSVLoader: CSV loader does not support parseText');
     }
-    return loader.parseText(text, getOptions(options, text), context);
+    return loader.parseText(text, getOptions(options, getHeaderDelimiters(text)), context);
   }
 };
