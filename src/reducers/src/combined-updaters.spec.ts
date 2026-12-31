@@ -14,6 +14,7 @@ import {
   layerTextLabelChange,
   layerTypeChange,
   mapStyleChange,
+  reorderLayer,
   replaceDataInMap,
   setFilter,
   setFilterPlot,
@@ -377,24 +378,26 @@ describe('combined updaters', () => {
       const createMap = (targetRows = [4, 5], targetHeader?: string) =>
         createMapOf(dataset('m2', targetRows, targetHeader));
 
+      const createMapStore = (): Store<KeplerGlState> =>
+        createStore(coreReducerFactory() as any, applyMiddleware(taskMiddleware as any)) as any;
+
+      const settle = async (done: () => boolean) => {
+        for (let i = 0; i < 100 && !done(); i++) {
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        expect(done()).toBe(true);
+      };
+
       const createMapOf = async (target: ReturnType<typeof dataset>) => {
-        const store: Store<KeplerGlState> = createStore(
-          coreReducerFactory() as any,
-          applyMiddleware(taskMiddleware as any)
-        ) as any;
+        const store = createMapStore();
         const visState = () => store.getState().visState;
-        const settle = async (done: () => boolean) => {
-          for (let i = 0; i < 100 && !done(); i++) {
-            await new Promise(resolve => setTimeout(resolve, 10));
-          }
-          expect(done()).toBe(true);
-        };
         store.dispatch(addDataToMap({datasets: [dataset('m1', [1, 2, 3]), target]}));
         await settle(() => visState().layers.length === 2);
         const targetLayer = () => visState().layers.find(({config}) => config.dataId === 'm2')!;
         const replaceWith = async (datasetToUse: ReturnType<typeof dataset>) => {
+          const original = visState().datasets.m1;
           store.dispatch(replaceDataInMap({datasetToReplaceId: 'm1', datasetToUse}));
-          await settle(() => !visState().datasets.m1);
+          await settle(() => visState().datasets.m1 !== original);
         };
         const replace = (rows: number[], header?: string) =>
           replaceWith(dataset('m2', rows, header));
@@ -431,6 +434,45 @@ describe('combined updaters', () => {
         const {getText} = (layerData[layers.findIndex(({id}) => id === targetId)] as any)
           .textLabels[0];
         expect(values.map((_, index) => getText({index}))).toEqual(values.map(v => `city ${v}`));
+      });
+
+      test.each([
+        ['the same id', 'm1'],
+        ['a new id', 'm4'],
+        ['the id of another dataset', 'm2']
+      ])('keeps a grouped layer in its group with %s', async (_id, newId) => {
+        const {store, visState, addDataset, replaceWith} = await createMap();
+        await addDataset('m3', [6, 7]);
+        const layerOf = (dataId: string) =>
+          visState().layers.find(({config}) => config.dataId === dataId)!.id;
+        const [grouped, neighbor, ungrouped] = ['m1', 'm2', 'm3'].map(layerOf);
+        const group = (id: string, layerOrder: any[]) => ({
+          id,
+          label: id,
+          isVisible: true,
+          isIncludedInLegend: true,
+          layerOrder
+        });
+        const layerOrder = [group('outer', [group('inner', [neighbor, grouped])]), ungrouped];
+        store.dispatch(reorderLayer(layerOrder));
+
+        await replaceWith(dataset(newId, [10, 20]));
+
+        expect(visState().layerOrder).toEqual(layerOrder);
+        expect(visState().layers.find(({id}) => id === grouped)?.config.dataId).toBe(newId);
+
+        const {schema} = visState();
+        const reloaded = createMapStore();
+        reloaded.dispatch(addDataToMap(schema.load(schema.save(store.getState() as any)) as any));
+        await settle(() => reloaded.getState().visState.layers.length > 0);
+
+        expect(reloaded.getState().visState.layerOrder).toEqual(layerOrder);
+        expect(
+          reloaded
+            .getState()
+            .visState.layers.map(({id}) => id)
+            .sort()
+        ).toEqual([grouped, neighbor, ungrouped].sort());
       });
 
       test('uses the new rows in a layer that is missing a column', async () => {

@@ -253,8 +253,9 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
 
   const {fields, rows, cols, geoArrowBinaryData} = data;
 
-  // check if all fields has name, format and type
-  const allValid = fields.every((f, i) => {
+  // check if each field has name, format and type
+  // map visits every field, so the ones after an invalid field are checked too
+  const validFields = fields.map((f, i) => {
     if (!isPlainObject(f)) {
       fields[i] = {name: `column_${i}`, type: ALL_FIELD_TYPES.string};
     }
@@ -294,7 +295,7 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
     return true;
   });
 
-  if (allValid) {
+  if (validFields.every(Boolean)) {
     return {
       rows,
       fields,
@@ -303,8 +304,8 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
     };
   }
 
-  // if any field has missing type, recalculate it for everyone
-  // because we simply lost faith in humanity
+  // recalculate the type of invalid fields only: values alone can't recover some declared types,
+  // e.g. geoarrow geometry or text zip codes
   const sampleData = cols
     ? getSampleForTypeAnalyzeArrow(
         cols,
@@ -319,7 +320,7 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
   // without rows every field is analyzed as a string: keep a valid declared type instead
   const keepDeclaredType = sampleData.length === 0;
   const updatedFields = fields.map((f, i) => {
-    if (f.typeOverride && ALL_FIELD_TYPES[f.type] && f.analyzerType) {
+    if (validFields[i]) {
       return f;
     }
     return keepDeclaredType && ALL_FIELD_TYPES[f.type]
@@ -356,9 +357,10 @@ function findNonEmptyRowsAtFieldArrow(
   const numRows = cols[fieldIdx].length;
   let i = 0;
   while (sample.length < total && i < numRows) {
-    if (notNullorUndefined(cols[fieldIdx].get(i))) {
-      const row = cols.map(col => col.get(i));
-      sample.push(row);
+    const value = cols[fieldIdx].get(i);
+    if (notNullorUndefined(value)) {
+      // read only the checked column, reading whole rows is slow for wide tables
+      sample.push({[fieldIdx]: value});
     }
     i++;
   }

@@ -2834,7 +2834,7 @@ export const removeLayerGroupUpdater = (
   layerIdsToRemove.forEach(layerId => {
     const idx = newState.layers.findIndex(l => l.id === layerId);
     if (idx >= 0) {
-      newState = removeLayerUpdater(newState, {id: layerId});
+      newState = removeLayerFromMapUpdater(newState, {id: layerId});
     }
   });
 

@@ -1786,7 +1786,7 @@ export function filterDatasetCPU<T extends StateType<K, L>, K extends KeplerTabl
   state: T,
   dataId: string
 ): T {
-  const datasetFilters = state.filters.filter(f => f.dataId.includes(dataId));
+  const datasetFilters = state.filters.filter(f => shouldApplyFilter(f, dataId));
   const dataset = state.datasets[dataId];
 
   if (!dataset) {
