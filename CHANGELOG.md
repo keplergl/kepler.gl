@@ -15,6 +15,13 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.52] - Dec 30 2026
+
+- 23265282e fix(dataset-ops): correct centroids of world-spanning shapes (#5147)
+- 02fa2ee22 feat(dataset-ops): convert polygons to centroids (#5135)
+- 1b4df49b9 feat(demo-app): add a DuckDB mode flag (#5117)
+- d8436619b fix(ui): improve side panel contrast and keyboard access (#5138)
+
 ## [3.3.0-alpha.51] - Dec 30 2026
 
 - 1087b08eb fix(layers): color Hexagon, Grid and Cluster cells by category (#5141)
