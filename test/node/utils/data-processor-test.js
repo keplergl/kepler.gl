@@ -651,6 +651,31 @@ test('Processor -> processCsvData -> header names with other delimiters', t => {
   t.end();
 });
 
+test('Processor -> detectDelimiter -> unquoted quotes and unnamed columns', t => {
+  t.equal(
+    detectDelimiter('Length,"inches\tlat\tlng\nP1\t40\t5'),
+    '\t',
+    'should read a quote within a tab-separated name as text'
+  );
+  t.equal(
+    detectDelimiter('"name";"lat, deg";"area, km2"'),
+    ';',
+    'should not split on a delimiter inside quoted names'
+  );
+  t.equal(
+    detectDelimiter('id|lat, deg|note\n1|2|"a, b\nc, d\ne, f"'),
+    '|',
+    'should not count the lines of a quoted cell as rows'
+  );
+  t.equal(
+    detectDelimiter('\t\nAlice, Smith, Jr\t12'),
+    '\t',
+    'should detect tab from a header of unnamed columns'
+  );
+
+  t.end();
+});
+
 test('Processor -> detectDelimiter -> trailing and leading whitespace', t => {
   t.equal(
     detectDelimiter('  a\tb\tc  \n  1\t2\t3  '),
