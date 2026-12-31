@@ -15,6 +15,8 @@ export type UploadColumn = {
   /** Type the column has now. */
   type: string;
   detectedType: string;
+  /** The type was chosen here, even if it is the same as the detected one. */
+  isChosen: boolean;
   /** Original values, before they were converted to a type. */
   samples: string[];
   /** Values that did not fit the chosen type. */
@@ -23,7 +25,7 @@ export type UploadColumn = {
 
 type ColumnTypeEditorProps = {
   columns: UploadColumn[];
-  /** Receives the types that differ from the detected ones, by column name. */
+  /** Receives the chosen types, by column name. Other columns use their detected type. */
   onApply: (fieldTypes: Record<string, string>) => void;
   onCancel: () => void;
 };
@@ -88,9 +90,11 @@ const Actions = styled.div`
 
 const getTypeLabel = (type: string) => `${type.charAt(0).toUpperCase()}${type.slice(1)}`;
 
+const isEditableType = (type: string) => (EDITABLE_FIELD_TYPES as readonly string[]).includes(type);
+
 function getTypeOptions(detectedType: string) {
   const types: readonly string[] = EDITABLE_FIELD_TYPES;
-  return (types.includes(detectedType) ? types : [detectedType, ...types]).map(id => ({
+  return (isEditableType(detectedType) ? types : [detectedType, ...types]).map(id => ({
     id,
     label: getTypeLabel(id)
   }));
@@ -102,14 +106,16 @@ const ColumnTypeEditor: FC<ColumnTypeEditorProps> = ({columns, onApply, onCancel
   const escapeFromDropdown = useRef(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const typeOf = ({name, type}: UploadColumn) => (hasOwnProperty(draft, name) ? draft[name] : type);
+  // Picking the detected type is a choice too. It reads the whole column again as that type, which
+  // corrects a date format that was detected wrong. Types such as H3 can only be detected.
+  const isChosen = (column: UploadColumn) =>
+    (column.isChosen || hasOwnProperty(draft, column.name)) && isEditableType(typeOf(column));
+  const isChanged = (column: UploadColumn) =>
+    typeOf(column) !== column.type || isChosen(column) !== column.isChosen;
 
   const apply = () =>
     onApply(
-      Object.fromEntries(
-        columns
-          .filter(column => typeOf(column) !== column.detectedType)
-          .map(column => [column.name, typeOf(column)])
-      )
+      Object.fromEntries(columns.filter(isChosen).map(column => [column.name, typeOf(column)]))
     );
 
   return (
@@ -175,13 +181,7 @@ const ColumnTypeEditor: FC<ColumnTypeEditorProps> = ({columns, onApply, onCancel
         <Button type="button" link small onClick={onCancel}>
           {intl.formatMessage({id: 'modal.button.defaultCancel'})}
         </Button>
-        <Button
-          type="button"
-          cta
-          small
-          disabled={columns.every(column => typeOf(column) === column.type)}
-          onClick={apply}
-        >
+        <Button type="button" cta small disabled={!columns.some(isChanged)} onClick={apply}>
           {intl.formatMessage({id: 'fileUploader.applyColumnTypes'})}
         </Button>
       </Actions>

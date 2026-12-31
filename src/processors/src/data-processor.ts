@@ -242,63 +242,64 @@ type ColumnConversion = {
   analyzerType: string;
   format: string;
   /** Returns null for a value that does not fit the type. */
-  convert: (value: unknown) => unknown;
+  convert: (value: unknown, rowIndex: number) => unknown;
 };
-
-const TIME_ANALYZER_TYPES = [
-  AnalyzerDATA_TYPES.DATE,
-  AnalyzerDATA_TYPES.TIME,
-  AnalyzerDATA_TYPES.DATETIME
-];
 
 function toText(value: unknown): string {
   if (value instanceof Date) return value.toISOString();
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
-/** Epoch numbers are one kind of time. Dates, times and date-times written as text are the others. */
-function getTimeKind(value: unknown): string | null {
-  const number = toCompleteNumber(value);
+/**
+ * Epoch numbers are one kind of time, and times of day written as text are another.
+ * Dates with and without a time are the same kind, because a column can hold both.
+ */
+function getTimeKind(text: string): string | null {
+  const number = toCompleteNumber(text);
   if (number !== undefined) return getEpochFormat(number);
-  const type = Analyzer.computeColMeta([{value}])[0]?.type;
-  return TIME_ANALYZER_TYPES.includes(type) ? type : null;
+  const type = Analyzer.computeColMeta([{value: text}])[0]?.type;
+  if (type === AnalyzerDATA_TYPES.DATE) return AnalyzerDATA_TYPES.DATETIME;
+  return type === AnalyzerDATA_TYPES.DATETIME || type === AnalyzerDATA_TYPES.TIME ? type : null;
 }
 
 /** The first value that is a time decides how the whole column is read. */
 function getTimestampConversion(rows: unknown[][], field: Field, i: number): ColumnConversion {
   let kind: string | null = null;
-  const sample: Record<string, string>[] = [];
-  for (let r = 0; r < rows.length && sample.length < 50; r++) {
-    const value = rows[r][i];
-    if (!notNullorUndefined(value)) continue;
-    const text = toText(value);
+  // Values of that kind by row. Null for the others.
+  const times = rows.map(row => {
+    if (!notNullorUndefined(row[i])) return null;
+    const text = toText(row[i]);
     const valueKind = getTimeKind(text);
     kind ??= valueKind;
-    if (valueKind && valueKind === kind) sample.push({[field.name]: text});
-  }
+    return valueKind && valueKind === kind ? text : null;
+  });
 
   if (!kind || kind === 'x' || kind === 'X') {
     return {
       analyzerType: AnalyzerDATA_TYPES.TIME,
       format: kind ?? '',
-      convert: value => {
-        const number = toCompleteNumber(value);
-        return kind && number !== undefined && getEpochFormat(number) === kind ? number : null;
-      }
+      convert: (_, r) => (times[r] === null ? null : toCompleteNumber(times[r]) ?? null)
     };
   }
 
-  const [{format, analyzerType}] = getFieldsFromData(sample, [field.name]);
-  return {
-    analyzerType: analyzerType ?? kind,
-    format,
-    convert: value => {
-      const text = toText(value);
-      return getTimeKind(text) === kind && Number.isFinite(timeToUnixMilli(text, format))
-        ? text
-        : null;
-    }
+  const readWithFormatOf = (texts: string[]) => {
+    const sample = texts.slice(0, 50).map(text => ({[field.name]: text}));
+    const [{format, analyzerType}] = getFieldsFromData(sample, [field.name]);
+    const values = times.map(text =>
+      text !== null && Number.isFinite(timeToUnixMilli(text, format)) ? text : null
+    );
+    return {format, analyzerType, values, count: values.filter(notNullorUndefined).length};
   };
+  let result = readWithFormatOf(times.filter(notNullorUndefined) as string[]);
+  // The first dates can fit both month-first and day-first formats. Later ones that could not be
+  // read show which it is.
+  const unread = times.filter((text, r) => text !== null && result.values[r] === null) as string[];
+  if (unread.length) {
+    const retry = readWithFormatOf(unread);
+    if (retry.count > result.count) result = retry;
+  }
+  const {format, analyzerType, values} = result;
+  return {analyzerType: analyzerType ?? kind, format, convert: (_, r) => values[r]};
 }
 
 function getColumnConversion(
@@ -340,13 +341,13 @@ function parseColumnAsType(
 ): void {
   const {analyzerType, format, convert} = getColumnConversion(rows, field, i, type);
   let invalidCount = 0;
-  for (const row of rows) {
+  rows.forEach((row, r) => {
     const value = row[i];
-    if (!notNullorUndefined(value)) continue;
-    const converted = convert(value);
+    if (!notNullorUndefined(value)) return;
+    const converted = convert(value, r);
     if (converted === null) invalidCount++;
     if (converted !== value) setParsedValue(row, geoFieldIdx, field, i, converted);
-  }
+  });
   Object.assign(field, {type, analyzerType, format, typeOverride: {invalidCount}});
 }
 

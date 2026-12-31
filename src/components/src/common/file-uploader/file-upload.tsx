@@ -314,6 +314,7 @@ function columnTypesProps(
       name,
       type,
       detectedType: columnTypes.detected[name] ?? type,
+      isChosen: Boolean(typeOverride),
       samples: columnTypes.samples[name] ?? [],
       invalidCount: typeOverride?.invalidCount ?? 0
     }));

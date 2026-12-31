@@ -661,6 +661,7 @@ describe('column types of a staged file', () => {
     // The type menu loads long lists as they scroll, which jsdom can't observe.
     window.IntersectionObserver = jest.fn(() => ({
       observe: jest.fn(),
+      unobserve: jest.fn(),
       disconnect: jest.fn()
     })) as any;
   });
@@ -689,10 +690,11 @@ describe('column types of a staged file', () => {
     view.getByText(column).parentElement!.parentElement!.querySelector('.item-selector')!;
   const chooseType = (view: ReturnType<typeof renderModal>, column: string, type: string) => {
     fireEvent.keyDown(typeSelector(view, column), {key: 'Enter'});
-    fireEvent.click(view.getByText(type));
+    // The current type is also shown outside the menu.
+    fireEvent.click(view.getByText(type, {selector: '.list__item *'}));
   };
 
-  test('sends only the types that differ from the detected ones', () => {
+  test('sends only the chosen types', () => {
     const onChangeColumnTypes = jest.fn();
     const view = renderModal({onChangeColumnTypes, stagedToAdd: [stagedFile()]});
     const toggle = view.getByRole('button', typesToggle);
@@ -709,6 +711,41 @@ describe('column types of a staged file', () => {
     fireEvent.click(apply);
     expect(onChangeColumnTypes).toHaveBeenCalledWith('codes', {zip: 'string'});
     expect(view.queryByText('01234')).not.toBeInTheDocument();
+  });
+
+  test('applies the detected type again when it is picked, and keeps it chosen', () => {
+    const onChangeColumnTypes = jest.fn();
+    const file = stagedFile({detected: {zip: 'timestamp', day: 'date'}});
+    file.data.fields[0].type = 'timestamp';
+    const view = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
+    fireEvent.click(view.getByRole('button', typesToggle));
+    chooseType(view, 'zip', 'Timestamp');
+    fireEvent.click(view.getByRole('button', {name: 'Apply'}));
+    expect(onChangeColumnTypes).toHaveBeenLastCalledWith('codes', {zip: 'timestamp'});
+    view.unmount();
+
+    // The file was read again with that choice.
+    file.data.fields[0].typeOverride = {invalidCount: 1};
+    const next = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
+    fireEvent.click(next.getByRole('button', typesToggle));
+    chooseType(next, 'zip', 'Timestamp');
+    expect(next.getByRole('button', {name: 'Apply'})).toBeDisabled();
+    chooseType(next, 'day', 'String');
+    fireEvent.click(next.getByRole('button', {name: 'Apply'}));
+    expect(onChangeColumnTypes).toHaveBeenLastCalledWith('codes', {
+      zip: 'timestamp',
+      day: 'string'
+    });
+  });
+
+  test('goes back to a detected type that can not be chosen', () => {
+    const onChangeColumnTypes = jest.fn();
+    const file = stagedFile({detected: {zip: 'h3', day: 'date'}}, {invalidCount: 0});
+    const view = renderModal({onChangeColumnTypes, stagedToAdd: [file]});
+    fireEvent.click(view.getByRole('button', typesToggle));
+    chooseType(view, 'zip', 'H3');
+    fireEvent.click(view.getByRole('button', {name: 'Apply'}));
+    expect(onChangeColumnTypes).toHaveBeenCalledWith('codes', {});
   });
 
   test('names each type menu after its column and selected type', () => {

@@ -191,6 +191,35 @@ describe('chosen column types', () => {
     );
   });
 
+  test('corrects a detected date format when the detected type is chosen', () => {
+    const dates = ['17/09/2016 11:30:00 PM', '18/09/2016 10:15:00 AM', 'unknown'];
+    const detected = processCsvData(
+      dates.map(date => [date]),
+      ['value']
+    )!;
+    expect(detected.fields[0]).toMatchObject({type: 'timestamp', format: 'M/D/YYYY h:m:s a'});
+    expect(column(dates, 'timestamp')).toMatchObject({
+      field: {format: 'D/M/YYYY h:m:s a', typeOverride: {invalidCount: 1}},
+      values: [dates[0], dates[1], null]
+    });
+  });
+
+  test('uses later dates when the first ones fit both month-first and day-first formats', () => {
+    const dates = [...Array(60).fill('05/09/2016 10:00:00 AM'), '17/09/2016 10:00:00 AM'];
+    expect(column(dates, 'timestamp').field).toMatchObject({
+      format: 'D/M/YYYY h:m:s a',
+      typeOverride: {invalidCount: 0}
+    });
+  });
+
+  test('keeps plain dates in a column of date-times', () => {
+    const dates = ['2020-01-01 10:00:00', '2020-01-02', '2020-01-03 11:00:00'];
+    expect(column([...dates, '10:00:00'], 'timestamp')).toMatchObject({
+      field: {typeOverride: {invalidCount: 1}},
+      values: [...dates, null]
+    });
+  });
+
   test('does not count empty cells, and ignores types that can not be chosen', () => {
     expect(column(['1', '', 'null'], 'integer')).toMatchObject({
       field: {typeOverride: {invalidCount: 0}},
