@@ -32,25 +32,35 @@ function hasKeyInUrl(text: string): boolean {
   );
 }
 
-function hasKey(value: unknown, includeLayerApiKeys: boolean): boolean {
+function hasKey(
+  value: unknown,
+  includeLayerApiKeys: boolean,
+  // Metadata from the embedding app can refer to itself
+  visited = new Set<unknown>()
+): boolean {
   if (typeof value === 'string') {
     return hasKeyInUrl(value);
   }
-  if (Array.isArray(value)) {
-    return value.some(item => hasKey(item, includeLayerApiKeys));
+  if (visited.has(value)) {
+    return false;
   }
-  return (
-    isPlainObject(value) &&
-    Object.entries(value).some(([field, item]) => {
-      if (field === 'tile3dAccessToken' && !includeLayerApiKeys) {
-        return false;
-      }
-      return (
-        (typeof item === 'string' && item !== '' && KEY_FIELD.test(field)) ||
-        hasKey(item, includeLayerApiKeys)
-      );
-    })
-  );
+  if (Array.isArray(value)) {
+    visited.add(value);
+    return value.some(item => hasKey(item, includeLayerApiKeys, visited));
+  }
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  visited.add(value);
+  return Object.entries(value).some(([field, item]) => {
+    if (field === 'tile3dAccessToken' && !includeLayerApiKeys) {
+      return false;
+    }
+    return (
+      (typeof item === 'string' && item !== '' && KEY_FIELD.test(field)) ||
+      hasKey(item, includeLayerApiKeys, visited)
+    );
+  });
 }
 
 type ExposedKeysParams = {

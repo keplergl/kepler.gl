@@ -794,6 +794,19 @@ describe('ExportMapModal publishing', () => {
     expect(screen.getByText(FILE_KEY_WARNING)).toHaveTextContent('My style');
   });
 
+  test('finds access keys in metadata that refers to itself', () => {
+    const metadata: Record<string, any> = {name: 'roads'};
+    metadata.self = metadata;
+    const options = exportOptions(EXPORT_MAP_FORMATS.JSON);
+    const {unmount} = renderModal({...mapWith(metadata), options});
+    expect(screen.queryByText(FILE_KEY_WARNING)).not.toBeInTheDocument();
+    unmount();
+
+    metadata.source = 'https://files.test/a.csv?token=k';
+    renderModal({...mapWith(metadata), options});
+    expect(screen.getByText(FILE_KEY_WARNING)).toHaveTextContent('Roads');
+  });
+
   test('shows one key warning at a time when publishing', async () => {
     await renderPublish(jest.fn(), [publisher], mapWith({}, {accessToken: 'pk.k'}));
     expect(screen.getByText(FILE_KEY_WARNING)).toBeVisible();
