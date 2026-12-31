@@ -89,7 +89,7 @@ export async function loadDirectCOGTile(
       getBandTextureData(getCOGBand(array, band), width, height)
     );
     const imageMask = getBandTextureData(
-      getCOGMask(array, getCOGAlphaBand(geotiff)),
+      getCOGMask(array, getCOGAlphaBand(geotiff), bands),
       width,
       height
     );

@@ -11,6 +11,7 @@ import {
   toIdentifiableTiles
 } from './direct-cog';
 import {computeRasterZonalStats, sampleRasterTileAtLngLat} from './raster-tile-identify';
+import RasterTileLayer from './raster-tile-layer';
 import {BandCombination} from './types';
 
 const context = {isPMTiles: false, bandCombination: BandCombination.Single, loadAssetIds: ['b1']};
@@ -80,6 +81,88 @@ test('uploads only the bands on screen, in shader order', async () => {
     ['r8uint', [0, 255, 255, 255]]
   ]);
   expect(tile).toMatchObject({width: 2, height: 2, byteLength: 24});
+});
+
+test('ignores bands that are not on screen when looking for empty pixels', async () => {
+  const {device} = createDevice();
+  const mixed = {
+    ...image,
+    fetchTile: async () => ({
+      array: {
+        layout: 'pixel-interleaved',
+        // Only the hidden second band has a value in the first pixel.
+        data: new Uint16Array([0, 7, 5, 0]),
+        count: 2,
+        width: 2,
+        height: 1,
+        mask: null,
+        nodata: 0
+      }
+    })
+  } as unknown as GeoTIFF;
+  const getMask = async (bands: number[]) => {
+    const tile = await loadDirectCOGTile(mixed, {
+      bands,
+      device,
+      getMinMax: () => [0, 7],
+      pool: {} as any,
+      x: 0,
+      y: 0
+    });
+    return Array.from((tile?.images.imageMask as any).data);
+  };
+  expect(await getMask([0])).toEqual([0, 255]);
+  expect(await getMask([1])).toEqual([255, 0]);
+  expect(await getMask([0, 1])).toEqual([255, 255]);
+});
+
+test('draws with the blending and depth settings of the map', () => {
+  const href = 'https://example.com/file.tif';
+  const metadata = {
+    type: 'Feature',
+    stac_version: '1.1.0',
+    properties: {},
+    directCOG: true,
+    bbox: [0, 0, 1, 1],
+    assets: {
+      data: {
+        href,
+        type: 'image/tiff; application=geotiff',
+        'eo:bands': [{name: 'b1'}, {name: 'b2'}, {name: 'b3'}],
+        'raster:bands': Array(3).fill({
+          data_type: 'uint8',
+          statistics: {minimum: 0, maximum: 255}
+        })
+      }
+    }
+  };
+  const layer = new RasterTileLayer({dataId: 'cog', isVisible: true} as any);
+  const dataset = {id: 'cog', type: 'raster-tile', metadata} as any;
+  layer.setInitialLayerConfig(dataset);
+  class DirectCOGLayer {
+    constructor(readonly props: any) {}
+  }
+  layer._cogColormap = {
+    key: layer.config.visConfig.colormapId,
+    image: {} as any,
+    loading: false
+  };
+  layer._cog = {url: href, source: {} as any, runtime: {DirectCOGLayer} as any};
+
+  const render = (mapState: object) =>
+    layer.renderLayer({
+      data: {dataset},
+      idx: 0,
+      visible: true,
+      gpuFilter: null,
+      interactionConfig: {tooltip: {enabled: true}},
+      mapState
+    } as any)[0].props.parameters;
+  expect(render({dragRotate: false})).toMatchObject({depthTest: true, depthMask: false});
+  expect(render({dragRotate: true, layerParameters: {blendColorDstFactor: 'one'}})).toMatchObject({
+    depthMask: true,
+    blendColorDstFactor: 'one'
+  });
 });
 
 test('does not create textures for a tile that was dropped while loading', async () => {

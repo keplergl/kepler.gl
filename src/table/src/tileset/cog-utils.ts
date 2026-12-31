@@ -57,10 +57,15 @@ export function getCOGAlphaBand(geotiff: GeoTIFF): number {
 
 /**
  * Validity of each pixel, as 255 or 0. Uses the file's mask, then its alpha band. Otherwise a pixel
- * is valid when any band has a value other than NoData, like the mask returned by Titiler.
+ * is valid when any of `dataBands` (all by default) has a value other than NoData, like the mask
+ * returned by Titiler for the requested bands.
  */
-export function getCOGMask(array: RasterArray, alphaBand = -1): Uint8Array {
-  const {count, height, width, mask, nodata} = array;
+export function getCOGMask(
+  array: RasterArray,
+  alphaBand = -1,
+  dataBands: number[] = Array.from({length: array.count}, (_, i) => i)
+): Uint8Array {
+  const {height, width, mask, nodata} = array;
   const size = width * height;
   const result = new Uint8Array(size);
   if (mask) {
@@ -69,7 +74,7 @@ export function getCOGMask(array: RasterArray, alphaBand = -1): Uint8Array {
     }
     return result;
   }
-  const bands = alphaBand >= 0 ? [alphaBand] : Array.from({length: count}, (_, i) => i);
+  const bands = alphaBand >= 0 ? [alphaBand] : dataBands;
   // Alpha is a validity flag, so 0 is its NoData value whatever the file declares.
   const invalid = alphaBand >= 0 ? 0 : nodata;
   for (const index of bands) {

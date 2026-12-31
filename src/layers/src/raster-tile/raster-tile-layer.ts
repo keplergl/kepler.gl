@@ -1069,7 +1069,7 @@ export default class RasterTileLayer extends KeplerLayer {
 
     if (stac.directCOG) {
       return this.renderDirectCOG({
-        layerProps: {id, idx, pickable, visible},
+        layerProps: {id, idx, pickable, visible, parameters: defaultLayerProps.parameters},
         custom: getTileDataCustomProps,
         styleProps,
         onTilesLoaded
@@ -1203,7 +1203,13 @@ export default class RasterTileLayer extends KeplerLayer {
     styleProps,
     onTilesLoaded
   }: {
-    layerProps: {id: string; idx: number; pickable: boolean; visible: boolean};
+    layerProps: {
+      id: string;
+      idx: number;
+      pickable: boolean;
+      visible: boolean;
+      parameters: Record<string, unknown>;
+    };
     custom: GetTileDataCustomProps;
     styleProps: Omit<Parameters<typeof renderDirectCOGTile>[1], 'colormap'>;
     onTilesLoaded: (tiles: any[]) => void;
