@@ -269,9 +269,13 @@ describe('map.add-column with a real DuckDB', () => {
     return {result, rows: dispatched[0]?.data.rows as number[][] | undefined};
   }
 
-  /** Count rows whose new value, the last one in the row, is not the expected one. */
+  /** Count rows whose new value, the last one in the row, is missing or not the expected one. */
   const countMisplaced = (rows: number[][] | undefined, expected: number[]) =>
-    expected.filter((value, i) => Math.abs(Number(rows?.[i].at(-1)) - value) > 1e-6).length;
+    expected.filter((value, i) => {
+      const actual = rows?.[i]?.at(-1);
+      // BIGINT values arrive as strings. NaN fails the comparison, so it counts as misplaced.
+      return !(actual != null && Math.abs(Number(actual) - value) <= 1e-6);
+    }).length;
 
   const rank = x.map(value => value + 1);
   const groupSums = Array(GROUP_COUNT).fill(0);
