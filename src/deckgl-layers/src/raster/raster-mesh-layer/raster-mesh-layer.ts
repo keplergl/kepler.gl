@@ -17,7 +17,7 @@ import {
 } from '../raster-layer/raster-layer-shaders';
 import {loadImages} from '../images';
 import type {RasterLayerAddedProps, ImageState} from '../types';
-import {modulesEqual, applyModuleUniforms} from '../util';
+import {modulesEqual, applyModuleUniforms, getShaderOpacity} from '../util';
 import {patchPipelineValidation} from '../pipeline-validation-patch';
 import {rasterProcessingUniforms} from '../raster-processing-uniforms';
 import {TOPOLOGY} from '@kepler.gl/constants';
@@ -228,7 +228,7 @@ export default class RasterMeshLayer extends SimpleMeshLayer<any, RasterLayerAdd
     // Set mesh-specific UBO uniforms
     model.shaderInputs.setProps({
       rasterMesh: {
-        meshOpacity: this.props.opacity ?? 1,
+        meshOpacity: getShaderOpacity(this.props.opacity),
         meshFlatShading: !this.state.hasNormals ? 1.0 : 0.0
       }
     });
