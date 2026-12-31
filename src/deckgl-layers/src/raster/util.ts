@@ -120,3 +120,11 @@ export function applyModuleUniforms(
     }
   }
 }
+
+/**
+ * The opacity a raster shader blends with. deck.gl applies the same gamma to the opacity of its own
+ * layers. The raster layers read opacity from their own uniform blocks, so they have to repeat it.
+ */
+export function getShaderOpacity(opacity?: number | null): number {
+  return Math.pow(opacity ?? 1, 1 / 2.2);
+}

@@ -14,7 +14,7 @@ import {
 } from './raster-layer-shaders';
 import {loadImages} from '../images';
 import type {RasterLayerAddedProps, ImageState} from '../types';
-import {modulesEqual, applyModuleUniforms} from '../util';
+import {modulesEqual, applyModuleUniforms, getShaderOpacity} from '../util';
 import {patchPipelineValidation} from '../pipeline-validation-patch';
 import {rasterProcessingUniforms} from '../raster-processing-uniforms';
 
@@ -100,7 +100,7 @@ export default class RasterLayer extends BitmapLayer<RasterLayerAddedProps> {
         tintColor: (tintColor || [255, 255, 255]).slice(0, 3).map(x => x / 255),
         coordinateConversion: coordinateConversion || 0,
         bounds: bounds || [0, 0, 0, 0],
-        opacity: this.props.opacity ?? 1
+        opacity: getShaderOpacity(this.props.opacity)
       }
     });
 

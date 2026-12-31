@@ -75,6 +75,20 @@ for (const Layer of [RasterLayer, RasterMeshLayer]) {
       expect(frames).toHaveLength(0);
     });
 
+    // deck.gl draws its built-in layers with the same values.
+    test.each([
+      [undefined, 1],
+      [0, 0],
+      [0.4, 0.659],
+      [1, 1]
+    ])('draws layer opacity %p at shader opacity %d', (opacity, shaderOpacity) => {
+      const {layer, model} = makeLayer(Layer, {opacity});
+      layer.draw({shaderModuleProps: {}});
+      const uniforms = Object.assign({}, ...model.shaderInputs.setProps.mock.calls.flat());
+      const drawn = uniforms.raster ? uniforms.raster.opacity : uniforms.rasterMesh.meshOpacity;
+      expect(drawn).toBeCloseTo(shaderOpacity, 3);
+    });
+
     test('coalesces pending-pipeline redraws and can request another frame later', () => {
       const onRedrawNeeded = jest.fn();
       const {layer, model} = makeLayer(Layer, {onRedrawNeeded});
