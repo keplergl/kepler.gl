@@ -2696,6 +2696,36 @@ describe('ruler measuring', () => {
     expect(addAnnotation).not.toHaveBeenCalled();
   });
 
+  test.each(['annotation', 'chart', 'effect'])(
+    'toggling %s closes annotations and cancels the ruler being drawn',
+    panelId => {
+      const toggle = (state: any, id: string) =>
+        uiStateUpdaters.toggleMapControlUpdater(state, {payload: {panelId: id, index: 0}});
+      const measuring = toggle(INITIAL_UI_STATE, 'annotation');
+      const {map, click, addAnnotation} = setupDrawing([start, middle], {
+        mapControls: measuring.mapControls
+      });
+      const prevProps = map.props;
+      map.props = {...map.props, mapControls: toggle(measuring, panelId).mapControls};
+      map.componentDidUpdate(prevProps, map.state);
+      expect(map.state.rulerDraft).toBeNull();
+      click(end);
+      expect(map.state.rulerDraft).toBeNull();
+      expect(addAnnotation).not.toHaveBeenCalled();
+    }
+  );
+
+  test('opening the legend keeps the ruler being drawn', () => {
+    const toggle = (state: any, id: string) =>
+      uiStateUpdaters.toggleMapControlUpdater(state, {payload: {panelId: id, index: 0}});
+    const measuring = toggle(INITIAL_UI_STATE, 'annotation');
+    const {map} = setupDrawing([start, middle], {mapControls: measuring.mapControls});
+    const prevProps = map.props;
+    map.props = {...map.props, mapControls: toggle(measuring, 'mapLegend').mapControls};
+    map.componentDidUpdate(prevProps, map.state);
+    expect(map.state.rulerDraft).toEqual([start, middle]);
+  });
+
   test('finishing with only the first point adds nothing', () => {
     const {map, click, addAnnotation} = setupDrawing([start]);
     click(start);
