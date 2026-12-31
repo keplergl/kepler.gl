@@ -221,6 +221,22 @@ describe('CSV delimiter detection', () => {
     expect((await KeplerCSVLoader.parseText!(text)).data).toEqual(expected);
   });
 
+  test('reads a quote within an unquoted name as text', async () => {
+    const text = 'Length,"inches\tlat\tlng\nP1\t40\t5\nP2\t41\t6';
+    const expected = [
+      {'Length,"inches': 'P1', lat: '40', lng: '5'},
+      {'Length,"inches': 'P2', lat: '41', lng: '6'}
+    ];
+    expect(await readBatches([new TextEncoder().encode(text)])).toEqual(expected);
+    expect((await KeplerCSVLoader.parseText!(text)).data).toEqual(expected);
+  });
+
+  test('ignores another delimiter inside fully quoted names', async () => {
+    await expectRows('"name";"lat, deg";"area, km2"\nP1;40;5', [
+      {name: 'P1', 'lat, deg': '40', 'area, km2': '5'}
+    ]);
+  });
+
   test('ignores delimiters, escaped quotes and line breaks inside quoted header names', async () => {
     await expectRows('"a,b,c,d ""x"", e\nf";lat\n1;2', [{'a,b,c,d "x", e\nf': '1', lat: '2'}]);
   });

@@ -29,50 +29,72 @@ async function getCSVLoader(): Promise<KeplerCSVLoaderType> {
 }
 
 /**
- * Collects the delimiters used in the first non-blank record, ignoring quoted
- * text, which can contain line breaks and other delimiters.
+ * Looks for a delimiter in the first non-blank record, ignoring quoted text,
+ * which can contain line breaks and other delimiters.
  */
 class HeaderScanner {
-  private found = new Set<string>();
+  hasDelimiter = false;
+  /** False if the quotes in the header do not fit the delimiter. */
+  isValid = true;
+  isDone = false;
   private isBlank = true;
   private isQuoted = false;
-  // A quote opens a quoted name only at the start of a name, or as an escaped quote.
-  private canOpenQuote = true;
+  private isNameStart = true;
+  private isAfterQuote = false;
 
-  /** Scan the next part of the text. Returns true once the header has ended. */
-  scan(text: string): boolean {
-    for (const char of text) {
+  constructor(readonly delimiter: string) {}
+
+  /** Scan the next part of the text, up to the end of the header. */
+  scan(text: string) {
+    for (let i = 0; i < text.length && !this.isDone; i++) {
+      const char = text[i];
       if (this.isQuoted) {
-        if (char === '"') {
-          this.isQuoted = false;
-          this.canOpenQuote = true;
-        }
+        this.isQuoted = char !== '"';
+        this.isAfterQuote = !this.isQuoted;
       } else if (char === '\n' || char === '\r') {
-        if (!this.isBlank) return true;
-        this.found.clear();
-        this.canOpenQuote = true;
-      } else if (char === '"' && this.canOpenQuote) {
-        this.isQuoted = true;
-        this.isBlank = false;
+        this.isDone = !this.isBlank;
+        if (this.isBlank) {
+          this.hasDelimiter = false;
+          this.isNameStart = true;
+        }
       } else if (char !== '\uFEFF') {
-        const isDelimiter = DELIMITERS.includes(char);
-        if (isDelimiter) this.found.add(char);
+        // Outside quoted text, a quote opens a name or continues an escaped quote.
+        this.isQuoted = char === '"' && (this.isNameStart || this.isAfterQuote);
+        this.isNameStart = char === this.delimiter;
+        if (this.isNameStart) this.hasDelimiter = true;
+        else if (this.isAfterQuote && !this.isQuoted) this.isValid = false;
+        this.isAfterQuote = false;
         if (char.trim()) this.isBlank = false;
-        this.canOpenQuote = isDelimiter;
       }
     }
-    return false;
+  }
+}
+
+/** Scans the header once for each delimiter, because each one gives quotes a different meaning. */
+class HeaderDelimiters {
+  private scanners = DELIMITERS.map(delimiter => new HeaderScanner(delimiter));
+
+  /** Scan the next part of the text. Returns true once no more text is needed. */
+  scan(text: string): boolean {
+    this.scanners.forEach(scanner => scanner.scan(text));
+    // With another delimiter, a quote can seem to stay open for the rest of the file.
+    return (
+      this.scanners.every(scanner => scanner.isDone) ||
+      this.scanners.some(({isDone, hasDelimiter, isValid}) => isDone && hasDelimiter && isValid)
+    );
   }
 
   get delimiters(): string[] {
-    return DELIMITERS.filter(delimiter => this.found.has(delimiter));
+    const found = this.scanners.filter(scanner => scanner.hasDelimiter);
+    const valid = found.filter(scanner => scanner.isValid);
+    return (valid.length ? valid : found).map(scanner => scanner.delimiter);
   }
 }
 
 function getHeaderDelimiters(text: string): string[] {
-  const scanner = new HeaderScanner();
-  scanner.scan(text);
-  return scanner.delimiters;
+  const header = new HeaderDelimiters();
+  header.scan(text);
+  return header.delimiters;
 }
 
 /**
@@ -106,14 +128,14 @@ async function peekHeader(
 ): Promise<{headerDelimiters: string[]; chunks: AsyncIterable<ArrayBuffer>}> {
   const source = toArrayBufferIterator(iterator)[Symbol.asyncIterator]();
   const decoder = new TextDecoder();
-  const scanner = new HeaderScanner();
+  const header = new HeaderDelimiters();
   const buffered: ArrayBuffer[] = [];
   let isComplete = false;
   while (!isComplete) {
     const {value, done} = await source.next();
     if (done) break;
     buffered.push(value);
-    isComplete = scanner.scan(decoder.decode(value, {stream: true}));
+    isComplete = header.scan(decoder.decode(value, {stream: true}));
   }
   const chunks = (async function* () {
     try {
@@ -124,7 +146,7 @@ async function peekHeader(
       await source.return?.();
     }
   })();
-  return {headerDelimiters: scanner.delimiters, chunks};
+  return {headerDelimiters: header.delimiters, chunks};
 }
 
 /**
