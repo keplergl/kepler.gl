@@ -15,6 +15,32 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.53] - Dec 31 2026
+
+- 6b69919a2 chore(demo-app): remove the CARTO storage provider (#5148)
+- 547c72ef4 fix(export): protect layer API keys and warn about exposed keys (#5153)
+- 9a5a7da3a feat(data): choose column types before adding a file (#5139)
+- 4555cc65e fix(reducers): ignore results from a cancelled file load (#5160)
+- b7f9a5394 fix(layers): rebuild shapes when the column mode changes (#5165)
+- 2088c2b6e fix(duckdb): support quotes in table names (#5158)
+- d227493a6 fix(duckdb): keep text columns as strings on CSV import (#5152)
+- 26b6a375e fix(utils): keep valid column types when another column fails (#5163)
+- de1bf32f4 fix(reducers): update polygon filters when deleting a layer group (#5162)
+- f8d2403c1 fix(layers): skip trips without valid rows (#5157)
+- 28b72ec67 fix(filters): count all rows when a synced filter has no field (#5171)
+- ea1922948 fix(filters): ignore filters without a field when exporting (#5156)
+- 277aa58f1 fix(reducers): keep layer groups when data is added (#5164)
+- 935ac4234 fix(reducers): keep grouped layers in place when replacing data (#5155)
+- 1d9614a87 chore(docs): define the safe-to-merge response format (#5170)
+- c8ef632e5 fix(layers): hide Arrow rows with missing coordinates (#5166)
+- eecfed542 fix(processors): detect the delimiter of pasted text with quoted headers (#5168)
+- 1daabc71a fix(processors): detect the CSV delimiter from the header (#5159)
+- 8b82c5d81 fix(processors): keep altitude in GeoParquet export (#5154)
+- a42801414 fix(processors): detect day-first and AM/PM date-times (#5169)
+- b6641602e fix(duckdb): load CSV files with non-ISO dates and stray text (#5161)
+- dc779812d chore(deps): Bump ws from 8.21.3 to 8.23.4 in /website (#5167)
+- b39c3453b feat(mcp): cover recent layer, filter and tile features (#5150)
+
 ## [3.3.0-alpha.52] - Dec 30 2026
 
 - 23265282e fix(dataset-ops): correct centroids of world-spanning shapes (#5147)
