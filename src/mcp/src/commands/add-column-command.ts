@@ -139,7 +139,18 @@ IMPORTANT: this command only ADDS columns. It cannot delete or rename-in-place a
           copyFromColumn != null
             ? `"${escapeIdent(copyFromColumn)}" AS "${escapeIdent(newColumnName)}"`
             : `(${expression}) AS "${escapeIdent(newColumnName)}"`;
-        const arrowResult = await db.query(`SELECT ${appendedSql} FROM "${dbTableName}"`);
+        // Values are matched to dataset rows by position, but window functions
+        // (PARTITION BY / ORDER BY) return rows in their own order. Number the
+        // rows first and sort the result back. The subquery keeps the table name
+        // as its alias so expressions can still qualify columns with it. A plain
+        // `rowid` would not be safe: a dataset column with that name hides it.
+        let rowColumn = 'kepler_row_number';
+        while (fieldNames.some(name => name.toLowerCase() === rowColumn)) rowColumn += '_';
+        const arrowResult = await db.query(
+          `SELECT ${appendedSql}
+          FROM (SELECT *, row_number() OVER () AS ${rowColumn} FROM "${dbTableName}") AS "${dbTableName}"
+          ORDER BY "${dbTableName}".${rowColumn}`
+        );
 
         const {rows, fields} = buildAddColumnPayload(
           datasets,
@@ -165,10 +176,16 @@ IMPORTANT: this command only ADDS columns. It cannot delete or rename-in-place a
           }
         };
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         return {
           success: false,
           commandId: addColumnCommandId,
-          error: error instanceof Error ? error.message : String(error),
+          // An aggregate without a window conflicts with the ORDER BY. DuckDB's
+          // message would suggest grouping by the internal row column.
+          error: /must appear in the GROUP BY clause/i.test(message)
+            ? 'The expression must produce exactly one value per row. ' +
+              'To use an aggregate, add a window, e.g. "AVG(price) OVER ()".'
+            : message,
           data: {
             instruction: 'Please explain the error and give a plan to fix it. Then try again.'
           }
