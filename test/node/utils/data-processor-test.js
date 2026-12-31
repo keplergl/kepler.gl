@@ -1832,6 +1832,12 @@ test('Processor -> getFieldsFromData reads day-first and AM/PM date-times', t =>
     [['09/17/2016 10:00:00 PM'], 'M/D/YYYY h:m:s a', [day(9, 17, 22)]],
     [['17/09/2016 1:05 PM'], 'D/M/YYYY h:m a', [day(9, 17, 13, 5)]],
     [['2016-09-17 01:05:00.123 PM'], 'YYYY-M-D hh:mm:ss.SSSS a', [day(9, 17, 13, 5, 0, 123)]],
+    // Zoned ISO values keep their offset and milliseconds next to AM and PM
+    [
+      ['2016-09-17 1:05:00 PM', '2016-09-17T02:00:00.125+02:00'],
+      'YYYY-M-D h:m:s a',
+      [day(9, 17, 13, 5), day(9, 17, 0, 0, 0, 125)]
+    ],
     [
       ['09/17/2016 13:00', '09/17/2016 1:05 PM'],
       'M/D/YYYY h:m a',

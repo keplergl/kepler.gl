@@ -126,7 +126,8 @@ export function getSampleData(data, sampleSize = 500, getValue = d => d) {
 
 // CSV inference takes the format from one row. Other ISO timestamps in the
 // column can specify a different precision or zone.
-const ISO_DATE_TIME_FORMAT = /^YYYY-MM?-DD?(?:[T ]|\[T\])HH?:mm?(?::ss?(?:\.S+)?)?Z{0,2}$/;
+const ISO_DATE_TIME_FORMAT =
+  /^YYYY-MM?-DD?(?:[T ]|\[T\])(?:HH?|hh?):mm?(?::ss?(?:\.S+)?)?(?: a)?Z{0,2}$/;
 const ISO_ZONED_TIMESTAMP =
   /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)$/;
 
