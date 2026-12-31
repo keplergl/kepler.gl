@@ -147,7 +147,13 @@ When opening a PR for a feature or fix that changes what the user sees (UI, map 
 - It fixes the issue or implements the feature it claims to, completely and well. Read the linked issue and check the change against it.
 - It introduces no bugs or regressions and breaks no existing behavior. Review the diff, the code that depends on it, relevant tests, and edge cases.
 
-Lead with a clear verdict, then concrete findings and any remaining uncertainty.
+Keep the response short and concise. Lead with a one-line verdict, then list only concrete findings and any remaining uncertainty, one line each with a `file:line` reference where possible. Mark the verdict and every finding with one of these icons:
+
+- ✅ Safe to merge: no bugs or regressions found.
+- ⚠️ Possible issue: a risk, an unverified edge case, or remaining uncertainty.
+- 🛑 Do not merge: an apparent bug or regression introduced by the PR, or the PR does not do what it claims. Say what breaks and when.
+
+The verdict takes the icon of the most severe finding. List 🛑 findings first, then ⚠️. If there are none, the ✅ verdict and one sentence on what you checked are enough. Do not summarize the PR or list things that are fine.
 
 Do not check CI status or approvals for this question, and do not report pending CI or missing approvals as reasons a PR is unsafe, unless the user explicitly asks about merge readiness. Passing CI and approvals are not evidence that the change is safe. If you come across a test failure that exposes a real bug or regression, report the bug.
 

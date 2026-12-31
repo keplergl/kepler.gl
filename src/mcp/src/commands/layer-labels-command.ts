@@ -23,8 +23,14 @@ const labelSchema = z
     field: z
       .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
       .describe(
-        'Dataset field name. An array names a grouped label already on the layer, to keep or restyle it; new groups cannot be created.'
+        'Dataset field name, or an array of names to show together as one label, one field per line.'
       ),
+    angleField: z
+      .string()
+      .min(1)
+      .nullable()
+      .optional()
+      .describe('Point layers only: numeric field with the label rotation in degrees, or null.'),
     size: bounded(LAYER_TEXT_CONFIGS.fontSize.range).optional(),
     weight: bounded(LAYER_TEXT_CONFIGS.fontWeight.range).optional(),
     color: rgb.optional(),
@@ -58,7 +64,11 @@ function getTarget(ctx: KeplerContext, layerId: string) {
     ['point', 'icon', 'hexagonId', 'trip'].includes(layer.type) ||
     (layer.type === 'geojson' && layer.config.columnMode === COLUMN_MODE_GEOJSON);
   const fields = aggregation ? [createPointCountLabelField()] : dataset.fields;
-  return {layer, fields, supported, aggregation};
+  const angleFields =
+    layer.type === 'point'
+      ? dataset.fields.filter(({type}) => type === 'integer' || type === 'real')
+      : [];
+  return {layer, fields, supported, aggregation, angleFields};
 }
 
 /** A field name, or the list of names in a grouped label. */
@@ -68,12 +78,13 @@ function getLabelFieldNames({field}: LayerTextLabel): string | string[] {
 }
 
 function describeLabels(ctx: KeplerContext, layerId: string) {
-  const {layer, fields, supported, aggregation} = getTarget(ctx, layerId);
+  const {layer, fields, supported, aggregation, angleFields} = getTarget(ctx, layerId);
   return {
     layerId,
     dataId: layer.config.dataId,
     supported,
     offsetSupported: aggregation,
+    ...(angleFields.length ? {angleFields: angleFields.map(({name}) => name)} : {}),
     availableFields: supported ? fields.map(({name, type}) => ({name, type})) : [],
     labels: layer.config.textLabel
       .filter(label => label.field)
@@ -113,17 +124,25 @@ export function getSetLayerLabelsCommand(ctx: KeplerContext): RoomCommand {
     name: 'Set layer labels',
     group: 'Map',
     description:
-      'Bind labels to exact dataset field names on point, icon, GeoJSON (GeoJSON column mode), H3 or trip layers. Replace the ordered list; [] clears it. Cluster/grid/hexagon support only the synthetic pointCount field. Explicit nonzero pixel offsets work only on those aggregation layers; other layers position labels using anchor/alignment. Preserves unrelated layer settings.',
+      'Bind labels to exact dataset field names on point, icon, GeoJSON (GeoJSON column mode), H3 or trip layers. Pass several field names for one label to group them, one per line. Point labels can rotate by a numeric angleField. Replace the ordered list; [] clears it. Cluster/grid/hexagon support only the synthetic pointCount field. Explicit nonzero pixel offsets work only on those aggregation layers; other layers position labels using anchor/alignment. Preserves unrelated layer settings.',
     metadata: {readOnly: false, idempotent: true, riskLevel: 'low'},
     inputSchema: setSchema,
     execute: (_execution, input) => {
       try {
         const {layerId, labels} = setSchema.parse(input);
-        const {layer, fields, supported, aggregation} = getTarget(ctx, layerId);
+        const {layer, fields, supported, aggregation, angleFields} = getTarget(ctx, layerId);
         if (!supported)
           throw new Error(
             `Layer "${layerId}" does not support native field labels in its current type/column mode.`
           );
+        const findField = (name: string) => {
+          const field = fields.find(item => item.name === name);
+          if (!field)
+            throw new Error(
+              `Label field "${name}" not found. Use map.get-layer-labels for available fields.`
+            );
+          return field;
+        };
         const seen = new Set<string>();
         const defaults =
           layer.getDefaultLayerConfig({dataId: layer.config.dataId}).textLabel?.[0] ??
@@ -133,15 +152,20 @@ export function getSetLayerLabelsCommand(ctx: KeplerContext): RoomCommand {
           const current = layer.config.textLabel.find(
             item => item.field && JSON.stringify(getLabelFieldNames(item)) === key
           );
-          const field = Array.isArray(label.field)
-            ? current?.field
-            : fields.find(item => item.name === label.field);
-          if (!field)
-            throw new Error(
-              Array.isArray(label.field)
-                ? `Grouped label ${key} not found. Only grouped labels already on the layer can be used.`
-                : `Label field "${label.field}" not found. Use map.get-layer-labels for available fields.`
-            );
+          let field: LayerTextLabel['field'];
+          if (Array.isArray(label.field)) {
+            if (aggregation) throw new Error('This layer can only label its point count.');
+            if (new Set(label.field).size !== label.field.length)
+              throw new Error(`Duplicate field in label ${key}.`);
+            // An existing group keeps the format of each field.
+            field = current?.field ?? label.field.map(name => ({field: findField(name)}));
+          } else {
+            field = findField(label.field);
+          }
+          if (label.angleField !== undefined && layer.type !== 'point')
+            throw new Error('angleField requires a point layer.');
+          if (label.angleField && !angleFields.some(({name}) => name === label.angleField))
+            throw new Error('angleField must name a numeric field in this dataset.');
           if (seen.has(key)) throw new Error(`Duplicate label field ${key}.`);
           seen.add(key);
           if (!aggregation && label.offset?.some(value => value !== 0)) {

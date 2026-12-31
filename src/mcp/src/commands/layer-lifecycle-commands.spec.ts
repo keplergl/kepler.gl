@@ -283,3 +283,31 @@ it('includes the lifecycle commands in the public map tool catalog', () => {
     ])
   );
 });
+
+it('shows and hides layers and groups without changing anything for unknown IDs', async () => {
+  const group = {id: 'group', label: 'Group', isVisible: true, layerOrder: ['markers', 'ripples']};
+  const {state, dispatch, execute} = setup(['labels', group as any]);
+  const visible = () =>
+    Object.fromEntries(state().layers.map(({id, config}) => [id, config.isVisible]));
+  const before = visible();
+  for (const input of [
+    {visible: false},
+    {visible: false, layerIds: ['markers', 'missing']},
+    {visible: false, layerIds: ['markers'], groupIds: ['missing']}
+  ])
+    expect(await execute('map.set-layer-visibility', input)).toMatchObject({success: false});
+  expect(dispatch).not.toHaveBeenCalled();
+
+  const hide = async input => execute('map.set-layer-visibility', {visible: false, ...input});
+  expect(await hide({layerIds: ['labels']})).toMatchObject({success: true});
+  expect(visible()).toEqual({...before, labels: false});
+  expect(await hide({groupIds: ['group']})).toMatchObject({success: true});
+  expect(state().layerOrder[1].isVisible).toBe(false);
+  await execute('map.set-layer-visibility', {
+    visible: true,
+    groupIds: ['group'],
+    layerIds: ['labels', 'markers', 'ripples']
+  });
+  expect(state().layerOrder[1].isVisible).toBe(true);
+  expect(visible()).toEqual({labels: true, markers: true, ripples: true});
+});

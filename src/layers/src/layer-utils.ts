@@ -414,8 +414,13 @@ export function getGeoArrowPointCoords(row: any): [number, number, number] {
   return [NaN, NaN, 0];
 }
 
+const isMissingCoordinate = (value: unknown): boolean =>
+  value === null || value === undefined || Number.isNaN(value);
+
 /**
  * Builds an arrow vector compatible with ARROW:extension:name geoarrow.point.
+ * Points without a longitude or latitude are stored as NaN, so they keep their row
+ * but are not drawn. A missing altitude is stored as 0.
  * @param dataContainer Arrow data whose record-batch boundaries must be preserved.
  * @param getPosition Position accessor using global row indices.
  * @returns An arrow vector compatible with ARROW:extension:name geoarrow.point.
@@ -438,11 +443,7 @@ export function createGeoArrowPointVector(
 
   const childField = new arrow.Field('xyz', new arrow.Float(precision), false, metadata);
   const fixedSizeList = new arrow.FixedSizeList(numCoords, childField);
-  // Preserve missing coordinate components when constructing points from numeric columns.
-  const floatBuilder = new arrow.FloatBuilder({
-    type: new arrow.Float(precision),
-    nullValues: [null, undefined]
-  });
+  const floatBuilder = new arrow.FloatBuilder({type: new arrow.Float(precision)});
   const fixedSizeListBuilder = new arrow.FixedSizeListBuilder({type: fixedSizeList});
   fixedSizeListBuilder.addChild(floatBuilder);
 
@@ -451,7 +452,15 @@ export function createGeoArrowPointVector(
   const indexData = {index: 0};
   const chunks = dataContainer.getTable().batches.map(batch => {
     for (let i = 0; i < batch.numRows; ++i) {
-      fixedSizeListBuilder.append(getPosition(indexData));
+      const [lng, lat, altitude] = getPosition(indexData);
+      // The renderers read the raw values and ignore null bitmaps, where a null is 0.
+      // Invalidate both axes, because shaders can clamp a lone NaN latitude.
+      const isMissing = isMissingCoordinate(lng) || isMissingCoordinate(lat);
+      const point = isMissing ? [NaN, NaN] : [lng, lat];
+      if (numCoords > 2) {
+        point.push(isMissingCoordinate(altitude) ? 0 : altitude);
+      }
+      fixedSizeListBuilder.append(point);
       indexData.index++;
     }
     return fixedSizeListBuilder.flush();

@@ -179,16 +179,22 @@ const eventTimeFilter = (layer, time) => ({
         for (let index = 0; index < batchData.length; index++) {
           const globalIndex = offset + index;
           const row = rows[globalIndex + 1];
+          // A point without a longitude or latitude keeps its slot, but is not drawable.
+          const toPosition = (lng, lat, altitude) =>
+            lng === null || lat === null ? [NaN, NaN, altitude] : [lng, lat, altitude];
           const expected = isPoint
-            ? {getPosition: [row[0], row[1], row[4]]}
-            : {getSourcePosition: [row[0], row[1], 0], getTargetPosition: [row[2], row[3], 0]};
+            ? {getPosition: toPosition(row[0], row[1], row[4])}
+            : {
+                getSourcePosition: toPosition(row[0], row[1], 0),
+                getTargetPosition: toPosition(row[2], row[3], 0)
+              };
           for (const [accessor, position] of Object.entries(expected)) {
             const attribute = batchData.attributes[accessor];
             t.deepEqual(
               Array.from(
                 attribute.value.slice(index * attribute.size, (index + 1) * attribute.size)
               ),
-              position.map(value => Number(value)),
+              position,
               `${label}: ${accessor} remains aligned, including nullable coordinates`
             );
           }
@@ -211,6 +217,110 @@ const eventTimeFilter = (layer, time) => ({
         offset += batchData.length;
       }
     }
+    t.end();
+  });
+});
+
+[PointLayer, KeplerGlLayers.ArcLayer, KeplerGlLayers.LineLayer].forEach(LayerClass => {
+  test(`#${LayerClass.name} -> Arrow rows with missing coordinates are not drawn at 0,0`, async t => {
+    const isPoint = LayerClass === PointLayer;
+    // Each row has [lng, lat, altitude] for the source and the target.
+    const rows = [
+      [10, 20, 5, 30, 40, 6],
+      [0, 0, 0, 0, 0, 0],
+      [null, null, 5, 30, 40, 6],
+      [null, 20, 5, null, 40, 6],
+      [10, null, 5, 30, null, 6],
+      [10, 20, null, 30, 40, null]
+    ];
+    const names = ['lng0', 'lat0', 'alt0', 'lng1', 'lat1', 'alt1'];
+    const table = new arrow.Table(
+      Object.fromEntries(
+        names.map((name, i) => [
+          name,
+          arrow.vectorFromArray(
+            rows.map(row => row[i]),
+            new arrow.Float64()
+          )
+        ])
+      )
+    );
+    const dataset = new KeplerTable({info: {id: 'missing-coordinates'}, color: [0, 0, 0]});
+    await dataset.importData({data: processArrowBatches(table.batches)});
+    const hasAltitude = LayerClass !== KeplerGlLayers.ArcLayer;
+    const columnNames = isPoint
+      ? {lng: 'lng0', lat: 'lat0', altitude: 'alt0'}
+      : Object.fromEntries(
+          names.filter(name => hasAltitude || !name.startsWith('alt')).map(name => [name, name])
+        );
+    const layer = new LayerClass({dataId: dataset.id, columnMode: 'points'});
+    layer.updateLayerConfig({
+      columns: Object.fromEntries(
+        Object.entries(columnNames).map(([key, value]) => [
+          key,
+          {value, fieldIdx: names.indexOf(value)}
+        ])
+      )
+    });
+
+    const render = () =>
+      layer.renderLayer({
+        data: layer.formatLayerData({[dataset.id]: dataset}),
+        dataset,
+        idx: 0,
+        layerInteraction: {},
+        mapState: INITIAL_MAP_STATE,
+        gpuFilter: dataset.gpuFilter,
+        interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+        visible: true,
+        layerCallbacks: {}
+      })[0];
+    const isDrawable = position => position.every(Number.isFinite);
+
+    const [sublayer] = render().renderLayers();
+    const {attributes, length} = sublayer.props.data;
+    t.equal(length, rows.length, 'keeps every row, so row indexes stay aligned');
+    const readPositions = accessor => {
+      const {value, size} = attributes[accessor];
+      return rows.map((_, i) => Array.from(value.slice(i * size, (i + 1) * size)));
+    };
+
+    const sources = readPositions(isPoint ? 'getPosition' : 'getSourcePosition');
+    t.deepEqual(
+      sources.map(isDrawable),
+      [true, true, false, false, false, true],
+      'only rows without a longitude or latitude are not drawable'
+    );
+    t.deepEqual(sources[1], [0, 0, 0], 'a real 0,0 coordinate is still drawn');
+    t.deepEqual(sources[5], [10, 20, 0], 'a missing altitude is drawn at 0');
+    sources
+      .slice(2, 5)
+      .forEach(([lng, lat]) =>
+        t.ok(Number.isNaN(lng) && Number.isNaN(lat), 'one missing value invalidates both axes')
+      );
+
+    if (isPoint) {
+      layer.updateLayerVisConfig({drawOrderEnabled: true, drawOrderField: 'lng1'});
+      const [ordered] = render().renderLayers();
+      t.deepEqual(
+        ordered.props.data.map(({index}) => index).sort(),
+        [0, 1, 5],
+        'custom draw order skips the same rows'
+      );
+    } else {
+      const targets = readPositions('getTargetPosition');
+      t.deepEqual(
+        targets.map(isDrawable),
+        [true, true, true, false, false, true],
+        'target points follow the same rule'
+      );
+      t.deepEqual(targets[5], [30, 40, 0], 'a missing target altitude is drawn at 0');
+    }
+    t.deepEqual(
+      layer.meta.bounds,
+      isPoint ? [0, 0, 10, 20] : [0, 0, 30, 40],
+      'bounds are unchanged'
+    );
     t.end();
   });
 });

@@ -3,9 +3,16 @@
 
 import type {RoomCommand} from './types';
 import {z} from 'zod';
-import {setMapSplitMode, toggleSplitMap, toggleLayerForMap} from '@kepler.gl/actions';
+import {
+  setMapSplitMode,
+  setSwipeComparePercentage,
+  toggleSplitMap,
+  toggleLayerForMap
+} from '@kepler.gl/actions';
 import {MapSplitMode} from '@kepler.gl/constants';
 import type {KeplerContext} from './types';
+
+const splitModes = {dual: MapSplitMode.DUAL_MAP, swipe: MapSplitMode.SWIPE_COMPARE} as const;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -20,6 +27,8 @@ export function getSplitViewCommand(ctx: KeplerContext): RoomCommand {
 
 When enabled, the map splits into two panels for side-by-side comparison. Pass layerIdsForMap0 / layerIdsForMap1 to assign which layers show ONLY in the left / right panel; without these, all layers show on both panels (no comparison).
 
+Pass mode "swipe" to lay the two maps over each other with a draggable divider, or "dual" for side-by-side panels. In swipe mode, swipePercentage places the divider.
+
 When disabled, the map returns to a single panel without changing any layer's global visibility.
 
 Use the SAME colorBy / colorType for the layers being compared, so the comparison is fair.`,
@@ -28,6 +37,16 @@ Use the SAME colorBy / colorType for the layers being compared, so the compariso
       action: z
         .enum(['enable', 'disable'])
         .describe('"enable" activates dual map mode; "disable" returns to a single map.'),
+      mode: z
+        .enum(['dual', 'swipe'])
+        .optional()
+        .describe('With "enable": "dual" panels (default) or a "swipe" comparison.'),
+      swipePercentage: z
+        .number()
+        .min(0)
+        .max(100)
+        .optional()
+        .describe('Divider position in swipe mode, in percent of the width from the left.'),
       layerIdsForMap0: z
         .array(z.string())
         .optional()
@@ -42,8 +61,10 @@ Use the SAME colorBy / colorType for the layers being compared, so the compariso
         )
     }) as any,
     execute: async (_execCtx, input) => {
-      const {action, layerIdsForMap0, layerIdsForMap1} = (input ?? {}) as {
+      const {action, mode, swipePercentage, layerIdsForMap0, layerIdsForMap1} = (input ?? {}) as {
         action: 'enable' | 'disable';
+        mode?: keyof typeof splitModes;
+        swipePercentage?: number;
         layerIdsForMap0?: string[];
         layerIdsForMap1?: string[];
       };
@@ -61,6 +82,21 @@ Use the SAME colorBy / colorType for the layers being compared, so the compariso
                 'Pass action: "enable" to activate dual map mode, or "disable" to return to a single map.'
             }
           };
+        }
+
+        if (mode !== undefined && !Object.keys(splitModes).includes(mode)) {
+          throw new Error(`Invalid mode "${String(mode)}". Must be "dual" or "swipe".`);
+        }
+        if (swipePercentage !== undefined) {
+          const isSwipe =
+            mode === 'swipe' ||
+            (!mode && ctx.getMapState?.()?.mapSplitMode === MapSplitMode.SWIPE_COMPARE);
+          if (action !== 'enable' || !isSwipe) {
+            throw new Error('swipePercentage requires mode "swipe".');
+          }
+          if (!Number.isFinite(swipePercentage) || swipePercentage < 0 || swipePercentage > 100) {
+            throw new Error('swipePercentage must be between 0 and 100.');
+          }
         }
 
         // Runtime guard: the bridge/webMCP call execute without zod parsing, so
@@ -102,8 +138,14 @@ Use the SAME colorBy / colorType for the layers being compared, so the compariso
         }
 
         // enable
-        if (!isSplit) {
+        if (mode) {
+          ctx.dispatch(setMapSplitMode({mapSplitMode: splitModes[mode]}));
+        } else if (!isSplit) {
           ctx.dispatch(toggleSplitMap(0));
+        }
+
+        if (swipePercentage !== undefined) {
+          ctx.dispatch(setSwipeComparePercentage({percentage: swipePercentage}));
         }
 
         const hasLayerAssignment =
