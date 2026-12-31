@@ -787,8 +787,9 @@ export function layerConfigChangeUpdater(
   let newState = state;
   const {dataId} = newLayer.config;
   const polygon =
-    getApplicationConfig().enablePolygonFilteredLayerDomains &&
     dataId &&
+    (getApplicationConfig().enablePolygonFilteredLayerDomains ||
+      isPolygonFilterWithoutMatches(state, newLayer)) &&
     (props.includes('columns') || props.includes('columnMode')) &&
     state.filters.find(
       filter =>
@@ -814,7 +815,9 @@ export function layerConfigChangeUpdater(
     const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
     const datasets = applyFiltersToDatasets([dataId], state.datasets, state.filters, layers);
     newState = updateFilterPlotsAfterFiltering({...state, layers, datasets}, [dataId]);
-    newLayer = newLayer.updateLayerDomain(datasets, polygon);
+    if (getApplicationConfig().enablePolygonFilteredLayerDomains) {
+      newLayer = newLayer.updateLayerDomain(datasets, polygon);
+    }
   }
 
   let layerData;
@@ -1266,6 +1269,66 @@ function maybeFitManualLayerBounds(
 }
 
 /**
+ * Whether the polygons that filter a layer match none of its rows. This is so while a layer
+ * still needs columns, for example after a type change. `hasAllColumns` cannot tell: arcs and
+ * lines accept a latitude alone, because it can hold H3 cells.
+ */
+function isPolygonFilterWithoutMatches(state: VisState, layer: Layer): boolean {
+  const dataset = layer.config.dataId ? state.datasets[layer.config.dataId] : undefined;
+  const rows = dataset?.filteredIndexByLayer?.[layer.id];
+  if (!dataset || !rows?.length) {
+    return true;
+  }
+  // Without a match, inverted filters keep every row.
+  return (
+    rows.length === dataset.filteredIndex.length &&
+    state.filters.every(
+      filter =>
+        filter.type !== FILTER_TYPES.polygon ||
+        filter.enabled === false ||
+        !filter.layerId?.includes(layer.id) ||
+        filter.inverted
+    )
+  );
+}
+
+/**
+ * Polygon filters target layers by id. Point them at the layer that replaces `state.layers[idx]`,
+ * and filter its dataset again: which rows are inside depends on the layer type.
+ */
+function movePolygonFiltersToLayer(state: VisState, idx: number, newLayer: Layer): VisState {
+  const oldId = state.layers[idx]?.id;
+  const isTargeted = (filter: Filter) =>
+    filter.type === FILTER_TYPES.polygon && filter.layerId?.includes(oldId);
+  const {dataId} = newLayer.config;
+  const dataset = dataId ? state.datasets[dataId] : undefined;
+  if (!oldId || !dataId || !dataset || !state.filters.some(isTargeted)) {
+    return state;
+  }
+
+  // These polygon predicates read parsed geometry or cached centroids from the layer.
+  if (
+    newLayer.hasAllColumns() &&
+    (polygonFilterDependsOnLayerMeta(newLayer) || newLayer.type === LAYER_TYPES.hexagonId)
+  ) {
+    newLayer.updateLayerMeta(dataset, newLayer.getPositionAccessor(dataset.dataContainer, dataset));
+  }
+
+  const layers = state.layers.map((layer, i) => (i === idx ? newLayer : layer));
+  const filters = state.filters.map(filter =>
+    isTargeted(filter)
+      ? {...filter, layerId: filter.layerId?.map(id => (id === oldId ? newLayer.id : id))}
+      : filter
+  );
+  const datasets = applyFiltersToDatasets([dataId], state.datasets, filters, layers);
+  const {filters: filtersWithPlots} = updateFilterPlotsAfterFiltering(
+    {...state, layers, filters, datasets},
+    [dataId]
+  );
+  return {...state, filters: filtersWithPlots, datasets};
+}
+
+/**
  * Update layer type. Previews layer config will be copied if applicable.
  * @memberof visStateUpdaters
  * @public
@@ -1285,6 +1348,7 @@ export function layerTypeChangeUpdater(
     Console.error(`${newType} is not a valid layer type`);
     return state;
   }
+  let stateWithFilters = state;
   let newLayer = new state.layerClasses[newType]({
     // keep old layer lable and isConfigActive
     label: oldLayer.config.label,
@@ -1364,13 +1428,14 @@ export function layerTypeChangeUpdater(
         });
       }
     }
-    newLayer.updateLayerDomain(state.datasets);
+    stateWithFilters = movePolygonFiltersToLayer(state, idx, newLayer);
+    newLayer.updateLayerDomain(stateWithFilters.datasets);
   }
 
   const {clicked, hoverInfo} = state;
 
   let newState = {
-    ...state,
+    ...stateWithFilters,
     clicked: isPickFromLayer(oldLayer, clicked) ? undefined : clicked,
     hoverInfo: isPickFromLayer(oldLayer, hoverInfo) ? undefined : hoverInfo
   };

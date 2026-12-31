@@ -115,6 +115,103 @@ describe('vis state updaters', () => {
     drainTasksForTesting();
   });
 
+  describe('layer type change', () => {
+    test.each(['heatmap', 'hexagon', 'grid', 'cluster'])(
+      'keeps the polygon filter when a point layer becomes a %s',
+      newType => {
+        const {state} = withPolygonFilter();
+        expect(filteredRows(state)).toEqual({a: [0, 1]});
+
+        const next = reduce(state, VisStateActions.layerTypeChange(state.layers[0], newType));
+
+        const [changed, other] = next.layers;
+        expect(changed.type).toBe(newType);
+        expect(next.filters[0].layerId).toEqual([changed.id]);
+        expect(filteredRows(next)).toEqual({[changed.id]: [0, 1]});
+        expect(other).toBe(state.layers[1]);
+      }
+    );
+
+    describe('to a type that needs more columns', () => {
+      /** A filtered point layer. The last row starts inside the polygon and ends outside of it. */
+      function withFilteredRoutes(inverted: boolean) {
+        const extra = [
+          'lat2,lng2,trip',
+          '37.1,-122.1,x',
+          '37.2,-122.2,x',
+          '37.3,-122.3,x',
+          '10,10,x'
+        ];
+        const csv = `${CSV}\n37.4,-122.4,4,2024-01-04 00:00:00`
+          .split('\n')
+          .map((row, i) => `${row},${extra[i]}`);
+        let state = withDataset(createState(), 'points', csv.join('\n'));
+        const sketch = polygon('area');
+        state = reduce(state, VisStateActions.setFeatures([sketch]));
+        state = reduce(state, VisStateActions.setPolygonFilterLayer(state.layers[0], sketch));
+        state = reduce(state, VisStateActions.setFilter(0, 'inverted', inverted));
+        expect(filteredRows(state)).toEqual({a: inverted ? [2] : [0, 1, 3]});
+        return state;
+      }
+
+      /** Picks columns of the first layer, all in one action or one action for each. */
+      function pickColumns(state: VisState, picks: Record<string, string>, atOnce = false) {
+        const columns = Object.entries(picks).map(([key, name]) => ({
+          [key]: {value: name, fieldIdx: state.datasets.points.getColumnFieldIdx(name)}
+        }));
+        return (atOnce ? [Object.assign({}, ...columns)] : columns).reduce(
+          (accu: VisState, picked) =>
+            reduce(
+              accu,
+              VisStateActions.layerConfigChange(accu.layers[0], {
+                columns: {...accu.layers[0].config.columns, ...picked}
+              })
+            ),
+          state
+        );
+      }
+
+      const ENDS = {lat0: 'lat', lng0: 'lng', lat1: 'lat2', lng1: 'lng2'};
+
+      test.each([
+        ['line', 'together', false, [0, 1]],
+        ['line', 'together', true, [2, 3]],
+        ['line', 'one at a time', false, [0, 1]],
+        ['line', 'one at a time', true, [2, 3]],
+        ['arc', 'one at a time', false, [0, 1]],
+        ['arc', 'one at a time', true, [2, 3]]
+      ])(
+        'filters a %s by both ends when its columns are picked %s (inverted: %s)',
+        (type, how, inverted, rows) => {
+          let state = withFilteredRoutes(inverted);
+          state = reduce(state, VisStateActions.layerTypeChange(state.layers[0], type));
+          const next = pickColumns(state, ENDS, how === 'together');
+
+          const [layer] = next.layers;
+          expect(layer.hasAllColumns()).toBe(true);
+          expect(filteredRows(next)).toEqual({[layer.id]: rows});
+          expect(next.layerData[0].data).toHaveLength(rows.length);
+        }
+      );
+
+      test.each([false, true])(
+        'shows a trip, which polygons cannot filter (inverted: %s)',
+        inverted => {
+          let state = withFilteredRoutes(inverted);
+          state = reduce(state, VisStateActions.layerTypeChange(state.layers[0], 'trip'));
+          state = reduce(
+            state,
+            VisStateActions.layerConfigChange(state.layers[0], {columnMode: 'table'})
+          );
+          const next = pickColumns(state, {id: 'trip', lat: 'lat', lng: 'lng', timestamp: 'time'});
+
+          expect(next.layers[0].hasAllColumns()).toBe(true);
+          expect(next.layerData[0].data).toHaveLength(1);
+        }
+      );
+    });
+  });
+
   describe('layer validity', () => {
     test('hides an invalid layer and computes its data again when it is revalidated', () => {
       const state = createState();
