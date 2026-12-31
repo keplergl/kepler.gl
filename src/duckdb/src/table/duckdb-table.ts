@@ -11,6 +11,7 @@ import {
   GEOARROW_EXTENSIONS,
   GEOARROW_METADATA_KEY
 } from '@kepler.gl/constants';
+import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {
   arrowSchemaToFields,
   isArrowData,
@@ -178,6 +179,48 @@ function widenIntegerColumnType(
   return widenedType;
 }
 
+/** The number of values that field and column types are detected from. */
+const TYPE_SAMPLE_SIZE = 50;
+const NUMERIC_COLUMN_TYPE = /^(?:INTEGER|BIGINT|DOUBLE)$/;
+const DATE_COLUMN_TYPE = /^(?:DATE|TIMESTAMP)$/;
+const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+const GROUPED_NUMBER = /^\s*[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*$/;
+const YEAR_FIRST_DATE = /^\s*\d{4,}[-/ ]\d/;
+// DuckDB reads the first number of such text as the year, so "13/01/16" is in year 13.
+const SHORT_NUMBER_FIRST = /^\s*\d{1,3}\D/;
+// A day, a month and a year, optionally followed by a time.
+const COMPLETE_DATE =
+  /^\s*(?:\d{1,2}(\D)\d{1,2}\1(?:\d{4}|\d{2})|(?:\d{1,2}\W+)?[a-z]{3,}\W+(?:\d{1,2}\W+)?\d{4})(?=[\sT]|$)/i;
+
+/**
+ * Rewrite a date in the format of its field as ISO text, the only order DuckDB reads.
+ * @returns ISO text, year-first text unchanged, or null when the format can't read the value.
+ */
+function toYearFirstDate(value: string, format = ''): string | null {
+  if (YEAR_FIRST_DATE.test(value) && !/^YYYY\W?D/.test(format)) return value;
+  // Moment skips text that is not in the format, such as "PM", and fills in a missing year.
+  const hasUnknownText = /[a-su-y]/i.test(value) && !/MMM|a/i.test(format);
+  if (!format || /^x$/i.test(format) || hasUnknownText || !COMPLETE_DATE.test(value)) return null;
+  const timestamp = timeToUnixMilli(value, format);
+  return Number.isFinite(timestamp) ? new Date(timestamp as number).toISOString() : null;
+}
+
+/** Whether every value that the column type was detected from can be read. */
+function canReadSample(
+  rows: ProcessorResult['rows'],
+  getValue: (row: unknown[] | Record<string, unknown>) => unknown,
+  canRead: (value: string) => boolean
+): boolean {
+  let count = 0;
+  for (const row of rows) {
+    const value = getValue(row);
+    if (!notNullorUndefined(value)) continue;
+    if (typeof value === 'string' && value.trim() && !canRead(value)) return false;
+    if (++count === TYPE_SAMPLE_SIZE) break;
+  }
+  return true;
+}
+
 type ImportDataToDuckProps = {
   data: ProcessorResult & {arrowSchema: arrow.Schema};
   db: DatabaseAdapter;
@@ -242,12 +285,48 @@ export class KeplerGlDuckDbTable extends KeplerTable {
           );
         }
 
+        const normalizeTimestamp = savedArrowTimestamp || explicitDuckDBColumnType === undefined;
+        const getValue = (row: unknown[] | Record<string, unknown>) =>
+          Array.isArray(row) ? row[index] : row[field.name];
+        // The type was detected from a sample of CSV text, so later values may not fit it.
+        const isSampledType =
+          !savedArrowTimestamp &&
+          (explicitDuckDBColumnType !== undefined || this.metadata?.format === DATASET_FORMATS.csv);
+        const isNumber = isSampledType && NUMERIC_COLUMN_TYPE.test(duckDBColumnType);
+        const isDateColumn = DATE_COLUMN_TYPE.test(duckDBColumnType);
+        // Timestamps without a detected DuckDB type are normalized below.
+        const isDate =
+          isDateColumn && !(normalizeTimestamp && field.type === ALL_FIELD_TYPES.timestamp);
+        const canReadDate = (value: string) =>
+          isDate
+            ? toYearFirstDate(value, field.format) !== null
+            : Number.isFinite(timeToUnixMilli(value, field.format || ''));
+
+        // Keep dates the field format can't read as text, not as empty values.
+        if (isDateColumn && isSampledType && !canReadSample(rows, getValue, canReadDate)) {
+          return {duckDBColumnType: 'VARCHAR', savedGeometry, readValue: getValue};
+        }
+
+        const readValue = (row: unknown[] | Record<string, unknown>) => {
+          const value = getValue(row);
+          if (typeof value !== 'string') return value;
+          if (isDate) return toYearFirstDate(value, field.format) ?? value;
+          return isNumber && GROUPED_NUMBER.test(value) ? value.replace(/,/g, '') : value;
+        };
+        const isUncertainNumber = (value: unknown) =>
+          typeof value === 'string' && !PLAIN_NUMBER.test(value);
+
         return {
-          duckDBColumnType: widenIntegerColumnType(duckDBColumnType, rows, row =>
-            Array.isArray(row) ? row[index] : row[field.name]
-          ),
+          duckDBColumnType: widenIntegerColumnType(duckDBColumnType, rows, readValue),
           savedGeometry,
-          normalizeTimestamp: savedArrowTimestamp || explicitDuckDBColumnType === undefined
+          normalizeTimestamp,
+          getValue,
+          readValue,
+          isSampledDate: isDateColumn && isSampledType,
+          // read_json fails the whole file on text it can't read. TRY_CAST loads it as null.
+          tryCast:
+            (isDateColumn && isSampledType) ||
+            (isNumber && rows.some(row => isUncertainNumber(readValue(row))))
         };
       });
 
@@ -258,7 +337,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
         const newRow: Record<string, unknown> = isArrayRow ? {} : {...row};
 
         fields.forEach((field, index) => {
-          const value = isArrayRow ? row[index] : row[field.name];
+          const value = columnTypes[index].readValue(row);
           const normalizeTimestamp =
             columnTypes[index].normalizeTimestamp &&
             field.type === ALL_FIELD_TYPES.timestamp &&
@@ -283,6 +362,10 @@ export class KeplerGlDuckDbTable extends KeplerTable {
           newRow[field.name] =
             timestamp !== null && Number.isFinite(timestamp)
               ? new Date(timestamp).toISOString()
+              : columnTypes[index].isSampledDate &&
+                typeof value === 'string' &&
+                SHORT_NUMBER_FIRST.test(value)
+              ? null
               : value;
         });
 
@@ -292,17 +375,25 @@ export class KeplerGlDuckDbTable extends KeplerTable {
       await db.registerFileText(this.id, JSON.stringify(rowsForDb));
 
       const columns = fields.reduce((acc, field, index) => {
-        const {duckDBColumnType} = columnTypes[index];
+        const {duckDBColumnType, tryCast} = columnTypes[index];
         const columnName = field.name.replace(/'/g, "''");
-        return `${acc}${index > 0 ? ',' : ''} '${columnName}': '${duckDBColumnType}'`;
+        return `${acc}${index > 0 ? ',' : ''} '${columnName}': '${
+          tryCast ? 'VARCHAR' : duckDBColumnType
+        }'`;
       }, '');
 
       const hasSavedGeometry = columnTypes.some(column => column.savedGeometry);
-      const projection = hasSavedGeometry
+      const tryCastColumns = fields
+        .map(({name}, index) => ({name, ...columnTypes[index]}))
+        .filter(column => column.tryCast);
+      const hasProjection = hasSavedGeometry || tryCastColumns.length > 0;
+      const projection = hasProjection
         ? fields
             .map((field, index) => {
+              const {duckDBColumnType, savedGeometry, tryCast} = columnTypes[index];
               const column = quoteColumnName(field.name);
-              if (!columnTypes[index].savedGeometry) return column;
+              if (tryCast) return `TRY_CAST(${column} AS ${duckDBColumnType}) AS ${column}`;
+              if (!savedGeometry) return column;
               return `CASE WHEN starts_with(ltrim(${column}), '{') THEN
                 ST_GeomFromGeoJSON(NULLIF(
                   COALESCE(json_extract(${column}, '$.geometry'), ${column}::JSON), 'null'::JSON
@@ -312,13 +403,35 @@ export class KeplerGlDuckDbTable extends KeplerTable {
             .join(', ')
         : '*';
       const spatialSetup = hasSavedGeometry ? 'INSTALL spatial; LOAD spatial;' : '';
+      const tableName = quoteTableName(this.sqlTable?.entry.name ?? this.label);
       const createTableSql = `${spatialSetup}
-        CREATE TABLE ${quoteTableName(this.sqlTable?.entry.name ?? this.label)} AS
+        CREATE TABLE ${tableName} AS
         SELECT ${projection}
         FROM read_json('${this.id.replace(/'/g, "''")}',
                        columns = {${columns}});
       `;
       await c.query(createTableSql);
+
+      if (tryCastColumns.length) {
+        const counts = tryCastColumns.map(({name}) => `count(${quoteColumnName(name)})`);
+        const loaded = await c.query(`SELECT ${counts.join(', ')} FROM ${tableName}`);
+        tryCastColumns.forEach(({name, duckDBColumnType, getValue}, index) => {
+          // JSON has no NaN or Infinity, so those numbers were already empty.
+          let given = 0;
+          for (const row of rows) {
+            const value = getValue?.(row);
+            if (typeof value === 'number' ? Number.isFinite(value) : notNullorUndefined(value)) {
+              given++;
+            }
+          }
+          const lost = given - Number(loaded.getChildAt(index)?.get(0));
+          if (lost > 0) {
+            Console.warn(
+              `DuckDB: ${lost} value(s) in column "${name}" can't be read as ${duckDBColumnType} and were loaded as empty.`
+            );
+          }
+        });
+      }
     } catch (error) {
       console.log('importRowData', error);
       throw error;
