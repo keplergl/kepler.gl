@@ -11,6 +11,7 @@
     -   [getUserName][12]
     -   [hasPrivateStorage][13]
     -   [hasSharingUrl][14]
+    -   [isMapPublic](#ismappublic)
     -   [listMaps][15]
     -   [login][17]
     -   [logout][19]
@@ -126,6 +127,18 @@ Returns **[boolean][31]**
 Whether this provider support share map via a public url, if truthy, user will be displayed with a share map via url under the export map option on the top right of the side bar
 
 Returns **[boolean][31]**
+
+### isMapPublic
+
+Whether saving a map under this name replaces a file that other people can already open, for example with a share link. If so, kepler.gl warns about access keys in the map before it overwrites the file. Use the same title and file name rules as in `uploadMap`. Reject if this cannot be determined. Defaults to `false`.
+
+**Parameters**
+
+-   `params` **[object][27]**
+    -   `params.title` **[string][28]?** map title
+    -   `params.fileName` **[string][28]?** file name chosen by the user, if any
+
+Returns **[Promise][38]&lt;[boolean][31]>**
 
 ### listMaps
 

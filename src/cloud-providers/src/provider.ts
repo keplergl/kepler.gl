@@ -41,6 +41,13 @@ export type ProviderProps = {
   thumbnail?: Thumbnail;
 };
 
+export type MapFileParams = {
+  /** Map title */
+  title?: string;
+  /** File name chosen by the user, if any */
+  fileName?: string;
+};
+
 export type PublishHtmlParams = {
   /** Complete standalone HTML document */
   html: string;
@@ -217,6 +224,20 @@ export default class Provider {
     options: ExportFileOptions;
   }): Promise<MapListItem> {
     return Promise.reject('You must implement uploadMap');
+  }
+
+  /**
+   * Optional: whether saving a map under this name replaces a file that other people can already open,
+   * for example with a share link. If so, kepler.gl warns about access keys in the map before it overwrites the file.
+   * Use the same title and file name rules as in `uploadMap`. Reject if this cannot be determined.
+   * @param params
+   * @param params.title - map title
+   * @param params.fileName - file name chosen by the user, if any
+   * @public
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async isMapPublic(params: MapFileParams): Promise<boolean> {
+    return false;
   }
 
   /**

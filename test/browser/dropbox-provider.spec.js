@@ -132,6 +132,19 @@ describe.each([
     expect([...mockFiles.keys()]).toEqual(['/harbour.json', '/harbour (shared).json']);
   });
 
+  test('knows which files are public', async () => {
+    await save({fileName: 'harbour.json'});
+    await share({fileName: 'harbour.json'});
+
+    expect(await provider.isMapPublic({title: 'Town', fileName: 'harbour.json'})).toBe(false);
+    expect(await provider.isMapPublic({title: 'Town (shared)', fileName: 'harbour'})).toBe(true);
+    expect(await provider.isMapPublic({title: 'harbour (shared)', fileName: ''})).toBe(true);
+    expect(await provider.isMapPublic({title: ''})).toBe(false);
+
+    mockDropbox.sharingListSharedLinks.mockRejectedValue(dropboxError('other/..'));
+    await expect(provider.isMapPublic({title: 'Town'})).rejects.toThrow('Dropbox Error: other/..');
+  });
+
   test('keeps an untitled private map apart from its shared copy', async () => {
     const mapData = {map: {...publicMap, info: {}}};
     await provider.uploadMap({mapData, options: {isPublic: true}});

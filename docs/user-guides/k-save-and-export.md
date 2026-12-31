@@ -136,7 +136,7 @@ click on __Upload__ and Kepler.gl will push your current map onto your account.
 
 At the end of the process Kepler.gl will automatically generate a permalink for your work you can share with other users.
 
-The shared map is a separate file in your Dropbox, named `<map name> (shared).json`. Saving the map later does not change it: share the map again to update the shared copy under the same link. Maps that you shared from their saved file with an earlier version keep using that file and link.
+The shared map is a separate file in your Dropbox, named `<map name> (shared).json`. Saving the map later does not change it: share the map again to update the shared copy under the same link. Maps that you shared from their saved file with an earlier version keep using that file and link. If you save over a file that is already public, kepler.gl first warns you about access keys in the map.
 
 Shared files do not include the API keys of 3D tilesets, so people who open the map need their own key. If the map contains other access keys, for example in the address of a tileset or in a custom map style, the dialog names them and waits until you click __Share__.
 

@@ -3,7 +3,6 @@
 
 import React, {Component} from 'react';
 import {css} from 'styled-components';
-import get from 'es-toolkit/compat/get';
 import document from 'global/document';
 
 import {ALL_FIELD_TYPES, DatasetType} from '@kepler.gl/constants';
@@ -481,6 +480,16 @@ export default function ModalContainerFactory(
       });
     };
 
+    /** Names what still carries access keys in a map that is shared through a cloud provider */
+    _getPublicKeySources = () => {
+      const {mapStyle, visState, mapState, uiState} = this.props;
+      return getExposedKeySources({
+        datasets: visState.datasets,
+        config: visState.schema.getConfigToSave({mapStyle, visState, mapState, uiState}),
+        includeStylePreviewKeys: true
+      });
+    };
+
     _onSaveMap = (provider, overwrite = false) => {
       this._exportFileToCloud({
         provider,
@@ -813,7 +822,10 @@ export default function ModalContainerFactory(
             template = (
               <OverWriteMapModal
                 {...providerState}
-                title={get(visState, ['mapInfo', 'title']) ?? ''}
+                // The names that the map is uploaded under
+                title={this._propsWithMapInfoDraft().visState.mapInfo?.title ?? ''}
+                fileName={uiState.exportMap?.fileName}
+                exposedKeySources={this._getPublicKeySources()}
                 onUpdateImageSetting={uiStateActions.setExportImageSetting}
                 cleanupExportImage={uiStateActions.cleanupExportImage}
                 onConfirm={this._onOverwriteMap}
@@ -830,11 +842,7 @@ export default function ModalContainerFactory(
             template = (
               <ShareMapModal
                 {...providerState}
-                exposedKeySources={getExposedKeySources({
-                  datasets: visState.datasets,
-                  config: visState.schema.getConfigToSave({mapStyle, visState, mapState, uiState}),
-                  includeStylePreviewKeys: true
-                })}
+                exposedKeySources={this._getPublicKeySources()}
                 onExport={this._onShareMapUrl}
                 cleanupExportImage={uiStateActions.cleanupExportImage}
                 onUpdateImageSetting={uiStateActions.setExportImageSetting}

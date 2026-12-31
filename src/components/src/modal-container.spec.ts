@@ -1107,6 +1107,25 @@ describe('modal container actions', () => {
       expect(content().exposedKeySources).toEqual(['Signed', 'Token style', 'Preview style']);
     });
 
+    test('tells the overwrite dialog what it replaces and which keys the map contains', () => {
+      const {content} = openModal(OVERWRITE_MAP_ID, {
+        modal: MODALS.overwriteMap,
+        uiState: {exportMap: {...INITIAL_UI_STATE.exportMap, fileName: 'harbour'}},
+        visState: {
+          mapInfo: {title: 'Town', description: ''},
+          datasets: {
+            tiles: {label: 'Tiles', metadata: {tile3dAccessToken: 'fake-api-key'}},
+            signed: {label: 'Signed', metadata: {source: 'https://f.test/a.csv?token=fake'}}
+          }
+        }
+      });
+      expect(content()).toMatchObject({
+        title: 'Town',
+        fileName: 'harbour',
+        exposedKeySources: ['Signed']
+      });
+    });
+
     test('explains why a map could not be overwritten', () => {
       // Render the real body of the dialog
       const deps = ModalContainerFactory.deps.map(() => () => null) as unknown as Parameters<

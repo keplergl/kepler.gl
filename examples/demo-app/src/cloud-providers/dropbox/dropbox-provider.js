@@ -11,6 +11,7 @@ import {omitLayerApiKeys} from '@kepler.gl/utils';
 
 // Ends the title and the file name of shared copies
 const SHARED_SUFFIX = ' (shared)';
+const DEFAULT_TITLE = 'Untitled Map';
 const NAME = 'dropbox';
 const DISPLAY_NAME = 'Dropbox';
 const DOMAIN = 'www.dropbox.com';
@@ -186,6 +187,13 @@ export default class DropboxProvider extends Provider {
   }
 
   /**
+   * Saving over a file with a public link changes what people with the link can read
+   */
+  async isMapPublic(params) {
+    return Boolean(await this._findSharedLink(`${this._getBasePath(params)}.json`));
+  }
+
+  /**
    *
    * @param mapData map data and config in one json object {map: {datasets: Array<Object>, config: Object, info: Object}
    * @param blob json file blob to upload
@@ -194,22 +202,16 @@ export default class DropboxProvider extends Provider {
     const {isPublic} = options;
     const {map, thumbnail} = mapData;
 
-    // File name is the download name. The map title stays in info.title.
-    const title = (map.info && map.info.title) || 'Untitled Map';
-    const name = (options.fileName && String(options.fileName).trim()) || title;
-    let baseName = name.replace(/\.json$/i, '');
-    if (title.endsWith(SHARED_SUFFIX) && !baseName.endsWith(SHARED_SUFFIX)) {
-      // This is an opened shared copy, but the file name can still be that of the private map
-      baseName = `${baseName}${SHARED_SUFFIX}`;
-    }
-    let path = `${this._path}/${baseName}.json`;
+    const title = (map.info && map.info.title) || DEFAULT_TITLE;
+    const basePath = this._getBasePath({title, fileName: options.fileName});
+    let path = `${basePath}.json`;
     let fileContent = map;
     if (isPublic || options.overwrite) {
       const isShared = Boolean(await this._findSharedLink(path));
       if (isPublic && !isShared) {
         // Share a separate copy, so that later saves do not change what is public.
         // Maps shared from their saved file keep that file, and with it their link.
-        path = `${this._path}/${baseName}${SHARED_SUFFIX}.json`;
+        path = `${basePath}${SHARED_SUFFIX}.json`;
         // Maps are saved under their title. If the owner opens this copy and saves it,
         // that must not overwrite the private map.
         fileContent = {...map, info: {...map.info, title: `${title}${SHARED_SUFFIX}`}};
@@ -447,6 +449,19 @@ export default class DropboxProvider extends Provider {
     return fullURL
       ? `${Window.location.protocol}//${Window.location.host}/${mapLink}`
       : `/${mapLink}`;
+  }
+
+  /**
+   * Path of a saved map, without the extension
+   */
+  _getBasePath({title, fileName}) {
+    const mapTitle = title || DEFAULT_TITLE;
+    // File name is the download name. The map title stays in info.title.
+    const name = (fileName && String(fileName).trim()) || mapTitle;
+    const baseName = name.replace(/\.json$/i, '');
+    // An opened shared copy can still have the file name of the private map
+    const isSharedCopy = mapTitle.endsWith(SHARED_SUFFIX) && !baseName.endsWith(SHARED_SUFFIX);
+    return `${this._path}/${baseName}${isSharedCopy ? SHARED_SUFFIX : ''}`;
   }
 
   /** Get the public link of a file, or null if the file is not shared or does not exist */

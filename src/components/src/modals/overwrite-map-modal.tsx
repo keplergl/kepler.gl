@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useMemo} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import styled from 'styled-components';
 import {CenterVerticalFlexbox} from '../common/styled-components';
 import ErrorDisplay from './error-display';
@@ -12,6 +12,7 @@ import {Provider} from '@kepler.gl/cloud-providers';
 import {cleanupExportImage as cleanupExportImageAction} from '@kepler.gl/actions';
 import {useCloudListProvider} from '../hooks/use-cloud-list-provider';
 import {ModalFooter} from '../common/modal';
+import {ExportMapNotice} from './export-map-modal/components';
 
 const StyledMsg = styled.div`
   margin-top: 24px;
@@ -35,8 +36,11 @@ const StyledOverwriteMapModal = styled(CenterVerticalFlexbox)`
 type OverwriteMapModalProps = {
   mapSaved: string | null;
   title: string;
+  fileName?: string;
   isProviderLoading: boolean;
   providerError?: string | null;
+  /** Names of the datasets, layers and map styles whose access keys a public map would contain */
+  exposedKeySources?: string[];
 
   // callbacks
   onUpdateImageSetting: ImageModalContainerProps['onUpdateImageSetting'];
@@ -58,21 +62,46 @@ const OverwriteMapModalFactory = () => {
   const OverwriteMapModal: React.FC<OverwriteMapModalProps> = ({
     mapSaved,
     title,
+    fileName,
     isProviderLoading,
     providerError,
+    exposedKeySources = [],
     onUpdateImageSetting,
     cleanupExportImage,
     onCancel,
     onConfirm
   }) => {
     const {provider} = useCloudListProvider();
+    const hasExposedKeys = exposedKeySources.length > 0;
+    // null until the provider has answered
+    const [isPublic, setIsPublic] = useState<boolean | null>(null);
+    const [checkError, setCheckError] = useState<string | null>(null);
+
+    // The map may replace a file that people with its link can read. Do not publish access keys
+    // before the user has seen the warning.
+    useEffect(() => {
+      setIsPublic(null);
+      setCheckError(null);
+      if (!provider || !hasExposedKeys) {
+        return;
+      }
+      let cancelled = false;
+      Promise.resolve(provider.isMapPublic?.({title, fileName}))
+        .then(result => !cancelled && setIsPublic(Boolean(result)))
+        .catch(error => !cancelled && setCheckError(error?.message ?? String(error)));
+      return () => {
+        cancelled = true;
+      };
+    }, [provider, hasExposedKeys, title, fileName]);
+
+    const error = providerError || checkError;
 
     const confirmButton = useMemo(
       () => ({
         ...CONFIRM_BUTTON,
-        disabled: !provider
+        disabled: !provider || (hasExposedKeys && isPublic === null)
       }),
-      [provider]
+      [provider, hasExposedKeys, isPublic]
     );
 
     return (
@@ -98,7 +127,15 @@ const OverwriteMapModalFactory = () => {
                 <StyledTitle>{title} </StyledTitle>
                 <FormattedMessage id={'modal.overwriteMap.alreadyExists'} values={{mapSaved}} />
               </StyledMsg>
-              {providerError ? <ErrorDisplay error={providerError} /> : null}
+              {hasExposedKeys && isPublic ? (
+                <ExportMapNotice>
+                  <FormattedMessage
+                    id="modal.exportMap.publish.exposedKeys"
+                    values={{names: exposedKeySources.join(', ')}}
+                  />
+                </ExportMapNotice>
+              ) : null}
+              {error ? <ErrorDisplay error={error} /> : null}
             </>
           )}
         </StyledOverwriteMapModal>
