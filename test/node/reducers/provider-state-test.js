@@ -641,3 +641,14 @@ test('#providerStateReducer -> rejected async processors dispatch load failure a
   }
   t.end();
 });
+
+test('#providerStateReducer -> EXPORT_FILE_TO_CLOUD -> clears the error of the last attempt', t => {
+  drainTasksForTesting();
+  const nextState = reducer(
+    {...reducer(undefined, {}), providerError: 'timeout'},
+    exportFileToCloud({mapData: {}, provider: new MockProvider(), options: {}})
+  );
+  t.equal(nextState.providerError, null, 'should clear the error when a new upload starts');
+  drainTasksForTesting();
+  t.end();
+});

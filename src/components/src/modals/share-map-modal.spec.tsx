@@ -7,7 +7,7 @@ import {useCloudListProvider} from '../hooks/use-cloud-list-provider';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import ShareMapUrlModalFactory from './share-map-modal';
 import {dataTestIds} from '@kepler.gl/constants';
-import {act} from '@testing-library/react';
+import {act, fireEvent} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 import {theme} from '@kepler.gl/styles';
@@ -80,6 +80,39 @@ describe('ShareMapModal', () => {
       </ThemeProvider>
     );
     expect(getByText(/access keys that will be public: Roads, My style/)).toBeInTheDocument();
+    expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
+  });
+
+  test('waits for confirmation before uploading a map with access keys', () => {
+    // The provider can already be selected, for example by saving the map
+    mockShareableProvider();
+    const {getByRole, rerender} = renderWithTheme(
+      <ShareMapUrlModal {...DEFAULT_PROPS} exposedKeySources={['Roads']} />
+    );
+    expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
+
+    fireEvent.click(getByRole('button', {name: 'Share'}));
+    expect(DEFAULT_PROPS.onExport).toHaveBeenCalledTimes(1);
+    expect(DEFAULT_PROPS.onExport.mock.calls[0][0].name).toBe('test provider');
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <ShareMapUrlModal {...DEFAULT_PROPS} exposedKeySources={['Roads']} isProviderLoading />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    expect(getByRole('button', {name: 'Share'})).toBeDisabled();
+    expect(DEFAULT_PROPS.onExport).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not upload to a provider that cannot share maps', () => {
+    useCloudListProvider.mockImplementation(() => ({
+      provider: {name: 'storage', hasSharingUrl: () => false},
+      setProvider: jest.fn(),
+      cloudProviders: []
+    }));
+    renderWithTheme(<ShareMapUrlModal {...DEFAULT_PROPS} />);
     expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
   });
 

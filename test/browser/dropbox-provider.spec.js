@@ -3,7 +3,8 @@
 
 import {FILE_CONFLICT_MSG} from '@kepler.gl/cloud-providers';
 import {omitLayerApiKeys} from '@kepler.gl/utils';
-import DropboxProvider from '../../examples/demo-app/src/cloud-providers/dropbox/dropbox-provider';
+import DemoDropboxProvider from '../../examples/demo-app/src/cloud-providers/dropbox/dropbox-provider';
+import SQLRoomsDropboxProvider from '../../examples/demo-app-sqlrooms/src/cloud-providers/dropbox/dropbox-provider';
 
 const dropboxError = summary => ({error: {error_summary: summary}});
 const mockFiles = new Map();
@@ -17,6 +18,10 @@ const mockDropbox = {
 // The demo app has its own dependencies, which are not installed for the root tests
 jest.mock('dropbox', () => ({Dropbox: jest.fn(() => mockDropbox)}), {virtual: true});
 jest.mock('../../examples/demo-app/src/cloud-providers/dropbox/dropbox-icon', () => () => null);
+jest.mock(
+  '../../examples/demo-app-sqlrooms/src/cloud-providers/dropbox/dropbox-icon',
+  () => () => null
+);
 
 const map = {
   datasets: [
@@ -35,7 +40,10 @@ const map = {
 const publicMap = omitLayerApiKeys(map);
 const hasKey = path => mockFiles.get(path).includes('fake-key');
 
-describe('Dropbox maps', () => {
+describe.each([
+  ['demo app', DemoDropboxProvider],
+  ['SQLRooms demo app', SQLRoomsDropboxProvider]
+])('Dropbox maps in the %s', (_, DropboxProvider) => {
   let provider;
   const save = (options = {}) =>
     provider.uploadMap({mapData: {map}, options: {isPublic: false, ...options}});
@@ -84,6 +92,33 @@ describe('Dropbox maps', () => {
 
     expect(hasKey('/Town.json')).toBe(true);
     expect([...mockLinks.keys()].filter(hasKey)).toEqual([]);
+  });
+
+  test('saving an opened shared copy updates it and not the private map', async () => {
+    await save();
+    await share();
+    const privateFile = mockFiles.get('/Town.json');
+    const opened = JSON.parse(mockFiles.get('/Town (shared).json'));
+    expect(opened.info.title).toBe('Town (shared)');
+
+    // The owner enters the key again before saving
+    const edited = {...map, info: {...opened.info, description: 'Edited'}};
+    const options = {isPublic: false, overwrite: true};
+    await provider.uploadMap({mapData: {map: edited}, options});
+    expect(mockFiles.get('/Town.json')).toBe(privateFile);
+    expect(mockFiles.get('/Town (shared).json')).toContain('Edited');
+    expect(hasKey('/Town (shared).json')).toBe(false);
+
+    await provider.uploadMap({mapData: {map: edited}, options: {isPublic: true}});
+    expect([...mockFiles.keys()]).toEqual(['/Town.json', '/Town (shared).json']);
+    expect(JSON.parse(mockFiles.get('/Town (shared).json')).info.title).toBe('Town (shared)');
+  });
+
+  test('keeps an untitled private map apart from its shared copy', async () => {
+    const mapData = {map: {...publicMap, info: {}}};
+    await provider.uploadMap({mapData, options: {isPublic: true}});
+    const shared = JSON.parse(mockFiles.get('/Untitled Map (shared).json'));
+    expect(shared.info.title).toBe('Untitled Map (shared)');
   });
 
   test('sharing again updates the same link', async () => {

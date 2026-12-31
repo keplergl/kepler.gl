@@ -99,7 +99,6 @@ const ShareMapHeader = ({cloudProviders, exposedKeySources}) => {
       </div>
       <div>
         <ProviderSelect cloudProviders={shareableCloudProviders} />
-        {/* Selecting a provider uploads the map, so this has to show before that */}
         {exposedKeySources.length ? (
           <ExportMapNotice>
             <FormattedMessage
@@ -137,11 +136,16 @@ export default function ShareMapUrlModalFactory() {
     const {provider, cloudProviders} = useCloudListProvider();
     const {shareUrl, folderLink} = successInfo;
 
+    const canShare = Boolean(provider?.hasSharingUrl());
+    const hasExposedKeys = exposedKeySources.length > 0;
+
+    // The provider can already be selected when the dialog opens. Do not publish access keys
+    // before the user has seen the warning and confirmed.
     useEffect(() => {
-      if (provider) {
+      if (provider && canShare && !hasExposedKeys) {
         onExport(provider);
       }
-    }, [onExport, provider]);
+    }, [onExport, provider, canShare, hasExposedKeys]);
 
     return (
       <ThemeProvider theme={themeLT}>
@@ -152,7 +156,7 @@ export default function ShareMapUrlModalFactory() {
         >
           <StyledShareMapModal className="export-cloud-modal">
             <ShareMapHeader cloudProviders={cloudProviders} exposedKeySources={exposedKeySources} />
-            {provider?.hasSharingUrl() ? (
+            {provider && canShare ? (
               <StyledInnerDiv data-testid={dataTestIds.providerShareMap}>
                 <StyledExportSection>
                   <div className="description">
@@ -178,6 +182,20 @@ export default function ShareMapUrlModalFactory() {
                       <FormattedMessage id={'modal.shareMap.cloudSubtitle'} />
                     </div>
                   </div>
+                  {hasExposedKeys ? (
+                    <div className="selection">
+                      <div>
+                        <Button
+                          type="button"
+                          cta
+                          disabled={isProviderLoading}
+                          onClick={() => onExport(provider)}
+                        >
+                          <FormattedMessage id="Share" />
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                 </StyledExportSection>
                 {isProviderLoading || providerError ? (
                   <StatusPanel

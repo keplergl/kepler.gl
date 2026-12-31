@@ -42,6 +42,7 @@ jest.mock('./side-panel/common/dataset-tag', () => () => () => null);
 
 import ModalContainerFactory, {exportDataFromModal, ExportMapModalStyle} from './modal-container';
 import ModalDialogFactory from './modals/modal-dialog';
+import OverwriteMapModalFactory from './modals/overwrite-map-modal';
 import NewFilterPanelFactory, {
   getSupportedFilterFields
 } from './filters/filter-panels/new-filter-panel';
@@ -1104,6 +1105,34 @@ describe('modal container actions', () => {
         }
       });
       expect(content().exposedKeySources).toEqual(['Signed', 'Token style', 'Preview style']);
+    });
+
+    test('explains why a map could not be overwritten', () => {
+      // Render the real body of the dialog
+      const deps = ModalContainerFactory.deps.map(() => () => null) as unknown as Parameters<
+        typeof ModalContainerFactory
+      >;
+      deps[MODALS.overwriteMap] = OverwriteMapModalFactory();
+      deps[9] = (({children}) => children) as any;
+      renderWithTheme(
+        React.createElement(
+          IntlWrapper,
+          null,
+          React.createElement(ModalContainerFactory(...deps), {
+            rootNode: document.body,
+            uiState: {...INITIAL_UI_STATE, currentModal: OVERWRITE_MAP_ID},
+            visState: INITIAL_VIS_STATE,
+            providerState: {providerError: 'Links cannot be checked'},
+            visStateActions: {},
+            uiStateActions: {
+              toggleModal: jest.fn(),
+              setExportImageSetting: jest.fn(),
+              cleanupExportImage: jest.fn()
+            }
+          } as any)
+        )
+      );
+      expect(screen.getByText('Links cannot be checked')).toBeVisible();
     });
 
     test('forgets the shared link when the share dialog closes', () => {

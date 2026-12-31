@@ -4,6 +4,7 @@
 import React, {useMemo} from 'react';
 import styled from 'styled-components';
 import {CenterVerticalFlexbox} from '../common/styled-components';
+import ErrorDisplay from './error-display';
 import {UploadAnimation} from './status-panel';
 import {FormattedMessage} from '@kepler.gl/localization';
 import ImageModalContainer, {ImageModalContainerProps} from './image-modal-container';
@@ -35,6 +36,7 @@ type OverwriteMapModalProps = {
   mapSaved: string | null;
   title: string;
   isProviderLoading: boolean;
+  providerError?: string | null;
 
   // callbacks
   onUpdateImageSetting: ImageModalContainerProps['onUpdateImageSetting'];
@@ -57,6 +59,7 @@ const OverwriteMapModalFactory = () => {
     mapSaved,
     title,
     isProviderLoading,
+    providerError,
     onUpdateImageSetting,
     cleanupExportImage,
     onCancel,
@@ -95,6 +98,7 @@ const OverwriteMapModalFactory = () => {
                 <StyledTitle>{title} </StyledTitle>
                 <FormattedMessage id={'modal.overwriteMap.alreadyExists'} values={{mapSaved}} />
               </StyledMsg>
+              {providerError ? <ErrorDisplay error={providerError} /> : null}
             </>
           )}
         </StyledOverwriteMapModal>

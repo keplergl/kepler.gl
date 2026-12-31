@@ -193,10 +193,8 @@ export default class DropboxProvider extends Provider {
     const {map, thumbnail} = mapData;
 
     // File name is the download name. The map title stays in info.title.
-    const name =
-      (options.fileName && String(options.fileName).trim()) ||
-      (map.info && map.info.title) ||
-      'Untitled Map';
+    const title = (map.info && map.info.title) || 'Untitled Map';
+    const name = (options.fileName && String(options.fileName).trim()) || title;
     const baseName = name.replace(/\.json$/i, '');
     let path = `${this._path}/${baseName}.json`;
     let fileContent = map;
@@ -206,6 +204,9 @@ export default class DropboxProvider extends Provider {
         // Share a separate copy, so that later saves do not change what is public.
         // Maps shared from their saved file keep that file, and with it their link.
         path = `${this._path}/${baseName} (shared).json`;
+        // Maps are saved under their title. If the owner opens this copy and saves it,
+        // that must not overwrite the private map.
+        fileContent = {...map, info: {...map.info, title: `${title} (shared)`}};
       } else if (!isPublic && isShared) {
         // Anyone with the link can read this file
         fileContent = omitLayerApiKeys(map);
