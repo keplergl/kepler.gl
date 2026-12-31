@@ -14,7 +14,8 @@ import {
   mergePolygonLayerIndexes,
   datetimeFormatter,
   getAnimatedVisibility,
-  getLayerAnimatedConfig
+  getLayerAnimatedConfig,
+  shouldApplyFilter
 } from '@kepler.gl/utils';
 import type {Layer} from '@kepler.gl/layers';
 
@@ -198,7 +199,7 @@ export function getAnnotationReadoutValues(
           continue;
         }
       }
-      const datasetFilters = filters.filter(filter => filter.dataId.includes(table.id));
+      const datasetFilters = filters.filter(filter => shouldApplyFilter(filter, table.id));
       let cached = counts.get(table);
       const all = readout.type === 'aggregate' && readout.scope === 'all';
       if (

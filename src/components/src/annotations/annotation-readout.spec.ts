@@ -185,6 +185,40 @@ test('counts only dataset filters and reuses counts across unrelated timeline ch
   }
 });
 
+test('counts every row of a dataset with no field picked in a synced filter', async () => {
+  const table = new KeplerTable({info: {id: 'second'}, color: [0, 0, 0]});
+  await table.importData({
+    data: {
+      fields: [{name: 'time', type: 'integer', analyzerType: 'INT'}],
+      rows: [[0], [1], [2]]
+    }
+  });
+  const annotation = {...caption, readout: {type: 'count' as const, dataId: table.id}};
+  const filter = {
+    id: 'synced',
+    dataId: ['first', table.id],
+    name: ['time'],
+    fieldIdx: [0],
+    type: 'range',
+    domain: [0, 2],
+    value: [0, 1],
+    enabled: true,
+    gpu: true,
+    gpuChannel: [0]
+  } as Filter;
+  const context = {datasets: {[table.id]: table}, filters: [filter]};
+  expect(getAnnotationReadoutValues([annotation], context)).toEqual({caption: '3'});
+  const picked = {
+    ...filter,
+    name: ['time', 'time'],
+    fieldIdx: [0, 0],
+    gpuChannel: [0, 0]
+  } as Filter;
+  expect(getAnnotationReadoutValues([annotation], {...context, filters: [picked]})).toEqual({
+    caption: '2'
+  });
+});
+
 test('hidden captions skip CPU counts and use the latest timeline when shown again', async () => {
   const table = new KeplerTable({info: {id: 'counts'}, color: [0, 0, 0]});
   await table.importData({
