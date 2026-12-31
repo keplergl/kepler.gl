@@ -1134,6 +1134,20 @@ export default function MapContainerFactory(
       }
     };
 
+    // react-map-gl creates the map before it hands over the ref. A style that needs no
+    // download can load in between, and its style.load event is not sent again.
+    _catchUpWithLoadedStyle = () => {
+      let stylesheet;
+      try {
+        stylesheet = this._map?.getStyle?.();
+      } catch {
+        // Mapbox throws until the style has loaded. MapLibre returns nothing.
+      }
+      if (stylesheet) {
+        this._onMapboxStyleUpdate({style: {stylesheet}});
+      }
+    };
+
     _updateAttribution = (update?: any) => {
       this._removeBasemapAttributionListeners();
 
@@ -1278,6 +1292,7 @@ export default function MapContainerFactory(
         this._map.on(MAPBOXGL_RENDER, this._onMapRender);
         this._map.on('idle', this._resolveAnnotationTerrain);
         this._resolveAnnotationTerrain();
+        this._catchUpWithLoadedStyle();
       }
 
       if (this.props.getMapboxRef) {
