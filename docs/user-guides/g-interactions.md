@@ -53,7 +53,7 @@ Tip: click a point to pin the tooltip info to the map. To unpin the tooltip, pre
 
 ### Edit values
 
-Editing is off by default. Applications turn it on with `initApplicationConfig({enableValueEditing: true})`.
+Editing is on by default. Applications turn it off with `initApplicationConfig({enableValueEditing: false})`.
 
 Pin a tooltip and click the pencil to edit the fields it shows. Press Enter or click elsewhere to save a value, or Escape to discard it. Clear the input to empty the cell. Colors, sizes and filters update right away, and undo restores the previous value.
 

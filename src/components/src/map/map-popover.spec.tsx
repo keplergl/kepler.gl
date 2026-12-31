@@ -788,7 +788,6 @@ describe('pinned anchor', () => {
 });
 
 describe('editing values in a pinned tooltip', () => {
-  beforeEach(() => initApplicationConfig({enableValueEditing: true}));
   afterEach(() => initApplicationConfig({enableValueEditing: DEFAULT_VALUE_EDITING}));
 
   type Props = React.ComponentProps<typeof PopoverWithContent>;
@@ -954,8 +953,8 @@ describe('editing values in a pinned tooltip', () => {
     expect(editButton()).not.toBeInTheDocument();
   });
 
-  test('is off unless the application turns it on', () => {
-    initApplicationConfig({enableValueEditing: DEFAULT_VALUE_EDITING});
+  test('is not offered when the application turns it off', () => {
+    initApplicationConfig({enableValueEditing: false});
     setup();
     expect(editButton()).not.toBeInTheDocument();
   });
