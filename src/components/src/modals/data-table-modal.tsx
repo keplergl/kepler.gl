@@ -12,7 +12,7 @@ import KeplerTable, {
   canMutateDatasetSchema,
   isTabularDatasetForOps
 } from '@kepler.gl/table';
-import {UIStateActions} from '@kepler.gl/actions';
+import {UIStateActions, VisStateActions} from '@kepler.gl/actions';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {UiState} from '@kepler.gl/types';
 import {
@@ -26,6 +26,7 @@ import {
 import {Gear} from '../common/icons';
 import Portaled from '../common/portaled';
 import DataTableConfigFactory from '../common/data-table/display-format';
+import CalculatedColumnForm from '../common/data-table/calculated-column-form';
 import {SelectionButton} from '../common/styled-components';
 import {BaseComponentProps} from '../types';
 import {STATS_WIDTH} from '../common/data-table/column-statistics-components';
@@ -79,7 +80,7 @@ export const DatasetModalTab: IStyledComponent<
   }
 `;
 
-const HiddenColumnsBar = styled.button`
+const HeaderTextButton = styled.button`
   margin-right: 12px;
   border: 0;
   background: transparent;
@@ -256,6 +257,7 @@ interface DataTableModalProps {
   renameTableColumn?: (id: string, column: string, newName: string) => void;
   changeTableColumnType?: (id: string, column: string, newType: string) => void;
   deleteTableColumn?: (id: string, column: string) => void;
+  updateDataset?: (...args: Parameters<typeof VisStateActions.updateDataset>) => void;
   createFilterFromColumn?: (id: string, column: string) => void;
   datasets: Datasets;
   showDatasetTable: (id: string) => void;
@@ -288,6 +290,7 @@ function DataTableModalFactory(
     renameTableColumn,
     changeTableColumnType,
     deleteTableColumn,
+    updateDataset,
     createFilterFromColumn,
     datasets,
     showDatasetTable,
@@ -298,6 +301,7 @@ function DataTableModalFactory(
     loadColumnStats
   }) => {
     const [showConfig, setShowConfig] = useState(false);
+    const [showCalculatedColumn, setShowCalculatedColumn] = useState(false);
     const [showFiltered, setShowFiltered] = useState(false);
     const datasetCellSizeCache = useRef<Record<string, any>>({});
     // Dataset revision covered by the latest CPU filter request.
@@ -460,6 +464,37 @@ function DataTableModalFactory(
     const onCloseConfig = useCallback(() => {
       setShowConfig(false);
     }, []);
+
+    const onOpenCalculatedColumn = useCallback(() => {
+      setShowCalculatedColumn(true);
+    }, []);
+
+    const onCloseCalculatedColumn = useCallback(() => {
+      setShowCalculatedColumn(false);
+    }, []);
+
+    // The latest datasets, to notice changes made while a column is being calculated.
+    const currentDatasets = useRef<Datasets | null>(datasets);
+    useEffect(() => {
+      currentDatasets.current = datasets;
+      return () => {
+        currentDatasets.current = null;
+      };
+    }, [datasets]);
+
+    const handleAddCalculatedColumn = useCallback(
+      async (name: string, expression: string) => {
+        const dataset = datasets[dataId];
+        const data = await dataset?.calculateColumn?.(name, expression);
+        if (!data) return;
+        if (currentDatasets.current?.[dataId]?.dataContainer !== dataset.dataContainer) {
+          throw new Error('The dataset changed during the calculation. Try again.');
+        }
+        updateDataset?.(dataId, data);
+        setShowCalculatedColumn(false);
+      },
+      [dataId, datasets, updateDataset]
+    );
 
     const requestFilteredData = useCallback(
       (id: string) => {
@@ -663,6 +698,9 @@ function DataTableModalFactory(
     }
     const canMutateColumns = canMutateDatasetSchema(activeDataset);
     const canCreateFilter = isTabularDatasetForOps(activeDataset);
+    const canCalculateColumns = Boolean(
+      canMutateColumns && updateDataset && activeDataset.calculateColumn
+    );
 
     return (
       <StyledModal className="dataset-modal" id="dataset-modal">
@@ -709,9 +747,18 @@ function DataTableModalFactory(
           </DataViewBar>
           <StyledConfigureButton className="display-config-button">
             {hiddenColumns.length ? (
-              <HiddenColumnsBar type="button" onClick={handleShowAllColumns}>
+              <HeaderTextButton type="button" onClick={handleShowAllColumns}>
                 {`Show ${hiddenColumns.length} hidden`}
-              </HiddenColumnsBar>
+              </HeaderTextButton>
+            ) : null}
+            {canCalculateColumns ? (
+              <HeaderTextButton
+                type="button"
+                className="add-calculated-column"
+                onClick={onOpenCalculatedColumn}
+              >
+                <FormattedMessage id="modal.dataTable.addColumn" />
+              </HeaderTextButton>
             ) : null}
             <Gear onClick={onOpenConfig} />
             <Portaled right={240} top={20} isOpened={showConfig} onClose={onCloseConfig}>
@@ -721,6 +768,14 @@ function DataTableModalFactory(
                 setColumnDisplayFormat={handleSetColumnDisplayFormat}
                 onClose={onCloseConfig}
               />
+            </Portaled>
+            <Portaled
+              right={360}
+              top={20}
+              isOpened={canCalculateColumns && showCalculatedColumn}
+              onClose={onCloseCalculatedColumn}
+            >
+              <CalculatedColumnForm onSubmit={handleAddCalculatedColumn} />
             </Portaled>
           </StyledConfigureButton>
           {datasets[dataId] ? (

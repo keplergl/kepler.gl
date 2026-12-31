@@ -979,6 +979,11 @@ export default {
       tiledDatasetWarning: '* 不支持导出瓦片数据集的数据'
     },
     dataTable: {
+      addColumn: '添加列',
+      columnName: '列名',
+      sqlExpression: 'SQL 表达式',
+      sqlExpressionHelp: '每行返回一个值的任意 DuckDB SQL 表达式，例如 price / area',
+      calculating: '正在计算...',
       show: '显示',
       allData: '全部数据',
       filteredData: '过滤后的数据',

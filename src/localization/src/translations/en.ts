@@ -1036,6 +1036,12 @@ export default {
       tiledDatasetWarning: "* Export Data for Tiled datasets isn't supported"
     },
     dataTable: {
+      addColumn: 'Add column',
+      columnName: 'Column name',
+      sqlExpression: 'SQL expression',
+      sqlExpressionHelp:
+        'Any DuckDB SQL expression that returns one value per row, for example price / area',
+      calculating: 'Calculating...',
       show: 'Show',
       allData: 'All Data',
       filteredData: 'Filtered Data',

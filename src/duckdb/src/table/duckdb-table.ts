@@ -21,7 +21,7 @@ import {
   processArrowBatches
 } from '@kepler.gl/processors';
 import {KeplerTable} from '@kepler.gl/table';
-import {Field} from '@kepler.gl/types';
+import {Field, ProtoDataset} from '@kepler.gl/types';
 import {
   getApplicationConfig,
   DatabaseAdapter,
@@ -61,6 +61,7 @@ import {
   setGeoArrowWKBExtension,
   restoreUnsupportedExtensions
 } from '../table/duckdb-table-utils';
+import {calculateColumnWithDuckDb, withDuckDBSourceTypes} from './calculated-column';
 import {
   claimSqlTable,
   lockSqlTables,
@@ -595,6 +596,7 @@ export class KeplerGlDuckDbTable extends KeplerTable {
               : field
           );
         }
+        fields = withDuckDBSourceTypes(fields, duckDbColumns);
         cols = [...Array(compactedResult.numCols).keys()]
           .map(i => compactedResult.getChildAt(i))
           .filter(col => col) as arrow.Vector[];
@@ -642,6 +644,21 @@ export class KeplerGlDuckDbTable extends KeplerTable {
   /** Drop the dataset's SQL table, unless another dataset uses it. */
   async dispose(): Promise<void> {
     if (this.sqlTable) await releaseSqlTable(this.sqlTable);
+  }
+
+  async calculateColumn(name: string, expression: string): Promise<ProtoDataset['data']> {
+    const db = getApplicationConfig().database;
+    if (!db) throw new Error('The database is not configured properly.');
+    const entry = this.sqlTable?.entry;
+    return calculateColumnWithDuckDb({
+      db,
+      dataset: this,
+      name,
+      expression,
+      alias: entry?.name ?? this.label,
+      // Leave tables that Kepler did not create, such as SQL query results, as they are.
+      sqlTableName: entry?.label !== undefined ? entry.name : undefined
+    });
   }
 
   /**

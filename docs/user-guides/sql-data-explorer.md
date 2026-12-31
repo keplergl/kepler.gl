@@ -21,3 +21,22 @@ SELECT * FROM 'https://raw.githubusercontent.com/keplergl/kepler.gl-data/refs/he
 ```
 
 Once you have a data selection you are satisfied with, click **Add to Map**. Your new dataset will be added to kepler. If you have a column that contains recognizable geography data, (i.e. lat/lng columns or polygon geometries), layers will automatically be created.
+
+## Calculated columns
+
+With DuckDB enabled, you can add a column to a local dataset with a SQL expression:
+
+1. Open the dataset's table and click **Add column**.
+2. Enter a column name and a DuckDB SQL expression that returns one value per row.
+3. Click **Add column**. Layers, filters and tooltips that use the dataset are kept.
+
+| Expression | Result |
+| --- | --- |
+| `price / area` | Math on other columns |
+| `date_trunc('hour', pickup_time)` | Start of the hour |
+| `price - avg(price) OVER (PARTITION BY city)` | Difference from the city's average |
+| `SELECT r.name FROM "regions.csv" r WHERE r.id = region_id` | A value looked up in another dataset |
+
+Put column names that contain spaces or special characters in double quotes, such as `"trip distance"`. Aggregates need a window: use `avg(price) OVER ()`, not `avg(price)`.
+
+The values are calculated once. They are saved with the map, but the expression is not, and they do not change when the source columns change. The map stores integers above 2^53 as rounded numbers, so expressions see the rounded values too.

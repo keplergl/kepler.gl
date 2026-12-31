@@ -1032,6 +1032,12 @@ export default {
       tiledDatasetWarning: '* Tietojen vienti tiiliaineistoille ei ole tuettu'
     },
     dataTable: {
+      addColumn: 'Lisää sarake',
+      columnName: 'Sarakkeen nimi',
+      sqlExpression: 'SQL-lauseke',
+      sqlExpressionHelp:
+        'Mikä tahansa DuckDB:n SQL-lauseke, joka palauttaa yhden arvon riviä kohden, esimerkiksi price / area',
+      calculating: 'Lasketaan...',
       show: 'Näytä',
       allData: 'Kaikki tiedot',
       filteredData: 'Suodatetut tiedot',

@@ -564,6 +564,7 @@ export default function ModalContainerFactory(
                 renameTableColumn={visStateActions.renameTableColumn}
                 changeTableColumnType={visStateActions.changeTableColumnType}
                 deleteTableColumn={visStateActions.deleteTableColumn}
+                updateDataset={visStateActions.updateDataset}
                 createFilterFromColumn={(id, column) =>
                   visStateActions.createOrUpdateFilter(undefined, id, column)
                 }

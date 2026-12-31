@@ -1037,6 +1037,12 @@ export default {
       tiledDatasetWarning: '* Экспорт данных для тайловых наборов данных не поддерживается'
     },
     dataTable: {
+      addColumn: 'Добавить столбец',
+      columnName: 'Название столбца',
+      sqlExpression: 'Выражение SQL',
+      sqlExpressionHelp:
+        'Любое выражение SQL для DuckDB, которое возвращает одно значение на строку, например price / area',
+      calculating: 'Вычисление...',
       show: 'Показать',
       allData: 'Все данные',
       filteredData: 'Отфильтрованные данные',

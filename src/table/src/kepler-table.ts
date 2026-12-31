@@ -318,6 +318,13 @@ class KeplerTable<F extends Field = Field> {
    */
   dispose?(): Promise<void>;
 
+  /**
+   * Optional. Calculates a new column from a SQL expression that returns one value per row.
+   * Only table classes backed by a SQL database provide it.
+   * @returns Data for the `updateDataset` action: all existing columns and the new one.
+   */
+  calculateColumn?(name: string, expression: string): Promise<ProtoDataset['data']>;
+
   constructor({
     info,
     color,

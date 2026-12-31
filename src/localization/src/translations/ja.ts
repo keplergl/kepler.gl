@@ -1021,6 +1021,11 @@ export default {
       tiledDatasetWarning: '* タイルデータセットのデータエクスポートはサポートされていません'
     },
     dataTable: {
+      addColumn: '列を追加',
+      columnName: '列名',
+      sqlExpression: 'SQL 式',
+      sqlExpressionHelp: '行ごとに 1 つの値を返す DuckDB の SQL 式（例: price / area）',
+      calculating: '計算中...',
       show: '表示',
       allData: 'すべてのデータ',
       filteredData: 'フィルター済データ',
