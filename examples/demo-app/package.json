@@ -16,7 +16,6 @@
     "@ai-sdk/openai-compatible": "^1.0.18",
     "@ai-sdk/xai": "^1.2.16",
     "@auth0/auth0-spa-js": "^2.1.2",
-    "@carto/toolkit": "0.0.1-rc.18",
     "@emotion/is-prop-valid": "^1.2.1",
     "@geoda/core": "^0.0.22",
     "@geoda/lisa": "^0.0.22",

@@ -105,7 +105,6 @@ export MapboxAccessToken=<MapboxAccessToken>
 # Set up other environment variables
 export DropboxClientId=<DropboxClientId>
 export MapboxExportToken=<MapboxExportToken>
-export CartoClientId=<CartoClientId>
 export FoursquareClientId=<FoursquareClientId>
 export FoursquareDomain=<FoursquareDomain>
 export FoursquareAPIURL=<FoursquareAPIURL>

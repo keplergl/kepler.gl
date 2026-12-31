@@ -289,66 +289,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@carto/toolkit-auth@npm:^0.0.1-rc.18":
-  version: 0.0.1-rc.18
-  resolution: "@carto/toolkit-auth@npm:0.0.1-rc.18"
-  dependencies:
-    "@carto/toolkit-core": "npm:^0.0.1-rc.18"
-    "@salte-auth/popup": "npm:1.0.0-rc.2"
-    "@salte-auth/salte-auth": "npm:3.0.0-rc.8"
-    mitt: "npm:^1.1.3"
-  checksum: 10c0/6fc8db6168c59e8dc47a04f49cccd9b1cc2bc27856b1f8340631715bfd3e477ca265c6f5fdaf5b968b875aad8674bb9077685b93ee25392f4d740cb3a880b289
-  languageName: node
-  linkType: hard
-
-"@carto/toolkit-core@npm:^0.0.1-rc.18":
-  version: 0.0.1-rc.18
-  resolution: "@carto/toolkit-core@npm:0.0.1-rc.18"
-  checksum: 10c0/f4b4d4e37265acc881ee295207d56376daa86d9ed6c3faf4cfb8587f04ba65c6413bcf29769a6ac97806f04c233960175199c0bccdec5e3f7b29ffd03f2cf72d
-  languageName: node
-  linkType: hard
-
-"@carto/toolkit-custom-storage@npm:^0.0.1-rc.18":
-  version: 0.0.1-rc.18
-  resolution: "@carto/toolkit-custom-storage@npm:0.0.1-rc.18"
-  dependencies:
-    "@carto/toolkit-core": "npm:^0.0.1-rc.18"
-    "@carto/toolkit-sql": "npm:^0.0.1-rc.18"
-  checksum: 10c0/1547778358271c2f73e62e3b4e5435a451ea8005f8150f11f36d566ad4c7b9d1b90daad491f6e3410b3cb6ce7e78abf6c041a425a90af8847ed391f2722477b8
-  languageName: node
-  linkType: hard
-
-"@carto/toolkit-maps@npm:^0.0.1-rc.18":
-  version: 0.0.1-rc.18
-  resolution: "@carto/toolkit-maps@npm:0.0.1-rc.18"
-  dependencies:
-    "@carto/toolkit-core": "npm:^0.0.1-rc.18"
-  checksum: 10c0/489320cc3d89443ce350d1c77a8b3e0ce51ee46c62f5c6caebb2796dfb1dd25239d12d58e2524780499118183826350c5c40829dc287f23f9939e17ee9370b69
-  languageName: node
-  linkType: hard
-
-"@carto/toolkit-sql@npm:^0.0.1-rc.18":
-  version: 0.0.1-rc.18
-  resolution: "@carto/toolkit-sql@npm:0.0.1-rc.18"
-  dependencies:
-    "@carto/toolkit-core": "npm:^0.0.1-rc.18"
-  checksum: 10c0/365402775aadb4f96911e3d0c4a4f30a976c5b66defe9e5357357a86975e273f6813a0b7012cc22ef73dfeb31aba945e59f51d1a6f01dcc60bd151e4c06f348e
-  languageName: node
-  linkType: hard
-
-"@carto/toolkit@npm:0.0.1-rc.18":
-  version: 0.0.1-rc.18
-  resolution: "@carto/toolkit@npm:0.0.1-rc.18"
-  dependencies:
-    "@carto/toolkit-auth": "npm:^0.0.1-rc.18"
-    "@carto/toolkit-core": "npm:^0.0.1-rc.18"
-    "@carto/toolkit-custom-storage": "npm:^0.0.1-rc.18"
-    "@carto/toolkit-maps": "npm:^0.0.1-rc.18"
-    "@carto/toolkit-sql": "npm:^0.0.1-rc.18"
-  checksum: 10c0/381794a8b93b6371243ef99692c4a3ec573ab9fe05aeb7ce5b6a382da75048f472394787193d787ae7a68023129575f8470e5fd97a0a0b36c82cd8f493de5c8d
-  languageName: node
-  linkType: hard
-
 "@codemirror/autocomplete@npm:^6.0.0, @codemirror/autocomplete@npm:^6.20.0":
   version: 6.20.3
   resolution: "@codemirror/autocomplete@npm:6.20.3"
@@ -7404,22 +7344,6 @@ __metadata:
   version: 3.0.5
   resolution: "@repeaterjs/repeater@npm:3.0.5"
   checksum: 10c0/e6e1aca2bbfe0b8e974bc5185a6839f9e78ec8acb96b6d6911a9dfc958443689f9bc38bcc6d554e6c8598f597f0151841aafbd1ee3ef16262ee93d18b2c1d4b5
-  languageName: node
-  linkType: hard
-
-"@salte-auth/popup@npm:1.0.0-rc.2":
-  version: 1.0.0-rc.2
-  resolution: "@salte-auth/popup@npm:1.0.0-rc.2"
-  peerDependencies:
-    "@salte-auth/salte-auth": ^3.0.0-rc.5
-  checksum: 10c0/46e7e91527d5be92d3cdd5496109b9002f44f653c6077c3e32d5835e848dd5649d1ac8dc575ccea4e7c6a4545c8525aae1b5e0ee77e336bd0dc4d06111b0b292
-  languageName: node
-  linkType: hard
-
-"@salte-auth/salte-auth@npm:3.0.0-rc.8":
-  version: 3.0.0-rc.8
-  resolution: "@salte-auth/salte-auth@npm:3.0.0-rc.8"
-  checksum: 10c0/00fae36711be2a71e4ed8075b60b947ae536e942d029219773a9e00a875ec311d1179d9d3f0e86de56ed29c644d2b01b027b788c08bdca21f32e12f903024ba9
   languageName: node
   linkType: hard
 
@@ -14677,13 +14601,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mitt@npm:^1.1.3":
-  version: 1.2.0
-  resolution: "mitt@npm:1.2.0"
-  checksum: 10c0/81a0f22b7ac1a0ab5f17489e811641ad589b5e9d2a46a25adac19c8c0ba9c3b50bef7b287582357de25eaa0a47e5d4ced63ea8b8641ba6ca1d1f39d3ec47bb11
-  languageName: node
-  linkType: hard
-
 "mjolnir.js@npm:^2.7.0":
   version: 2.7.3
   resolution: "mjolnir.js@npm:2.7.3"
@@ -16594,7 +16511,6 @@ __metadata:
     "@ai-sdk/openai-compatible": "npm:^1.0.18"
     "@ai-sdk/xai": "npm:^1.2.16"
     "@auth0/auth0-spa-js": "npm:^2.1.2"
-    "@carto/toolkit": "npm:0.0.1-rc.18"
     "@dotenv-run/esbuild": "npm:^1.5.0"
     "@emotion/is-prop-valid": "npm:^1.2.1"
     "@geoda/core": "npm:^0.0.22"

@@ -19,7 +19,6 @@ export {getRuntimeConfigHref};
  * @property {string} [credentials.MapboxAccessToken]
  * @property {string} [credentials.MapboxExportToken]
  * @property {string} [credentials.DropboxClientId]
- * @property {string} [credentials.CartoClientId]
  * @property {string} [credentials.FoursquareClientId]
  * @property {string} [credentials.FoursquareDomain]
  * @property {string} [credentials.FoursquareAPIURL]
@@ -44,7 +43,6 @@ const CREDENTIAL_TO_CLOUD_KEY = {
   MapboxAccessToken: 'MAPBOX_TOKEN',
   MapboxExportToken: 'EXPORT_MAPBOX_TOKEN',
   DropboxClientId: 'DROPBOX_CLIENT_ID',
-  CartoClientId: 'CARTO_CLIENT_ID',
   FoursquareClientId: 'FOURSQUARE_CLIENT_ID',
   FoursquareDomain: 'FOURSQUARE_DOMAIN',
   FoursquareAPIURL: 'FOURSQUARE_API_URL',
