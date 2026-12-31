@@ -25,11 +25,11 @@ compare layers side by side. Examples:
 - "Save this view as a bookmark and animate a tour between locations"
 - "Add a label or ruler to this map, then fade it as I zoom"
 - "Show contours, a Zarr forecast, or a Voronoi mosaic"
+- "Only show trips over 5 km", "Filter the points to this polygon"
 
 Do NOT use this skill for analysis beyond map mutation — spatial statistics,
-spatial filtering, colocation, boundary fetching, or charts. Those belong to
-your host's analysis skills (e.g. a spatial-analysis skill, a filter skill),
-not this one.
+spatial joins, colocation, boundary fetching, or charts. Those belong to
+your host's analysis skills (e.g. a spatial-analysis skill), not this one.
 
 ## Commands at a glance
 
@@ -41,19 +41,21 @@ not this one.
 | `map.move-layer-to-group` | Move one `layerId` to an existing `groupId`, or use `groupId:null` for the top level. |
 | `map.ungroup-layers` | Dissolve `groupId` without deleting its members. Read group IDs from `map.get-layer-order`. |
 | `map.reorder-layers`     | Set `layerIds` to every current layer ID exactly once, topmost first; keep each group contiguous. |
+| `map.set-layer-visibility` | Show or hide layers by `layerIds`, or whole groups by `groupIds`, keeping their settings. |
 | `map.remove-layer`       | Remove `layerId` with native cleanup, keeping its dataset and other layers. |
 | `map.remove-dataset`     | Remove `dataId` and its layers with native cleanup; `dryRun:true` previews `affectedLayerIds`. |
+| `map.filter`             | List, create, update or remove number, category, boolean and polygon filters. |
 | `map.add-time-filter`    | Animate a NON-trip layer over a TIMESTAMP column.              |
 | `map.time-filter`        | Create, inspect and update shared timestamp/start-end filters. |
 | `map.data-playback`      | Inspect, play, pause, seek or reset a native data clock.        |
 | `map.toggle-time-filter` | Show/hide the enlarged time controller at the bottom of the map. |
-| `map.split-view`         | Enable/disable dual-map comparison.                            |
+| `map.split-view`         | Compare layers side by side or with a swipe divider.           |
 | `map.get-layer-options` | Inspect editable visual settings, values, ranges and choices. |
 | `map.set-layer-options` | Patch visual settings or Zarr variable/dimension/axis selections. |
 | `map.get-layer-labels` | Inspect field-bound labels, native styles and supported fields/offsets. |
 | `map.set-layer-labels` | Replace ordered field-bound labels and configure their native appearance. |
-| `map.get-tooltip-fields` | Inspect one dataset's ordered tooltip fields and formats. |
-| `map.set-tooltip-fields` | Select and order tooltip fields for one dataset. |
+| `map.get-tooltip-fields` | Inspect the ordered tooltip fields and formats of a dataset or one layer. |
+| `map.set-tooltip-fields` | Select and order tooltip fields for a dataset or one layer. |
 | `map.update-layer-color` | Update an existing layer's color palette.                      |
 | `map.set-basemap`        | Change the basemap style.                                      |
 | `map.set-view-mode`      | Switch between the flat 2D map, the tilted 3D map and the 3D globe. |
@@ -71,7 +73,7 @@ not this one.
 | `map.camera-bookmarks`   | List, save, remove, or go to a saved camera view.               |
 | `map.camera-tour`        | Get/set location-animation stops, seek, play or pause. |
 | `map.export-video`       | Discover formats, start/cancel exports, poll progress, and retrieve finished videos. |
-| `map.property-transitions` | Discover, inspect, add, update, or remove timed layer/annotation/effect blocks. |
+| `map.property-transitions` | Discover, inspect, add, update, or remove timed layer/annotation/effect/filter blocks. |
 | `map.get-effects`        | List supported effects, parameter definitions and current settings. |
 | `map.set-effect`         | Create, patch, enable or disable a native effect by ID. |
 | `map.add-annotation`     | Add a styled geographic annotation or viewport caption/readout. |
@@ -135,6 +137,8 @@ an underscore: for example, `map.camera-bookmarks` becomes
   column can be rendered directly with `geojson` — do NOT convert it to
   lat/lon columns or build an intermediate table. For geojson datasets use
   geometryColumn `"_geojson"`.
+- Point styling for a geometry column → `point` with `geometryColumn`. Lines and
+  polygons are drawn at their centroid.
 - Time-animated movement → `trip`.
 - Scalar levels or point-count contours → `contour` with optional `contour.weightColumn`.
 - Composition of several numeric fields per location → `donut` with `donut.categories`.
@@ -159,13 +163,19 @@ only their synthetic `pointCount` field. Only those aggregation labels support
 explicit pixel `offset`; row labels use native anchor/alignment positioning.
 Check `supported`, `offsetSupported` and `availableFields` before configuring.
 
+Pass several names to show them together, one per line: `{"field":["month","count"]}`.
+Point labels can rotate by a numeric field in degrees with `angleField`, or `null` to
+stop; `angleFields` lists the choices.
+
 Use `map.set-tooltip-fields` with
 `{"dataId":"provinces","fields":["province","capital","population"]}` to
 select fields in display order; `[]` clears that dataset's selection. Names are
 case-sensitive and validated against the dataset. Existing formats, other
 datasets and interaction settings (including tooltip enabled state) are retained.
 `map.get-tooltip-fields` with `{"dataId":"provinces"}` reads back the ordered
-`{name, format}` entries and available fields. Native project save/open preserves
+`{name, format}` entries and available fields. Pass `layerId` instead of `dataId`
+to give one layer its own fields; `"fields": null` returns it to the dataset's.
+Layers that show summaries or images do not support this. Native project save/open preserves
 both label settings and tooltip order.
 
 ## Color configuration
@@ -265,6 +275,34 @@ Other supported ranges, such as GeoJSON `sizeRange`/`heightRange`, grid
 `percentile`, and H3 `coverageRange`, are discovered from the layer's own settings.
 Invalid options reject the whole update and preserve the previous values.
 
+### Settings Driven by a Field
+
+`map.get-layer-options` lists the field settings of a layer with their eligible
+fields: `sizeField`, `heightField`, `radiusField`, `coverageField`, `weightField`
+and others, depending on the layer. Pass a field name in `options`, or `null` to
+clear it. Heights also need `enable3d`. For colors, use `map.update-layer-color`.
+
+- **Point opacity:** `fillOpacityField` with `fillOpacityScale` `linear` (maps the
+  field to `fillOpacityRange`) or `identity` (values are already 0–1).
+- **H3 hillshade (experimental):** `hillshadeField` names an elevation field in
+  meters; adjust with `hillshadeIntensity` and `hillshadeAzimuth`, and pass `""` to
+  turn it off.
+- **Fill patterns by category:** on GeoJSON polygons, set `fillPatternField` and
+  optionally assign patterns with `fillPatterns`. `[]` returns to automatic patterns.
+- **3D models by category:** on `3D` layers, set `modelField` and `models`. Use a
+  `model` from `galleryModelIds` or a glTF/GLB `url`, with optional `scale` and
+  `angles`. The field can also hold model ids or URLs itself.
+
+```json
+{"layerId":"zones","options":{"fillPatternField":"use"},"fillPatterns":[{"values":["park"],"pattern":"dots"}]}
+```
+
+```json
+{"layerId":"vehicles","options":{"modelField":"type"},"models":[{"values":["bus"],"url":"https://example.com/bus.glb","scale":2}]}
+```
+
+Assignments must name values that exist in the data, and changing the field clears them.
+
 ### Point Size Units
 
 Point, Icon and GeoJSON point layers accept `sizeUnits` in `map.set-layer-options`
@@ -340,6 +378,37 @@ Set `options: {"surfaceEnabled": true, "surfaceHeight": 1000}` with
 `surfaceLighting`, `surfaceContours`, and `surfaceContourStep` control shading
 and contours. Height represents density, not terrain; these contours are
 separate from the Contour layer.
+
+### Raster Bands and Bitmap Warp
+
+STAC rasters accept `preset`, `colormapId` and `singleBandName` in
+`map.set-layer-options`; read the choices from `map.get-layer-options`. To hide high
+values of a single band, set `valueThresholdEnabled` and a numeric `valueThreshold`
+in source units, for example
+`{"preset":"singleBand","singleBandName":"B04","valueThresholdEnabled":true,"valueThreshold":3000}`.
+
+Bend a `bitmap` layer to fit the map with `warp`: 9 or 25 `[x, y]` points in row order,
+relative to the image, from `[0,0]` at its top left to `[1,1]` at its bottom right.
+Start from an even grid and move single points. Folded grids are rejected, and
+`"warp": null` removes the warp.
+
+### Filters (`map.filter`)
+
+```json
+{"action":"create","dataId":"trips","field":"distance_km","value":[5,null]}
+```
+
+- `value` keeps the matching rows: `[min, max]` for numbers (`null` means the end of
+  the data), a list of exact values for strings, H3 cells and dates, or `true`/`false`.
+- For a polygon, pass `polygon` as `[longitude, latitude]` points and the `layerIds` it
+  applies to, without `dataId` or `field`.
+- `inverted: true` keeps the other rows; `enabled: false` pauses the filter. Tile
+  datasets cannot invert filters or use polygons.
+- `action: "get"` lists every filter with its `filterId`; `update` and `remove` need it.
+- `visibleCounts` gives the rows left by all active filters, or `null` for tiles.
+
+Use `map.time-filter` for timestamps. To move the bounds of a number filter over time,
+use `map.property-transitions` with its `filterId`.
 
 ### 2. Time animation (NON-trip layers)
 
@@ -571,10 +640,15 @@ For remote layers, call `map.load-tileset` with `datasetName`, `type`, and
 `url`, then `map.add-layer` with the returned `datasetId` and `layerType`.
 Types are `vectorTile` (MVT/PMTiles), `rasterTile` (STAC/PMTiles), `wms`,
 `arcgisImage` (public ArcGIS MapServer or ImageServer), `tile3d` (tileset JSON), and `bitmap` (also requires `[west,south,east,north]`
-`bounds`). Vector tiles optionally take `metadataUrl`; STAC rasters require
+`bounds`). Vector tiles optionally take `metadataUrl`. MVT tiles without readable
+metadata still load, with a `warning` and no fields. STAC rasters require
 `rasterTileServerUrls` unless the host configures a TiTiler server. For WMS, select a returned service-layer name using
 `map.set-layer-options.wmsLayer`. For ArcGIS, pass a returned `name` (a sublayer id or raster function) as
 `map.set-layer-options.arcgisLayer`; an empty string restores the default view. Preserve source URLs when exporting.
+
+For a PMTiles archive on the MCP server machine, call `map.load-data` with `filePath`,
+then `map.add-layer` with the returned `datasetId` and `layerType`. The file is not part
+of a saved map.
 
 For Google Photorealistic 3D Tiles, first configure a Google dataset and its
 access token through the native 3D Tiles importer. Use that dataset's ID as
@@ -591,6 +665,8 @@ after reopening before using it as a credential reference.
   layer-id arrays all layers show on both panels (no comparison). Use the SAME
   `colorBy` / `colorType` for a fair comparison. `action: "disable"` returns
   to one map.
+- `mode: "swipe"` lays the maps over each other with a draggable divider, placed by
+  `swipePercentage` (0–100 from the left). `mode: "dual"` uses side-by-side panels.
 
 ```json
 {
@@ -858,7 +934,8 @@ can override static values during playback; inspect them with
 
 Call `{"action": "discover"}` to find eligible targets and properties. Use an
 existing target's returned ID and property names; a target is
-`{"type": "layer" | "annotation" | "effect", "id": "<id>"}`. Discovery may
+`{"type": "layer" | "annotation" | "effect" | "filter", "id": "<id>"}`. Number
+filters offer `rangeMin` and `rangeMax`. Discovery may
 be restricted with `target`. Call `action: "get"` with a target (and optional
 `property`) to inspect saved blocks before editing.
 
@@ -917,6 +994,14 @@ from `anchorPoint` to `endPoint`, use `{"dash":"arrows"}`: arrowheads along the
 path replace the line. `arrowScale`, `arrowWidth` and `arrowSpacing` adjust them,
 and `lineColor` colors them. Specify `mapIndex` (0 or 1) only to pin the annotation to a split-map
 pane. `isVisible` controls visibility.
+
+A ruler can pass through `waypoints`. `smoothing` (0–1) rounds the whole path, while
+`segmentCurvature` bows each segment into an arc: one value per segment from -1 to 1,
+positive to the left of the direction of travel. The distance of arcs is still measured
+between the points.
+
+A `point` annotation can show a vertical axis with `verticalScale`, for example
+`{"min":0,"max":3000,"tickSpacing":500,"unit":"m"}`. It needs no label.
 
 Use `map.get-annotations` with `{}` to find existing ids and inspect effective
 settings. Add requires a new id. To edit an existing annotation, call

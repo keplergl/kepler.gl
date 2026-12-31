@@ -55,7 +55,9 @@ const inputSchema = z.object({
     ),
   metadataUrl: httpUrl
     .optional()
-    .describe('Vector TileJSON metadata URL; inferred from url when omitted.'),
+    .describe(
+      'Vector TileJSON metadata URL; inferred from url when omitted. MVT tiles still load without metadata, but have no fields.'
+    ),
   rasterTileServerUrls: z
     .array(httpUrl)
     .min(1)
@@ -128,6 +130,7 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
           );
         }
         let metadata: any;
+        let warning: string | undefined;
         if (args.type === 'bitmap') {
           if (
             !args.bounds ||
@@ -185,27 +188,35 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
           };
         } else if (args.type === 'vectorTile') {
           const metadataUrl = args.metadataUrl ?? (pmtiles ? args.url : getMetaUrl(args.url));
-          if (!metadataUrl) throw new Error('Provide a vector metadataUrl.');
+          const remoteTileFormat = pmtiles ? RemoteTileFormat.PMTILES : RemoteTileFormat.MVT;
+          // Tiles can be used without their metadata, except in PMTiles, where both are in
+          // one archive.
           const raw = pmtiles
             ? await PMTilesSource.createDataSource(args.url, {}).metadata
-            : await getMVTMetadata(metadataUrl);
-          if (!raw) throw new Error('Failed to read vector metadata.');
-          const parsed = parseVectorMetadata(raw, {tileUrl: metadataUrl});
-          if (!parsed || parsed.pmtilesType === PMTilesType.RASTER)
+            : await getMVTMetadata(metadataUrl).catch(() => null);
+          checkCancelled();
+          if (!raw && pmtiles) throw new Error('Failed to read vector metadata.');
+          const parsed = raw && parseVectorMetadata(raw, {tileUrl: metadataUrl});
+          if (raw && (!parsed || parsed.pmtilesType === PMTilesType.RASTER))
             throw new Error('Expected vector tile metadata.');
-          const remoteTileFormat = pmtiles ? RemoteTileFormat.PMTILES : RemoteTileFormat.MVT;
-          await getFieldsFromTile({
-            remoteTileFormat,
-            tilesetUrl: args.url,
-            metadataUrl,
-            metadata: parsed
-          });
+          if (parsed) {
+            await getFieldsFromTile({
+              remoteTileFormat,
+              tilesetUrl: args.url,
+              metadataUrl,
+              metadata: parsed
+            });
+          } else {
+            warning =
+              'The tile metadata could not be read, so no fields are available for styling, ' +
+              'filters or tooltips. Pass metadataUrl if the service publishes TileJSON elsewhere.';
+          }
           metadata = {
             ...parsed,
             type: REMOTE_TILE,
             remoteTileFormat,
             tilesetDataUrl: args.url,
-            tilesetMetadataUrl: metadataUrl
+            ...(parsed ? {tilesetMetadataUrl: metadataUrl} : {})
           };
         } else {
           let parsed;
@@ -233,7 +244,9 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
             rasterServerMaxRetries: app.rasterServerMaxRetries,
             rasterServerRetryDelay: app.rasterServerRetryDelay,
             rasterServerServerErrorsToRetry: app.rasterServerServerErrorsToRetry,
-            rasterServerMaxPerServerRequests: app.rasterServerMaxPerServerRequests
+            rasterServerMaxPerServerRequests: app.rasterServerMaxPerServerRequests,
+            // Keep the elevation source with the dataset, so saved maps reopen with terrain.
+            ...(app.rasterElevationSource ? {rasterElevationSource: app.rasterElevationSource} : {})
           };
         }
         checkCancelled();
@@ -276,6 +289,7 @@ export function getLoadTilesetCommand(ctx: KeplerContext): RoomCommand {
             datasetId,
             layerType: args.type,
             fields: metadata.fields ?? [],
+            ...(warning ? {warning} : {}),
             ...(args.type === 'wms' || args.type === 'arcgisImage'
               ? {layers: metadata.layers.map(layer => ({name: layer.name, title: layer.title}))}
               : {})

@@ -14,6 +14,7 @@ import {
   getMoveLayerToGroupCommand,
   getUngroupLayersCommand,
   getReorderLayersCommand,
+  getSetLayerVisibilityCommand,
   getRemoveLayerCommand,
   getRemoveDatasetCommand
 } from './layer-lifecycle-commands';
@@ -28,6 +29,7 @@ import {
 import {getTableCommand} from './table-command';
 import {getAddColumnCommand} from './add-column-command';
 import {getAddTimeFilterCommand} from './time-filter-command';
+import {getFilterCommand} from './filter-command';
 import {getTimeFilterCommand} from './shared-time-filter-command';
 import {getDataPlaybackCommand} from './data-playback-command';
 import {getToggleTimeFilterCommand} from './toggle-time-filter-command';
@@ -74,6 +76,7 @@ export function getKeplerCommands(ctx: KeplerContext): Record<string, RoomComman
     getMoveLayerToGroupCommand(ctx),
     getUngroupLayersCommand(ctx),
     getReorderLayersCommand(ctx),
+    getSetLayerVisibilityCommand(ctx),
     getRemoveLayerCommand(ctx),
     getRemoveDatasetCommand(ctx),
     getUpdateLayerColorCommand(ctx),
@@ -104,6 +107,7 @@ export function getKeplerCommands(ctx: KeplerContext): Record<string, RoomComman
     getTableCommand(ctx),
     getAddColumnCommand(ctx),
     getAddTimeFilterCommand(ctx),
+    getFilterCommand(ctx),
     getTimeFilterCommand(ctx),
     getDataPlaybackCommand(ctx),
     getToggleTimeFilterCommand(ctx),
@@ -124,6 +128,7 @@ export {
   getMoveLayerToGroupCommand,
   getUngroupLayersCommand,
   getReorderLayersCommand,
+  getSetLayerVisibilityCommand,
   getRemoveLayerCommand,
   getRemoveDatasetCommand
 } from './layer-lifecycle-commands';
@@ -151,6 +156,7 @@ export {getSaveDataCommand} from './save-data-command';
 export {getTableCommand} from './table-command';
 export {getAddColumnCommand} from './add-column-command';
 export {getAddTimeFilterCommand} from './time-filter-command';
+export {getFilterCommand} from './filter-command';
 export {getTimeFilterCommand} from './shared-time-filter-command';
 export {getDataPlaybackCommand} from './data-playback-command';
 export {getToggleTimeFilterCommand} from './toggle-time-filter-command';
