@@ -15,6 +15,7 @@ import {
   layerTextLabelChange,
   layerTypeChange,
   loadFiles,
+  loadFilesSuccess,
   mapStyleChange,
   replaceDataInMap,
   setFilter,
@@ -22,7 +23,9 @@ import {
   setMapSplitMode,
   setMapViewMode,
   setPolygonFilterLayer,
-  syncTimeFilterWithLayerTimeline
+  stageLoadedFiles,
+  syncTimeFilterWithLayerTimeline,
+  toggleModal
 } from '@kepler.gl/actions';
 import {MapSplitMode, MapViewMode, NO_MAP_ID, OVERLAY_BLENDINGS} from '@kepler.gl/constants';
 import {DEFAULT_BASEMAP_COLOR} from '@kepler.gl/deckgl-layers';
@@ -368,17 +371,59 @@ describe('combined updaters', () => {
       expectIgnored(canceled, nextBatch);
     });
 
-    test('stops when it is canceled or replaced after the first batch', () => {
+    test('stops when another load replaces it before the first batch is shown', () => {
       const {state, show, nextBatch} = readFirstBatch();
-      const shown = reducer(state, show);
-      const canceled = reducer(shown, clearStagedLoadedFiles());
-      const replaced = reducer(shown, loadFiles([new File(['a'], 'one.arrow')]));
+      const replaced = reducer(state, loadFiles([new File(['a'], 'one.arrow')]));
       drainTasksForTesting();
+      expectIgnored(replaced, show);
+      expectIgnored(replaced, nextBatch);
+    });
 
-      [canceled, replaced].forEach(next => {
-        expectIgnored(next, show);
-        expectIgnored(next, nextBatch);
-      });
+    // The rest of the file still reaches the map, and nothing else in `state` changes.
+    const expectFinishes = (state: KeplerGlState, nextBatch: unknown) => {
+      const reading = reducer(state, nextBatch);
+      const [showTask, ...rest] = drainTasksForTesting();
+      expect(rest).toHaveLength(1);
+      const shown = reducer(reading, succeedTaskInTest(showTask, table));
+      expectTableCreated();
+      expect(shown.uiState.currentModal).toBe(state.uiState.currentModal);
+      ['fileLoading', 'fileLoadingProgress', 'stagedToAdd'].forEach(key =>
+        expect(shown.visState[key]).toEqual(state.visState[key])
+      );
+    };
+
+    test('finishes when Add Data is closed after the first batch', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const closed = reducer(reducer(state, show), clearStagedLoadedFiles());
+      drainTasksForTesting();
+      expectFinishes(closed, nextBatch);
+    });
+
+    test.each([
+      ['staged', {deferAddToMap: true}],
+      ['added to the map', undefined]
+    ])('finishes while a file with the same name is %s', (_, options) => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const open = reducer(reducer(state, show), toggleModal('addData'));
+      const loading = reducer(
+        open,
+        loadFiles([new File(['a'], 'one.arrow')], undefined, options as any)
+      );
+      drainTasksForTesting();
+      expectFinishes(loading, nextBatch);
+
+      const {loadId} = loading.visState.fileLoading;
+      const staged = reducer(loading, {...stageLoadedFiles(table as any), loadId});
+      expect(staged.visState.stagedToAdd).toHaveLength(1);
+      expectFinishes(staged, nextBatch);
+    });
+
+    test('is not canceled by data added from elsewhere before the first batch', () => {
+      const {state, show, nextBatch} = readFirstBatch();
+      const added = reducer(state, loadFilesSuccess([]));
+      const shown = reducer(added, show);
+      expectTableCreated();
+      expectFinishes(shown, nextBatch);
     });
   });
 
