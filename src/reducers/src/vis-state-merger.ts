@@ -82,7 +82,7 @@ import {
 import {KeplerTable, Datasets, assignGpuChannels, resetFilterGpuMode} from '@kepler.gl/table';
 
 import {useCpuForBarRange} from './chart-cross-filter';
-import {getLayerOrderFromLayers} from './layer-utils';
+import {getFlatLayerOrder, getLayerOrderFromLayers} from './layer-utils';
 import {combineZoomOpacityControllers} from './interaction-utils';
 
 /**
@@ -416,7 +416,9 @@ export function insertLayerAtRightOrder(
   const existingFlatIds = new Set(
     currentOrder.filter(entry => typeof entry === 'string') as string[]
   );
-  const newInsertedIds = newFlatLayerOrder.filter(id => !existingFlatIds.has(id));
+  // A layer that is merged again, e.g. when its dataset is replaced, keeps its place in its group.
+  const allExistingIds = new Set(getFlatLayerOrder(currentOrder));
+  const newInsertedIds = newFlatLayerOrder.filter(id => !allExistingIds.has(id));
 
   // Rebuild: walk through currentOrder, replace string entries with their
   // new position equivalents from newFlatLayerOrder, then append any newly inserted layers

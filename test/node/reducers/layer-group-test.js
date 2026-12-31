@@ -439,6 +439,24 @@ test('layerGroupUtils -> insertLayerAtRightOrder -> preserves groups', t => {
   t.end();
 });
 
+test('layerGroupUtils -> insertLayerAtRightOrder -> keeps grouped layers in place', t => {
+  // layer_a, layer_d and layer_f are inserted again, layer_new is not in the order yet
+  const {newLayerOrder, newLayers} = insertLayerAtRightOrder(
+    [{id: 'layer_0'}, {id: 'layer_b'}, {id: 'layer_e'}],
+    [{id: 'layer_a'}, {id: 'layer_d'}, {id: 'layer_f'}, {id: 'layer_new'}],
+    ['layer_0', GROUP_1, GROUP_WITH_NESTED, 'layer_f'],
+    ['layer_0', 'layer_a', 'layer_b', 'layer_d', 'layer_e', 'layer_f']
+  );
+
+  t.equal(newLayers.length, 7, 'should have all layers');
+  t.deepEqual(
+    newLayerOrder,
+    ['layer_new', 'layer_0', GROUP_1, GROUP_WITH_NESTED, 'layer_f'],
+    'should only add the new layer to the root'
+  );
+  t.end();
+});
+
 test('layerGroupUtils -> insertLayerAtRightOrder -> no groups flat behavior', t => {
   const currentLayers = [{id: 'a'}];
   const currentOrder = ['a'];
