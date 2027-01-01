@@ -7,6 +7,7 @@ import {REMOTE_FILE_FORMATS, type RemoteFileFormat} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import {tableFromIPC} from 'apache-arrow';
 
+import {registerArrowCompressionCodecs} from './arrow-compression';
 import {loadParquetWasm} from './export/geoparquet-writer';
 import {KeplerCSVLoader} from './kepler-csv-loader';
 import {KeplerExcelLoader} from './kepler-excel-loader';
@@ -139,7 +140,13 @@ const DEFAULT_LOADER_ENTRIES: KeplerLoaderEntry[] = [
     id: 'arrow',
     extensions: ['arrow', 'feather'],
     mimeTypes: ['application/vnd.apache.arrow.file', 'application/vnd.apache.arrow.stream'],
-    load: async () => (await import('@loaders.gl/arrow')).GeoArrowLoader
+    load: async () => {
+      const [{GeoArrowLoader}] = await Promise.all([
+        import('@loaders.gl/arrow'),
+        registerArrowCompressionCodecs()
+      ]);
+      return GeoArrowLoader;
+    }
   },
   {
     id: 'parquet',

@@ -47,6 +47,24 @@ This guide describes upgrading to **stable 3.3.0 once it is released**, includin
 
 All `@deck.gl/*`, `@loaders.gl/*`, and `@luma.gl/*` packages are pinned via resolutions. If your project has its own resolutions for these packages, make sure they are consistent with the versions above.
 
+### Apache Arrow
+
+kepler.gl is now built and tested with `apache-arrow` 21.2.0. The published packages still accept older versions, so your package manager chooses the version.
+
+Loading Arrow files compressed with LZ4 or ZSTD requires `apache-arrow` 21.1 or later, with one copy shared by kepler.gl and `@loaders.gl/arrow`. kepler.gl keeps any codecs your app has already added to Arrow's `compressionRegistry`.
+
+`@duckdb/duckdb-wasm` requires `apache-arrow` 17, so an app that uses `@kepler.gl/duckdb` can end up with two copies. To install one copy, pin it in your app's `package.json`, using `overrides` for npm or `resolutions` for Yarn:
+
+```json
+{
+  "overrides": {
+    "apache-arrow": "21.2.0"
+  }
+}
+```
+
+If npm reports a conflict because your app also depends on `apache-arrow` directly, use the same version there.
+
 ---
 
 ## Package entry points and builds

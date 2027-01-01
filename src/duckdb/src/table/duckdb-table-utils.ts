@@ -14,6 +14,7 @@ import {DataType} from 'apache-arrow/type';
 import {DuckDBDataProtocol} from '@duckdb/duckdb-wasm';
 
 import {GEOARROW_EXTENSIONS, GEOARROW_METADATA_KEY} from '@kepler.gl/constants';
+import {registerArrowCompressionCodecs} from '@kepler.gl/processors';
 import {ProtoDatasetField} from '@kepler.gl/types';
 import {DatabaseConnection, getApplicationConfig} from '@kepler.gl/utils';
 
@@ -512,6 +513,7 @@ export async function tableFromFile(file: File | null): Promise<null | Error> {
     if (fileExt === 'arrow') {
       const arrayBuffer = await file.arrayBuffer();
       const uint8Array = new Uint8Array(arrayBuffer);
+      await registerArrowCompressionCodecs();
       const arrowTable = arrow.tableFromIPC(uint8Array);
 
       await c.insertArrowTable(arrowTable, {name: tableName});

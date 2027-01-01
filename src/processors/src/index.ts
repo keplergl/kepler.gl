@@ -7,6 +7,7 @@ export * from './remote-file';
 export * from './types';
 export * from './kepler-csv-loader';
 export * from './loader-registry';
+export {registerArrowCompressionCodecs} from './arrow-compression';
 export * from './shapefile-files';
 export {
   datasetToFeatureCollection,

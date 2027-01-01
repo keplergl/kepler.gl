@@ -314,7 +314,7 @@
     "@loaders.gl/tiles": "4.4.5",
     "@loaders.gl/worker-utils": "4.4.5",
     "@loaders.gl/xml": "4.4.5",
-    "apache-arrow": "17.0.0",
+    "apache-arrow": "21.2.0",
     "@luma.gl/constants": "9.4.2",
     "@luma.gl/core": "9.4.2",
     "@luma.gl/effects": "9.4.2",
