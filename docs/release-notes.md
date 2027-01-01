@@ -4,6 +4,85 @@ This page shows features that have landed to kepler.gl in major versions. For a 
 
 ## 3.3
 
+_In alpha, published as `3.3.0-alpha` versions. Some apps need code changes when upgrading from 3.2, see the [Upgrade Guide](upgrade-guide-v3.3.md)._
+
+### Globe View and Swipe Compare
+
+- **Globe view:** switch from the flat map to a 3D globe with optional stars and a choice of basemaps. See [Globe View](./user-guides/m-map-settings.md#globe-view) for supported layers and limits.
+- **Swipe compare:** put two sets of layers on one map and drag the divider between them. It joins the existing side-by-side [split maps](./user-guides/m-map-settings.md#split-maps).
+- **Map controls:** zoom and compass buttons, a scale bar, an animated change between 2D and 3D, an optional higher pitch, and a map context menu that copies coordinates and looks up a location.
+
+### New Layers
+
+- **[Flow](./user-guides/c-types-of-layers/q-flow-layer.md)** (experimental) groups and draws movement between places, such as commutes or trade routes.
+- **[3D Tile](./user-guides/c-types-of-layers/p-3d-tile-layer.md)** (experimental) shows photogrammetry, buildings and terrain from OGC 3D Tiles, Google Photorealistic 3D Tiles, Cesium Ion and ArcGIS I3S.
+- **[Zarr](./user-guides/c-types-of-layers/s-zarr-layer.md)** (experimental) shows weather and climate grids from remote Zarr stores.
+- **[Contour](./user-guides/c-types-of-layers/contour.md)** (experimental) draws smooth regions and outlines from points, flat or as a 3D surface.
+- **[Voronoi Mosaic](./user-guides/c-types-of-layers/t-voronoi.md)** gives each point the area closest to it.
+- **[ArcGIS Image](./user-guides/c-types-of-layers/u-arcgis-image-layer.md)** shows maps and imagery from public ArcGIS services.
+- **[A5](./user-guides/c-types-of-layers/q-a5.md)** and **[GeoHash](./user-guides/c-types-of-layers/r-geohash.md)** draw cells from their ids.
+- **Bitmap** places a PNG or JPEG on the map, with rotation and an editable warp grid.
+- **Donut** groups nearby points into charts that show the share of each category.
+- **Flow Field** (experimental) animates vector data such as wind and currents.
+
+### Layer Improvements
+
+- Layers can be organized into groups that share visibility and legend settings.
+- The [heatmap](./user-guides/c-types-of-layers/i-heatmap.md) now renders with deck.gl and can show density as a 3D surface.
+- Point layers have pulse, ripple and glow effects. Polygons can use fill patterns, and GeoJSON lines can be dashed.
+- Aggregation layers and heatmaps accept GeoJSON, and GeoJSON layers can have text labels.
+- 3D layers can use a model from a gallery or a custom file, and pick a different model for each point from a field.
+- The [raster tile layer](./user-guides/c-types-of-layers/n-raster-tile-layer.md) can build terrain from elevation tiles without a mesh server. Local PMTiles files can be uploaded directly.
+- Numeric colors have a new Jenks natural breaks scale.
+
+### Annotations and Drawing
+
+- [Annotations](./user-guides/annotations.md) add text, points, arrows, circles and elevation callouts to the map.
+- [Rulers](./user-guides/annotations.md#create-a-ruler) measure ground distance over one or more segments.
+- [Draw on Map](./user-guides/draw-on-map.md) adds points, lines, circles and a freehand lasso. Use a shape to filter layers, extract the data inside it, or turn it into a new layer.
+
+### More Ways to Add and Prepare Data
+
+- **File formats:** Shapefile, Excel, FlatGeobuf, KML, GPX, TCX and GeoJSONL, along with zip archives and GeoParquet files with native geometry encodings. See [supported file formats](./user-guides/b-kepler-gl-workflow/a-add-data-to-the-map.md#supported-file-formats).
+- **Remote data:** load a file from a URL, then reload it by hand or on a schedule.
+- **[Dataset operations](./user-guides/dataset-operations.md):** group by, join, spatial join, suitability analysis and polygon centroids, each creating a new dataset.
+- **Data table:** view column statistics, rename, delete or filter a column, and change its type.
+- **[Calculated columns](./user-guides/sql-data-explorer.md#calculated-columns):** add a column from a SQL expression when DuckDB is enabled.
+- **[Value editing](./user-guides/g-interactions.md#edit-values):** correct a value from a pinned tooltip. The original file is not changed.
+
+### Interactions, Filters and Charts
+
+- Undo and redo for layer, filter and base map edits.
+- [Saved camera views](./user-guides/g-interactions.md#bookmarks), [legend highlighting](./user-guides/g-interactions.md#legend-highlighting) and [layers that fade with zoom](./user-guides/g-interactions.md#fade-on-zoom).
+- A charts panel, and [charts in feature tooltips](./user-guides/g-interactions.md#charts-in-feature-tooltips).
+- Filters can exclude the selected values and apply to several datasets at once.
+- The [timeline](./user-guides/h-playback.md) has zoom and precision controls, an end time, and time zone and 12/24-hour settings.
+
+### Animation and Export
+
+- **Camera tours and timeline:** move the camera between stops, and animate layers, annotations and effects along with it in the experimental [animation editor](./user-guides/h-playback.md#animation-editor).
+- **[Video export](./user-guides/k-save-and-export.md#export-video)** is back. It records filters, camera tours, effects, and split and swipe views, at up to 4K.
+- **Images** can have a transparent background, custom dimensions and their own camera.
+- **Data** can be exported as GeoJSON, GeoParquet, Shapefile, GeoPackage, KML and KMZ.
+- **Maps** can be published as a web page to Hugging Face from [kepler.gl](https://kepler.gl), and exported with custom branding.
+
+### New Effects
+
+- [Distance Fog](./user-guides/effects.md#distance-fog) fades the map with distance from the camera.
+- [Surface Fog](./user-guides/effects.md#surface-fog) fills low ground with fog, or with animated water.
+
+### AI, Python and Integrations
+
+- [Kepler.gl MCP](./user-guides/kepler-gl-mcp.md) (experimental) lets AI assistants build, edit and export maps in an open kepler.gl page.
+- The Python package can save a map as an [image or JSON](../bindings/python/README.md) from a script.
+- A [Docker image](../docker/README.md) runs the demo app, and the demo app can save maps to Google Drive.
+- A separate [SQLRooms demo](../examples/demo-app-sqlrooms/README.md) (experimental) combines kepler.gl with a SQL workspace.
+- kepler.gl is now available in Arabic, and the other bundled translations are complete.
+
+### React 19 and Node.js 20
+
+kepler.gl 3.3 moves to React 19 and needs Node.js 20 or later for development. `react-palm` is no longer used, which changes how the store is set up. See the [Upgrade Guide](upgrade-guide-v3.3.md#breaking-changes--react-palm-removed) before upgrading.
+
 ### deck.gl 9 / luma.gl 9 Rendering Stack
 
 kepler.gl 3.3 upgrades the entire rendering stack from **deck.gl 8 / luma.gl 8** to **deck.gl 9.2 / luma.gl 9.2**. This is a major internal change that modernizes how WebGL resources, shaders, and rendering parameters are handled. Blending is now declarative via WebGPU-style string constants, all custom shaders target GLSL 300 es with Uniform Buffer Objects (UBOs), and the GPU initialization callback uses luma.gl's device-agnostic `Device` abstraction instead of a raw `WebGLRenderingContext`.
@@ -26,7 +105,6 @@ TypeScript has been upgraded from 4.7.2 to 5.6.3.
 - Fix aggregation layer highlight outlines and infinite config changes.
 - Fix H3, GeoJSON, line, and arc layer issues after the deck.gl 9 upgrade.
 - Disable mouse-move and hover console logging by default.
-- Fog effects.
 - Internal improvements to aggregation layers.
 
 For the complete list of commits, see the [full change log](../CHANGELOG.md).

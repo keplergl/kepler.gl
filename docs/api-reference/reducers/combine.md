@@ -2,14 +2,18 @@
 
 ### Table of Contents
 
-- [combinedUpdaters](#combinedupdaters)
-  - [addDataToMapUpdater](#adddatatomapupdater)
+-   [combinedUpdaters][1]
+    -   [addDataToMapUpdater][3]
+    -   [appendStagedLoadedFilesUpdater][5]
+    -   [confirmReplaceDatasetUpdater][7]
+    -   [Dataset][9]
+    -   [stageLoadedFilesUpdater][10]
 
 ## combinedUpdaters
 
-Some actions will affect the entire kepler.gl instance state.
+Some actions will affect the entire kepler.lg instance state.
 The updaters for these actions is exported as `combinedUpdaters`. These updater take the entire instance state
-as the first argument. Read more about [Using updaters][5]
+as the first argument. Read more about [Using updaters][12]
 
 **Examples**
 
@@ -53,26 +57,72 @@ export default composedReducer;
 
 Combine data and full configuration update in a single action
 
--   **Action**: [`addDataToMap`][6]
+-   **Action**: [`addDataToMap`][13]
 
 **Parameters**
 
--   `state` **[Object][7]** kepler.gl instance state, containing all subreducer state
--   `action` **[Object][7]**
-    -   `action.payload` **[Object][7]** `{datasets, options, config}`
-        -   `action.payload.datasets` **([Array][8]&lt;[Object][7]> | [Object][7])** **\*required** datasets can be a dataset or an array of datasets
+-   `state` **[Object][14]** kepler.gl instance state, containing all subreducer state
+-   `action` **[Object][14]** 
+    -   `action.payload` **[Object][14]** `{datasets, options, config}`
+        -   `action.payload.datasets` **([Array][15]&lt;[Object][14]> | [Object][14])** \***required** datasets can be a dataset or an array of datasets
             Each dataset object needs to have `info` and `data` property.
-            -   `action.payload.datasets.info` **[Object][7]** \-info of a dataset
-                -   `action.payload.datasets.info.id` **[string][9]** id of this dataset. If config is defined, `id` should matches the `dataId` in config.
-                -   `action.payload.datasets.info.label` **[string][9]** A display name of this dataset
-            -   `action.payload.datasets.data` **[Object][7]** **\*required** The data object, in a tabular format with 2 properties `fields` and `rows`
-                -   `action.payload.datasets.data.fields` **[Array][8]&lt;[Object][7]>** **\*required** Array of fields,
-                    -   `action.payload.datasets.data.fields.name` **[string][9]** **\*required** Name of the field,
-                -   `action.payload.datasets.data.rows` **[Array][8]&lt;[Array][8]>** **\*required** Array of rows, in a tabular format with `fields` and `rows`
-        -   `action.payload.options` **[Object][7]** option object `{centerMap: true}`
-        -   `action.payload.config` **[Object][7]** map config
+            -   `action.payload.datasets.info` **[Object][14]** info of a dataset
+                -   `action.payload.datasets.info.id` **[string][16]** id of this dataset. If config is defined, `id` should match the `dataId` in config.
+                -   `action.payload.datasets.info.label` **[string][16]** A display name of this dataset
+            -   `action.payload.datasets.data` **[Object][14]** \***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+                -   `action.payload.datasets.data.fields` **[Array][15]&lt;[Object][14]>** \***required** Array of fields
+                    -   `action.payload.datasets.data.fields.name` **[string][16]** \***required** Name of the field
+                -   `action.payload.datasets.data.rows` **[Array][15]&lt;[Array][15]>** \***required** Array of rows, in a tabular format with `fields` and `rows`
+        -   `action.payload.options` **[Object][14]?** option object `{centerMap: true, padding: {left: 300}}`
+        -   `action.payload.config` **[Object][14]?** map config
+        -   `action.payload.info` **[Object][14]?** map info contains title and description
 
-Returns **[Object][7]** nextState
+Returns **KeplerGlState** nextState
+
+### appendStagedLoadedFilesUpdater
+
+Add datasets to the Add Data list without interrupting a file that is still parsing.
+
+-   **Action**: [`appendStagedLoadedFiles`][17]
+
+**Parameters**
+
+-   `state` **KeplerGlState** 
+-   `action` **StageLoadedFilesUpdaterAction** 
+
+Returns **KeplerGlState** 
+
+### confirmReplaceDatasetUpdater
+
+Turn a confirmed Add Data selection into a dataset replacement.
+Layers and filters move onto the new table. The original table is dropped unless asked to stay.
+
+-   **Action**: [`confirmReplaceDataset`][18]
+
+**Parameters**
+
+-   `state` **KeplerGlState** 
+-   `action` **ConfirmReplaceDatasetUpdaterAction** 
+
+Returns **KeplerGlState** 
+
+### Dataset
+
+Type: [Object][14]
+
+### stageLoadedFilesUpdater
+
+Finish a deferred file load: keep the parsed cache, clear the loading flag,
+and leave the Add Data modal open until the user confirms.
+
+-   **Action**: [`stageLoadedFiles`][19]
+
+**Parameters**
+
+-   `state` **KeplerGlState** 
+-   `action` **StageLoadedFilesUpdaterAction** 
+
+Returns **KeplerGlState** 
 
 [1]: #combinedupdaters
 
@@ -82,12 +132,32 @@ Returns **[Object][7]** nextState
 
 [4]: #parameters
 
-[5]: ../advanced-usages/using-updaters.md
+[5]: #appendstagedloadedfilesupdater
 
-[6]: ../actions/actions.md#adddatatomap
+[6]: #parameters-1
 
-[7]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+[7]: #confirmreplacedatasetupdater
 
-[8]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+[8]: #parameters-2
 
-[9]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+[9]: #dataset
+
+[10]: #stageloadedfilesupdater
+
+[11]: #parameters-3
+
+[12]: ../advanced-usages/using-updaters.md
+
+[13]: ../actions/actions.md#adddatatomap
+
+[14]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+
+[15]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+
+[16]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+
+[17]: ../actions/actions.md#appendstagedloadedfiles
+
+[18]: ../actions/actions.md#confirmreplacedataset
+
+[19]: ../actions/actions.md#stageloadedfiles

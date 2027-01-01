@@ -2,20 +2,25 @@
 
 ### Table of Contents
 
-- [mapStateUpdaters](#mapstateupdaters)
-  - [fitBoundsUpdater](#fitboundsupdater)
-  - [INITIAL\_MAP\_STATE](#initial_map_state)
-    - [Properties](#properties)
-  - [receiveMapConfigUpdater](#receivemapconfigupdater)
-  - [resetMapConfigUpdater](#resetmapconfigupdater)
-  - [togglePerspectiveUpdater](#toggleperspectiveupdater)
-  - [toggleSplitMapUpdater](#togglesplitmapupdater)
-  - [updateMapUpdater](#updatemapupdater)
+-   [mapStateUpdaters][1]
+    -   [applyMapStateUpdater][3]
+    -   [fitBoundsUpdater][5]
+    -   [globeConfigChangeUpdater][7]
+    -   [INITIAL_MAP_STATE][9]
+    -   [receiveMapConfigUpdater][11]
+    -   [resetMapConfigUpdater][13]
+    -   [setMapSplitModeUpdater][15]
+    -   [setMapViewModeUpdater][17]
+    -   [setSwipeComparePercentageUpdater][19]
+    -   [togglePerspectiveUpdater][21]
+    -   [toggleSplitMapUpdater][23]
+    -   [toggleSplitMapViewportUpdater][25]
+    -   [updateMapUpdater][27]
 
 ## mapStateUpdaters
 
 Updaters for `mapState` reducer. Can be used in your root reducer to directly modify kepler.gl's state.
-Read more about [Using updaters][17]
+Read more about [Using updaters][29]
 
 **Examples**
 
@@ -50,153 +55,279 @@ const composedReducer = (state, action) => {
 export default composedReducer;
 ```
 
+### applyMapStateUpdater
+
+Apply a partial map state from the viewport JSON editor.
+Preserves current width/height so saved JSON cannot resize the map container,
+including nested split-map viewports. When viewports are unsynced, camera
+fields are applied to the opened map pane (`mapIndex`), matching `updateMap`.
+
+-   **Action**: [`applyMapState`][30]
+
+**Parameters**
+
+-   `state` **MapState** 
+-   `action` **MapStateActions.ApplyMapStateUpdaterAction** 
+
+Returns **MapState** 
+
 ### fitBoundsUpdater
 
 Fit map viewport to bounds
 
--   **Action**: [`fitBounds`][18]
+-   **Action**: [`fitBounds`][31]
 
 **Parameters**
 
--   `state` **[Object][19]**
--   `action` **[Object][19]**
-    -   `action.payload` **[Array][20]&lt;[number][21]>** bounds as `[lngMin, latMin, lngMax, latMax]`
+-   `state` **MapState** 
+-   `action` **[Object][32]** 
+    -   `action.payload` **[Array][33]&lt;[number][34]>** bounds as `[lngMin, latMin, lngMax, latMax]`
 
-Returns **[Object][19]** nextState
+Returns **MapState** 
+
+### globeConfigChangeUpdater
+
+Update globe config
+
+-   **Action**: [`globeConfigChange`][35]
+
+**Parameters**
+
+-   `state` **MapState** 
+-   `action` **MapStateActions.GlobeConfigChangeUpdaterAction** 
+
+Returns **MapState** 
 
 ### INITIAL_MAP_STATE
 
 Default initial `mapState`
 
+Type: MapState
+
 #### Properties
 
--   `pitch` **[number][21]** Default: `0`
--   `bearing` **[number][21]** Default: `0`
--   `latitude` **[number][21]** Default: `37.75043`
--   `longitude` **[number][21]** Default: `-122.34679`
--   `zoom` **[number][21]** Default: `9`
--   `dragRotate` **[boolean][22]** Default: `false`
--   `width` **[number][21]** Default: `800`
--   `height` **[number][21]** Default: `800`
--   `isSplit` **[boolean][22]** Default: `false`
+-   `pitch` **[number][34]** Default: `0`
+-   `bearing` **[number][34]** Default: `0`
+-   `latitude` **[number][34]** Default: `37.75043`
+-   `longitude` **[number][34]** Default: `-122.34679`
+-   `zoom` **[number][34]** Default: `9`
+-   `dragRotate` **[boolean][36]** Default: `false`
+-   `width` **[number][34]** Default: `800`
+-   `height` **[number][34]** Default: `800`
+-   `minZoom` **[number][34]** Default: `undefined`
+-   `maxZoom` **[number][34]** Default: `undefined`
+-   `maxPitch` **[number][34]** Default: `undefined` (defaults to application config value, deck.gl default is 60)
+-   `maxBounds` **[Array][33]** Default: `undefined`
+-   `isSplit` **[boolean][36]** Default: `false`
+-   `isViewportSynced` **[boolean][36]** Default: `true`
+-   `isZoomLocked` **[boolean][36]** Default: `false`
+-   `splitMapViewports` **[Array][33]** Default: `[]`
 
 ### receiveMapConfigUpdater
 
 Update `mapState` to propagate a new config
 
--   **Action**: [`receiveMapConfig`][23]
+-   **Action**: [`receiveMapConfig`][37]
 
 **Parameters**
 
--   `state` **[Object][19]**
--   `action` **[Object][19]**
-    -   `action.payload` **[Object][19]** saved map config
+-   `state` **MapState** 
+-   `action` **[Object][32]** 
+    -   `action.payload` **[Object][32]** saved map config
     -   `action.payload.config`   (optional, default `{}`)
     -   `action.payload.options`   (optional, default `{}`)
     -   `action.payload.bounds`   (optional, default `null`)
 
-Returns **[Object][19]** nextState
+Returns **MapState** 
 
 ### resetMapConfigUpdater
 
 reset mapState to initial State
 
--   **Action**: [`resetMapConfig`][24]
+-   **Action**: [`resetMapConfig`][38]
 
 **Parameters**
 
--   `state` **[Object][19]** `mapState`
+-   `state` **MapState** 
 
-Returns **[Object][19]** nextState
+Returns **MapState** 
+
+### setMapSplitModeUpdater
+
+Set the map split mode (single, dual, or swipe)
+
+-   **Action**: [`setMapSplitMode`][39]
+
+**Parameters**
+
+-   `state` **MapState** 
+-   `action` **MapStateActions.SetMapSplitModeUpdaterAction** 
+
+Returns **MapState** 
+
+### setMapViewModeUpdater
+
+Set map view mode (2D, 3D, Globe)
+
+-   **Action**: [`setMapViewMode`][40]
+
+**Parameters**
+
+-   `state` **MapState** 
+-   `action` **MapStateActions.SetMapViewModeUpdaterAction** 
+
+Returns **MapState** 
+
+### setSwipeComparePercentageUpdater
+
+Set the swipe compare percentage
+
+-   **Action**: [`setSwipeComparePercentage`][41]
+
+**Parameters**
+
+-   `state` **MapState** 
+-   `action` **MapStateActions.SetSwipeComparePercentageUpdaterAction** 
+
+Returns **MapState** 
 
 ### togglePerspectiveUpdater
 
 Toggle between 3d and 2d map.
 
--   **Action**: [`togglePerspective`][25]
+-   **Action**: [`togglePerspective`][42]
 
 **Parameters**
 
--   `state` **[Object][19]**
+-   `state` **MapState** 
 
-Returns **[Object][19]** nextState
+Returns **MapState** 
 
 ### toggleSplitMapUpdater
 
 Toggle between one or split maps
 
--   **Action**: [`toggleSplitMap`][26]
+-   **Action**: [`toggleSplitMap`][43]
 
 **Parameters**
 
--   `state` **[Object][19]**
+-   `state` **MapState** 
 
-Returns **[Object][19]** nextState
+Returns **MapState** 
+
+### toggleSplitMapViewportUpdater
+
+Toggle between locked and unlocked split viewports
+
+-   **Action**: [`toggleSplitMapViewport`][44]
+
+**Parameters**
+
+-   `state` **MapState** 
+-   `action` **MapStateActions.ToggleSplitMapViewportUpdaterAction** 
 
 ### updateMapUpdater
 
 Update map viewport
 
--   **Action**: [`updateMap`][27]
+-   **Action**: [`updateMap`][45]
 
 **Parameters**
 
--   `state` **[Object][19]**
--   `action` **[Object][19]**
-    -   `action.payload` **[Object][19]** viewport
+-   `state` **MapState** 
+-   `action` **[Object][32]** 
+    -   `action.payload` **[Object][32]** 
+        -   `action.payload.viewport` **[Object][32]** new viewport
+        -   `action.payload.mapIndex` **[number][34]** (optional) index of the split map
 
-Returns **[Object][19]** nextState
+Returns **MapState** 
 
 [1]: #mapstateupdaters
 
 [2]: #examples
 
-[3]: #fitboundsupdater
+[3]: #applymapstateupdater
 
 [4]: #parameters
 
-[5]: #initial_map_state
+[5]: #fitboundsupdater
 
-[6]: #properties
+[6]: #parameters-1
 
-[7]: #receivemapconfigupdater
+[7]: #globeconfigchangeupdater
 
-[8]: #parameters-1
+[8]: #parameters-2
 
-[9]: #resetmapconfigupdater
+[9]: #initial_map_state
 
-[10]: #parameters-2
+[10]: #properties
 
-[11]: #toggleperspectiveupdater
+[11]: #receivemapconfigupdater
 
 [12]: #parameters-3
 
-[13]: #togglesplitmapupdater
+[13]: #resetmapconfigupdater
 
 [14]: #parameters-4
 
-[15]: #updatemapupdater
+[15]: #setmapsplitmodeupdater
 
 [16]: #parameters-5
 
-[17]: ../advanced-usages/using-updaters.md
+[17]: #setmapviewmodeupdater
 
-[18]: ../actions/actions.md#fitbounds
+[18]: #parameters-6
 
-[19]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+[19]: #setswipecomparepercentageupdater
 
-[20]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+[20]: #parameters-7
 
-[21]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
+[21]: #toggleperspectiveupdater
 
-[22]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
+[22]: #parameters-8
 
-[23]: ../actions/actions.md#receivemapconfig
+[23]: #togglesplitmapupdater
 
-[24]: ../actions/actions.md#resetmapconfig
+[24]: #parameters-9
 
-[25]: ../actions/actions.md#toggleperspective
+[25]: #togglesplitmapviewportupdater
 
-[26]: ../actions/actions.md#togglesplitmap
+[26]: #parameters-10
 
-[27]: ../actions/actions.md#updatemap
+[27]: #updatemapupdater
+
+[28]: #parameters-11
+
+[29]: ../advanced-usages/using-updaters.md
+
+[30]: ../actions/actions.md#applymapstate
+
+[31]: ../actions/actions.md#fitbounds
+
+[32]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+
+[33]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+
+[34]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
+
+[35]: ../actions/actions.md#globeconfigchange
+
+[36]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
+
+[37]: ../actions/actions.md#receivemapconfig
+
+[38]: ../actions/actions.md#resetmapconfig
+
+[39]: ../actions/actions.md#setmapsplitmode
+
+[40]: ../actions/actions.md#setmapviewmode
+
+[41]: ../actions/actions.md#setswipecomparepercentage
+
+[42]: ../actions/actions.md#toggleperspective
+
+[43]: ../actions/actions.md#togglesplitmap
+
+[44]: ../actions/actions.md#togglesplitmapviewport
+
+[45]: ../actions/actions.md#updatemap

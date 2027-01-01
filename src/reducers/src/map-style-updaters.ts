@@ -110,7 +110,7 @@ const getDefaultState = (): MapStyle => {
 
 /**
  * Updaters for `mapStyle`. Can be used in your root reducer to directly modify kepler.gl's state.
- * Read more about [Using updaters](../advanced-usage/using-updaters.md)
+ * Read more about [Using updaters](../advanced-usages/using-updaters.md)
  * @public
  * @example
  *
@@ -132,7 +132,7 @@ const getDefaultState = (): MapStyle => {
  *          foo: {
  *             ...state.keplerGl.foo,
  *             mapStyle: mapStyleUpdaters.mapConfigChangeUpdater(
- *               mapStyle,
+ *               state.keplerGl.foo.mapStyle,
  *               {payload: {visibleLayerGroups: {label: false, road: true, background: true}}}
  *             )
  *          }
@@ -153,16 +153,16 @@ const mapStyleUpdaters = null;
  * Default initial `mapStyle`
  * @memberof mapStyleUpdaters
  * @constant
- * @property styleType - Default: `'dark'`
- * @property visibleLayerGroups - Default: `{}`
- * @property topLayerGroups - Default: `{}`
- * @property mapStyles - mapping from style key to style object
- * @property mapboxApiAccessToken - Default: `null`
+ * @property {string} styleType Default: `'dark'`
+ * @property {Object} visibleLayerGroups Default: `{}`
+ * @property {Object} topLayerGroups Default: `{}`
+ * @property {Object} mapStyles mapping from style key to style object
+ * @property {string|null} mapboxApiAccessToken Default: `null`
  * @Property mapboxApiUrl - Default null
  * @Property mapStylesReplaceDefault - Default: `false`
- * @property inputStyle - Default: `{}`
- * @property threeDBuildingColor - Default: `[r, g, b]`
- * @property backgroundColor - Default: `[r, g, b]`
+ * @property {Object} inputStyle Default: `{}`
+ * @property {Array} threeDBuildingColor Default: `[r, g, b]`
+ * @property {Array} backgroundColor Default: `[r, g, b]`
  * @public
  */
 export const INITIAL_MAP_STYLE: MapStyle = getDefaultState();
@@ -322,6 +322,7 @@ function getLayerGroupsFromStyle(style) {
 // Updaters
 
 /**
+ * Load map styles that are not loading already
  * @memberof mapStyleUpdaters
  * @public
  */
@@ -386,6 +387,9 @@ export const initMapStyleUpdater = (
 /**
  * Update `visibleLayerGroups`to change layer group visibility
  * @memberof mapStyleUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.payload new config `{visibleLayerGroups: {label: false, road: true, background: true}}`
  * @public
  */
 export const mapConfigChangeUpdater = (
@@ -475,6 +479,10 @@ export const mapStyleChangeUpdater = (
 /**
  * Callback when load map style success
  * @memberof mapStyleUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.payload
+ * @param {Object} action.payload.newStyles a `{[id]: style}` mapping
  * @public
  */
 export const loadMapStylesUpdater = (
@@ -533,6 +541,11 @@ function createActionTask(action, payload) {
 /**
  * Callback when load map style error
  * @memberof mapStyleUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.payload
+ * @param {Array<string>} action.payload.ids ids of the styles that failed
+ * @param {Error} action.payload.error
  * @public
  */
 // do nothing for now, if didn't load, skip it
@@ -565,6 +578,7 @@ export const loadMapStyleErrUpdater = (
  * @param action
  * @param action.payload saved map config `{mapStyle, visState, mapState}`
  * @returns nextState or `react-pam` tasks to load map style object
+ * @public
  */
 export const receiveMapConfigUpdater = (
   state: MapStyle,
@@ -691,6 +705,16 @@ export const loadCustomMapStyleUpdater = (
 /**
  * Input a custom map style object
  * @memberof mapStyleUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.payload
+ * @param {Object} action.payload.inputStyle style entered by the user
+ * @param {string} action.payload.inputStyle.url style url e.g. `'mapbox://styles/heshan/xxxxxyyyyzzz'`
+ * @param {string} action.payload.inputStyle.id style id e.g. `'custom_style_1'`
+ * @param {Object} action.payload.inputStyle.style actual mapbox style json
+ * @param {string} action.payload.inputStyle.label style name
+ * @param {string} action.payload.inputStyle.icon icon image data url
+ * @param {Object} action.payload.mapState (optional) map state used to render the icon
  * @public
  */
 export const inputMapStyleUpdater = (
@@ -734,6 +758,7 @@ export const inputMapStyleUpdater = (
  * This action is called when user click confirm after putting in a valid style url in the custom map style dialog.
  * It should not be called from outside kepler.gl without a valid `inputStyle` in the `mapStyle` reducer.
  * @memberof mapStyleUpdaters
+ * @public
  */
 export const addCustomMapStyleUpdater = (state: MapStyle): MapStyle => {
   const styleId = state.inputStyle.id;
@@ -749,6 +774,7 @@ export const addCustomMapStyleUpdater = (state: MapStyle): MapStyle => {
  * This action is called when user clicks confirm after editing an existing custom style in the custom map style dialog.
  * It should not be called from outside kepler.gl without a valid `inputStyle` in the `mapStyle` reducer.
  * @memberof mapStyleUpdaters
+ * @public
  */
 export const editCustomMapStyleUpdater = (state: MapStyle): MapStyle => {
   return getNewStateWithCustomMapStyle(state);
@@ -776,6 +802,7 @@ function getNewStateWithCustomMapStyle(state: MapStyle): MapStyle {
 /**
  * Remove a custom map style from `state.mapStyle.mapStyles`.
  * @memberof mapStyleUpdaters
+ * @public
  */
 export const removeCustomMapStyleUpdater = (
   state: MapStyle,
@@ -803,6 +830,7 @@ export const removeCustomMapStyleUpdater = (
 /**
  * Updates 3d building color
  * @memberof mapStyleUpdaters
+ * @public
  */
 export const set3dBuildingColorUpdater = (
   state: MapStyle,
@@ -816,6 +844,7 @@ export const set3dBuildingColorUpdater = (
 /**
  * Updates background color
  * @memberof mapStyleUpdaters
+ * @public
  */
 export const setBackgroundColorUpdater = (
   state: MapStyle,

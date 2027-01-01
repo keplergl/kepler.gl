@@ -2,68 +2,21 @@
 
 ### Table of Contents
 
-- [getFieldsFromData](#getfieldsfromdata)
-- [processArrowTable](#processarrowtable)
-- [processCsvData](#processcsvdata)
-- [processGeojson](#processgeojson)
-- [processKeplerglJSON](#processkeplergljson)
-- [processRowObject](#processrowobject)
-
-## getFieldsFromData
-
-Analyze field types from data in `string` format, e.g. uploaded csv.
-Assign `type`, `tableFieldIndex` and `format` (timestamp only) to each field
-
-**Parameters**
-
--   `data` **[Array][16]&lt;[Object][17]>** array of row object
--   `fieldOrder` **[Array][16]** array of field names as string
-
-**Examples**
-
-```javascript
-import {getFieldsFromData} from '@kepler.gl/processors';
-const data = [{
-  time: '2016-09-17 00:09:55',
-  value: '4',
-  surge: '1.2',
-  isTrip: 'true',
-  zeroOnes: '0'
-}, {
-  time: '2016-09-17 00:30:08',
-  value: '3',
-  surge: null,
-  isTrip: 'false',
-  zeroOnes: '1'
-}, {
-  time: null,
-  value: '2',
-  surge: '1.3',
-  isTrip: null,
-  zeroOnes: '1'
-}];
-
-const fieldOrder = ['time', 'value', 'surge', 'isTrip', 'zeroOnes'];
-const fields = getFieldsFromData(data, fieldOrder);
-// fields = [
-// {name: 'time', format: 'YYYY-M-D H:m:s', tableFieldIndex: 1, type: 'timestamp'},
-// {name: 'value', format: '', tableFieldIndex: 4, type: 'integer'},
-// {name: 'surge', format: '', tableFieldIndex: 5, type: 'real'},
-// {name: 'isTrip', format: '', tableFieldIndex: 6, type: 'boolean'},
-// {name: 'zeroOnes', format: '', tableFieldIndex: 7, type: 'integer'}];
-```
-
-Returns **[Array][16]&lt;[Object][17]>** formatted fields
+-   [processArrowTable][1]
+-   [processCsvData][4]
+-   [processGeojson][7]
+-   [processKeplerglJSON][10]
+-   [processRowObject][13]
 
 ## processArrowTable
 
-Process a loaders.gl [ArrowTable][21] (`{shape: 'arrow-table', data}`)
-and return a data object that can be passed to [`addDataToMap`][18].
+Process a loaders.gl [`ArrowTable`][16] (`{shape: 'arrow-table', data}`)
+and return a data object that can be passed to [`addDataToMap`][17].
 Load arrow files with `GeoArrowLoader` and `{arrow: {shape: 'arrow-table'}}`.
 
 **Parameters**
 
--   `arrowTable` **[Object][17]** ArrowTable to parse, see loaders.gl/schema
+-   `arrowTable` **ArrowTable** ArrowTable to parse, see loaders.gl/schema
 
 **Examples**
 
@@ -83,16 +36,18 @@ dispatch(addDataToMap({
 }));
 ```
 
-Returns **[Object][17]** dataset containing `fields` and `rows` or null
+Returns **(ProcessorResult | null)** dataset containing `fields` and `rows` or null
 
 ## processCsvData
 
 Process csv data, output a data object with `{fields: [], rows: []}`.
-The data object can be wrapped in a `dataset` and pass to [`addDataToMap`][18]
+The data object can be wrapped in a `dataset` and pass to [`addDataToMap`][17]
 
 **Parameters**
 
--   `rawData` **[string][19]** raw csv string
+-   `rawData` **([Array][18]&lt;[Array][18]&lt;any>> | [string][19])** raw csv string
+-   `header` **[Array][18]&lt;[string][19]>?** column names when `rawData` is an array of rows without a header row
+-   `options` **ProcessFieldsOptions?** `fieldTypes` replaces the detected types of the named columns
 
 **Examples**
 
@@ -116,17 +71,19 @@ dispatch(addDataToMap({
 }));
 ```
 
-Returns **[Object][17]** data object `{fields: [], rows: []}`
+Returns **ProcessorResult** data object `{fields: [], rows: []}` can be passed to addDataToMaps
 
 ## processGeojson
 
 Process GeoJSON [`FeatureCollection`][20],
 output a data object with `{fields: [], rows: []}`.
-The data object can be wrapped in a `dataset` and pass to [`addDataToMap`][18]
+The data object can be wrapped in a `dataset` and passed to [`addDataToMap`][17]
+NOTE: This function may mutate input.
 
 **Parameters**
 
--   `rawData` **[Object][17]** raw geojson feature collection
+-   `rawData` **any** raw geojson feature collection
+-   `options` **ProcessFieldsOptions?** `fieldTypes` replaces the detected types of the named properties
 
 **Examples**
 
@@ -160,18 +117,17 @@ dispatch(addDataToMap({
 }));
 ```
 
-Returns **[Object][17]** dataset containing `fields` and `rows`
+Returns **ProcessorResult** dataset containing `fields` and `rows`
 
 ## processKeplerglJSON
 
-Process saved kepler.gl json to be pass to [`addDataToMap`][18].
+Process saved kepler.gl json to be pass to [`addDataToMap`][17].
 The json object should contain `datasets` and `config`.
 
 **Parameters**
 
--   `rawData` **[Object][17]**
-    -   `rawData.datasets` **[Array][16]**
-    -   `rawData.config` **[Object][17]**
+-   `rawData` **SavedMap** 
+-   `schema`   (optional, default `KeplerGlSchema`)
 
 **Examples**
 
@@ -182,15 +138,17 @@ import {processKeplerglJSON} from '@kepler.gl/processors';
 dispatch(addDataToMap(processKeplerglJSON(keplerGlJson)));
 ```
 
-Returns **[Object][17]** datasets and config `{datasets: {}, config: {}}`
+Returns **(LoadedMap | null)** datasets and config `{datasets: {}, config: {}}`
 
 ## processRowObject
 
-Process data where each row is an object, output can be passed to [`addDataToMap`][18]
+Process data where each row is an object, output can be passed to [`addDataToMap`][17]
+NOTE: This function may mutate input.
 
 **Parameters**
 
--   `rawData` **[Array][16]&lt;[Object][17]>** an array of row object, each object should have the same number of keys
+-   `rawData` **[Array][18]&lt;any>** an array of row object, missing keys are imported as null
+-   `options` **ProcessFieldsOptions?** `fieldTypes` replaces the detected types of the named columns
 
 **Examples**
 
@@ -211,9 +169,9 @@ dispatch(addDataToMap({
 }));
 ```
 
-Returns **[Object][17]** dataset containing `fields` and `rows`
+Returns **ProcessorResult** dataset containing `fields` and `rows`
 
-[1]: #getfieldsfromdata
+[1]: #processarrowtable
 
 [2]: #parameters
 
@@ -243,14 +201,12 @@ Returns **[Object][17]** dataset containing `fields` and `rows`
 
 [15]: #examples-4
 
-[16]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+[16]: https://loaders.gl/docs/specifications/category-table
 
-[17]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+[17]: ../actions/actions.md#adddatatomap
 
-[18]: ../actions/actions.md#adddatatomap
+[18]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
 
 [19]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
 
-[20]: https://datatracker.ietf.org/doc/html/rfc7946#section-3.3
-
-[21]: https://loaders.gl/docs/specifications/category-table
+[20]: http://wiki.geojson.org/GeoJSON_draft_version_6#FeatureCollection

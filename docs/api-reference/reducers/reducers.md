@@ -2,14 +2,14 @@
 
 ### Table of Contents
 
-- [keplerGlReducer](#keplerglreducer)
-  - [keplerGlReducer.initialState](#keplerglreducerinitialstate)
-  - [keplerGlReducer.plugin](#keplerglreducerplugin)
-- [mapStateLens](#mapstatelens)
-- [mapStyleLens](#mapstylelens)
-- [providerStateLens](#providerstatelens)
-- [uiStateLens](#uistatelens)
-- [visStateLens](#visstatelens)
+-   [keplerGlReducer][1]
+    -   [keplerGlReducer.initialState][3]
+    -   [keplerGlReducer.plugin][6]
+-   [mapStateLens][9]
+-   [mapStyleLens][11]
+-   [providerStateLens][13]
+-   [uiStateLens][15]
+-   [visStateLens][17]
 
 ## keplerGlReducer
 
@@ -52,6 +52,7 @@ Default subreducer state:
 **Parameters**
 
 -   `iniSt` **[Object][23]** custom state to be merged with default initial state
+-   `extraReducers` **[Object][23]** optional custom reducers in addition to the default `visState`, `mapState`, `mapStyle`, and `uiState`
 
 **Examples**
 
@@ -75,6 +76,8 @@ You should only use this to adding additional actions instead of replacing defau
 **Parameters**
 
 -   `customReducer` **([Object][23] \| [Function][24])** A reducer map or a reducer
+-   `options` **[Object][23]** options to be applied to custom reducer logic
+    -   `options.override` **[Object][23]** objects that describe which action to override, e.g. {\[ActionTypes.LAYER_TYPE_CHANGE]: true}
 
 **Examples**
 
@@ -109,7 +112,7 @@ Connect subreducer `mapState`, used with `injectComponents`. Learn more at
 
 **Parameters**
 
--   `reduxState` **any**
+-   `reduxState` **any** 
 
 ## mapStyleLens
 
@@ -118,7 +121,7 @@ Connect subreducer `mapStyle`, used with `injectComponents`. Learn more at
 
 **Parameters**
 
--   `reduxState` **any**
+-   `reduxState` **any** 
 
 ## providerStateLens
 
@@ -127,7 +130,7 @@ Connect subreducer `providerState`, used with `injectComponents`. Learn more at
 
 **Parameters**
 
--   `reduxState` **any**
+-   `reduxState` **any** 
 
 ## uiStateLens
 
@@ -136,7 +139,7 @@ Connect subreducer `uiState`, used with `injectComponents`. Learn more at
 
 **Parameters**
 
--   `reduxState` **any**
+-   `reduxState` **any** 
 
 ## visStateLens
 
@@ -145,7 +148,7 @@ Connect subreducer `visState`, used with `injectComponents`. Learn more at
 
 **Parameters**
 
--   `reduxState` **any**
+-   `reduxState` **any** 
 
 [1]: #keplerglreducer
 

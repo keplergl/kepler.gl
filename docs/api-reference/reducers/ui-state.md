@@ -2,42 +2,57 @@
 
 ### Table of Contents
 
-- [uiStateUpdaters](#uistateupdaters)
-  - [addNotificationUpdater](#addnotificationupdater)
-  - [cleanupExportImage](#cleanupexportimage)
-  - [DEFAULT\_EXPORT\_DATA](#default_export_data)
-    - [Properties](#properties)
-  - [DEFAULT\_EXPORT\_IMAGE](#default_export_image)
-    - [Properties](#properties-1)
-  - [DEFAULT\_MAP\_CONTROLS\_FEATURES](#default_map_controls_features)
-    - [Properties](#properties-2)
-  - [hideExportDropdownUpdater](#hideexportdropdownupdater)
-  - [INITIAL\_UI\_STATE](#initial_ui_state)
-    - [Properties](#properties-3)
-  - [loadFilesErrUpdater](#loadfileserrupdater)
-  - [loadFilesUpdater](#loadfilesupdater)
-  - [openDeleteModalUpdater](#opendeletemodalupdater)
-  - [removeNotificationUpdater](#removenotificationupdater)
-  - [setExportDataTypeUpdater](#setexportdatatypeupdater)
-  - [setExportDataUpdater](#setexportdataupdater)
-  - [setExportFilteredUpdater](#setexportfilteredupdater)
-  - [setExportImageDataUri](#setexportimagedatauri)
-  - [setExportImageSetting](#setexportimagesetting)
-  - [setExportSelectedDatasetUpdater](#setexportselecteddatasetupdater)
-  - [showExportDropdownUpdater](#showexportdropdownupdater)
-  - [startExportingImage](#startexportingimage)
-  - [toggleMapControlUpdater](#togglemapcontrolupdater)
-  - [toggleModalUpdater](#togglemodalupdater)
-  - [toggleSidePanelUpdater](#togglesidepanelupdater)
-  - [toggleSplitMapUpdater](#togglesplitmapupdater)
-- [DEFAULT\_EXPORT\_HTML](#default_export_html)
-  - [Properties](#properties-4)
-- [setUserMapboxAccessTokenUpdater](#setusermapboxaccesstokenupdater)
+-   [uiStateUpdaters][1]
+    -   [addNotificationUpdater][3]
+    -   [cleanupExportImageUpdater][5]
+    -   [controlCameraTourUpdater][7]
+    -   [DEFAULT_EXPORT_DATA][9]
+    -   [DEFAULT_EXPORT_IMAGE][11]
+    -   [DEFAULT_EXPORT_VIDEO][13]
+    -   [DEFAULT_MAP_CONTROLS][15]
+    -   [hideExportDropdownUpdater][17]
+    -   [INITIAL_UI_STATE][19]
+    -   [loadFilesErrUpdater][21]
+    -   [loadFilesUpdater][23]
+    -   [openDeleteModalUpdater][25]
+    -   [openReplaceDatasetModalUpdater][27]
+    -   [receiveMapConfigUpdater][29]
+    -   [removeNotificationUpdater][31]
+    -   [setExportDataTypeUpdater][33]
+    -   [setExportDataUpdater][35]
+    -   [setExportFilteredUpdater][37]
+    -   [setExportImageDataUriUpdater][39]
+    -   [setExportImageErrorUpdater][41]
+    -   [setExportImageSettingUpdater][43]
+    -   [setExportIncludeLayerApiKeysUpdater][45]
+    -   [setExportMapBrandingUpdater][47]
+    -   [setExportMapFileNameUpdater][49]
+    -   [setExportMapFormatUpdater][51]
+    -   [setExportMapHTMLModeUpdater][53]
+    -   [setExportSelectedDatasetUpdater][55]
+    -   [setExportVideoSettingUpdater][57]
+    -   [setLocaleUpdater][59]
+    -   [setMapControlSettingsUpdater][61]
+    -   [setMapControlVisibilityUpdater][63]
+    -   [setThemeUpdater][65]
+    -   [showDatasetTableUpdater][67]
+    -   [showExportDropdownUpdater][69]
+    -   [startExportingImageUpdater][71]
+    -   [toggleMapControlUpdater][73]
+    -   [toggleModalUpdater][75]
+    -   [togglePanelListViewUpdater][77]
+    -   [toggleSidePanelCloseButtonUpdater][79]
+    -   [toggleSidePanelUpdater][81]
+    -   [toggleSplitMapUpdater][83]
+-   [DEFAULT_EXPORT_HTML][85]
+-   [DEFAULT_EXPORT_JSON][87]
+-   [DEFAULT_EXPORT_MAP][89]
+-   [setUserMapboxAccessTokenUpdater][91]
 
 ## uiStateUpdaters
 
 Updaters for `uiState` reducer. Can be used in your root reducer to directly modify kepler.gl's state.
-Read more about [Using updaters][53]
+Read more about [Using updaters][93]
 
 **Examples**
 
@@ -74,348 +89,649 @@ export default composedReducer;
 
 ### addNotificationUpdater
 
-Add a notification to be displayed.
-Existing notification is going to be updated in case of matching ids.
+Adds a new notification.
+Updates a notification in case of matching ids.
 
--   **Action**: [`addNotification`][54]
+-   **Action**: [`addNotification`][94]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[Object][55]**
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.AddNotificationUpdaterAction** 
+    -   `action.payload`  Params of a notification
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
-### cleanupExportImage
+### cleanupExportImageUpdater
 
 Delete cached export image
 
--   **Action**: [`cleanupExportImage`][56]
+-   **Action**: [`cleanupExportImage`][95]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
+-   `state` **UiState** 
 
-Returns **[Object][55]** nextState
+Returns **UiState** 
+
+### controlCameraTourUpdater
+
+Control the shared camera-tour player independently of the side panel
+
+-   **Action**: [`controlCameraTour`][96]
+
+**Parameters**
+
+-   `state` **UiState** 
+-   `action` **ReturnType&lt;any>** 
+
+Returns **UiState** 
 
 ### DEFAULT_EXPORT_DATA
 
 Default initial `exportData` settings
 
-Type: [Object][55]
+Type: ExportData
 
 #### Properties
 
--   `selectedDataset` **[string][57]** Default: `''`,
--   `dataType` **[string][57]** Default: `'csv'`,
--   `filtered` **[boolean][58]** Default: `true`,
--   `config` **[boolean][58]** deprecated
--   `data` **[boolean][58]** used in modal config export. Default: `false`
+-   `selectedDataset` **[string][97]** Default: `''`
+-   `dataType` **[string][97]** Default: `'csv'`
+-   `filtered` **[boolean][98]** Default: `true`
 
 ### DEFAULT_EXPORT_IMAGE
 
 Default image export config
 
-Type: [Object][55]
+Type: ExportImage
 
 #### Properties
 
--   `ratio` **[string][57]** Default: `'SCREEN'`,
--   `resolution` **[string][57]** Default: `'ONE_X'`,
--   `legend` **[boolean][58]** Default: `false`,
--   `imageDataUri` **[string][57]** Default: `''`,
--   `exporting` **[boolean][58]** Default: `false`
--   `error` **[boolean][58]** Default: `false`
+-   `ratio` **[string][97]** Default: `'SCREEN'`
+-   `resolution` **[string][97]** Default: `'ONE_X'`
+-   `legend` **[boolean][98]** Default: `false`
+-   `charts` **[boolean][98]** Default: `false`
+-   `transparentBackground` **[boolean][98]** Default: `false`
+-   `mapH` **[number][99]** Default: 0
+-   `mapW` **[number][99]** Default: 0
+-   `imageSize` **[Object][100]** Default: {zoomOffset: 0, scale: 1, imageW: 0, imageH: 0}
+-   `imageDataUri` **[string][97]** Default: `''`
+-   `exporting` **[boolean][98]** Default: `false`
+-   `error` **[boolean][98]** Default: `false`
+-   `escapeXhtmlForWebpack` **[boolean][98]** Default: from application config (auto-detected: `true` for webpack)
+-   `fileName` **[string][97]** Default: `''`
 
-### DEFAULT_MAP_CONTROLS_FEATURES
+### DEFAULT_EXPORT_VIDEO
+
+Default initial `exportVideo` settings
+
+Type: ExportVideo
+
+#### Properties
+
+-   `mediaType` **[string][97]** Default: `'webm-native'` (legacy WebM when unsupported)
+-   `cameraPreset` **[string][97]** Default: `'None'`
+-   `fileName` **[string][97]** Default: `'kepler.gl'`
+-   `resolution` **[string][97]** Default: `'1280x720'`
+-   `durationMs` **[number][99]** Default: `1000`
+
+### DEFAULT_MAP_CONTROLS
 
 A list of map control visibility and whether is it active.
 
-Type: [Object][55]
+Type: MapControls
 
 #### Properties
 
--   `visibleLayers` **[Object][55]** Default: `{show: true, active: false}`
--   `mapLegend` **[Object][55]** Default: `{show: true, active: false}`
--   `toggle3d` **[Object][55]** Default: `{show: true}`
--   `splitMap` **[Object][55]** Default: `{show: true}`
+-   `visibleLayers` **[Object][100]** Default: `{show: true, active: false}`
+-   `mapLegend` **[Object][100]** Default: `{show: true, active: false}`
+-   `toggle3d` **[Object][100]** Default: `{show: true}`
+-   `splitMap` **[Object][100]** Default: `{show: true}`
+-   `mapDraw` **[Object][100]** Default: `{show: true, active: false}`
+-   `mapLocale` **[Object][100]** Default: `{show: true, active: false}`
+-   `mapTheme` **[Object][100]** Default: `{show: true, active: false}`
+-   `viewportJson` **[Object][100]** Default: `{show: true, active: false}`
+-   `mapInfo` **[Object][100]** Default: `{show: true, active: true}`. `show` hides the on-map name and description.
 
 ### hideExportDropdownUpdater
 
 Hide side panel header dropdown, activated by clicking the share link on top of the side panel
 
--   **Action**: [`hideExportDropdown`][59]
+-   **Action**: [`hideExportDropdown`][101]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
+-   `state` **UiState** 
 
-Returns **[Object][55]** nextState
+Returns **UiState** 
 
 ### INITIAL_UI_STATE
 
 Default initial `uiState`
 
-Type: [Object][55]
+Type: UiState
 
 #### Properties
 
--   `readOnly` **[boolean][58]** Default: `false`
--   `activeSidePanel` **[string][57]** Default: `'layer'`
--   `currentModal` **([string][57] | null)** Default: `'addData'`
--   `datasetKeyToRemove` **([string][57] | null)** Default: `null`
--   `visibleDropdown` **([string][57] | null)** Default: `null`
--   `exportImage` **[Object][55]** Default: [`DEFAULT_EXPORT_IMAGE`][9]
--   `exportData` **[Object][55]** Default: [`DEFAULT_EXPORT_DATA`][7]
--   `mapControls` **[Object][55]** Default: [`DEFAULT_MAP_CONTROLS`][60]
--   `activeMapIndex` **[number][61]** defines which map the user clicked on. Default: 0
+-   `readOnly` **[boolean][98]** Default: `false`
+-   `activeSidePanel` **([string][97] | null)** Default: `'layer'`
+-   `currentModal` **([string][97] | null)** Default: `'addData'`
+-   `datasetKeyToRemove` **([string][97] | null)** Default: `null`
+-   `datasetToReplaceId` **([string][97] | null)** Default: `null`
+-   `visibleDropdown` **([string][97] | null)** Default: `null`
+-   `exportImage` **[Object][100]** Default: [`DEFAULT_EXPORT_IMAGE`][11]
+-   `exportData` **[Object][100]** Default: [`DEFAULT_EXPORT_DATA`][9]
+-   `exportMap` **[Object][100]** Default: [`DEFAULT_EXPORT_MAP`][89]
+-   `mapControls` **[Object][100]** Default: [`DEFAULT_MAP_CONTROLS`][15]
+-   `notifications` **[Array][102]** Default: `[]`
+-   `loadFiles` **[Object][100]** 
+-   `locale` **[string][97]** Default: `'en'`
+-   `theme` **[string][97]** Default: `'dark'`
+-   `isSidePanelCloseButtonVisible` **[boolean][98]** Default: `true`
 
 ### loadFilesErrUpdater
 
 Handles load file error and set fileLoading property to false
 
--   **Action**: [`loadFilesErr`][62]
+-   **Action**: [`loadFilesErr`][103]
 
 **Parameters**
 
--   `state`
--   `error` **[Object][55]**
-    -   `error.error`
+-   `state` **UiState** 
+-   `action` **LoadFilesErrUpdaterAction** 
+    -   `action.error`  
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ### loadFilesUpdater
 
 Fired when file loading begin
 
--   **Action**: [`loadFiles`][63]
+-   **Action**: [`loadFiles`][104]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
+-   `state` **UiState** `uiState`
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ### openDeleteModalUpdater
 
 Toggle active map control panel
 
--   **Action**: [`openDeleteModal`][64]
+-   **Action**: [`openDeleteModal`][105]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[string][57]** dataset id
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.OpenDeleteModalUpdaterAction** 
+    -   `action.payload`  dataset id
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
+
+### openReplaceDatasetModalUpdater
+
+Open the add-data modal so the next confirmed upload replaces one dataset.
+
+-   **Action**: [`openReplaceDatasetModal`][106]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.OpenReplaceDatasetModalUpdaterAction** 
+    -   `action.payload`  dataset id
+
+Returns **UiState** nextState
+
+### receiveMapConfigUpdater
+
+Merge received ui state config when loading a saved map
+
+-   **Action**: [`receiveMapConfig`][107]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **{type: any?, payload: ReceiveMapConfigPayload}** 
+    -   `action.payload`  saved map config `{mapStyle, visState, mapState, uiState}`
+    -   `action.payload.config`  
+
+Returns **UiState** nextState
 
 ### removeNotificationUpdater
 
 Remove a notification
 
--   **Action**: [`removeNotification`][65]
+-   **Action**: [`removeNotification`][108]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[String][57]** id of the notification to be removed
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.RemoveNotificationUpdaterAction** 
+    -   `action.payload`  id of the notification to be removed
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ### setExportDataTypeUpdater
 
 Set data format for exporting data
 
--   **Action**: [`setExportDataType`][66]
+-   **Action**: [`setExportDataType`][109]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[string][57]** one of `'text/csv'`
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportDataTypeUpdaterAction** 
+    -   `action.payload`  one of `'text/csv'`
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ### setExportDataUpdater
 
 Whether to including data in map config, toggle between `true` or `false`
 
--   **Action**: [`setExportData`][67]
+-   **Action**: [`setExportData`][110]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
+-   `state` **UiState** `uiState`
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ### setExportFilteredUpdater
 
 Whether to export filtered data, `true` or `false`
 
--   **Action**: [`setExportFiltered`][68]
+-   **Action**: [`setExportFiltered`][111]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[boolean][58]**
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportFilteredUpdaterAction** 
+    -   `action.payload`  
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
-### setExportImageDataUri
+### setExportImageDataUriUpdater
 
 Set `exportImage.setExportImageDataUri` to a image dataUri
 
--   **Action**: [`setExportImageDataUri`][69]
+-   **Action**: [`setExportImageDataUri`][112]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[string][57]** export image data uri
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportImageDataUriUpdaterAction** 
+    -   `action.payload`  export image data uri
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
-### setExportImageSetting
+### setExportImageErrorUpdater
 
-Set `exportImage.legend` to `true` or `false`
+Store the error of a failed image export
 
--   **Action**: [`setExportImageSetting`][70]
+-   **Action**: [`setExportImageError`][113]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `$1` **[Object][55]**
-    -   `$1.payload`
+-   `state` **UiState** 
+-   `$1` **UIStateActions.SetExportImageErrorUpdaterAction** 
+    -   `$1.payload`  
 
-Returns **[Object][55]** nextState
+Returns **UiState** 
+
+### setExportImageSettingUpdater
+
+Set `exportImage` options such as `legend` and `charts` to `true` or `false`
+
+-   **Action**: [`setExportImageSetting`][114]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `$1` **UIStateActions.SetExportImageSettingUpdaterAction** 
+    -   `$1.payload`  
+
+Returns **UiState** nextState
+
+### setExportIncludeLayerApiKeysUpdater
+
+Whether to keep layer access tokens in exported HTML and JSON maps.
+
+-   **Action**: [`setExportIncludeLayerApiKeys`][115]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportIncludeLayerApiKeysUpdaterAction** 
+    -   `action.payload`  include layer API keys
+
+Returns **UiState** nextState
+
+### setExportMapBrandingUpdater
+
+Set application branding overrides for exported maps.
+
+-   **Action**: [`setExportMapBranding`][116]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportMapBrandingUpdaterAction** 
+    -   `action.payload`  application name, website, icon, and/or name color overrides
+
+Returns **UiState** nextState
+
+### setExportMapFileNameUpdater
+
+Set the filename used when exporting an HTML or JSON map
+
+-   **Action**: [`setExportMapFileName`][117]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportMapFileNameUpdaterAction** 
+    -   `action.payload`  file name without extension
+
+Returns **UiState** nextState
+
+### setExportMapFormatUpdater
+
+Sets the export map format
+
+-   **Action**: [`setExportMapFormat`][118]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportMapFormatUpdaterAction** 
+    -   `action.payload`  format to use to export the map into
+
+Returns **UiState** nextState
+
+### setExportMapHTMLModeUpdater
+
+Set the export html map mode
+
+-   **Action**: [`setExportHTMLMapMode`][119]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportHTMLMapModeUpdaterAction** 
+    -   `action.payload`  to be set (available modes: EXPORT_HTML_MAP_MODES)
+
+Returns **UiState** nextState
 
 ### setExportSelectedDatasetUpdater
 
 Set selected dataset for export
 
--   **Action**: [`setExportSelectedDataset`][71]
+-   **Action**: [`setExportSelectedDataset`][120]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[string][57]** dataset id
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportSelectedDatasetUpdaterAction** 
+    -   `action.payload`  dataset id
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
+
+### setExportVideoSettingUpdater
+
+Set `exportVideo` settings: mediaType, cameraPreset, fileName, resolution, durationMs
+
+-   **Action**: [`setExportVideoSetting`][121]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetExportVideoSettingUpdaterAction** 
+    -   `action.payload`  new video export settings
+
+Returns **UiState** nextState
+
+### setLocaleUpdater
+
+Set the locale of the UI
+
+-   **Action**: [`setLocale`][122]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetLocaleUpdaterAction** 
+    -   `action.payload`  
+        -   `action.payload.locale`  locale
+    -   `action.payload.locale`  
+
+Returns **UiState** nextState
+
+### setMapControlSettingsUpdater
+
+Toggle map control settings
+
+-   **Action**: [`setMapControlSettings`][123]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.setMapControlSettingsUpdaterAction** action
+    -   `action.payload`  map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][15]
+    -   `action.payload.panelId`  
+    -   `action.payload.settings`  
+
+Returns **UiState** nextState
+
+### setMapControlVisibilityUpdater
+
+Toggle map control visibility
+
+-   **Action**: [`setMapControlVisibility`][124]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.setMapControlVisibilityUpdaterAction** action
+    -   `action.payload`  map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][15]
+    -   `action.payload.panelId`  
+    -   `action.payload.show`  
+
+Returns **UiState** nextState
+
+### setThemeUpdater
+
+Set the theme of the UI
+
+-   **Action**: [`setTheme`][125]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetThemeUpdaterAction** 
+    -   `action.payload`  
+        -   `action.payload.theme`  theme
+    -   `action.payload.theme`  
+
+Returns **UiState** nextState
+
+### showDatasetTableUpdater
+
+Toggle modal data
+
+-   **Action**: [`showDatasetTable`][126]
+
+**Parameters**
+
+-   `state` **UiState** 
+
+Returns **UiState** nextState
 
 ### showExportDropdownUpdater
 
 Hide and show side panel header dropdown, activated by clicking the share link on top of the side panel
 
--   **Action**: [`showExportDropdown`][72]
+-   **Action**: [`showExportDropdown`][127]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[string][57]** id of the dropdown
+-   `state` **UiState** 
+-   `action` **[Object][100]** 
+    -   `action.payload` **[string][97]** id of the dropdown
 
-Returns **[Object][55]** nextState
+Returns **UiState** 
 
-### startExportingImage
+### startExportingImageUpdater
 
-Set `exportImage.exporting` to `true`
+Start image exporting flow
 
--   **Action**: [`startExportingImage`][73]
+-   **Action**: [`startExportingImage`][128]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
+-   `state` **UiState** 
+-   `options` **{payload: Partial&lt;ExportImage>}** 
+    -   `options.payload`   (optional, default `{}`)
 
-Returns **[Object][55]** nextState
+Returns **UiState** 
 
 ### toggleMapControlUpdater
 
 Toggle active map control panel
 
--   **Action**: [`toggleMapControl`][74]
+-   **Action**: [`toggleMapControl`][129]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]** action
-    -   `action.payload` **[string][57]** map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][60]
-    -   `action.payload.panelId`
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.ToggleMapControlUpdaterAction** action
+    -   `action.payload`  map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][15]
+    -   `action.payload.panelId`  
     -   `action.payload.index`   (optional, default `0`)
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ### toggleModalUpdater
 
 Show and hide modal dialog
 
--   **Action**: [`toggleModal`][75]
+-   **Action**: [`toggleModal`][130]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **([string][57] | null)** id of modal to be shown, null to hide modals. One of:-   [`DATA_TABLE_ID`][76]
-        -   [`DELETE_DATA_ID`][77]
-        -   [`ADD_DATA_ID`][78]
-        -   [`EXPORT_IMAGE_ID`][79]
-        -   [`EXPORT_DATA_ID`][80]
-        -   [`ADD_MAP_STYLE_ID`][81]
+-   `state` **UiState** 
+-   `action` **[Object][100]** 
+    -   `action.payload` **([string][97] | null)** id of modal to be shown, null to hide modals. One of:-   [`DATA_TABLE_ID`][131]
+        -   [`DELETE_DATA_ID`][131]
+        -   [`ADD_DATA_ID`][131]
+        -   [`EXPORT_IMAGE_ID`][131]
+        -   [`EXPORT_DATA_ID`][131]
+        -   [`ADD_MAP_STYLE_ID`][131]
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
+
+### togglePanelListViewUpdater
+
+Toggle layer panel list view
+
+-   **Action**: [`togglePanelListView`][132]
+
+**Parameters**
+
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.TogglePanelListViewAction** 
+    -   `action.payload`  layer panel listView value. Can be 'list' or 'sortByDataset'
+    -   `action.payload.panelId`  
+    -   `action.payload.listView`  
+
+Returns **UiState** nextState
+
+### toggleSidePanelCloseButtonUpdater
+
+Toggle side panel close button on top left of the side panel
+
+-   **Action**: [`toggleSidePanelCloseButton`][133]
+
+**Parameters**
+
+-   `state` **UiState** 
+-   `$1` **UIStateActions.ToggleSidePanelCloseButtonUpdaterAction** 
+    -   `$1.payload.show`  
+
+Returns **UiState** 
 
 ### toggleSidePanelUpdater
 
 Toggle active side panel
 
--   **Action**: [`toggleSidePanel`][82]
+-   **Action**: [`toggleSidePanel`][134]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **([string][57] | null)** id of side panel to be shown, one of `layer`, `filter`, `interaction`, `map`. close side panel if `null`
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.ToggleSidePanelUpdaterAction** 
+    -   `action.payload`  id of side panel to be shown, one of `layer`, `filter`, `interaction`, `map`. close side panel if `null`
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ### toggleSplitMapUpdater
 
 Handles toggle map split and reset all map control index to 0
 
--   **Action**: [`toggleSplitMap`][83]
+-   **Action**: [`toggleSplitMap`][135]
 
 **Parameters**
 
--   `state`
+-   `state` **UiState** 
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 ## DEFAULT_EXPORT_HTML
 
-Type: [Object][55]
+Type: ExportHtml
 
 ### Properties
 
--   `exportMapboxAccessToken` **[string][57]** Default: null, this is used when we provide a default mapbox token for users to take advantage of
--   `userMapboxToken` **[string][57]** Default: '', mapbox token provided by user through input field
+-   `exportMapboxAccessToken` **([string][97] | null)** Default: null, this is used when we provide a default mapbox token for users to take advantage of
+-   `userMapboxToken` **[string][97]** Default: '', mapbox token provided by user through input field
+-   `mode` **[string][97]** Default: 'READ', read only or editable
+
+## DEFAULT_EXPORT_JSON
+
+Type: ExportJson
+
+### Properties
+
+-   `hasData` **[boolean][98]** Default: 'true'
+
+## DEFAULT_EXPORT_MAP
+
+Export Map Config
+
+Type: ExportMap
+
+### Properties
+
+-   `HTML` **[Object][100]** Default: 'DEFAULT_EXPORT_HTML'
+-   `JSON` **[Object][100]** Default: 'DEFAULT_EXPORT_JSON'
+-   `format` **[string][97]** Default: 'HTML'
+-   `fileName` **[string][97]** Default: `''`
+-   `includeLayerApiKeys` **[boolean][98]** Default: `false`
 
 ## setUserMapboxAccessTokenUpdater
 
 whether to export a mapbox access to HTML single page
 
--   **Action**: [`setUserMapboxAccessToken`][84]
+-   **Action**: [`setUserMapboxAccessToken`][136]
 
 **Parameters**
 
--   `state` **[Object][55]** `uiState`
--   `action` **[Object][55]**
-    -   `action.payload` **[string][57]**
+-   `state` **UiState** `uiState`
+-   `action` **UIStateActions.SetUserMapboxAccessTokenUpdaterAction** 
+    -   `action.payload`  
 
-Returns **[Object][55]** nextState
+Returns **UiState** nextState
 
 [1]: #uistateupdaters
 
@@ -425,162 +741,266 @@ Returns **[Object][55]** nextState
 
 [4]: #parameters
 
-[5]: #cleanupexportimage
+[5]: #cleanupexportimageupdater
 
 [6]: #parameters-1
 
-[7]: #default_export_data
+[7]: #controlcameratourupdater
 
-[8]: #properties
+[8]: #parameters-2
 
-[9]: #default_export_image
+[9]: #default_export_data
 
-[10]: #properties-1
+[10]: #properties
 
-[11]: #default_map_controls_features
+[11]: #default_export_image
 
-[12]: #properties-2
+[12]: #properties-1
 
-[13]: #hideexportdropdownupdater
+[13]: #default_export_video
 
-[14]: #parameters-2
+[14]: #properties-2
 
-[15]: #initial_ui_state
+[15]: #default_map_controls
 
 [16]: #properties-3
 
-[17]: #loadfileserrupdater
+[17]: #hideexportdropdownupdater
 
 [18]: #parameters-3
 
-[19]: #loadfilesupdater
+[19]: #initial_ui_state
 
-[20]: #parameters-4
+[20]: #properties-4
 
-[21]: #opendeletemodalupdater
+[21]: #loadfileserrupdater
 
-[22]: #parameters-5
+[22]: #parameters-4
 
-[23]: #removenotificationupdater
+[23]: #loadfilesupdater
 
-[24]: #parameters-6
+[24]: #parameters-5
 
-[25]: #setexportdatatypeupdater
+[25]: #opendeletemodalupdater
 
-[26]: #parameters-7
+[26]: #parameters-6
 
-[27]: #setexportdataupdater
+[27]: #openreplacedatasetmodalupdater
 
-[28]: #parameters-8
+[28]: #parameters-7
 
-[29]: #setexportfilteredupdater
+[29]: #receivemapconfigupdater
 
-[30]: #parameters-9
+[30]: #parameters-8
 
-[31]: #setexportimagedatauri
+[31]: #removenotificationupdater
 
-[32]: #parameters-10
+[32]: #parameters-9
 
-[33]: #setexportimagesetting
+[33]: #setexportdatatypeupdater
 
-[34]: #parameters-11
+[34]: #parameters-10
 
-[35]: #setexportselecteddatasetupdater
+[35]: #setexportdataupdater
 
-[36]: #parameters-12
+[36]: #parameters-11
 
-[37]: #showexportdropdownupdater
+[37]: #setexportfilteredupdater
 
-[38]: #parameters-13
+[38]: #parameters-12
 
-[39]: #startexportingimage
+[39]: #setexportimagedatauriupdater
 
-[40]: #parameters-14
+[40]: #parameters-13
 
-[41]: #togglemapcontrolupdater
+[41]: #setexportimageerrorupdater
 
-[42]: #parameters-15
+[42]: #parameters-14
 
-[43]: #togglemodalupdater
+[43]: #setexportimagesettingupdater
 
-[44]: #parameters-16
+[44]: #parameters-15
 
-[45]: #togglesidepanelupdater
+[45]: #setexportincludelayerapikeysupdater
 
-[46]: #parameters-17
+[46]: #parameters-16
 
-[47]: #togglesplitmapupdater
+[47]: #setexportmapbrandingupdater
 
-[48]: #parameters-18
+[48]: #parameters-17
 
-[49]: #default_export_html
+[49]: #setexportmapfilenameupdater
 
-[50]: #properties-4
+[50]: #parameters-18
 
-[51]: #setusermapboxaccesstokenupdater
+[51]: #setexportmapformatupdater
 
 [52]: #parameters-19
 
-[53]: ../advanced-usages/using-updaters.md
+[53]: #setexportmaphtmlmodeupdater
 
-[54]: ../actions/actions.md#addnotification
+[54]: #parameters-20
 
-[55]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+[55]: #setexportselecteddatasetupdater
 
-[56]: ../actions/actions.md#cleanupexportimage
+[56]: #parameters-21
 
-[57]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+[57]: #setexportvideosettingupdater
 
-[58]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
+[58]: #parameters-22
 
-[59]: ../actions/actions.md#hideexportdropdown
+[59]: #setlocaleupdater
 
-[60]: #default_map_controls
+[60]: #parameters-23
 
-[61]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
+[61]: #setmapcontrolsettingsupdater
 
-[62]: ../actions/actions.md#loadfileserr
+[62]: #parameters-24
 
-[63]: ../actions/actions.md#loadfiles
+[63]: #setmapcontrolvisibilityupdater
 
-[64]: ../actions/actions.md#opendeletemodal
+[64]: #parameters-25
 
-[65]: ../actions/actions.md#removenotification
+[65]: #setthemeupdater
 
-[66]: ../actions/actions.md#setexportdatatype
+[66]: #parameters-26
 
-[67]: ../actions/actions.md#setexportdata
+[67]: #showdatasettableupdater
 
-[68]: ../actions/actions.md#setexportfiltered
+[68]: #parameters-27
 
-[69]: ../actions/actions.md#setexportimagedatauri
+[69]: #showexportdropdownupdater
 
-[70]: ../actions/actions.md#setexportimagesetting
+[70]: #parameters-28
 
-[71]: ../actions/actions.md#setexportselecteddataset
+[71]: #startexportingimageupdater
 
-[72]: ../actions/actions.md#showexportdropdown
+[72]: #parameters-29
 
-[73]: ../actions/actions.md#startexportingimage
+[73]: #togglemapcontrolupdater
 
-[74]: ../actions/actions.md#togglemapcontrol
+[74]: #parameters-30
 
-[75]: ../actions/actions.md#togglemodal
+[75]: #togglemodalupdater
 
-[76]: ../../../src/constants/src/default-settings.ts
+[76]: #parameters-31
 
-[77]: ../../../src/constants/src/default-settings.ts
+[77]: #togglepanellistviewupdater
 
-[78]: ../../../src/constants/src/default-settings.ts
+[78]: #parameters-32
 
-[79]: ../../../src/constants/src/default-settings.ts
+[79]: #togglesidepanelclosebuttonupdater
 
-[80]: ../../../src/constants/src/default-settings.ts
+[80]: #parameters-33
 
-[81]: ../../../src/constants/src/default-settings.ts
+[81]: #togglesidepanelupdater
 
-[82]: ../actions/actions.md#togglesidepanel
+[82]: #parameters-34
 
-[83]: ../actions/actions.md#togglesplitmap
+[83]: #togglesplitmapupdater
 
-[84]: ../actions/actions.md#setusermapboxaccesstoken
+[84]: #parameters-35
+
+[85]: #default_export_html
+
+[86]: #properties-5
+
+[87]: #default_export_json
+
+[88]: #properties-6
+
+[89]: #default_export_map
+
+[90]: #properties-7
+
+[91]: #setusermapboxaccesstokenupdater
+
+[92]: #parameters-36
+
+[93]: ../advanced-usages/using-updaters.md
+
+[94]: ../actions/actions.md#addnotification
+
+[95]: ../actions/actions.md#cleanupexportimage
+
+[96]: ../actions/actions.md#controlcameratour
+
+[97]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+
+[98]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
+
+[99]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
+
+[100]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+
+[101]: ../actions/actions.md#hideexportdropdown
+
+[102]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+
+[103]: ../actions/actions.md#loadfileserr
+
+[104]: ../actions/actions.md#loadfiles
+
+[105]: ../actions/actions.md#opendeletemodal
+
+[106]: ../actions/actions.md#openreplacedatasetmodal
+
+[107]: ../actions/actions.md#receivemapconfig
+
+[108]: ../actions/actions.md#removenotification
+
+[109]: ../actions/actions.md#setexportdatatype
+
+[110]: ../actions/actions.md#setexportdata
+
+[111]: ../actions/actions.md#setexportfiltered
+
+[112]: ../actions/actions.md#setexportimagedatauri
+
+[113]: ../actions/actions.md#setexportimageerror
+
+[114]: ../actions/actions.md#setexportimagesetting
+
+[115]: ../actions/actions.md#setexportincludelayerapikeys
+
+[116]: ../actions/actions.md#setexportmapbranding
+
+[117]: ../actions/actions.md#setexportmapfilename
+
+[118]: ../actions/actions.md#setexportmapformat
+
+[119]: ../actions/actions.md#setexporthtmlmapmode
+
+[120]: ../actions/actions.md#setexportselecteddataset
+
+[121]: ../actions/actions.md#setexportvideosetting
+
+[122]: ../actions/actions.md#setlocale
+
+[123]: ../actions/actions.md#setmapcontrolsettings
+
+[124]: ../actions/actions.md#setmapcontrolvisibility
+
+[125]: ../actions/actions.md#settheme
+
+[126]: ../actions/actions.md#showdatasettable
+
+[127]: ../actions/actions.md#showexportdropdown
+
+[128]: ../actions/actions.md#startexportingimage
+
+[129]: ../actions/actions.md#togglemapcontrol
+
+[130]: ../actions/actions.md#togglemodal
+
+[131]: ../../../src/constants/src/default-settings.ts
+
+[132]: ../actions/actions.md#togglepanellistview
+
+[133]: ../actions/actions.md#togglesidepanelclosebutton
+
+[134]: ../actions/actions.md#togglesidepanel
+
+[135]: ../actions/actions.md#togglesplitmap
+
+[136]: ../actions/actions.md#setusermapboxaccesstoken
