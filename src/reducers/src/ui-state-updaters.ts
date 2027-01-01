@@ -471,6 +471,9 @@ export const MUTUALLY_EXCLUSIVE_MAP_CONTROLS: string[] = [
 // Tools that take clicks and drags on the map. Only one is on at a time.
 const MAP_TOOLS: string[] = [MAP_CONTROLS.mapDraw, MAP_CONTROLS.annotation];
 
+// Panels that open in the column on the right of the map. Only one is open at a time.
+const RIGHT_PANELS: string[] = [MAP_CONTROLS.annotation, MAP_CONTROLS.chart, MAP_CONTROLS.effect];
+
 /** The controls that turn off when `panelId` turns on. */
 function getControlsToDeactivate(panelId: string): string[] {
   if (MUTUALLY_EXCLUSIVE_MAP_CONTROLS.includes(panelId)) {
@@ -481,7 +484,17 @@ function getControlsToDeactivate(panelId: string): string[] {
     // The draw toolbar opens where the menus do.
     return [...MAP_TOOLS, ...MUTUALLY_EXCLUSIVE_MAP_CONTROLS];
   }
-  return MAP_TOOLS.includes(panelId) ? MAP_TOOLS : [];
+  return [MAP_TOOLS, RIGHT_PANELS].filter(group => group.includes(panelId)).flat();
+}
+
+/** Turn off the controls that can't stay on together with `panelId`. */
+function deactivateConflictingControls(mapControls: MapControls, panelId: string): MapControls {
+  return getControlsToDeactivate(panelId).reduce((controls, controlId) => {
+    const control = controls[controlId];
+    return controlId !== panelId && control?.active
+      ? {...controls, [controlId]: {...control, active: false}}
+      : controls;
+  }, mapControls);
 }
 
 /**
@@ -497,32 +510,19 @@ export const toggleMapControlUpdater = (
   state: UiState,
   {payload: {panelId, index = 0}}: UIStateActions.ToggleMapControlUpdaterAction
 ): UiState => {
-  let updatedState = state;
-
-  // Menus never overlap on screen, and two tools never take the same map clicks.
-  const isOpening = !updatedState.mapControls[panelId]?.active;
-  const controlsToDeactivate = isOpening ? getControlsToDeactivate(panelId) : [];
-  if (controlsToDeactivate.length) {
-    const nextMapControls = {...updatedState.mapControls};
-    let didDeactivate = false;
-    controlsToDeactivate.forEach(controlId => {
-      if (controlId !== panelId && nextMapControls[controlId]?.active) {
-        nextMapControls[controlId] = {...nextMapControls[controlId], active: false};
-        didDeactivate = true;
-      }
-    });
-    if (didDeactivate) {
-      updatedState = {...updatedState, mapControls: nextMapControls};
-    }
-  }
+  const isOpening = !state.mapControls[panelId]?.active;
+  // Menus and panels never overlap on screen, and two tools never take the same map clicks.
+  const mapControls = isOpening
+    ? deactivateConflictingControls(state.mapControls, panelId)
+    : state.mapControls;
 
   return {
-    ...updatedState,
+    ...state,
     mapControls: {
-      ...updatedState.mapControls,
+      ...mapControls,
       [panelId]: {
-        ...(updatedState.mapControls[panelId] as MapControlItem),
-        active: !updatedState.mapControls[panelId]?.active,
+        ...(mapControls[panelId] as MapControlItem),
+        active: isOpening,
         activeMapIndex: index
       }
     }
@@ -1234,7 +1234,7 @@ export const receiveMapConfigUpdater = (
     newState = {
       ...newState,
       mapControls: {
-        ...newState.mapControls,
+        ...deactivateConflictingControls(newState.mapControls, MAP_CONTROLS.chart),
         chart: {
           show: true,
           ...currentChart,

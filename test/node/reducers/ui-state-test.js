@@ -272,6 +272,50 @@ test('#uiStateReducer -> TOGGLE_MAP_CONTROL -> one tool and one menu at a time',
   t.end();
 });
 
+test('#uiStateReducer -> TOGGLE_MAP_CONTROL -> one right panel at a time', t => {
+  const panels = ['annotation', 'chart', 'effect'];
+  const toggleAll = (...toggled) =>
+    toggled.reduce((state, panelId) => reducer(state, toggleMapControl(panelId)), INITIAL_UI_STATE);
+  const active = ({mapControls}, controls = [...panels, 'mapDraw', 'mapLegend']) =>
+    controls.filter(id => mapControls[id].active);
+
+  panels.forEach(open => {
+    panels
+      .filter(next => next !== open)
+      .forEach(next => {
+        t.deepEqual(active(toggleAll(open, next)), [next], `${next} replaces ${open}`);
+        t.deepEqual(active(toggleAll(open, next, next)), [], `closing ${next} opens nothing`);
+      });
+    t.deepEqual(
+      active(toggleAll(open, 'mapLegend')),
+      [open, 'mapLegend'],
+      `the legend opens next to ${open}`
+    );
+  });
+  ['chart', 'effect'].forEach(panel => {
+    t.deepEqual(active(toggleAll('mapDraw', panel)), [panel, 'mapDraw'], `${panel} keeps draw on`);
+    t.deepEqual(
+      active(toggleAll(panel, 'mapDraw')),
+      [panel, 'mapDraw'],
+      `draw keeps ${panel} open`
+    );
+  });
+
+  t.end();
+});
+
+test('#uiStateReducer -> RECEIVE_MAP_CONFIG -> a saved charts panel replaces the open panel', t => {
+  const openEffects = reducer(INITIAL_UI_STATE, toggleMapControl('effect'));
+  const load = active =>
+    reducer(openEffects, receiveMapConfig({uiState: {mapControls: {chart: {active}}}})).mapControls;
+
+  t.equal(load(true).chart.active, true, 'should open the saved charts panel');
+  t.equal(load(true).effect.active, false, 'should close the effects panel');
+  t.equal(load(false).effect.active, true, 'should keep effects open without a saved charts panel');
+
+  t.end();
+});
+
 test('#uiStateReducer -> SET_MAP_CONTROL_VISIBILITY', t => {
   const newReducer = reducer(INITIAL_UI_STATE, setMapControlVisibility('mapLegend', false));
 

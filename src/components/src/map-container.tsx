@@ -534,11 +534,13 @@ export default function MapContainerFactory(
       } else if (prevState.rulerDraft && !this.state.rulerDraft) {
         releaseRulerDraft(this._cancelRulerDraft);
       }
-      // Draw on Map's editor takes the clicks that would place ruler points.
+      // Draw on Map's editor takes the clicks that would place ruler points, and closing
+      // the annotations panel, directly or by opening another one, ends measuring.
+      const {mapControls} = this.props;
       if (
         this.state.rulerDraft &&
-        !prevProps.mapControls?.mapDraw?.active &&
-        this.props.mapControls?.mapDraw?.active
+        ((!prevProps.mapControls?.mapDraw?.active && mapControls?.mapDraw?.active) ||
+          (prevProps.mapControls?.annotation?.active && !mapControls?.annotation?.active))
       ) {
         this._cancelRulerDraft();
       }

@@ -19,7 +19,7 @@ Annotations add text, points, arrows, circles, and rulers to your map. You can k
 
 Click the **Annotations** button in the map controls. Its tooltip reads **Show annotations** when the panel is closed.
 
-Keep the panel open to edit annotations. Closing it hides editing handles while leaving visible annotations on the map.
+Keep the panel open to edit annotations. Closing it hides editing handles while leaving visible annotations on the map. The annotations, charts, and effects panels open one at a time, so opening another one closes it. Pinned charts stay visible.
 
 In **Dual Map**, **Add** creates an annotation at the center of the left map. In **Swipe Compare**, it places the annotation on visible map surface in the left pane, or in the right pane if only that pane shows map surface. In the annotation’s settings, choose **Both**, **Left**, or **Right** from **Map pane**. **Both** shows the same annotation in each pane. Editing it in either pane updates both views. Older kepler.gl versions display shared annotations on the left.
 
