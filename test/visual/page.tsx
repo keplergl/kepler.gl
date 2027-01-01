@@ -147,6 +147,13 @@ async function loadScene(variants: Variant[]) {
     store.dispatch(wrapTo(getMapId(index), updateMap(getMapState(variant))))
   );
   for (let i = 0; i < 3; i++) await nextFrame();
+  while (!variants.every((_, index) => decks[index]?.layerManager)) await nextFrame();
+  variants.forEach(({timeSeconds}, index) => {
+    if (timeSeconds === undefined) return;
+    const {timeline} = decks[index].layerManager.context;
+    timeline.pause();
+    timeline.setTime(timeSeconds * 1000);
+  });
   variants.forEach(loadVariant);
 }
 

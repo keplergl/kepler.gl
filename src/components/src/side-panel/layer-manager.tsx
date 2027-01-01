@@ -210,6 +210,7 @@ function LayerManagerFactory(
     const enableA5Layer = getApplicationConfig().enableA5Layer;
     const enableGeohashLayer = getApplicationConfig().enableGeohashLayer;
     const enableFlowFieldLayer = getApplicationConfig().enableFlowFieldLayer;
+    const enableEmitterLayer = getApplicationConfig().enableEmitterLayer;
     const enableContourLayer = getApplicationConfig().enableContourLayer;
     const enableVoronoiLayer = getApplicationConfig().enableVoronoiLayer;
     const enableDonutLayer = getApplicationConfig().enableDonutLayer;
@@ -246,6 +247,10 @@ function LayerManagerFactory(
         const {flowField: _flowField, ...rest} = filteredClasses;
         filteredClasses = rest as LayerClassesType;
       }
+      if (!enableEmitterLayer) {
+        const {emitter: _emitter, ...rest} = filteredClasses;
+        filteredClasses = rest as LayerClassesType;
+      }
       if (!enableContourLayer) {
         const {contour: _contour, ...rest} = filteredClasses;
         filteredClasses = rest as LayerClassesType;
@@ -271,6 +276,7 @@ function LayerManagerFactory(
       enableA5Layer,
       enableGeohashLayer,
       enableFlowFieldLayer,
+      enableEmitterLayer,
       enableContourLayer,
       enableVoronoiLayer,
       enableDonutLayer,

@@ -2541,6 +2541,106 @@ test('Components -> LayerConfigurator -> getLayerFields', t => {
   t.end();
 });
 
+test('Components -> LayerConfigurator -> Emitter swaps constant sliders for ranges by field', t => {
+  const renderEmitter = config => {
+    const layer = new LayerClasses.emitter({id: 'emitter', dataId: testCsvDataId});
+    layer.updateLayerConfig(config);
+    return renderWithTheme(
+      <IntlWrapper>
+        <LayerConfigurator {...defaultProps} layer={layer} />
+      </IntlWrapper>
+    );
+  };
+  const constant = renderEmitter({});
+  try {
+    const labels = within(constant.container);
+    t.ok(labels.getByText('Height (m)'), 'offers one height for all vents');
+    t.ok(labels.getByText('Direction (From)'), 'offers wind settings');
+    t.notOk(labels.queryByText('Height Range (m)'), 'hides the unused range');
+  } finally {
+    constant.unmount();
+  }
+  const field = defaultProps.datasets[testCsvDataId].fields.find(({type}) => type === 'real');
+  const byField = renderEmitter({heightField: field});
+  try {
+    const labels = within(byField.container);
+    t.ok(labels.getByText('Height Range (m)'), 'offers the range once a field is chosen');
+    t.notOk(labels.queryByText('Height (m)'), 'hides the constant that no longer applies');
+  } finally {
+    byField.unmount();
+    t.end();
+  }
+});
+
+test('Components -> LayerConfigurator -> Emitter effect sets the parts and color together', t => {
+  const update = sinon.spy();
+  const layer = new LayerClasses.emitter({id: 'emitter', dataId: testCsvDataId});
+  const {container, unmount} = renderWithTheme(
+    <IntlWrapper>
+      <LayerConfigurator {...defaultProps} layer={layer} updateLayerConfig={update} />
+    </IntlWrapper>
+  );
+  try {
+    const panel = within(container);
+    t.ok(panel.getByText('Lava'), 'names the parts of the current effect');
+    fireEvent.click(panel.getByText('Volcano'));
+    fireEvent.click(within(document.body).getByText('Fountain'));
+    t.equal(update.callCount, 1, 'applies the choice as one change');
+    const change = update.firstCall.args[0];
+    t.equal(change.visConfig.effect, 'fountain', 'selects the effect');
+    t.notDeepEqual(change.color, layer.config.color, 'suggests a matching color');
+  } finally {
+    unmount();
+    t.end();
+  }
+});
+
+test('Components -> LayerConfigurator -> Emitter offers the dimensions of each effect', t => {
+  const update = sinon.spy();
+  const renderEffect = effect => {
+    const layer = new LayerClasses.emitter({id: 'emitter', dataId: testCsvDataId});
+    layer.updateLayerVisConfig({effect});
+    return renderWithTheme(
+      <IntlWrapper>
+        <LayerConfigurator {...defaultProps} layer={layer} updateLayerConfig={update} />
+      </IntlWrapper>
+    );
+  };
+  const volcano = renderEffect('volcano');
+  try {
+    const panel = within(volcano.container);
+    t.notOk(panel.queryByText('Width (m)'), 'hides the width of a volcano');
+    t.ok(panel.getByText('altitude'), 'keeps the altitude column');
+    t.notOk(panel.queryByText('facing'), 'does not list the facing column with the position');
+  } finally {
+    volcano.unmount();
+  }
+  const waterfall = renderEffect('waterfall');
+  try {
+    const panel = within(waterfall.container);
+    t.ok(panel.getByText('Width (m)'), 'offers a width');
+    const section = panel.getByText('Width column (m)').closest('.side-panel-section');
+    fireEvent.click(within(section).getByText('Select a field'));
+    fireEvent.click(within(document.body).getAllByText('gps_data.lat').pop());
+    t.equal(
+      update.lastCall.args[0].columns.width.value,
+      'gps_data.lat',
+      'assigns the chosen column'
+    );
+  } finally {
+    waterfall.unmount();
+  }
+  const rain = renderEffect('rain');
+  try {
+    const panel = within(rain.container);
+    t.ok(panel.getByText('Diameter (m)'), 'offers a diameter for a rain cloud');
+    t.notOk(panel.queryByText('Facing'), 'a round cloud faces nowhere');
+  } finally {
+    rain.unmount();
+    t.end();
+  }
+});
+
 test('Components -> Flow Field optional models use the shared model controls', t => {
   const update = sinon.spy();
   function Editor() {

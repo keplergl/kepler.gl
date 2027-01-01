@@ -13,7 +13,12 @@ import {
   MapSplitMode
 } from '@kepler.gl/constants';
 import {getLayerBlendingParameters, getBaseMapLibrary} from '@kepler.gl/utils';
-import {getGlobeBaseLayers, getGlobeTopLayers, KeplerGlobeView} from '@kepler.gl/deckgl-layers';
+import {
+  addGlobeTopLayers,
+  getGlobeBaseLayers,
+  getGlobeTopLayers,
+  KeplerGlobeView
+} from '@kepler.gl/deckgl-layers';
 import {computeDeckLayers} from '@kepler.gl/reducers';
 import {isMapboxURL, transformMapboxUrl} from 'maplibregl-mapbox-request-transformer';
 import {point} from '@turf/helpers';
@@ -333,8 +338,10 @@ export function getHubbleDeckGlProps(
     }),
     layers: [
       ...globeBaseLayers,
-      ...scaleGlobeExportTileLayers(dataLayers, keplerState.mapState.zoomOffset || 0),
-      ...globeTopLayers
+      ...addGlobeTopLayers(
+        scaleGlobeExportTileLayers(dataLayers, keplerState.mapState.zoomOffset || 0),
+        globeTopLayers
+      )
     ]
   };
 }
@@ -451,8 +458,10 @@ export function getGlobeExportLayers(
   );
   return [
     ...globeBaseLayers,
-    ...scaleGlobeExportTileLayers(dataLayers, frameState.mapState.zoomOffset || 0),
-    ...globeTopLayers
+    ...addGlobeTopLayers(
+      scaleGlobeExportTileLayers(dataLayers, frameState.mapState.zoomOffset || 0),
+      globeTopLayers
+    )
   ];
 }
 

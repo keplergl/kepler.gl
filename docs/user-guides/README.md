@@ -26,6 +26,7 @@ This guide will teach you how to perform data analysis in Kepler.gl by adding da
 #### [Layers](./c-types-of-layers/README.md)
 
 * [Point](./c-types-of-layers/a-point.md)
+* [Particle Emitter](./c-types-of-layers/v-emitter.md)
 * [Arc](./c-types-of-layers/b-arc.md)
 * [Line](./c-types-of-layers/c-line.md)
 * [Grid](./c-types-of-layers/d-grid.md)

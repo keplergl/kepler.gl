@@ -89,6 +89,12 @@ const withEmptyValues = ({fields, rows}: SceneData): SceneData => ({
 export const fewPointsWithEmptyValues = withEmptyValues(fewPoints);
 export const globePointsWithEmptyValues = withEmptyValues(globePoints);
 
+// Three places next to each other, so that a layer for each of them fits on one map.
+export const threePlaces: SceneData = {
+  fields: [0, 1, 2].flatMap(i => [field(`lat${i}`, 'real'), field(`lng${i}`, 'real')]),
+  rows: [[-1, 0, 1].flatMap(i => [CENTER.latitude - 0.04, CENTER.longitude + i * 0.045])]
+};
+
 // Routes between a few shared stops, so that the flow layer can add them up.
 export const flows: SceneData = (() => {
   const random = createRandom(5);

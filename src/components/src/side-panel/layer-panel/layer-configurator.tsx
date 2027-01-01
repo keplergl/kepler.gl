@@ -696,19 +696,24 @@ export const getLayerChannelConfigProps = (props: LayerConfiguratorProps) => ({
 const CONTOUR_WEIGHT_COLUMN = 'value';
 const FLOW_COUNT_COLUMN = 'count';
 // These optional columns have their own picker in the layer's visual settings.
-const VISUAL_CONFIG_COLUMNS = new Map<string | null, string>([
-  [LAYER_TYPES.contour, CONTOUR_WEIGHT_COLUMN],
-  [LAYER_TYPES.flow, FLOW_COUNT_COLUMN]
+const VISUAL_CONFIG_COLUMNS = new Map<string | null, string[]>([
+  [LAYER_TYPES.contour, [CONTOUR_WEIGHT_COLUMN]],
+  [LAYER_TYPES.flow, [FLOW_COUNT_COLUMN]],
+  [LAYER_TYPES.emitter, ['width', 'facing']]
 ]);
 
-function getSourceColumnModes({type, supportedColumnModes}: Layer) {
-  const visualColumn = VISUAL_CONFIG_COLUMNS.get(type);
-  if (!supportedColumnModes || !visualColumn) {
+function getSourceColumnModes(layer: Layer) {
+  const {supportedColumnModes, requiredLayerColumns, optionalColumns} = layer;
+  const visualColumns = VISUAL_CONFIG_COLUMNS.get(layer.type);
+  if (!visualColumns) {
     return supportedColumnModes;
   }
-  return supportedColumnModes.map(mode => ({
+  const modes = supportedColumnModes || [
+    {key: 'default', label: '', requiredColumns: requiredLayerColumns, optionalColumns}
+  ];
+  return modes.map(mode => ({
     ...mode,
-    optionalColumns: mode.optionalColumns?.filter(key => key !== visualColumn)
+    optionalColumns: mode.optionalColumns?.filter(key => !visualColumns.includes(key))
   }));
 }
 
@@ -3120,6 +3125,124 @@ export default function LayerConfiguratorFactory(
               </ContourOutlineColorRow>
               <VisConfigSlider {...settings.thickness} {...visConfiguratorProps} />
             </div>
+          </LayerConfigGroup>
+        </StyledLayerVisualConfigurator>
+      );
+    }
+
+    _renderEmitterLayerConfig({
+      layer,
+      visConfiguratorProps,
+      layerConfiguratorProps,
+      layerChannelConfigProps
+    }) {
+      const {visConfigSettings: settings, visualChannels, config} = layer;
+      const effectOptions = (settings.effect.options || []).map(id => ({
+        id,
+        label: <FormattedMessage id={`layerVisConfigs.emitter.effects.${id}`} />
+      }));
+      return (
+        <StyledLayerVisualConfigurator>
+          <LayerConfigGroup label={settings.effect.label}>
+            <SidePanelSection>
+              <ItemSelector
+                selectedItems={effectOptions.find(({id}) => id === config.visConfig.effect)}
+                options={effectOptions}
+                displayOption="label"
+                getOptionValue="id"
+                multiSelect={false}
+                searchable={false}
+                onChange={effect => layerConfiguratorProps.onChange(layer.getEffectConfig(effect))}
+              />
+            </SidePanelSection>
+            <VisConfigSlider {...settings.opacity} {...visConfiguratorProps} />
+          </LayerConfigGroup>
+          {layer.effectParts.map(({label, property}, index) => (
+            <LayerConfigGroup
+              key={label}
+              label={label}
+              property={property}
+              {...visConfiguratorProps}
+            >
+              {/* The first part is the one that takes the layer color. */}
+              {index === 0 ? <LayerColorSelector {...layerConfiguratorProps} /> : null}
+            </LayerConfigGroup>
+          ))}
+          <LayerConfigGroup label="layerVisConfigs.height">
+            {config.heightField ? (
+              <VisConfigSlider {...settings.emissionHeightRange} {...visConfiguratorProps} />
+            ) : (
+              <VisConfigSlider {...settings.emissionHeight} {...visConfiguratorProps} />
+            )}
+            <ChannelByValueSelector channel={visualChannels.height} {...layerChannelConfigProps} />
+          </LayerConfigGroup>
+          {layer.usesWidth ? (
+            <LayerConfigGroup label={`layerVisConfigs.emitter.effects.${config.visConfig.effect}`}>
+              {[
+                {
+                  setting: settings.sourceWidth,
+                  column: 'width',
+                  name: layer.usesFacing ? 'width' : 'diameter'
+                },
+                ...(layer.usesFacing
+                  ? [{setting: settings.sourceFacing, column: 'facing', name: 'facing'}]
+                  : [])
+              ].map(({setting, column, name}) => (
+                <div key={column}>
+                  <VisConfigSlider
+                    {...setting}
+                    {...visConfiguratorProps}
+                    label={`layerVisConfigs.emitter.${name}`}
+                  />
+                  <SidePanelSection>
+                    <PanelLabelWrapper>
+                      <PanelLabel>
+                        <FormattedMessage id={`layerVisConfigs.emitter.${name}Column`} />
+                      </PanelLabel>
+                      <InfoHelper
+                        description="layerVisConfigs.emitter.columnDescription"
+                        id={`${layer.id}-${column}-column`}
+                      />
+                    </PanelLabelWrapper>
+                    <FieldSelector
+                      fields={layerConfiguratorProps.fields}
+                      filterFieldTypes={['integer', 'real']}
+                      value={config.columns[column]?.value}
+                      erasable
+                      onSelect={field =>
+                        layerConfiguratorProps.onChange({
+                          columns: layer.assignColumn(column, field)
+                        })
+                      }
+                    />
+                  </SidePanelSection>
+                </div>
+              ))}
+            </LayerConfigGroup>
+          ) : null}
+          <LayerConfigGroup label="layerVisConfigs.emitter.emission">
+            {config.intensityField ? (
+              <VisConfigSlider {...settings.emissionIntensityRange} {...visConfiguratorProps} />
+            ) : (
+              <VisConfigSlider {...settings.emissionIntensity} {...visConfiguratorProps} />
+            )}
+            <ChannelByValueSelector
+              channel={visualChannels.intensity}
+              {...layerChannelConfigProps}
+            />
+            <VisConfigSlider {...settings.particlesPerEmitter} {...visConfiguratorProps} />
+          </LayerConfigGroup>
+          <LayerConfigGroup label="layerVisConfigs.emitter.wind">
+            <VisConfigSlider
+              {...settings.windDirection}
+              {...visConfiguratorProps}
+              disabled={!layer.usesWind}
+            />
+            <VisConfigSlider
+              {...settings.windStrength}
+              {...visConfiguratorProps}
+              disabled={!layer.usesWind}
+            />
           </LayerConfigGroup>
         </StyledLayerVisualConfigurator>
       );

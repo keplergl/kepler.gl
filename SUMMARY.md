@@ -15,6 +15,7 @@
     * [Layers](docs/user-guides/c-types-of-layers/README.md)
       * [Point](docs/user-guides/c-types-of-layers/a-point.md)
       * [Voronoi Mosaic](docs/user-guides/c-types-of-layers/t-voronoi.md)
+      * [Particle Emitter](docs/user-guides/c-types-of-layers/v-emitter.md)
       * [S2 Layer](docs/user-guides/c-types-of-layers/l-s2.md)
       * [A5 Layer](docs/user-guides/c-types-of-layers/q-a5.md)
       * [GeoHash Layer](docs/user-guides/c-types-of-layers/r-geohash.md)

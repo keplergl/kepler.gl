@@ -23,6 +23,7 @@ import {
   points,
   polygons,
   s2Cells,
+  threePlaces,
   trips,
   windGrid
 } from './fixtures';
@@ -57,6 +58,8 @@ export type Variant = {
   filters?: SceneFilter[];
   mapState?: Record<string, unknown>;
   visState?: Record<string, unknown>;
+  /** Stops the animation clock of deck.gl at this time, for layers that never stop moving. */
+  timeSeconds?: number;
 };
 
 const COLOR_RANGE = {
@@ -329,7 +332,28 @@ const globeEditor = {
   }))
 };
 
+/** One map with an emitter layer for each effect, from left to right. */
+const createEmitterVariant = (
+  label: string,
+  timeSeconds: number,
+  effects: Record<string, Record<string, unknown>>
+): Variant => ({
+  label,
+  data: threePlaces,
+  mapState: {pitch: 60, dragRotate: true},
+  timeSeconds,
+  layers: Object.entries(effects).map(([effect, {color, ...visConfig}], i) => ({
+    type: 'emitter',
+    columns: {lat: `lat${i}`, lng: `lng${i}`},
+    visConfig: {effect, emissionHeight: 4000, windStrength: 0.2, ...visConfig},
+    config: {color: color ?? [205, 198, 194]}
+  }))
+});
+
 /**
+ * The scenes are also built with the library of the base commit, so they cannot import anything
+ * that a pull request adds to it.
+ *
  * One screenshot per key, one map per variant. Each map can take two WebGL contexts and
  * Chrome keeps 16 per page, so a scene can have up to 6 variants.
  */
@@ -668,6 +692,61 @@ export const createScenes = (): Record<string, Variant[]> => ({
       }
     }
   ),
+  // Every effect of the emitter layer.
+  emitter: [
+    createEmitterVariant('volcano, wildfire, factory stack', 100, {
+      volcano: {},
+      wildfire: {},
+      stack: {}
+    }),
+    createEmitterVariant('geyser, fountain, waterfall', 100, {
+      geyser: {},
+      fountain: {color: [176, 216, 240]},
+      waterfall: {color: [214, 232, 243], sourceWidth: 2500}
+    }),
+    // Lightning is only visible for a moment.
+    createEmitterVariant('rain, thunderstorm, lightning', 100, {
+      rain: {sourceWidth: 3500},
+      thunderstorm: {color: [122, 128, 142], sourceWidth: 3500},
+      lightning: {color: [110, 145, 255]}
+    }),
+    createEmitterVariant('polar lights, tornado, dust storm', 100, {
+      aurora: {color: [70, 255, 150], emissionHeight: 2000, sourceWidth: 2500},
+      tornado: {},
+      dustStorm: {color: [206, 160, 106], emissionHeight: 2000, sourceWidth: 3000}
+    }),
+    ...createVariants(
+      'emitter',
+      {data: fewPoints, columns: LAT_LNG, config: {color: [205, 198, 194]}},
+      {
+        'overlapping, height by value': {
+          visConfig: {emissionHeightRange: [500, 4000]},
+          channels: {heightField: VALUE, heightScale: 'linear'},
+          mapState: TILTED,
+          timeSeconds: 100
+        },
+        // A cloud in space, across the night side and the edge of the planet.
+        'above the globe and its shading': {
+          data: threePlaces,
+          columns: {lat: 'lat1', lng: 'lng1'},
+          visConfig: {
+            effect: 'rain',
+            emissionHeight: 3500000,
+            sourceWidth: 3000000,
+            windStrength: 0
+          },
+          // The sun stays at a fixed place.
+          mapState: {
+            ...createGlobe({azimuth: true, azimuthAngle: 45}),
+            longitude: -150,
+            latitude: 32,
+            zoom: 1
+          },
+          timeSeconds: 100
+        }
+      }
+    )
+  ],
   bitmap: createVariants(
     'bitmap',
     {

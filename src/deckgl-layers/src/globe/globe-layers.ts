@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {COORDINATE_SYSTEM, Layer} from '@deck.gl/core';
+import {COORDINATE_SYSTEM, Layer, LayersList} from '@deck.gl/core';
 import {SolidPolygonLayer, BitmapLayer} from '@deck.gl/layers';
 import {TileLayer, MVTLayer} from '@deck.gl/geo-layers';
 
 import type {Globe} from '@kepler.gl/constants';
 import type {RGBColor} from '@kepler.gl/types';
 
+import EmitterLayer from '../emitter-layer/emitter-layer';
 import {
+  AtmosphereLayerRealistic,
   getGlobeAtmosphereLayer,
   getGlobeAtmosphereSkyLayer,
   getGlobeHugeHaloLayer
@@ -714,3 +716,24 @@ export const getGlobeTopLayers = ({globe, zoom}: {globe: Globe; zoom?: number}):
     Boolean
   ) as Layer[];
 };
+
+function isDayNightShading(layer: Layer): boolean {
+  if (!(layer instanceof AtmosphereLayerRealistic)) return false;
+  const {config, zoomFade} = layer.props;
+  return config.terminator && zoomFade > 0;
+}
+
+/**
+ * Adds the top layers of the globe to the layers of the map. The day/night shading is painted over
+ * the whole disk of the planet, whatever is in front of it, so emitters are drawn after it: they can
+ * reach far into space, and a dark edge would cut through them there. The shading fades out before
+ * emitters of a realistic height become visible. Without it, the order of the layers is kept.
+ */
+export function addGlobeTopLayers(layers: LayersList, topLayers: Layer[]): LayersList {
+  if (!topLayers.some(isDayNightShading)) {
+    return [...layers, ...topLayers];
+  }
+  const flat = (layers as Layer[]).flat(Infinity);
+  const isEmitter = (layer: Layer) => layer instanceof EmitterLayer;
+  return [...flat.filter(layer => !isEmitter(layer)), ...topLayers, ...flat.filter(isEmitter)];
+}

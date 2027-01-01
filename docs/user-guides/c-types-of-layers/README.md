@@ -16,6 +16,11 @@ Point layers draw points for a given event or object based on its location - lat
 Color cells by an attribute to compare stores, stations, sensors, and facilities. Cell
 boundaries follow the point distribution; they do not represent travel-time catchments.
 
+## Particle Emitter
+
+[Particle Emitter](v-emitter.md) draws an animated effect at each point, such as a volcano, wildfire,
+waterfall, thunderstorm, tornado, or polar lights. Its height and intensity can follow data attributes.
+
 ## Arc
 
 ![Arc layer](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/c-arc-layer.png 'Arc layer')

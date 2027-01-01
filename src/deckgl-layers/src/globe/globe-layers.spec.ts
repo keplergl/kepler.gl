@@ -4,13 +4,16 @@
 import {TileLayer, MVTLayer} from '@deck.gl/geo-layers';
 import {ScatterplotLayer} from '@deck.gl/layers';
 import {DEFAULT_GLOBE_CONFIG} from '@kepler.gl/constants';
+import EmitterLayer from '../emitter-layer/emitter-layer';
 import {
+  addGlobeTopLayers,
   DEFAULT_BASEMAP_COLOR,
   getBasemapColors,
   getBasemapColorsForStyle,
   getGlobeBaseLayers,
   getGlobeBasemapAttributions,
   getGlobeClearColor,
+  getGlobeTopLayers,
   resolveGlobeBasemapProvider
 } from './globe-layers';
 import {KeplerGlobeView} from './globe-view';
@@ -213,5 +216,39 @@ describe('globe basemap adapter', () => {
     expect(getBasemapColorsForStyle('light')).not.toEqual(defaults);
     expect(getGlobeClearColor([0, 0, 0])).toEqual([0, 0, 0, 255]);
     expect(getGlobeClearColor()).toHaveLength(4);
+  });
+});
+
+describe('globe top layers', () => {
+  const below = new ScatterplotLayer({id: 'below'});
+  const emitter = new EmitterLayer({id: 'emitter'});
+  const above = new ScatterplotLayer({id: 'above'});
+  const getOrder = (layers: any[], config = {}, zoom = 2) =>
+    addGlobeTopLayers(
+      layers,
+      getGlobeTopLayers({
+        globe: {enabled: true, config: {...DEFAULT_GLOBE_CONFIG, ...config}},
+        zoom
+      })
+    ).map((layer: any) => layer?.id);
+
+  test('draws emitters after the day/night shading and everything else before it', () => {
+    const expected = ['below', 'above', 'atmosphere', 'emitter'];
+    expect(getOrder([below, emitter, above])).toEqual(expected);
+    // Layers can be nested, and leave gaps where they have nothing to draw.
+    expect(getOrder([[below, null], [[emitter]], above]).filter(Boolean)).toEqual(expected);
+  });
+
+  test('keeps the order of the layers where there is no shading', () => {
+    const expected = ['below', 'emitter', 'above', 'atmosphere'];
+    expect(getOrder([below, emitter, above], {terminator: false})).toEqual(expected);
+    // The shading has faded out.
+    expect(getOrder([below, emitter, above], {}, 8)).toEqual(expected);
+    expect(getOrder([below, emitter, above], {atmosphere: false})).toEqual([
+      'below',
+      'emitter',
+      'above'
+    ]);
+    expect(addGlobeTopLayers([below, emitter, above], [])).toEqual([below, emitter, above]);
   });
 });

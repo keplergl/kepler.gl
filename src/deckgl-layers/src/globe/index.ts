@@ -30,6 +30,7 @@ export {GlobeDepthDiskLayer, getGlobeDepthDiskLayer} from './globe-depth-disk-la
 export {
   getGlobeBaseLayers,
   getGlobeTopLayers,
+  addGlobeTopLayers,
   getGlobeClearColor,
   getGlobeBasemapAttributions,
   resolveGlobeBasemapProvider,

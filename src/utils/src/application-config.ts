@@ -238,6 +238,11 @@ export type KeplerApplicationConfig = {
   // Flow Field (streamlines) layer config
   enableFlowFieldLayer?: boolean;
 
+  // Emitter (animated particle plumes) layer config
+  // Enabled by default. Set false to hide Emitter in layer type pickers.
+  // Existing Emitter layers in saved maps can still render.
+  enableEmitterLayer?: boolean;
+
   // Contour layer config -- Experimental
   // Enabled by default. Set false to hide Contour in layer type pickers.
   // Existing Contour layers in saved maps can still render.
@@ -631,6 +636,9 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
 
   // Flow Field layer config
   enableFlowFieldLayer: true,
+
+  // Emitter layer config -- disable via initApplicationConfig
+  enableEmitterLayer: true,
 
   // Contour layer config -- disable via initApplicationConfig
   enableContourLayer: true,
