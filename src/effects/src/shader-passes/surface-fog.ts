@@ -73,8 +73,13 @@ const float WAVE_SLOPE_VARIANCE = 0.68;
 // Northwest light, the usual convention for map relief. It also puts the sun's
 // reflection in view for a north-up tilted map.
 const vec3 SUN_DIRECTION = vec3(-0.4619, 0.5774, 0.6732);
-const float SUN_STRENGTH = 0.5;
-const float SUN_MIN_VARIANCE = 0.006;
+const float SUN_STRENGTH = 0.35;
+// Width of the sun's highlight on a smooth surface.
+const float SUN_MIN_VARIANCE = 0.003;
+// Slope variance, at full ripples, of wavelets finer than the smallest band. They
+// are never drawn, but without them the highlights of strong ripples are so narrow
+// that they jump between frames and differ between 1x and 2x renders.
+const float WAVELET_VARIANCE = 0.018;
 // Light bends at the surface: lateral shift of the bottom per meter of depth and
 // unit of wave slope, 1 - 1/1.33.
 const float REFRACTION = 0.25;
@@ -151,10 +156,10 @@ void addWave(vec2 meters, float cellSize, mat2 frame, float strength, float foot
 }
 
 vec4 waveField(vec2 meters, float footprint) {
-  vec4 waves = vec4(0.0);
   if (surfaceFog.rippleModifier <= 0.0) {
-    return waves;
+    return vec4(0.0);
   }
+  vec4 waves = vec4(0.0, 0.0, 0.0, WAVELET_VARIANCE);
   float warpedFootprint = footprint * 1.5;
   vec2 p = meters;
   // If even the largest ripples are unresolved, skip the bend noise as well.

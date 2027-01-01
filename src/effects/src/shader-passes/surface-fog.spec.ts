@@ -12,6 +12,12 @@ jest.mock('@luma.gl/engine', () => ({
 
 const SIZE = 16;
 const SOURCE = [180, 140, 110, 255];
+// Camera bearings looking away from the sun, and straight at its reflection.
+// Calmer ripples make sharper highlights, so look at the sun with the default too.
+const AWAY_FROM_SUN = {bearing: 35, pitch: 65, rippleModifier: 1};
+const SUN_VIEWS = [48, 55, 65].flatMap(pitch =>
+  [0.3, 1].map(rippleModifier => ({bearing: -39, pitch, rippleModifier}))
+);
 
 describe('surface fog rendering', () => {
   let gl: WebGLRenderingContext;
@@ -650,30 +656,41 @@ describe('surface fog rendering', () => {
   });
 
   test.each(
-    [19, 20, 21].flatMap(zoom => [
-      {zoom, name: 'blue', fogColor: [40, 120, 190]},
-      {zoom, name: 'default', fogColor: [230, 235, 242]}
-    ])
-  )('animates close-up ripples smoothly at zoom $zoom with $name water', ({zoom, fogColor}) => {
-    const size = 64;
-    const uniforms = {
-      ...viewportUniforms(croppedViewport({zoom, pitch: 65, cropSize: size})),
-      fogHeight: 0,
-      fogThickness: 0,
-      fogColor,
-      density: 0.6
-    };
-    const pixels = render({depth: 1, uniforms, size});
-    const later = render({depth: 1, uniforms: {...uniforms, waveTime: 2}, size});
-    const nextFrame = render({depth: 1, uniforms: {...uniforms, waveTime: 2 + 1 / 60}, size});
-    expect(later).not.toEqual(pixels);
-    expect(maxPixelDifference(later, nextFrame)).toBeLessThanOrEqual(2);
-  });
+    [19, 20, 21].flatMap(zoom =>
+      [AWAY_FROM_SUN, ...SUN_VIEWS].flatMap(camera => [
+        {zoom, ...camera, name: 'blue', fogColor: [40, 120, 190]},
+        {zoom, ...camera, name: 'default', fogColor: [230, 235, 242]}
+      ])
+    )
+  )(
+    'animates close-up ripples smoothly at zoom $zoom, bearing $bearing, pitch $pitch, ripples $rippleModifier with $name water',
+    ({zoom, bearing, pitch, rippleModifier, fogColor}) => {
+      const size = 64;
+      const uniforms = {
+        ...viewportUniforms(croppedViewport({zoom, bearing, pitch, cropSize: size}), {
+          rippleModifier
+        }),
+        fogHeight: 0,
+        fogThickness: 0,
+        fogColor,
+        density: 0.6
+      };
+      const pixels = render({depth: 1, uniforms, size});
+      const later = render({depth: 1, uniforms: {...uniforms, waveTime: 2}, size});
+      const nextFrame = render({depth: 1, uniforms: {...uniforms, waveTime: 2 + 1 / 60}, size});
+      expect(later).not.toEqual(pixels);
+      expect(maxPixelDifference(later, nextFrame)).toBeLessThanOrEqual(2);
+    }
+  );
 
-  test.each([14, 16, 18, 20, 22])(
-    'keeps water sampling stable between 1x and 2x resolution at zoom %s',
-    zoom => {
-      const uniforms = viewportUniforms(croppedViewport({zoom, pitch: 55}));
+  test.each(
+    [14, 16, 18, 20, 22].flatMap(zoom =>
+      [{...AWAY_FROM_SUN, pitch: 55}, ...SUN_VIEWS].map(camera => ({zoom, ...camera}))
+    )
+  )(
+    'keeps water sampling stable between 1x and 2x resolution at zoom $zoom, bearing $bearing, pitch $pitch, ripples $rippleModifier',
+    ({rippleModifier, ...camera}) => {
+      const uniforms = viewportUniforms(croppedViewport(camera), {rippleModifier});
       uniforms.fogHeight = 0;
       uniforms.fogThickness = 0;
       const native = render({depth: 1, uniforms});
