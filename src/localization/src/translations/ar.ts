@@ -426,6 +426,9 @@ export default {
     invertHeightDescription: 'ربط أدنى القيم بأعلى ارتفاع',
     fixedElevation: 'إزاحة رأسية ثابتة',
     fixedElevationDescription: 'استخدام الإزاحة الرأسية دون تعديل',
+    projectOnTiles: 'الإسقاط على سطح ثلاثي الأبعاد',
+    projectOnTilesDescription:
+      'تتبع هذه الطبقة طبقة بلاطات ثلاثية الأبعاد أو طبقة نقطية ذات ارتفاعات مرئية. تتجاهل الأشكال المسطحة الارتفاع.',
     allowHover: 'السماح بتحريك المؤشر فوق العناصر',
     allowHoverDescription: 'إظهار التلميح أو إخفاؤه عند تحريك المؤشر فوق عناصر الطبقة',
     showNeighborOnHover: 'إبراز العناصر المجاورة عند تحريك المؤشر',

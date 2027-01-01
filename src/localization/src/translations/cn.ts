@@ -411,6 +411,9 @@ export default {
     invertHeightDescription: '将最小值映射到最大高度',
     fixedElevation: '固定海拔',
     fixedElevationDescription: '使用未修改的海拔偏移',
+    projectOnTiles: '投影到 3D 表面',
+    projectOnTilesDescription:
+      '使此图层贴合可见的 3D 瓦片图层或带高程的栅格图层。平面形状会忽略海拔高度。',
     allowHover: '显示工具提示',
     allowHoverDescription: '悬停在图层要素上时显示或隐藏工具提示',
     flow: {

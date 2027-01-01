@@ -310,6 +310,12 @@ export type KeplerApplicationConfig = {
    */
   enableMapContextMenu?: boolean;
 
+  /**
+   * Experimental. Let GeoJSON, Point and Line layers follow the surface of a visible 3D Tile
+   * layer or a raster tile layer with elevation. Adds a saved `projectOnTiles` layer setting. Disabled by default.
+   */
+  enableTileProjection?: boolean;
+
   /** Allow legend range highlighting and fading other layers. Enabled by default. */
   enableLegendHighlight?: boolean;
 
@@ -662,6 +668,8 @@ const DEFAULT_APPLICATION_CONFIG: Required<KeplerApplicationConfig> = {
   enableFullscreenControl: true,
 
   enableMapContextMenu: true,
+
+  enableTileProjection: false,
 
   enableLegendHighlight: true,
 

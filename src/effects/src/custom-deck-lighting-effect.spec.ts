@@ -7,6 +7,7 @@ import {Matrix4} from '@math.gl/core';
 import CustomDeckLightingEffect, {
   alignExportShadowPass,
   patchShadowPassDepth,
+  patchShadowPassTerrain,
   shadowMapHoverFixModule
 } from './custom-deck-lighting-effect';
 
@@ -207,6 +208,38 @@ describe('patchShadowPassDepth', () => {
       depthMask: true,
       polygonOffsetFill: false,
       polygonOffset: [0, 0]
+    });
+  });
+});
+
+describe('patchShadowPassTerrain', () => {
+  const dummyHeightMap = {id: 'dummy'};
+  const terrain = {dummyHeightMap, terrainCover: {}, useTerrainHeightMap: true};
+  const getLayer = (operation: string) => ({
+    props: {operation},
+    context: {
+      deck: {
+        effectManager: {
+          getEffects: () => [{id: 'terrain-effect', getShaderModuleProps: () => ({terrain})}]
+        }
+      }
+    }
+  });
+
+  test('passes terrain settings to the shadow pass only while terrain is in use', () => {
+    const shadowProps = {drawToShadowMap: true};
+    const pass: any = {getShaderModuleProps: () => ({shadow: shadowProps})};
+    patchShadowPassTerrain(pass);
+
+    expect(pass.getShaderModuleProps(getLayer('draw'), [], {})).toEqual({shadow: shadowProps});
+    expect(pass.getShaderModuleProps(getLayer('draw'), [], {terrain: {}})).toEqual({
+      shadow: shadowProps,
+      terrain
+    });
+    // The surface casts its own shadow, without the shapes painted on it.
+    expect(pass.getShaderModuleProps(getLayer('terrain+draw'), [], {terrain: {}})).toEqual({
+      shadow: shadowProps,
+      terrain: {dummyHeightMap}
     });
   });
 });

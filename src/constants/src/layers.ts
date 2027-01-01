@@ -572,6 +572,14 @@ export const LAYER_VIS_CONFIGS: LayerVisConfigSettings = {
     group: PROPERTY_GROUPS.interaction,
     property: 'allowHover'
   },
+  projectOnTiles: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.projectOnTiles',
+    description: 'layerVisConfigs.projectOnTilesDescription',
+    group: PROPERTY_GROUPS.display,
+    property: 'projectOnTiles'
+  },
   showNeighborOnHover: {
     type: 'boolean',
     defaultValue: false,

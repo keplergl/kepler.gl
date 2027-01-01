@@ -31,6 +31,8 @@ jest.mock('@kepler.gl/utils', () => ({
   ...jest.requireActual('../../../utils/src/layer-visibility'),
   getMapLayersFromSplitMaps: jest.requireActual('../../../utils/src/map-utils')
     .getMapLayersFromSplitMaps,
+  getApplicationConfig: jest.requireActual('../../../utils/src/application-config')
+    .getApplicationConfig,
   getLayerBlendingParameters: jest.fn(() => ({blend: true})),
   getBaseMapLibrary: jest.fn(() => 'maplibre')
 }));

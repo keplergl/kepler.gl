@@ -117,6 +117,7 @@ import {
   updateCustomColorRangeByColorUI
 } from '@kepler.gl/utils';
 import memoize from 'es-toolkit/compat/memoize';
+import {getProjectedLayerId} from './tile-projection';
 import {
   initializeCustomPalette,
   isDomainQuantile,
@@ -1879,7 +1880,11 @@ class Layer implements KeplerLayer {
   }
 
   isLayerHovered(objectInfo): boolean {
-    return objectInfo?.picked && objectInfo?.layer?.props?.id === this.id;
+    const deckLayerId = objectInfo?.layer?.props?.id;
+    return (
+      objectInfo?.picked &&
+      (deckLayerId === this.id || deckLayerId === getProjectedLayerId(this.id))
+    );
   }
 
   getRadiusScaleByZoom(mapState: MapState & {zoomOffset?: number}, fixedRadius?: boolean) {

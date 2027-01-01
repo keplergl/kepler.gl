@@ -22,6 +22,7 @@ import {
 } from '@kepler.gl/constants';
 import {KeplerTable as KeplerDataset, Datasets as KeplerDatasets} from '@kepler.gl/table';
 import {VisConfigNumber, BindedLayerCallbacks, Feature} from '@kepler.gl/types';
+import {getTileSurfaceBounds, noPolygonOffset, withoutStaleDrape} from '../tile-projection';
 import {extractPointCloudInsideFeature, Tile3DExtractResult} from './tile3d-extract';
 
 /**
@@ -250,6 +251,14 @@ class KeplerTile3DLayer extends DeckTile3DLayer {
     if (id === 'mesh') {
       if (!_PatchedMeshLayer) {
         _PatchedMeshLayer = class extends DefaultClass {
+          getBounds() {
+            return getTileSurfaceBounds(this.props) ?? super.getBounds();
+          }
+
+          setShaderModuleProps(moduleProps) {
+            super.setShaderModuleProps(withoutStaleDrape(this.props.operation, moduleProps));
+          }
+
           shouldUpdateState(params) {
             if (super.shouldUpdateState(params)) return true;
             return hasActiveLightingEffect(this) !== (this.state?._lightingWasActive ?? false);
@@ -307,6 +316,14 @@ class KeplerTile3DLayer extends DeckTile3DLayer {
     if (id === 'scenegraph') {
       if (!_PatchedScenegraphLayer) {
         _PatchedScenegraphLayer = class extends DefaultClass {
+          getBounds() {
+            return getTileSurfaceBounds(this.props) ?? super.getBounds();
+          }
+
+          setShaderModuleProps(moduleProps) {
+            super.setShaderModuleProps(withoutStaleDrape(this.props.operation, moduleProps));
+          }
+
           shouldUpdateState(params) {
             if (super.shouldUpdateState(params)) return true;
             return hasActiveLightingEffect(this) !== (this.state?._lightingWasActive ?? false);
@@ -865,6 +882,9 @@ export default class Tile3DLayer extends Layer {
           opts.experimentalContext?.isAnnotationMode || opts.experimentalContext?.pick3DSurfaces
         ),
         opacity: visConfig.opacity ?? 1,
+        // 'terrain' makes the mesh a surface that projected layers can follow.
+        operation: opts.experimentalContext?.projectOnTiles ? 'terrain+draw' : 'draw',
+        ...(opts.experimentalContext?.projectOnTiles ? {getPolygonOffset: noPolygonOffset} : {}),
         extensions: EMPTY_EXTENSIONS,
         parameters: DEPTH_TEST_PARAMS
       })

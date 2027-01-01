@@ -395,6 +395,9 @@ export default {
     invertHeightDescription: '最小の値を最大の高さに割り当てます',
     fixedElevation: '固定標高',
     fixedElevationDescription: '標高オフセットを変更せずに使用する',
+    projectOnTiles: '3D サーフェスに投影',
+    projectOnTilesDescription:
+      '表示中の 3D タイルレイヤー、または標高付きラスターレイヤーの表面に沿わせます。平面図形の高度は無視されます。',
     allowHover: 'ツールチップを表示',
     allowHoverDescription:
       'レイヤのフィーチャにホバーしたときにツールチップを表示または非表示にする',

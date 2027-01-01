@@ -57,6 +57,7 @@ import {ActionHandler, toggleModal, updateDatasetProps} from '@kepler.gl/actions
 import {
   AGGREGATION_TYPE_OPTIONS,
   ALL_FIELD_TYPES,
+  DatasetType,
   LAYER_TYPES,
   BitmapDatasetMetadata,
   Tile3DDatasetMetadata
@@ -68,7 +69,8 @@ import {
   LayerBaseConfig,
   VisualChannel,
   COLUMN_MODE_GEOJSON,
-  createPointCountLabelField
+  createPointCountLabelField,
+  isRasterElevationAvailable
 } from '@kepler.gl/layers';
 
 import {
@@ -3423,6 +3425,17 @@ export default function LayerConfiguratorFactory(
               layerChannelConfigProps,
               layerConfiguratorProps
             })}
+          {layer.visConfigSettings.projectOnTiles &&
+          Object.values(datasets).some(
+            ({type, metadata}) =>
+              type === DatasetType.TILE_3D ||
+              (type === DatasetType.RASTER_TILE && isRasterElevationAvailable(metadata))
+          ) ? (
+            <LayerConfigGroup
+              {...layer.visConfigSettings.projectOnTiles}
+              {...visConfiguratorProps}
+            />
+          ) : null}
           {getApplicationConfig().enableLayerTooltipFields &&
           layer.type &&
           fields.length &&

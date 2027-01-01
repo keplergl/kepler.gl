@@ -12,7 +12,6 @@ import {isBlob} from 'es-toolkit';
 
 import {PathLayer, TextLayer} from '@deck.gl/layers';
 import {DatasetType, PMTilesType, LAYER_TYPES} from '@kepler.gl/constants';
-import {RasterLayer, RasterMeshLayer} from '@kepler.gl/deckgl-layers';
 import {
   LayerBaseConfig,
   LayerColorConfig,
@@ -90,7 +89,9 @@ import {
   CompleteSTACObject
 } from './types';
 
+import {RasterSurfaceLayer, RasterSurfaceMeshLayer} from './raster-surface-layers';
 import {FindDefaultLayerPropsReturnValue} from '../layer-utils';
+import {noPolygonOffset} from '../tile-projection';
 import {default as KeplerLayer, LayerBaseConfigPartial} from '../base-layer';
 
 const RASTER_MESH_DATA = [1];
@@ -151,6 +152,15 @@ const getShouldLoadTerrain = (stac, mapState, visConfig) => {
       (mapState.dragRotate || visConfig.enableTerrainTopView)
   );
 };
+
+const getPMTilesZoomOffset = visConfig =>
+  (devicePixelRatio === 1 ? -1 : 0) + (visConfig.zoomOffset || 0);
+
+/** Sublayers inherit these, which makes the tiles a surface that projected layers can follow. */
+const getSurfaceProps = experimentalContext =>
+  experimentalContext?.projectOnTiles
+    ? {operation: 'terrain+draw' as const, getPolygonOffset: noPolygonOffset}
+    : {operation: 'draw' as const};
 
 export type RasterTileLayerVisConfigCommonSettings = {
   opacity: VisConfigNumber;
@@ -887,6 +897,62 @@ export default class RasterTileLayer extends KeplerLayer {
     return this.renderStacLayer(opts);
   }
 
+  private getStacDataSourceParams(stac: CompleteSTACObject): DataSourceParams | null {
+    const {
+      preset,
+      singleBandName,
+      bandOverrides,
+      useBandStatistics,
+      colorRange: {colorMap: categoricalColorMap}
+    } = this.config.visConfig;
+    let parsedOverrides: Record<string, string> | null = null;
+    if (bandOverrides && typeof bandOverrides === 'string') {
+      try {
+        parsedOverrides = JSON.parse(bandOverrides);
+      } catch {
+        parsedOverrides = null;
+      }
+    } else if (bandOverrides) {
+      parsedOverrides = bandOverrides as unknown as Record<string, string>;
+    }
+    return this.getDataSourceParams(stac, preset, {
+      singleBand: getSingleBandPresetOptions(stac, singleBandName),
+      bandOverrides: parsedOverrides,
+      useBandStatistics:
+        useBandStatistics &&
+        PRESET_OPTIONS[preset].bandCombination === 'single' &&
+        !categoricalColorMap
+    });
+  }
+
+  /**
+   * Whether the layer draws elevated tiles at this zoom, so that other layers can be projected
+   * onto them.
+   */
+  hasTerrainSurface(data: any, mapState: any): boolean {
+    const metadata = data?.dataset?.metadata;
+    const {visConfig} = this.config;
+    if (!metadata || !getShouldLoadTerrain(metadata, mapState, visConfig)) {
+      return false;
+    }
+    const isPMTiles = metadata.pmtilesType === PMTilesType.RASTER;
+    if (isPMTiles ? !data.tileSource : !metadata.stac_version) {
+      return false;
+    }
+    const source = isPMTiles ? metadata : this.getStacDataSourceParams(metadata);
+    if (!source) {
+      return false;
+    }
+    // Same tile zoom as TileLayer uses for these tile sizes
+    const tileZoom =
+      Math.round(mapState.zoom + Math.log2(devicePixelRatio)) +
+      (isPMTiles ? getPMTilesZoomOffset(visConfig) : visConfig.zoomOffset || 0);
+    return (
+      tileZoom >= (source.minZoom || 0) &&
+      Math.min(tileZoom, source.maxZoom ?? 30) > LOAD_ELEVATION_AFTER_ZOOM
+    );
+  }
+
   private renderStacLayer(opts): TileLayer<any>[] {
     const {data, mapState, experimentalContext, layerCallbacks} = opts;
     const stac = data?.dataset?.metadata as GetTileDataCustomProps['stac'];
@@ -923,10 +989,8 @@ export default class RasterTileLayer extends KeplerLayer {
       startDate,
       endDate,
       _stacQuery,
-      singleBandName,
       colorRange: {colorMap: categoricalColorMap},
-      dynamicColor,
-      bandOverrides
+      dynamicColor
     } = visConfig;
 
     const shouldLoadTerrain = getShouldLoadTerrain(stac, mapState, visConfig);
@@ -939,22 +1003,7 @@ export default class RasterTileLayer extends KeplerLayer {
 
     const useBandStatistics =
       visConfig.useBandStatistics && bandCombination === 'single' && !categoricalColorMap;
-    const singleBand = getSingleBandPresetOptions(stac, singleBandName);
-    let parsedOverrides: Record<string, string> | null = null;
-    if (bandOverrides && typeof bandOverrides === 'string') {
-      try {
-        parsedOverrides = JSON.parse(bandOverrides);
-      } catch {
-        parsedOverrides = null;
-      }
-    } else if (bandOverrides) {
-      parsedOverrides = bandOverrides as unknown as Record<string, string>;
-    }
-    const dataSourceParams: DataSourceParams | null = this.getDataSourceParams(stac, preset, {
-      singleBand,
-      bandOverrides: parsedOverrides,
-      useBandStatistics
-    });
+    const dataSourceParams = this.getStacDataSourceParams(stac);
 
     if (!dataSourceParams) {
       return [];
@@ -1069,6 +1118,7 @@ export default class RasterTileLayer extends KeplerLayer {
             refinementStrategy: 'no-overlap'
           }
         : {}),
+      ...getSurfaceProps(experimentalContext),
       renderBandIndexes,
       opacity,
       linearRescaling,
@@ -1103,7 +1153,7 @@ export default class RasterTileLayer extends KeplerLayer {
     const {id, opacity, visible, idx} = defaultLayerProps;
     const pickable = this.isPickable(opts);
 
-    const {data, mapState, layerCallbacks} = opts;
+    const {data, mapState, experimentalContext, layerCallbacks} = opts;
     const metadata = data?.dataset?.metadata as VectorTileMetadata;
     const {visConfig} = this.config;
 
@@ -1140,7 +1190,7 @@ export default class RasterTileLayer extends KeplerLayer {
         minZoom,
         maxZoom,
         tileSize: 512 / devicePixelRatio,
-        zoomOffset: (devicePixelRatio === 1 ? -1 : 0) + (visConfig.zoomOffset || 0),
+        zoomOffset: getPMTilesZoomOffset(visConfig),
         // @ts-expect-error - TS doesn't know we'll pass appropriate props here
         renderSubLayers: renderSubLayersPMTiles,
 
@@ -1161,6 +1211,7 @@ export default class RasterTileLayer extends KeplerLayer {
               refinementStrategy: 'no-overlap'
             }
           : {}),
+        ...getSurfaceProps(experimentalContext),
         onRedrawNeeded: layerCallbacks?.onRedrawNeeded
       })
     ];
@@ -1434,7 +1485,7 @@ function renderSubLayersStac(props: RenderSubLayersProps): DeckLayer<any> | Deck
   const idSuffix = props.hasShadowEffect ? 'shadow' : '';
 
   const rasterLayer = terrain
-    ? new RasterMeshLayer(props, {
+    ? new RasterSurfaceMeshLayer(props, {
         id: `raster-3d-layer-${props.id}-${idSuffix}`,
         data: RASTER_MESH_DATA,
         mesh: terrain,
@@ -1446,7 +1497,7 @@ function renderSubLayersStac(props: RenderSubLayersProps): DeckLayer<any> | Deck
         coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
         getColor: [255, 255, 255]
       })
-    : new RasterLayer(props, {
+    : new RasterSurfaceLayer(props, {
         id: `raster-2d-layer-${props.id}-${idSuffix}`,
         images,
         modules,
@@ -1576,7 +1627,7 @@ function getRasterLayerPMTiles(props: {id: string; data: any; tile: any}) {
   });
 
   return terrain
-    ? new RasterMeshLayer(props, {
+    ? new RasterSurfaceMeshLayer(props, {
         id: `raster-3d-layer-${props.id}`,
         // Dummy data
         data: RASTER_MESH_DATA,
@@ -1591,7 +1642,7 @@ function getRasterLayerPMTiles(props: {id: string; data: any; tile: any}) {
         getColor: [255, 255, 255]
         // material: false
       })
-    : new RasterLayer(props, {
+    : new RasterSurfaceLayer(props, {
         id: `raster-2d-layer-${props.id}`,
         data: null as never,
         images,

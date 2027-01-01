@@ -32,6 +32,10 @@ import {
   FindDefaultLayerProps,
   Layer,
   LayerClassesType,
+  RasterTileLayer,
+  Tile3DLayer,
+  drawProjectedLayersLast,
+  projectDeckLayersOnTiles,
   OVERLAY_TYPE_CONST,
   getEditorLayer
 } from '@kepler.gl/layers';
@@ -466,7 +470,7 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
   // instead of leaking undefined into deck.gl's visible prop
   const visible = !mapLayers || Boolean(mapLayers[layer.id]);
   try {
-    return renderLayerWithAnimation(
+    const rendered = renderLayerWithAnimation(
       layer,
       {
         data,
@@ -486,6 +490,9 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
       animationTimeMs,
       legendHighlight
     );
+    return experimentalContext?.projectOnTiles && layer.config.visConfig.projectOnTiles
+      ? projectDeckLayersOnTiles(rendered, mapState?.zoom)
+      : rendered;
   } catch (error) {
     // A synchronous renderer failure must not escape into React and unmount
     // the map. Keep the imported data and let the other layers render.
@@ -493,6 +500,39 @@ export function renderDeckGlLayer(props: any, layerCallbacks: {[key: string]: an
     layerCallbacks.onLayerError?.(error instanceof Error ? error : new Error(String(error)));
     return [];
   }
+}
+
+/**
+ * Whether this map draws both a surface (3D tiles or raster tiles with elevation) and a layer that
+ * asks to follow it. Without a surface deck.gl hides draped layers, so they must render flat instead.
+ */
+function shouldProjectOnTiles(
+  layers: Layer[],
+  layerData: any[],
+  layersForDeck: LayersToRender,
+  layerOrder: LayerOrder,
+  mapLayers: SplitMapLayers | null | undefined,
+  mapState: any,
+  animationTimeMs?: number | null
+): boolean {
+  if (!getApplicationConfig().enableTileProjection || mapState?.globe?.enabled) {
+    return false;
+  }
+  const hiddenByGroup = getLayersHiddenByGroup(layerOrder, animationTimeMs);
+  const isDrawn = (layer: Layer) =>
+    layersForDeck[layer.id] &&
+    !hiddenByGroup.has(layer.id) &&
+    isLayerVisible(layer, mapLayers, animationTimeMs);
+  return (
+    layers.some(layer => layer.config.visConfig.projectOnTiles && isDrawn(layer)) &&
+    layers.some(
+      (layer, index) =>
+        isDrawn(layer) &&
+        (layer instanceof Tile3DLayer
+          ? !layer.tilesetLoadError
+          : layer instanceof RasterTileLayer && layer.hasTerrainSurface(layerData[index], mapState))
+    )
+  );
 }
 
 export function isLayerRenderable(layer: Layer, layerData, animationTimeMs?: number | null) {
@@ -636,6 +676,7 @@ function computeDeckLayersFromLayerOrder(
     hasShadowEffect: boolean;
     isAnnotationMode?: boolean;
     pick3DSurfaces: boolean;
+    projectOnTiles: boolean;
     legendHighlight?: LegendRangeHighlight;
   },
   layerCallbacks?: any
@@ -653,7 +694,8 @@ function computeDeckLayersFromLayerOrder(
     mapLayers,
     hasShadowEffect,
     isAnnotationMode,
-    pick3DSurfaces
+    pick3DSurfaces,
+    projectOnTiles
   } = renderProps;
   return layerOrder
     .slice()
@@ -707,7 +749,8 @@ function computeDeckLayersFromLayerOrder(
           experimentalContext: {
             hasShadowEffect,
             isAnnotationMode,
-            pick3DSurfaces
+            pick3DSurfaces,
+            projectOnTiles
           }
         },
         bindedLayerCallbacks
@@ -759,6 +802,15 @@ export function computeDeckLayers(
 
     const currentLayersForDeck =
       layersForDeck || prepareLayersForDeck(layers, layerData, animationTimeMs);
+    const projectOnTiles = shouldProjectOnTiles(
+      layers,
+      layerData,
+      currentLayersForDeck,
+      layerOrder,
+      mapLayers,
+      mapState,
+      animationTimeMs
+    );
 
     dataLayers = layerOrder
       .slice()
@@ -789,6 +841,7 @@ export function computeDeckLayers(
                 hasShadowEffect,
                 isAnnotationMode,
                 pick3DSurfaces,
+                projectOnTiles,
                 legendHighlight: options?.legendHighlight
               },
               layerCallbacks
@@ -827,13 +880,18 @@ export function computeDeckLayers(
             experimentalContext: {
               hasShadowEffect,
               isAnnotationMode,
-              pick3DSurfaces
+              pick3DSurfaces,
+              projectOnTiles
             }
           },
           bindedLayerCallbacks
         );
         return overlays.concat(layerOverlay || []);
       }, []);
+
+    if (projectOnTiles) {
+      dataLayers = drawProjectedLayersLast(dataLayers);
+    }
   }
 
   if (!primaryMap) {

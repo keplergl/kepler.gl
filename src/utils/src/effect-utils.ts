@@ -338,3 +338,28 @@ export function validateEffectParameters(
   });
   return result;
 }
+
+/**
+ * Props of deck.gl's terrain shader module for passes that are drawn without the terrain effect,
+ * such as shadow and collision maps. deck.gl installs the module on every layer once a layer is
+ * projected onto a surface. A draw without its texture is skipped, or repeats old settings.
+ */
+export function getTerrainPassProps(layer: any, moduleProps: Record<string, any>): any {
+  if (!moduleProps.terrain) {
+    // The module is not installed.
+    return {};
+  }
+  const effect = layer.context.deck?.effectManager
+    ?.getEffects()
+    .find(({id}) => id === 'terrain-effect');
+  const terrain = effect?.getShaderModuleProps(layer, moduleProps).terrain;
+  if (!terrain) {
+    return {};
+  }
+  return {
+    // The surface needs only its own geometry here, not the shapes painted on it.
+    terrain: layer.props.operation.includes('terrain')
+      ? {dummyHeightMap: terrain.dummyHeightMap}
+      : terrain
+  };
+}

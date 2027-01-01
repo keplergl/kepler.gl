@@ -45,6 +45,7 @@ import {
   isLayerHoveredFromArrow,
   getHoveredObjectFromArrow
 } from '../layer-utils';
+import {getTileProjectionVisConfigs} from '../tile-projection';
 import {formatTextLabelData, getTextOffsetByRadius} from '../layer-text-label';
 import {
   equatorialUnitsPerMeter,
@@ -619,7 +620,7 @@ export default class GeoJsonLayer extends Layer {
   constructor(props) {
     super(props);
 
-    this.registerVisConfig(geojsonVisConfigs);
+    this.registerVisConfig({...geojsonVisConfigs, ...getTileProjectionVisConfigs()});
     this.getPositionAccessor = (dataContainer: DataContainerInterface) =>
       featureAccessor(this.config.columns)(dataContainer);
     this._layerInfoModal = {
