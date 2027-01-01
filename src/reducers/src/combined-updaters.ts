@@ -80,7 +80,7 @@ type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
 /**
  * Some actions will affect the entire kepler.lg instance state.
  * The updaters for these actions is exported as `combinedUpdaters`. These updater take the entire instance state
- * as the first argument. Read more about [Using updaters](../advanced-usage/using-updaters.md)
+ * as the first argument. Read more about [Using updaters](../advanced-usages/using-updaters.md)
  * @public
  * @example
  *
@@ -155,11 +155,18 @@ export const defaultAddDataToMapOptions = {
  * @param {Object} state kepler.gl instance state, containing all subreducer state
  * @param {Object} action
  * @param {Object} action.payload `{datasets, options, config}`
- * @param action.payload.datasets - ***required** datasets can be a dataset or an array of datasets
+ * @param {Array<Object>|Object} action.payload.datasets - ***required** datasets can be a dataset or an array of datasets
  * Each dataset object needs to have `info` and `data` property.
- * @param [action.payload.options] option object `{centerMap: true, padding: {left: 300}}`
- * @param [action.payload.config] map config
- * @param [action.payload.info] map info contains title and description
+ * @param {Object} action.payload.datasets.info - info of a dataset
+ * @param {string} action.payload.datasets.info.id - id of this dataset. If config is defined, `id` should match the `dataId` in config.
+ * @param {string} action.payload.datasets.info.label - A display name of this dataset
+ * @param {Object} action.payload.datasets.data - ***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+ * @param {Array<Object>} action.payload.datasets.data.fields - ***required** Array of fields
+ * @param {string} action.payload.datasets.data.fields.name - ***required** Name of the field
+ * @param {Array<Array>} action.payload.datasets.data.rows - ***required** Array of rows, in a tabular format with `fields` and `rows`
+ * @param {Object} [action.payload.options] option object `{centerMap: true, padding: {left: 300}}`
+ * @param {Object} [action.payload.config] map config
+ * @param {Object} [action.payload.info] map info contains title and description
  * @returns nextState
  * @public
  */

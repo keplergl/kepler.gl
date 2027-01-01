@@ -3,21 +3,24 @@
 ### Table of Contents
 
 -   [Provider][1]
-    -   [canPublishHtml][36]
-    -   [downloadMap][4]
-    -   [getAccessToken][7]
-    -   [getMapUrl][8]
-    -   [getShareUrl][10]
-    -   [getUserName][12]
-    -   [hasPrivateStorage][13]
-    -   [hasSharingUrl][14]
-    -   [listMaps][15]
-    -   [login][17]
-    -   [logout][19]
-    -   [publishHtml][37]
-    -   [uploadMap][21]
--   [MapResponse][23]
--   [Viz][25]
+    -   [canPublishHtml][4]
+    -   [downloadMap][5]
+    -   [getAccessToken][8]
+    -   [getManagementUrl][9]
+    -   [getMapThumbnail][10]
+    -   [getMapUrl][12]
+    -   [getShareUrl][14]
+    -   [getUserName][16]
+    -   [hasLazyThumbnails][17]
+    -   [hasPrivateStorage][18]
+    -   [hasSharingUrl][19]
+    -   [listMaps][20]
+    -   [login][22]
+    -   [logout][23]
+    -   [publishHtml][24]
+    -   [uploadMap][27]
+-   [MapResponse][29]
+-   [Viz][31]
 
 ## Provider
 
@@ -25,13 +28,13 @@ The default provider class
 
 **Parameters**
 
--   `props` **[object][27]**
-    -   `props.name` **[string][28]**
-    -   `props.displayName` **[string][28]**
-    -   `props.icon` **ReactElement** React element
-    -   `props.thumbnail` **[object][27]** thumbnail size object
-        -   `props.thumbnail.width` **[number][29]** thumbnail width in pixels
-        -   `props.thumbnail.height` **[number][29]** thumbnail height in pixels
+-   `props` **[object][33]** 
+    -   `props.name` **[string][34]** 
+    -   `props.displayName` **[string][34]** 
+    -   `props.icon` **React.Component** React element
+    -   `props.thumbnail` **[object][33]** thumbnail size object
+        -   `props.thumbnail.width` **[number][35]** thumbnail width in pixels
+        -   `props.thumbnail.height` **[number][35]** thumbnail height in pixels
 
 **Examples**
 
@@ -46,9 +49,10 @@ const myProvider = new Provider({
 
 ### canPublishHtml
 
-Whether this provider can publish an exported HTML map as a public web page. If truthy, the provider is offered in the HTML section of the export map modal. Defaults to `false`.
+Whether this provider can publish an exported HTML map as a public web page.
+If truthy, the provider is offered in the HTML section of the export map modal.
 
-Returns **[boolean][31]**
+Returns **[boolean][36]** 
 
 ### downloadMap
 
@@ -68,8 +72,8 @@ async downloadMap(loadParams) {
      config: {},
      info: {
        app: 'kepler.gl',
-      created_at: '',
-      title: 'test map',
+       created_at: '',
+       title: 'test map',
        description: 'Hello this is my test dropbox map'
      }
    },
@@ -81,13 +85,29 @@ async downloadMap(loadParams) {
 }
 ```
 
-Returns **[MapResponse][30]** the map object containing dataset config info and format option
+Returns **[Promise][37]&lt;{map: SavedMap, format: [string][34]}>** mapResponse - the map object containing dataset config info and format option
 
 ### getAccessToken
 
 This method is called to determine whether user already logged in to this provider
 
-Returns **[boolean][31]** true if a user already logged in
+Returns **[Promise][37]&lt;[string][34]>** return the access token if a user already logged in
+
+### getManagementUrl
+
+Returns **[string][34]** return the storage location url for the current provider
+
+### getMapThumbnail
+
+Optional: resolve a map preview when the storage gallery tile becomes visible.
+Providers that omit thumbnails from `listMaps` can implement this to lazy-load them.
+Default returns `map.thumbnail` when already present.
+
+**Parameters**
+
+-   `map` **MapListItem** list item from `listMaps`
+
+Returns **[Promise][37]&lt;([string][34] \| [undefined][38])>** thumbnail data URL / URL, or undefined
 
 ### getMapUrl
 
@@ -95,9 +115,9 @@ This method is called by kepler.gl demo app to pushes a new location to history,
 
 **Parameters**
 
--   `fullURL` **[boolean][31]** Whether to return the full url with domain, or just the location (optional, default `true`)
+-   `loadParams` **MapItemLoadParams** 
 
-Returns **[string][28]** mapUrl
+Returns **[string][34]** mapUrl
 
 ### getShareUrl
 
@@ -105,27 +125,39 @@ This method is called after user share a map, to display the share url.
 
 **Parameters**
 
--   `fullUrl` **[boolean][31]** Whether to return the full url with domain, or just the location (optional, default `false`)
+-   `fullUrl`  Whether to return the full url with domain, or just the location (optional, default `false`)
 
-Returns **[string][28]** shareUrl
+Returns **[string][34]** shareUrl
 
 ### getUserName
 
 This method is called to get the user name of the current user. It will be displayed in the cloud provider tile.
 
-Returns **[string][28]** the user name of the logged in user
+Returns **[string][34]** the user name of the logged in user
+
+**Meta**
+
+-   **deprecated**: please use getUser
+
+
+### hasLazyThumbnails
+
+When true, storage gallery tiles call `getMapThumbnail` once they become visible
+instead of expecting `listMaps` to include thumbnail bytes/URLs.
+
+Returns **[boolean][36]** 
 
 ### hasPrivateStorage
 
 Whether this provider support upload map to a private storage. If truthy, user will be displayed with the storage save icon on the top right of the side bar.
 
-Returns **[boolean][31]**
+Returns **[boolean][36]** 
 
 ### hasSharingUrl
 
 Whether this provider support share map via a public url, if truthy, user will be displayed with a share map via url under the export map option on the top right of the side bar
 
-Returns **[boolean][31]**
+Returns **[boolean][36]** 
 
 ### listMaps
 
@@ -149,37 +181,32 @@ async listMaps() {
  }
 ```
 
-Returns **[Array][32]&lt;[Viz][33]>** an array of Viz objects
+Returns **[Promise][37]&lt;[Array][39]&lt;MapListItem>>** visualizations an array of Viz objects
 
 ### login
 
 This method will be called when user click the login button in the cloud provider tile.
-Upon login success, `onCloudLoginSuccess` has to be called to notify kepler.gl UI
-
-**Parameters**
-
--   `onCloudLoginSuccess` **[function][34]** callbacks to be called after login success
+Upon login success and return the user Object {name, email, abbreviated}
 
 ### logout
 
 This method will be called when user click the logout button under the cloud provider tile.
-Upon login success, `onCloudLoginSuccess` has to be called to notify kepler.gl UI
+Upon login success
 
-**Parameters**
-
--   `onCloudLogoutSuccess` **[function][34]** callbacks to be called after logout success
+Returns **[Promise][37]&lt;void>** 
 
 ### publishHtml
 
 Publish an exported HTML map to a public web page owned by the logged in user.
-Reject with `this.getFileConflictError()` when a page with that name already exists and `overwrite` is not set, so the user can confirm replacing it.
+Reject with `this.getFileConflictError()` when a page with that name already exists
+and `overwrite` is not set, so the user can confirm replacing it.
 
 **Parameters**
 
--   `params` **[Object][27]**
-    -   `params.html` **[string][28]** Complete standalone HTML document
-    -   `params.name` **[string][28]** Human readable page name. Providers derive the page address from it, and should give different names different addresses.
-    -   `params.overwrite` **[boolean][31]** Replace a page previously published under the same name (optional, default `false`)
+-   `params` **[Object][33]** 
+    -   `params.html` **[string][34]** Complete standalone HTML document
+    -   `params.name` **[string][34]** Human readable page name. Providers derive the page address from it, and should give different names different addresses.
+    -   `params.overwrite` **[boolean][36]?** Replace a page previously published under the same name
 
 **Examples**
 
@@ -195,7 +222,7 @@ async publishHtml({html, name, overwrite}) {
 }
 ```
 
-Returns **[Promise][38]&lt;[Object][27]>** the `url` of the page, and optionally its `managementUrl`
+Returns **[Promise][37]&lt;[Object][33]>** the `url` of the page, and optionally its `managementUrl`
 
 ### uploadMap
 
@@ -204,13 +231,15 @@ With the option to overwrite already saved map, and upload as private or public 
 
 **Parameters**
 
--   `param` **[Object][27]**
-    -   `param.mapData` **[Object][27]** the map object
-        -   `param.mapData.map` **[Object][27]** {datasets. config, info: {title, description}}
-        -   `param.mapData.thumbnail` **[Blob][35]** A thumbnail of current map. thumbnail size can be defined by provider by this.thumbnail
-    -   `param.options` **[Object][27]**  (optional, default `{}`)
-        -   `param.options.overwrite` **[boolean][31]** whether user choose to overwrite already saved map under the same name
-        -   `param.options.isPublic` **[boolean][31]** whether user wish to share the map with others. if isPublic is truthy, kepler will call this.getShareUrl() to display an URL they can share with others
+-   `param` **[Object][33]** 
+    -   `param.mapData` **[Object][33]** the map object
+        -   `param.mapData.map` **[Object][33]** {datasets. config, info: {title, description}}
+        -   `param.mapData.thumbnail` **[Blob][40]** A thumbnail of current map. thumbnail size can be defined by provider by this.thumbnail
+    -   `param.options` **[object][33]?**  (optional, default `{}`)
+        -   `param.options.overwrite` **[boolean][36]?** whether user choose to overwrite already saved map under the same name
+        -   `param.options.isPublic` **[boolean][36]?** whether user wish to share the map with others. if isPublic is truthy, kepler will call this.getShareUrl() to display an URL they can share with others
+
+Returns **[Promise][37]&lt;MapListItem>** 
 
 ## MapResponse
 
@@ -218,28 +247,28 @@ The returned object of `downloadMap`. The response object should contain: datase
 each dataset object should be {info: {id, label}, data: {...}}
 to inform how kepler should process your data object, pass in `format`
 
-Type: [Object][27]
+Type: [Object][33]
 
 ### Properties
 
--   `map` **[Object][27]**
-    -   `map.datasets` **[Array][32]&lt;[Object][27]>**
-    -   `map.config` **[Object][27]**
-    -   `map.info` **[Object][27]**
--   `format` **[string][28]** one of 'csv': csv file string, 'geojson': geojson object, 'row': row object, 'keplergl': datasets array saved using KeplerGlSchema.save
+-   `map` **[Object][33]** 
+    -   `map.datasets` **[Array][39]&lt;[Object][33]>** 
+    -   `map.config` **[Object][33]** 
+    -   `map.info` **[Object][33]** 
+-   `format` **[string][34]** one of 'csv': csv file string, 'geojson': geojson object, 'row': row object, 'keplergl': datasets array saved using KeplerGlSchema.save
 
 ## Viz
 
-Type: [Object][27]
+Type: [Object][33]
 
 ### Properties
 
--   `id` **[string][28]** An unique id
--   `title` **[string][28]** The title of the map
--   `description` **[string][28]** The description of the map
--   `imageUrl` **[string][28]** The imageUrl of the map
--   `lastModification` **[number][29]** An epoch timestamp in milliseconds
--   `privateMap` **[boolean][31]** Optional, whether if this map is private to the user, or can be accessed by others via URL
+-   `id` **[string][34]** An unique id
+-   `title` **[string][34]** The title of the map
+-   `description` **[string][34]** The description of the map
+-   `imageUrl` **[string][34]** The imageUrl of the map
+-   `updatedAt` **[number][35]** An epoch timestamp in milliseconds
+-   `privateMap` **[boolean][36]** Optional, whether if this map is private to the user, or can be accessed by others via URL
 -   `loadParams` **any** A property to be passed to `downloadMap`
 
 [1]: #provider
@@ -248,72 +277,76 @@ Type: [Object][27]
 
 [3]: #examples
 
-[4]: #downloadmap
+[4]: #canpublishhtml
 
-[5]: #parameters-1
+[5]: #downloadmap
 
-[6]: #examples-1
+[6]: #parameters-1
 
-[7]: #getaccesstoken
+[7]: #examples-1
 
-[8]: #getmapurl
+[8]: #getaccesstoken
 
-[9]: #parameters-2
+[9]: #getmanagementurl
 
-[10]: #getshareurl
+[10]: #getmapthumbnail
 
-[11]: #parameters-3
+[11]: #parameters-2
 
-[12]: #getusername
+[12]: #getmapurl
 
-[13]: #hasprivatestorage
+[13]: #parameters-3
 
-[14]: #hassharingurl
+[14]: #getshareurl
 
-[15]: #listmaps
+[15]: #parameters-4
 
-[16]: #examples-2
+[16]: #getusername
 
-[17]: #login
+[17]: #haslazythumbnails
 
-[18]: #parameters-4
+[18]: #hasprivatestorage
 
-[19]: #logout
+[19]: #hassharingurl
 
-[20]: #parameters-5
+[20]: #listmaps
 
-[21]: #uploadmap
+[21]: #examples-2
 
-[22]: #parameters-6
+[22]: #login
 
-[23]: #mapresponse
+[23]: #logout
 
-[24]: #properties
+[24]: #publishhtml
 
-[25]: #viz
+[25]: #parameters-5
 
-[26]: #properties-1
+[26]: #examples-3
 
-[27]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+[27]: #uploadmap
 
-[28]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+[28]: #parameters-6
 
-[29]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
+[29]: #mapresponse
 
-[30]: #mapresponse
+[30]: #properties
 
-[31]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
+[31]: #viz
 
-[32]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+[32]: #properties-1
 
-[33]: #viz
+[33]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
 
-[34]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Statements/function
+[34]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
 
-[35]: https://developer.mozilla.org/docs/Web/API/Blob
+[35]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
 
-[36]: #canpublishhtml
+[36]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
 
-[37]: #publishhtml
+[37]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Promise
 
-[38]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Promise
+[38]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/undefined
+
+[39]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+
+[40]: https://developer.mozilla.org/docs/Web/API/Blob

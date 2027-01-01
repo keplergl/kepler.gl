@@ -135,6 +135,7 @@ export type ToggleSplitMapViewportUpdaterAction = {
  * @param {Object} syncInfo
  * @param {boolean} [syncInfo.isViewportSynced] Are the 2 split maps having synced viewports?
  * @param {boolean} [syncInfo.isZoomLocked] If split, are the zooms locked to each other or independent?
+ * @public
  */
 export const toggleSplitMapViewport: (payload: {
   isViewportSynced?: boolean;

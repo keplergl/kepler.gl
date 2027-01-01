@@ -156,7 +156,7 @@ export default class Provider {
    * This method is called to get the user name of the current user. It will be displayed in the cloud provider tile.
    * @public
    * @deprecated please use getUser
-   * @returns true if a user already logged in
+   * @returns the user name of the logged in user
    */
   getUserName(): string {
     return '';
@@ -232,7 +232,22 @@ export default class Provider {
    * Publish an exported HTML map to a public web page owned by the logged in user.
    * Reject with `this.getFileConflictError()` when a page with that name already exists
    * and `overwrite` is not set, so the user can confirm replacing it.
+   * @param {Object} params
+   * @param {string} params.html - Complete standalone HTML document
+   * @param {string} params.name - Human readable page name. Providers derive the page address from it, and should give different names different addresses.
+   * @param {boolean} [params.overwrite] - Replace a page previously published under the same name
+   * @returns {Promise<Object>} the `url` of the page, and optionally its `managementUrl`
    * @public
+   * @example
+   * async publishHtml({html, name, overwrite}) {
+   *   const page = await myApi.upload({html, name, overwrite});
+   *   return {
+   *     // Public address of the page
+   *     url: page.url,
+   *     // Optional: where the user can edit or delete the page
+   *     managementUrl: page.settingsUrl
+   *   };
+   * }
    */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async publishHtml(params: PublishHtmlParams): Promise<PublishedPage> {
@@ -297,7 +312,7 @@ export default class Provider {
    *      config: {},
    *      info: {
    *        app: 'kepler.gl',
-   *        created_at: ''
+   *        created_at: '',
    *        title: 'test map',
    *        description: 'Hello this is my test dropbox map'
    *      }
@@ -306,7 +321,7 @@ export default class Provider {
    *    format: 'keplergl'
    *  };
    *
-   *  return downloadMap;
+   *  return mockResponse;
    * }
    */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars

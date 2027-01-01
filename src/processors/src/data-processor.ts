@@ -768,6 +768,16 @@ function getGeojsonRows(rawData: unknown) {
   return allDataRows;
 }
 
+function savedMapDisplayInfo(info: unknown): {title?: string; description?: string} {
+  const saved =
+    info && typeof info === 'object'
+      ? optionalMapInfo(info as {title?: unknown; description?: unknown})
+      : undefined;
+  // Both keys are always present: setMapInfo merges, so omitting one would keep
+  // the previously loaded map's value instead of clearing it.
+  return {title: saved?.title, description: saved?.description};
+}
+
 /**
  * Process saved kepler.gl json to be pass to [`addDataToMap`](../actions/actions.md#adddatatomap).
  * The json object should contain `datasets` and `config`.
@@ -781,16 +791,6 @@ function getGeojsonRows(rawData: unknown) {
  *
  * dispatch(addDataToMap(processKeplerglJSON(keplerGlJson)));
  */
-function savedMapDisplayInfo(info: unknown): {title?: string; description?: string} {
-  const saved =
-    info && typeof info === 'object'
-      ? optionalMapInfo(info as {title?: unknown; description?: unknown})
-      : undefined;
-  // Both keys are always present: setMapInfo merges, so omitting one would keep
-  // the previously loaded map's value instead of clearing it.
-  return {title: saved?.title, description: saved?.description};
-}
-
 export function processKeplerglJSON(rawData: SavedMap, schema = KeplerGlSchema): LoadedMap | null {
   if (!rawData) {
     return null;

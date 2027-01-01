@@ -2,92 +2,203 @@
 
 ### Table of Contents
 
-- [forwardActions][1]
-  - [forwardTo][2]
-  - [isForwardAction][5]
-  - [unwrap][7]
-  - [wrapTo][9]
-- [ActionTypes][12]
-- [mapStyleActions][14]
-  - [addCustomMapStyle][15]
-  - [inputMapStyle][16]
-  - [loadCustomMapStyle][18]
-  - [loadMapStyleErr][20]
-  - [loadMapStyles][22]
-  - [mapConfigChange][24]
-  - [mapStyleChange][26]
-  - [requestMapStyles][28]
-  - [set3dBuildingColor][30]
-- [main][32]
-  - [addDataToMap][33]
-  - [keplerGlInit][36]
-  - [receiveMapConfig][38]
-  - [resetMapConfig][41]
-- [visStateActions][42]
-  - [addFilter][43]
-  - [addLayer][45]
-  - [addToDataset](#addtodataset)
-  - [applyCPUFilter][47]
-  - [enlargeFilter][49]
-  - [interactionConfigChange][51]
-  - [layerConfigChange][53]
-  - [layerTextLabelChange][55]
-  - [layerTypeChange][57]
-  - [layerVisConfigChange][59]
-  - [layerVisualChannelConfigChange][61]
-  - [loadFiles][63]
-  - [loadFilesErr][65]
-  - [onLayerClick][67]
-  - [onLayerHover][69]
-  - [onMapClick][71]
-  - [onMouseMove][72]
-  - [removeDataset][74]
-  - [removeFromDataset](#removefromdataset)
-  - [updateDatasetRows](#updatedatasetrows)
-  - [removeFilter][76]
-  - [removeLayer][78]
-  - [reorderLayer][80]
-  - [setEditorMode][83]
-  - [setFilter][86]
-  - [setFilterPlot][88]
-  - [setMapInfo][90]
-  - [showDatasetTable][92]
-  - [toggleFilterAnimation][94]
-  - [toggleLayerForMap][96]
-  - [updateAnimationTime][98]
-  - [updateFilterAnimationSpeed][100]
-  - [updateLayerAnimationSpeed][102]
-  - [updateLayerBlending][104]
-  - [updateVisData][106]
-- [uiStateActions][108]
-  - [addNotification][109]
-  - [cleanupExportImage][111]
-  - [hideExportDropdown][112]
-  - [openDeleteModal][113]
-  - [removeNotification][115]
-  - [setExportData][117]
-  - [setExportDataType][118]
-  - [setExportFiltered][120]
-  - [setExportImageDataUri][122]
-  - [setExportImageSetting][124]
-  - [setExportSelectedDataset][126]
-  - [setUserMapboxAccessToken][128]
-  - [showExportDropdown][130]
-  - [startExportingImage][132]
-  - [toggleMapControl][133]
-  - [toggleModal][135]
-  - [toggleSidePanel][137]
-- [rootActions][139]
-  - [deleteEntry][140]
-  - [registerEntry][142]
-  - [renameEntry][144]
-- [mapStateActions][146]
-  - [fitBounds][147]
-  - [togglePerspective][150]
-  - [toggleSplitMap][152]
-  - [updateMap][155]
-- [layerColorUIChange][158]
-- [setExportMapFormat][160]
+-   [forwardActions][1]
+    -   [forwardTo][2]
+    -   [isForwardAction][5]
+    -   [unwrap][7]
+    -   [wrapTo][9]
+-   [ActionTypes][12]
+-   [visStateActions][14]
+    -   [addAnnotation][15]
+    -   [addCentroids][17]
+    -   [addChart][19]
+    -   [addEffect][21]
+    -   [addFilter][23]
+    -   [addGroupBy][25]
+    -   [addJoin][27]
+    -   [addLayer][29]
+    -   [addLayerGroup][31]
+    -   [addLayerToLayerGroup][33]
+    -   [addSpatialJoin][35]
+    -   [addSuitability][37]
+    -   [addToDataset][39]
+    -   [appendStagedLoadedFiles][41]
+    -   [applyCPUFilter][43]
+    -   [changeStagedColumnTypes][45]
+    -   [clearStagedLoadedFiles][47]
+    -   [confirmReplaceDataset][48]
+    -   [convertEditorFeaturesToLayer][50]
+    -   [createOrUpdateFilter][52]
+    -   [deleteFeature][54]
+    -   [duplicateAnnotation][56]
+    -   [duplicateLayer][58]
+    -   [extractDataFromFeature][60]
+    -   [interactionConfigChange][63]
+    -   [layerColorUIChange][65]
+    -   [layerTypeChange][67]
+    -   [layerVisConfigChange][69]
+    -   [layerVisualChannelConfigChange][71]
+    -   [loadColumnStats][73]
+    -   [loadFiles][75]
+    -   [loadFilesErr][77]
+    -   [loadNextFile][79]
+    -   [onLayerClick][81]
+    -   [onLayerHover][83]
+    -   [onMapClick][85]
+    -   [onMouseMove][86]
+    -   [redoLayerEdit][88]
+    -   [refreshDataset][89]
+    -   [removeAnnotation][91]
+    -   [removeChart][93]
+    -   [removeDataset][95]
+    -   [removeDatasetOp][97]
+    -   [removeEffect][99]
+    -   [removeFilter][101]
+    -   [removeFromDataset][103]
+    -   [removeLayer][105]
+    -   [removeLayerFromLayerGroup][107]
+    -   [removeLayerGroup][109]
+    -   [renameDataset][111]
+    -   [reorderEffect][113]
+    -   [reorderLayer][115]
+    -   [runCentroids][118]
+    -   [runGroupBy][120]
+    -   [runJoin][122]
+    -   [runSpatialJoin][124]
+    -   [runSuitability][126]
+    -   [setAdditionalAttributions][128]
+    -   [setAnimationConfig][129]
+    -   [setCameraBookmarks][131]
+    -   [setCameraTour][132]
+    -   [setCentroidsConfig][133]
+    -   [setEditorFeatureProperties][135]
+    -   [setEditorMode][137]
+    -   [setFeatures][140]
+    -   [setFilter][142]
+    -   [setFilterAnimationTime][144]
+    -   [setFilterAnimationTimeConfig][146]
+    -   [setFilterAnimationWindow][148]
+    -   [setFilterPlot][150]
+    -   [setFilterView][152]
+    -   [setGroupByConfig][154]
+    -   [setJoinConfig][156]
+    -   [setLayerAnimationTime][158]
+    -   [setLayerAnimationTimeConfig][160]
+    -   [setLoadingIndicator][162]
+    -   [setMapInfo][164]
+    -   [setPolygonFilterAllLayers][166]
+    -   [setPolygonFilterLayer][168]
+    -   [setSelectedAnnotation][170]
+    -   [setSelectedFeature][172]
+    -   [setSpatialJoinConfig][174]
+    -   [setSuitabilityConfig][176]
+    -   [setTimeFilterSyncTimelineMode][178]
+    -   [showDatasetTable][180]
+    -   [sortTableColumn][182]
+    -   [stageLoadedFiles][184]
+    -   [swapLayerOrderEntries][186]
+    -   [syncTimeFilterWithLayerTimeline][188]
+    -   [toggleEditorVisibility][190]
+    -   [toggleFilterAnimation][191]
+    -   [toggleFilterFeature][193]
+    -   [toggleLayerAnimation][195]
+    -   [toggleLayerAnimationControl][196]
+    -   [toggleLayerForMap][197]
+    -   [undoLayerEdit][199]
+    -   [updateAnnotation][200]
+    -   [updateChart][202]
+    -   [updateDataset][204]
+    -   [updateDatasetProps][206]
+    -   [updateDatasetRows][208]
+    -   [updateEffect][211]
+    -   [updateFilterAnimationSpeed][213]
+    -   [updateLayerAnimationSpeed][215]
+    -   [updateLayerBlending][217]
+    -   [updateLayerGroup][219]
+    -   [updateOverlayBlending][221]
+    -   [updateTableColor][223]
+    -   [updateVisData][225]
+-   [mapStyleActions][227]
+    -   [addCustomMapStyle][228]
+    -   [editCustomMapStyle][229]
+    -   [inputMapStyle][230]
+    -   [loadCustomMapStyle][232]
+    -   [loadMapStyleErr][234]
+    -   [loadMapStyles][236]
+    -   [mapConfigChange][238]
+    -   [mapStyleChange][240]
+    -   [removeCustomMapStyle][242]
+    -   [requestMapStyles][244]
+    -   [set3dBuildingColor][245]
+    -   [setBackgroundColor][247]
+-   [main][249]
+    -   [addDataToMap][250]
+    -   [keplerGlInit][253]
+    -   [receiveMapConfig][255]
+    -   [replaceDataInMap][258]
+    -   [resetMapConfig][260]
+-   [uiStateActions][261]
+    -   [addNotification][262]
+    -   [cleanupExportImage][264]
+    -   [controlCameraTour][265]
+    -   [hideExportDropdown][266]
+    -   [openDeleteModal][267]
+    -   [openReplaceDatasetModal][269]
+    -   [removeNotification][271]
+    -   [setExportData][273]
+    -   [setExportDataType][274]
+    -   [setExportFiltered][276]
+    -   [setExportHTMLMapMode][278]
+    -   [setExportImageDataUri][280]
+    -   [setExportImageError][282]
+    -   [setExportImageSetting][283]
+    -   [setExportIncludeLayerApiKeys][285]
+    -   [setExportMapBranding][287]
+    -   [setExportMapFileName][289]
+    -   [setExportSelectedDataset][291]
+    -   [setExportVideoSetting][293]
+    -   [setLocale][295]
+    -   [setMapControlSettings][297]
+    -   [setMapControlVisibility][299]
+    -   [setTheme][301]
+    -   [setUserMapboxAccessToken][303]
+    -   [showExportDropdown][305]
+    -   [startExportingImage][307]
+    -   [toggleMapControl][308]
+    -   [toggleModal][310]
+    -   [togglePanelListView][312]
+    -   [toggleSidePanel][314]
+    -   [toggleSidePanelCloseButton][316]
+-   [applyFilterConfig][318]
+-   [applyLayerConfig][320]
+-   [mapStateActions][322]
+    -   [applyMapState][323]
+    -   [fitBounds][325]
+    -   [globeConfigChange][328]
+    -   [setMapSplitMode][330]
+    -   [setMapViewMode][332]
+    -   [setSwipeComparePercentage][334]
+    -   [togglePerspective][336]
+    -   [toggleSplitMap][338]
+    -   [toggleSplitMapViewport][341]
+    -   [updateMap][343]
+-   [changeTableColumnType][346]
+-   [copyTableColumn][348]
+-   [rootActions][350]
+    -   [deleteEntry][351]
+    -   [registerEntry][353]
+    -   [renameEntry][355]
+-   [deleteTableColumn][357]
+-   [layerConfigChange][359]
+-   [layerSetIsValid][361]
+-   [layerTextLabelChange][363]
+-   [layerToggleVisibility][365]
+-   [pinTableColumn][367]
+-   [renameTableColumn][369]
+-   [setColumnDisplayFormat][371]
+-   [setExportMapFormat][373]
+-   [showAllTableColumns][375]
+-   [toggleTableColumnHidden][377]
 
 ## forwardActions
 
@@ -99,8 +210,8 @@ Returns an action dispatcher that wraps and forwards the actions to a specific i
 
 **Parameters**
 
-- `id` **[string][162]** instance id
-- `dispatch` **[Function][163]** action dispatcher
+-   `id` **[string][379]** instance id
+-   `dispatch` **[Function][380]** action dispatcher
 
 **Examples**
 
@@ -132,9 +243,9 @@ Whether an action is a forward action
 
 **Parameters**
 
-- `action` **[Object][164]** the action object
+-   `action` **[Object][381]** the action object
 
-Returns **[boolean][165]** boolean - whether the action is a forward action
+Returns **[boolean][382]** boolean - whether the action is a forward action
 
 ### unwrap
 
@@ -142,9 +253,9 @@ Unwrap an action
 
 **Parameters**
 
-- `action` **[Object][164]** the action object
+-   `action` **[Object][381]** the action object
 
-Returns **[Object][164]** unwrapped action
+Returns **[Object][381]** unwrapped action
 
 ### wrapTo
 
@@ -175,10 +286,12 @@ A forward action looks like this
  };
 ```
 
+Type: WrapTo
+
 **Parameters**
 
-- `id` **[string][162]** The id to forward to
-- `action` **[Object][164]** the action object {type: string, payload: \*}
+-   `id` **[string][379]** The id to forward to
+-   `action` **[Object][381]** the action object {type: string, payload: \*}
 
 **Examples**
 
@@ -193,11 +306,13 @@ const wrapToMap1 = wrapTo('map_1');
 this.props.dispatch(wrapToMap1(togglePerspective()));
 ```
 
+Returns **{type: [string][379], payload: {type: [string][379], payload: any, meta: {\_id\_: [string][379]}, meta: {\_forward\_: [string][379], \_addr\_: [string][379]}}}** 
+
 ## ActionTypes
 
 Kepler.gl action types, can be listened by reducers to perform additional tasks whenever an action is called in kepler.gl
 
-Type: [Object][164]
+Type: [Object][381]
 
 **Examples**
 
@@ -210,28 +325,1545 @@ import {taskMiddleware} from '@kepler.gl/tasks';
 import keplerGlReducer from '@kepler.gl/reducers';
 import {ActionTypes} from '@kepler.gl/actions';
 
-const appReducer = handleActions(
-  {
-    // listen on kepler.gl map update action to store a copy of viewport in app state
-    [ActionTypes.UPDATE_MAP]: (state, action) => ({
-      ...state,
-      viewport: action.payload
-    })
-  },
-  {}
-);
+const appReducer = handleActions({
+  // listen on kepler.gl map update action to store a copy of viewport in app state
+  [ActionTypes.UPDATE_MAP]: (state, action) => ({
+    ...state,
+    viewport: action.payload
+  }),
+}, {});
 
 const reducers = combineReducers({
   app: appReducer,
   keplerGl: keplerGlReducer
 });
 
-export default createStore(reducers, {}, applyMiddleware(taskMiddleware));
+export default createStore(reducers, {}, applyMiddleware(taskMiddleware))
 ```
+
+## visStateActions
+
+Actions handled mostly by `visState` reducer.
+They manage how data is processed, filtered and displayed on the map by operates on layers,
+filters and interaction settings.
+
+### addAnnotation
+
+Add a new annotation
+
+-   **ActionTypes**: [`ActionTypes.ADD_ANNOTATION`][12]
+-   **Updaters**: [`visStateUpdaters.addAnnotationUpdater`][383]
+
+**Parameters**
+
+-   `config` **AnnotationPropsPartial?** new annotation config
+
+Returns **Merge&lt;AddAnnotationUpdaterAction, {type: any}>** action
+
+### addCentroids
+
+Add a centroids operation to a dataset
+
+-   **ActionTypes**: [`ActionTypes.ADD_CENTROIDS`][12]
+
+**Parameters**
+
+-   `dataId` **[string][379]** id of the source dataset
+
+Returns **Merge&lt;AddCentroidsUpdaterAction, {type: any}>** action
+
+### addChart
+
+Add a chart to the charts panel
+
+-   **ActionTypes**: [`ActionTypes.ADD_CHART`][12]
+-   **Updaters**: [`visStateUpdaters.addChartUpdater`][384]
+
+**Parameters**
+
+-   `chart` **ChartConfig** chart config
+
+Returns **Merge&lt;AddChartUpdaterAction, {type: any}>** action
+
+### addEffect
+
+Add a new effect
+
+-   **ActionTypes**: [`ActionTypes.ADD_EFFECT`][12]
+-   **Updaters**: [`visStateUpdaters.addEffectUpdater`][385]
+
+**Parameters**
+
+-   `config` **EffectPropsPartial** new effect config
+
+Returns **Merge&lt;AddEffectUpdaterAction, {type: any}>** action
+
+### addFilter
+
+Add a new filter
+
+-   **ActionTypes**: [`ActionTypes.ADD_FILTER`][12]
+-   **Updaters**: [`visStateUpdaters.addFilterUpdater`][386]
+
+**Parameters**
+
+-   `dataId` **([string][379] | null)** dataset `id` this new filter is associated with
+-   `id` **[string][379]?** `id` for the new filter
+
+Returns **Merge&lt;AddFilterUpdaterAction, {type: any}>** action
+
+### addGroupBy
+
+Add a group by operation to a dataset
+
+-   **ActionTypes**: [`ActionTypes.ADD_GROUP_BY`][12]
+
+**Parameters**
+
+-   `dataId` **[string][379]** id of the source dataset
+
+Returns **Merge&lt;AddGroupByUpdaterAction, {type: any}>** action
+
+### addJoin
+
+Add a join operation to a dataset
+
+-   **ActionTypes**: [`ActionTypes.ADD_JOIN`][12]
+
+**Parameters**
+
+-   `dataId` **[string][379]** id of the source dataset
+-   `implementation` **any** `'simple'` for a join on a shared key, or `'spatial'` (optional, default `'simple'`)
+
+Returns **Merge&lt;AddJoinUpdaterAction, {type: any}>** action
+
+### addLayer
+
+Add a new layer
+
+-   **ActionTypes**: [`ActionTypes.ADD_LAYER`][12]
+-   **Updaters**: [`visStateUpdaters.addLayerUpdater`][387]
+
+**Parameters**
+
+-   `config` **[object][381]?** new layer config
+-   `datasetId` **[string][379]?** dataset id used for creating an empty layer
+
+Returns **Merge&lt;AddLayerUpdaterAction, {type: any}>** action
+
+### addLayerGroup
+
+Add a layer group
+
+-   **ActionTypes**: [`ActionTypes.ADD_LAYER_GROUP`][12]
+-   **Updaters**: [`visStateUpdaters.addLayerGroupUpdater`][388]
+
+**Parameters**
+
+-   `payload` **AddLayerGroupUpdaterAction** `{id, label, isVisible, layerOrder, isIncludedInLegend}`, all optional. `layerOrder` lists the ids of the layers in the group
+
+Returns **Merge&lt;AddLayerGroupUpdaterAction, {type: any}>** action
+
+### addLayerToLayerGroup
+
+Move a layer into a layer group
+
+-   **ActionTypes**: [`ActionTypes.ADD_LAYER_TO_LAYER_GROUP`][12]
+-   **Updaters**: [`visStateUpdaters.addLayerToLayerGroupUpdater`][389]
+
+**Parameters**
+
+-   `payload` **AddLayerToLayerGroupUpdaterAction** `{layerGroupId, layerId}`
+
+Returns **Merge&lt;AddLayerToLayerGroupUpdaterAction, {type: any}>** action
+
+### addSpatialJoin
+
+Add a spatial join operation to a dataset
+
+-   **ActionTypes**: [`ActionTypes.ADD_SPATIAL_JOIN`][12]
+
+**Parameters**
+
+-   `dataId` **[string][379]** id of the source dataset
+
+Returns **Merge&lt;AddSpatialJoinUpdaterAction, {type: any}>** action
+
+### addSuitability
+
+Add a suitability analysis operation to a dataset
+
+-   **ActionTypes**: [`ActionTypes.ADD_SUITABILITY`][12]
+
+**Parameters**
+
+-   `dataId` **[string][379]** id of the source dataset
+
+Returns **Merge&lt;AddSuitabilityUpdaterAction, {type: any}>** action
+
+### addToDataset
+
+Append or upsert rows on an existing in-memory row or Arrow dataset without `addDataToMap`.
+Keeps layer identity and style. Pass `options.upsertBy` to replace rows that
+share that key and append the rest.
+
+DuckDB tables (no INSERT yet) warn and leave the table unchanged. Arrow
+tables support primitive columns; nested, binary, and geoarrow columns are
+rejected. Encoding failures and dictionary index overflow reject the whole
+edit batch. Use `addDataToMap` with `keepExistingConfig` for a full replace.
+
+-   **ActionTypes**: [`ActionTypes.ADD_TO_DATASET`][12]
+-   **Updaters**: [`visStateUpdaters.addToDatasetUpdater`][390]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id
+-   `rows` **(DatasetRow | [Array][391]&lt;DatasetRow>)** one row or an array of rows (arrays in field order, or objects keyed by field name)
+-   `options` **AddToDatasetOptions?** optional `{upsertBy}` field name
+
+Returns **Merge&lt;AddToDatasetUpdaterAction, {type: any}>** action
+
+### appendStagedLoadedFiles
+
+Add already-parsed or remote datasets to the Add Data list without starting a file load.
+
+-   **ActionTypes**: [`ActionTypes.APPEND_STAGED_LOADED_FILES`][12]
+-   **Updaters**: [`combinedUpdaters.appendStagedLoadedFilesUpdater`][392]
+
+**Parameters**
+
+-   `result` **[Array][391]&lt;FileCacheItem>** datasets to keep until Add Data
+
+Returns **Merge&lt;StageLoadedFilesUpdaterAction, {type: any}>** action
+
+### applyCPUFilter
+
+Trigger CPU filter of selected dataset
+
+-   **ActionTypes**: [`ActionTypes.APPLY_CPU_FILTER`][12]
+-   **Updaters**: [`visStateUpdaters.applyCPUFilterUpdater`][393]
+
+**Parameters**
+
+-   `dataId` **([string][379] \| [Array][391]&lt;[string][379]>)** single dataId or an array of dataIds
+
+Returns **Merge&lt;ApplyCPUFilterUpdaterAction, {type: any}>** action
+
+### changeStagedColumnTypes
+
+Parse a staged file again with the given column types, before it is added to the map.
+Values that do not fit a chosen type become empty.
+
+-   **ActionTypes**: [`ActionTypes.CHANGE_STAGED_COLUMN_TYPES`][12]
+-   **Updaters**: [`visStateUpdaters.changeStagedColumnTypesUpdater`][394]
+
+**Parameters**
+
+-   `datasetId` **[string][379]** id of the staged dataset
+-   `fieldTypes` **Record&lt;[string][379], [string][379]>** types by column name. Columns left out use their detected type
+
+Returns **Merge&lt;ChangeStagedColumnTypesUpdaterAction, {type: any}>** action
+
+### clearStagedLoadedFiles
+
+Drop files staged for the Add Data button and stop an in-progress modal load.
+
+-   **ActionTypes**: [`ActionTypes.CLEAR_STAGED_LOADED_FILES`][12]
+-   **Updaters**: [`visStateUpdaters.clearStagedLoadedFilesUpdater`][395]
+
+Returns **{type: any}** action
+
+### confirmReplaceDataset
+
+Confirm a staged upload as a replacement for one dataset.
+The first dataset remaps that dataset's layers and filters. Further datasets are added.
+
+-   **ActionTypes**: [`ActionTypes.CONFIRM_REPLACE_DATASET`][12]
+-   **Updaters**: [`combinedUpdaters.confirmReplaceDatasetUpdater`][396]
+
+**Parameters**
+
+-   `payload` **{result: [Array][391]&lt;FileCacheItem>, datasetToReplaceId: [string][379], deleteOriginalDataset: [boolean][382]?}** 
+
+Returns **Merge&lt;ConfirmReplaceDatasetUpdaterAction, {type: any}>** 
+
+### convertEditorFeaturesToLayer
+
+Convert editor sketch features into a GeoJSON dataset and layer, then clear the sketches.
+The new dataset/layer is labeled `Drawn Geometry` plus a two-digit number.
+No-ops when `enableDrawOnMapSketches` is false in application config.
+
+-   **ActionTypes**: [`ActionTypes.CONVERT_EDITOR_FEATURES_TO_LAYER`][12]
+-   **Updaters**: [`visStateUpdaters.convertEditorFeaturesToLayerUpdater`][397]
+
+**Examples**
+
+```javascript
+import {convertEditorFeaturesToLayer} from '@kepler.gl/actions';
+
+this.props.dispatch(convertEditorFeaturesToLayer());
+```
+
+Returns **Merge&lt;ConvertEditorFeaturesToLayerUpdaterAction, {type: any}>** action
+
+### createOrUpdateFilter
+
+Create or updates a filter
+
+-   **ActionTypes**: [`ActionTypes.CREATE_OR_UPDATE_FILTER`][12]
+-   **Updaters**: [`visStateUpdaters.createOrUpdateFilterUpdater`][398]
+
+**Parameters**
+
+-   `id` **[string][379]?** 
+-   `dataId` **([string][379] \| [Array][391]&lt;[string][379]>)?** dataset `id` this new filter is associated with
+-   `field` **([string][379] \| [Array][391]&lt;[string][379]>)?** 
+-   `value` **any?** 
+
+Returns **Merge&lt;CreateOrUpdateFilterUpdaterAction, {type: any}>** action
+
+### deleteFeature
+
+Delete the given feature
+
+-   **ActionTypes**: [`ActionTypes.DELETE_FEATURE`][12]
+-   **Updaters**: [`visStateUpdaters.deleteFeatureUpdater`][399]
+
+**Parameters**
+
+-   `feature` **Feature** 
+
+Returns **Merge&lt;DeleteFeatureUpdaterAction, {type: any}>** action
+
+### duplicateAnnotation
+
+Duplicate an annotation
+
+-   **ActionTypes**: [`ActionTypes.DUPLICATE_ANNOTATION`][12]
+-   **Updaters**: [`visStateUpdaters.duplicateAnnotationUpdater`][400]
+
+**Parameters**
+
+-   `id` **[string][379]** id of the annotation to be duplicated
+
+Returns **Merge&lt;DuplicateAnnotationUpdaterAction, {type: any}>** action
+
+### duplicateLayer
+
+Duplicate a layer
+
+-   **ActionTypes**: [`ActionTypes.DUPLICATE_LAYER`][12]
+-   **Updaters**: [`visStateUpdaters.duplicateLayerUpdater`][401]
+
+**Parameters**
+
+-   `id` **[string][379]** id of layer to be duplicated
+
+Returns **Merge&lt;DuplicateLayerUpdaterAction, {type: any}>** action
+
+### extractDataFromFeature
+
+Copy in-memory rows that fall inside the currently selected Draw on Map polygon
+into a new local dataset. Vector tile layers extract a snapshot of features
+already loaded in the current view. 3D tile layers extract the loaded point cloud
+points, except for Google Photorealistic 3D Tiles. Raster tile layers download a PNG
+clip and a GeoJSON file with the export rectangle and zonal stats, and WMS layers
+download a PNG clip and a GeoJSON file. No-ops for unsupported layer types and
+non-polygon drawings.
+
+-   **ActionTypes**: [`ActionTypes.EXTRACT_DATA_FROM_FEATURE`][12]
+-   **Updaters**: [`visStateUpdaters.extractDataFromFeatureUpdater`][402]
+
+**Parameters**
+
+-   `layerId` **ExtractDataFromFeatureUpdaterAction** Layer whose dataset should be extracted
+    -   `layerId.layerId`  
+
+**Examples**
+
+```javascript
+import {extractDataFromFeature} from '@kepler.gl/actions';
+
+this.props.dispatch(extractDataFromFeature({layerId: 'point-layer-id'}));
+```
+
+Returns **Merge&lt;ExtractDataFromFeatureUpdaterAction, {type: any}>** action
+
+### interactionConfigChange
+
+Update `interactionConfig`
+
+-   **ActionTypes**: [`ActionTypes.INTERACTION_CONFIG_CHANGE`][12]
+-   **Updaters**: [`visStateUpdaters.interactionConfigChangeUpdater`][403]
+
+**Parameters**
+
+-   `config` **[ValueOf][404]&lt;InteractionConfig>** new config as key value map: `{tooltip: {enabled: true}}`
+
+Returns **Merge&lt;InteractionConfigChangeUpdaterAction, {type: any}>** action
+
+### layerColorUIChange
+
+Set the color palette ui for layer color
+
+-   **ActionTypes**: [`ActionTypes.LAYER_COLOR_UI_CHANGE`][12]
+-   **Updaters**: [`visStateUpdaters.layerColorUIChangeUpdater`][405]
+
+**Parameters**
+
+-   `oldLayer` **Layer** layer to be updated
+-   `prop` **[string][379]** which color prop
+-   `newConfig` **NestedPartial&lt;ColorUI>** to be merged
+
+Returns **Merge&lt;LayerColorUIChangeUpdaterAction, {type: any}>** action
+
+### layerTypeChange
+
+Update layer type. Previous layer config will be copied if applicable.
+
+-   **ActionTypes**: [`ActionTypes.LAYER_TYPE_CHANGE`][12]
+-   **Updaters**: [`visStateUpdaters.layerTypeChangeUpdater`][406]
+
+**Parameters**
+
+-   `oldLayer` **Layer** layer to be updated
+-   `newType` **[string][379]** new type
+-   `options` **{fitBounds: [boolean][382]?}?** 
+
+Returns **Merge&lt;LayerTypeChangeUpdaterAction, {type: any}>** action
+
+### layerVisConfigChange
+
+Update layer `visConfig`
+
+-   **ActionTypes**: [`ActionTypes.LAYER_VIS_CONFIG_CHANGE`][12]
+-   **Updaters**: [`visStateUpdaters.layerVisConfigChangeUpdater`][407]
+
+**Parameters**
+
+-   `oldLayer` **Layer** layer to be updated
+-   `newVisConfig` **Partial&lt;LayerVisConfig>** new visConfig as a key value map: e.g. `{opacity: 0.8}`
+
+Returns **Merge&lt;LayerVisConfigChangeUpdaterAction, {type: any}>** action
+
+### layerVisualChannelConfigChange
+
+Update layer visual channel
+
+-   **ActionTypes**: [`ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE`][12]
+-   **Updaters**: [`visStateUpdaters.layerVisualChannelChangeUpdater`][408]
+
+**Parameters**
+
+-   `oldLayer` **Layer** layer to be updated
+-   `newConfig` **Partial&lt;any>** new visual channel config
+-   `channel` **[string][379]** channel to be updated
+-   `newVisConfig` **Partial&lt;LayerVisConfig>?** 
+
+Returns **Merge&lt;LayerVisualChannelConfigChangeUpdaterAction, {type: any}>** action
+
+### loadColumnStats
+
+Lazily compute column statistics for the data table header.
+
+-   **ActionTypes**: [`ActionTypes.LOAD_COLUMN_STATS`][12]
+-   **Updaters**: [`visStateUpdaters.loadColumnStatsUpdater`][409]
+
+**Parameters**
+
+-   `dataId` **[string][379]** 
+-   `fieldName` **([string][379] \| [Array][391]&lt;[string][379]>)** one or more field names
+
+Returns **Merge&lt;LoadColumnStatsUpdaterAction, {type: any}>** action
+
+### loadFiles
+
+Trigger file loading dispatch `addDataToMap` if succeed, or `loadFilesErr` if failed
+
+-   **ActionTypes**: [`ActionTypes.LOAD_FILES`][12]
+-   **Updaters**: [`uiStateUpdaters.loadFilesUpdater`][410], [`visStateUpdaters.loadFilesUpdater`][411]
+
+**Parameters**
+
+-   `files` **[Array][391]&lt;File>** array of fileblob
+-   `onFinish` **function (result: any, options: LoadFilesOptions): any?** called with the processed file cache. Defaults to `loadFilesSuccess`
+-   `options` **LoadFilesOptions?** forwarded to `addDataToMap`. `autoCreateLayers` defaults to true when omitted
+
+Returns **Merge&lt;LoadFilesUpdaterAction, {type: any}>** action
+
+### loadFilesErr
+
+Trigger loading file error
+
+-   **ActionTypes**: [`ActionTypes.LOAD_FILES_ERR`][12]
+-   **Updaters**: [`uiStateUpdaters.loadFilesErrUpdater`][412], [`visStateUpdaters.loadFilesErrUpdater`][413]
+
+**Parameters**
+
+-   `fileName` **[string][379]** 
+-   `error` **any** 
+-   `loadId` **[number][414]?** 
+
+Returns **Merge&lt;LoadFilesErrUpdaterAction, {type: any}>** action
+
+### loadNextFile
+
+Called with next file to load
+
+-   **ActionTypes**: [`ActionTypes.LOAD_NEXT_FILE`][12]
+-   **Updaters**: [`visStateUpdaters.loadNextFileUpdater`][415]
+
+**Parameters**
+
+-   `loadId` **[number][414]?** 
+
+Returns **{type: any, loadId: [number][414]?}** action
+
+### onLayerClick
+
+Trigger layer click event with clicked object
+
+-   **ActionTypes**: [`ActionTypes.LAYER_CLICK`][12]
+-   **Updaters**: [`visStateUpdaters.layerClickUpdater`][416]
+
+**Parameters**
+
+-   `info` **(PickInfo | null)** Object clicked, returned by deck.gl
+
+Returns **Merge&lt;OnLayerClickUpdaterAction, {type: any}>** action
+
+### onLayerHover
+
+Trigger layer hover event with hovered object
+
+-   **ActionTypes**: [`ActionTypes.LAYER_HOVER`][12]
+-   **Updaters**: [`visStateUpdaters.layerHoverUpdater`][417]
+
+**Parameters**
+
+-   `info` **(PickInfo | null)** Object hovered, returned by deck.gl.
+-   `mapIndex` **[number][414]?** Optional property for limiting the display of the `<MapPopover>` to the `<MapContainer>` the user is interacting with.
+
+Returns **Merge&lt;OnLayerHoverUpdaterAction, {type: any}>** action
+
+### onMapClick
+
+Trigger map click event, unselect clicked object
+
+-   **ActionTypes**: [`ActionTypes.MAP_CLICK`][12]
+-   **Updaters**: [`visStateUpdaters.mapClickUpdater`][418]
+
+Returns **Merge&lt;OnMapClickUpdaterAction, {type: any}>** action
+
+### onMouseMove
+
+Trigger map mouse move event, payload would be
+React-map-gl MapLayerMouseEvent
+[https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent][419]
+
+-   **ActionTypes**: [`ActionTypes.MOUSE_MOVE`][12]
+-   **Updaters**: [`visStateUpdaters.mouseMoveUpdater`][420]
+
+**Parameters**
+
+-   `evt`  MapLayerMouseEvent
+
+Returns **Merge&lt;OnMouseMoveUpdaterAction, {type: any}>** action
+
+### redoLayerEdit
+
+Redo the last undone layer edit
+
+-   **ActionTypes**: [`ActionTypes.REDO_LAYER_EDIT`][12]
+
+Returns **any** action
+
+### refreshDataset
+
+Re-fetch an externally hosted dataset from its source URL.
+
+-   **ActionTypes**: [`ActionTypes.REFRESH_DATASET`][12]
+-   **Updaters**: [`visStateUpdaters.refreshDatasetUpdater`][421]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id
+
+Returns **Merge&lt;RefreshDatasetUpdaterAction, {type: any}>** action
+
+### removeAnnotation
+
+Remove an annotation
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_ANNOTATION`][12]
+-   **Updaters**: [`visStateUpdaters.removeAnnotationUpdater`][422]
+
+**Parameters**
+
+-   `id` **[string][379]** id of the annotation to be removed
+
+Returns **Merge&lt;RemoveAnnotationUpdaterAction, {type: any}>** action
+
+### removeChart
+
+Remove a chart
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_CHART`][12]
+-   **Updaters**: [`visStateUpdaters.removeChartUpdater`][423]
+
+**Parameters**
+
+-   `id` **[string][379]** chart id
+
+Returns **Merge&lt;RemoveChartUpdaterAction, {type: any}>** action
+
+### removeDataset
+
+Remove a dataset and all layers, filters, tooltip configs that based on it
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_DATASET`][12]
+-   **Updaters**: [`visStateUpdaters.removeDatasetUpdater`][424]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id
+
+Returns **Merge&lt;RemoveDatasetUpdaterAction, {type: any}>** action
+
+### removeDatasetOp
+
+Remove a dataset operation
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_DATASET_OP`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+
+Returns **Merge&lt;RemoveDatasetOpUpdaterAction, {type: any}>** action
+
+### removeEffect
+
+Remove an effect
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_EFFECT`][12]
+-   **Updaters**: [`visStateUpdaters.removeEffectUpdater`][425]
+
+**Parameters**
+
+-   `id` **[string][379]** idx of the effect to be removed
+
+Returns **Merge&lt;RemoveEffectUpdaterAction, {type: any}>** action
+
+### removeFilter
+
+Remove a filter from `visState.filters`, once a filter is removed, data will be re-filtered and layer will be updated
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_FILTER`][12]
+-   **Updaters**: [`visStateUpdaters.removeFilterUpdater`][426]
+
+**Parameters**
+
+-   `idx` **[number][414]** idx of filter to be removed
+
+Returns **Merge&lt;RemoveFilterUpdaterAction, {type: any}>** action
+
+### removeFromDataset
+
+Delete rows from an existing in-memory row or Arrow dataset without restyling layers.
+The second argument is either row indexes or `{field, values}` to match a
+column (e.g. an id). Out-of-range indexes are a no-op for the whole action.
+
+DuckDB tables warn and leave the table unchanged. Arrow tables compact the
+retained rows while preserving nested values, exact timestamp storage, and
+shared dictionaries. For a full table replace use `addDataToMap` with
+`keepExistingConfig`.
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_FROM_DATASET`][12]
+-   **Updaters**: [`visStateUpdaters.removeFromDatasetUpdater`][427]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id
+-   `rowIndexesOrMatcher` **([number][414] \| [Array][391]&lt;[number][414]> | RemoveFromDatasetByField)** one index, an array of indexes, or `{field, values}`
+
+Returns **Merge&lt;RemoveFromDatasetUpdaterAction, {type: any}>** action
+
+### removeLayer
+
+Remove a layer
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_LAYER`][12]
+-   **Updaters**: [`visStateUpdaters.removeLayerFromMapUpdater`][428]
+
+**Parameters**
+
+-   `id` **[string][379]** id of layer to be removed
+
+Returns **Merge&lt;RemoveLayerUpdaterAction, {type: any}>** action
+
+### removeLayerFromLayerGroup
+
+Take a layer out of its layer group
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_LAYER_FROM_LAYER_GROUP`][12]
+-   **Updaters**: [`visStateUpdaters.removeLayerFromLayerGroupUpdater`][429]
+
+**Parameters**
+
+-   `payload` **RemoveLayerFromLayerGroupUpdaterAction** `{layerGroupId, layerId}`
+
+Returns **Merge&lt;RemoveLayerFromLayerGroupUpdaterAction, {type: any}>** action
+
+### removeLayerGroup
+
+Remove a layer group and the layers in it
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_LAYER_GROUP`][12]
+-   **Updaters**: [`visStateUpdaters.removeLayerGroupUpdater`][430]
+
+**Parameters**
+
+-   `payload` **RemoveLayerGroupUpdaterAction** `{id}` of the group
+
+Returns **Merge&lt;RemoveLayerGroupUpdaterAction, {type: any}>** action
+
+### renameDataset
+
+Rename an existing dataset in `visState`
+
+-   **ActionTypes**: [`ActionTypes.RENAME_DATASET`][12]
+-   **Updaters**: [`visStateUpdaters.renameDatasetUpdater`][431]
+
+**Parameters**
+
+-   `dataId` **[string][379]** \***required** Id of the dataset to update
+-   `label` **[string][379]** \***required** New name for the dataset
+
+Returns **Merge&lt;RenameDatasetUpdaterAction, {type: any}>** action
+
+### reorderEffect
+
+Reorder effects
+
+-   **ActionTypes**: [`ActionTypes.REORDER_EFFECT`][12]
+-   **Updaters**: [`visStateUpdaters.reorderEffectUpdater`][432]
+
+**Parameters**
+
+-   `order` **[Array][391]&lt;[string][379]>** an array of effect ids
+
+Returns **Merge&lt;ReorderEffectUpdaterAction, {type: any}>** action
+
+### reorderLayer
+
+Reorder layer, order is an array of layer ids and layer groups, the first one will be on top
+
+-   **ActionTypes**: [`ActionTypes.REORDER_LAYER`][12]
+-   **Updaters**: [`visStateUpdaters.reorderLayerUpdater`][433]
+
+**Parameters**
+
+-   `order` **LayerOrder** an array of layer ids and layer groups
+
+**Examples**
+
+```javascript
+// bring `layers[1]` above `layers[0]`
+// `1` will be on top, `3` will be at the bottom.
+this.props.dispatch(reorderLayer([layers[1].id, layers[0].id, layers[2].id, layers[3].id]));
+```
+
+Returns **Merge&lt;ReorderLayerUpdaterAction, {type: any}>** action
+
+### runCentroids
+
+Run a centroids operation and add the result to the map as a dataset
+
+-   **ActionTypes**: [`ActionTypes.RUN_CENTROIDS`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+
+Returns **Merge&lt;RunCentroidsUpdaterAction, {type: any}>** action
+
+### runGroupBy
+
+Run a group by operation and add the result to the map as a dataset
+
+-   **ActionTypes**: [`ActionTypes.RUN_GROUP_BY`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+
+Returns **Merge&lt;RunGroupByUpdaterAction, {type: any}>** action
+
+### runJoin
+
+Run a join operation and add the result to the map as a dataset
+
+-   **ActionTypes**: [`ActionTypes.RUN_JOIN`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+
+Returns **Merge&lt;RunJoinUpdaterAction, {type: any}>** action
+
+### runSpatialJoin
+
+Run a spatial join operation and add the result to the map as a dataset
+
+-   **ActionTypes**: [`ActionTypes.RUN_SPATIAL_JOIN`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+
+Returns **Merge&lt;RunSpatialJoinUpdaterAction, {type: any}>** action
+
+### runSuitability
+
+Run a suitability analysis operation and add the result to the map as a dataset
+
+-   **ActionTypes**: [`ActionTypes.RUN_SUITABILITY`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+
+Returns **Merge&lt;RunSuitabilityUpdaterAction, {type: any}>** action
+
+### setAdditionalAttributions
+
+Replace the credits authored for this map.
+
+-   **ActionTypes**: [`ActionTypes.SET_ADDITIONAL_ATTRIBUTIONS`][12]
+-   **Updaters**: [`visStateUpdaters.setAdditionalAttributionsUpdater`][434]
+
+Returns **any** action
+
+### setAnimationConfig
+
+Set animation config: works with both layer animation and filter animation
+
+-   **ActionTypes**: [`ActionTypes.SET_ANIMATION_CONFIG`][12]
+-   **Updaters**: [`visStateUpdaters.setAnimationConfigUpdater`][435]
+
+**Parameters**
+
+-   `config` **AnimationConfigUpdate** 
+
+Returns **Merge&lt;SetAnimationConfigUpdaterAction, {type: any}>** action
+
+### setCameraBookmarks
+
+Replace the ordered collection of saved camera bookmarks.
+
+-   **ActionTypes**: [`ActionTypes.SET_CAMERA_BOOKMARKS`][12]
+-   **Updaters**: [`visStateUpdaters.setCameraBookmarksUpdater`][436]
+
+Returns **any** action
+
+### setCameraTour
+
+Replace the single authored camera tour; null removes it.
+
+-   **ActionTypes**: [`ActionTypes.SET_CAMERA_TOUR`][12]
+-   **Updaters**: [`visStateUpdaters.setCameraTourUpdater`][437]
+
+Returns **any** action
+
+### setCentroidsConfig
+
+Update the config of a centroids operation
+
+-   **ActionTypes**: [`ActionTypes.SET_CENTROIDS_CONFIG`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+-   `config` **Partial&lt;CentroidsOp>** changed properties
+
+Returns **Merge&lt;SetCentroidsConfigUpdaterAction, {type: any}>** action
+
+### setEditorFeatureProperties
+
+Set user-facing GeoJSON properties on a Draw on Map sketch.
+Editor-only keys such as `filterId` and `isClosed` are preserved.
+
+-   **ActionTypes**: [`ActionTypes.SET_EDITOR_FEATURE_PROPERTIES`][12]
+-   **Updaters**: [`visStateUpdaters.setEditorFeaturePropertiesUpdater`][438]
+
+**Parameters**
+
+-   `feature` **Feature** 
+-   `properties` **Record&lt;[string][379], any>** 
+
+Returns **Merge&lt;SetEditorFeaturePropertiesUpdaterAction, {type: any}>** action
+
+### setEditorMode
+
+Set the Draw on Map editor mode.
+
+-   **ActionTypes**: [`ActionTypes.SET_EDITOR_MODE`][12]
+-   **Updaters**: [`visStateUpdaters.setEditorModeUpdater`][439]
+
+**Parameters**
+
+-   `mode` **[string][379]** one of `EDITOR_MODES`: `EDIT`, `DRAW_POINT`, `DRAW_LINESTRING`, `DRAW_POLYGON`, `DRAW_RECTANGLE`, `DRAW_CIRCLE`
+
+**Examples**
+
+```javascript
+import {setEditorMode} from '@kepler.gl/actions';
+import {EDITOR_MODES} from '@kepler.gl/constants';
+
+this.props.dispatch(setEditorMode(EDITOR_MODES.DRAW_LINESTRING));
+```
+
+Returns **Merge&lt;SetEditorModeUpdaterAction, {type: any}>** action
+
+### setFeatures
+
+Store features to state
+
+-   **ActionTypes**: [`ActionTypes.SET_FEATURES`][12]
+-   **Updaters**: [`visStateUpdaters.setFeaturesUpdater`][440]
+
+**Parameters**
+
+-   `features` **[Array][391]&lt;Feature>** 
+
+Returns **Merge&lt;SetFeaturesUpdaterAction, {type: any}>** action
+
+### setFilter
+
+Update filter property
+
+-   **ActionTypes**: [`ActionTypes.SET_FILTER`][12]
+-   **Updaters**: [`visStateUpdaters.setFilterUpdater`][441]
+
+**Parameters**
+
+-   `idx` **[number][414]** \-`idx` of filter to be updated
+-   `prop` **([string][379] \| [Array][391]&lt;[string][379]>)** `prop` of filter, e,g, `dataId`, `name`, `value`
+    or an array e.g. \['idx', 'name']. in that case the value
+    should also be an array of the corresponding values (by index)
+-   `value` **any** new value
+-   `valueIndex` **[number][414]?** dataId index
+
+Returns **Merge&lt;SetFilterUpdaterAction, {type: any}>** action
+
+### setFilterAnimationTime
+
+Same as Update filter
+
+-   **ActionTypes**: [`ActionTypes.SET_FILTER_ANIMATION_TIME`][12]
+-   **Updaters**: [`visStateUpdaters.setFilterAnimationTimeUpdater`][442]
+
+**Parameters**
+
+-   `idx` **[number][414]** \-`idx` of filter to be updated
+-   `prop` **[string][379]** `prop` of filter, e,g, `dataId`, `name`, `value`
+-   `value` **any** new value
+-   `valueIndex` **[number][414]?** dataId index
+
+Returns **Merge&lt;SetFilterAnimationTimeUpdaterAction, {type: any}>** action
+
+### setFilterAnimationTimeConfig
+
+Set Filter animation time format and timezone
+
+-   **ActionTypes**: [`ActionTypes.SET_FILTER_ANIMATION_TIME_CONFIG`][12]
+-   **Updaters**: [`visStateUpdaters.setFilterAnimationTimeConfigUpdater`][443]
+
+**Parameters**
+
+-   `idx` **any** 
+-   `config` **any** 
+
+Returns **Merge&lt;SetFilterAnimationTimeConfigAction, {type: any}>** action
+
+### setFilterAnimationWindow
+
+Same as Update filter
+
+-   **ActionTypes**: [`ActionTypes.SET_FILTER_ANIMATION_WINDOW`][12]
+-   **Updaters**: [`visStateUpdaters.setFilterAnimationWindowUpdater`][444]
+
+**Parameters**
+
+-   `$0` **SetFilterAnimationWindowUpdaterAction** 
+    -   `$0.id`  
+    -   `$0.animationWindow`  
+
+Returns **Merge&lt;SetFilterAnimationWindowUpdaterAction, {type: any}>** 
+
+### setFilterPlot
+
+Set the property of a filter plot
+
+-   **ActionTypes**: [`ActionTypes.SET_FILTER_PLOT`][12]
+-   **Updaters**: [`visStateUpdaters.setFilterPlotUpdater`][445]
+
+**Parameters**
+
+-   `idx` **[number][414]** 
+-   `newProp` **FilterPlotNewProp** changed properties, e.g. `{yAxis: null}` for a histogram, or a field as `yAxis` for a line chart
+-   `valueIndex` **[number][414]?** dataId index
+
+Returns **Merge&lt;SetFilterPlotUpdaterAction, {type: any}>** action
+
+### setFilterView
+
+Show larger time filter at bottom for time playback (apply to time filter only)
+
+-   **ActionTypes**: [`ActionTypes.SET_FILTER_VIEW`][12]
+-   **Updaters**: [`visStateUpdaters.setFilterViewUpdater`][446]
+
+**Parameters**
+
+-   `idx` **[number][414]** index of filter to enlarge
+-   `view` **any** type of filter view
+
+Returns **Merge&lt;SetFilterViewUpdaterAction, {type: any}>** action
+
+### setGroupByConfig
+
+Update the config of a group by operation
+
+-   **ActionTypes**: [`ActionTypes.SET_GROUP_BY_CONFIG`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+-   `config` **Partial&lt;GroupByOp>** changed properties
+
+Returns **Merge&lt;SetGroupByConfigUpdaterAction, {type: any}>** action
+
+### setJoinConfig
+
+Update the config of a join operation
+
+-   **ActionTypes**: [`ActionTypes.SET_JOIN_CONFIG`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+-   `config` **Partial&lt;JoinOp>** changed properties
+
+Returns **Merge&lt;SetJoinConfigUpdaterAction, {type: any}>** action
+
+### setLayerAnimationTime
+
+Reset animation
+
+-   **ActionTypes**: [`ActionTypes.SET_LAYER_ANIMATION_TIME`][12]
+-   **Updaters**: [`visStateUpdaters.setLayerAnimationTimeUpdater`][447]
+
+**Parameters**
+
+-   `value` **[number][414]** Current value of the slider
+
+Returns **Merge&lt;SetLayerAnimationTimeUpdaterAction, {type: any}>** action
+
+### setLayerAnimationTimeConfig
+
+Set layer animation time format and timezone
+
+-   **ActionTypes**: [`ActionTypes.SET_LAYER_ANIMATION_TIME_CONFIG`][12]
+-   **Updaters**: [`visStateUpdaters.setLayerAnimationTimeConfigUpdater`][448]
+
+**Parameters**
+
+-   `config` **any** {timeFormat: string, timezone: string}
+
+Returns **Merge&lt;SetLayerAnimationTimeConfigAction, {type: any}>** action
+
+### setLoadingIndicator
+
+Change of number of active loading items, used to render loading indicator.
+
+-   **ActionTypes**: [`ActionTypes.SET_LOADING_INDICATOR`][12]
+-   **Updaters**: [`visStateUpdaters.setLoadingIndicatorUpdater`][449]
+
+**Parameters**
+
+-   `payload`  
+    -   `payload.change`  Change of number of active loading actions.
+
+### setMapInfo
+
+Set map info such as title and description
+
+-   **ActionTypes**: [`ActionTypes.SET_MAP_INFO`][12]
+-   **Updaters**: [`visStateUpdaters.setMapInfoUpdater`][450]
+
+**Parameters**
+
+-   `info` **any** map info object, e.g. `{title: 'My Map', description: 'My map description'}`
+
+Returns **Merge&lt;SetMapInfoUpdaterAction, {type: any}>** action
+
+### setPolygonFilterAllLayers
+
+Apply the provided feature as a polygon filter to all layers.
+
+-   **ActionTypes**: [`ActionTypes.SET_POLYGON_FILTER_ALL_LAYERS`][12]
+-   **Updaters**: [`visStateUpdaters.setPolygonFilterAllLayersUpdater`][451]
+
+**Parameters**
+
+-   `feature` **Feature** 
+
+Returns **Merge&lt;SetPolygonFilterAllLayersUpdaterAction, {type: any}>** action
+
+### setPolygonFilterLayer
+
+It will apply the provide feature as filter to the given layer.
+If the given feature is already applied as filter to the layer, it will remove the layer from the filter
+
+-   **ActionTypes**: [`ActionTypes.SET_POLYGON_FILTER_LAYER`][12]
+-   **Updaters**: [`visStateUpdaters.setPolygonFilterLayerUpdater`][452]
+
+**Parameters**
+
+-   `layer` **Layer** 
+-   `feature` **Feature** 
+
+Returns **Merge&lt;SetPolygonFilterLayerUpdaterAction, {type: any}>** action
+
+### setSelectedAnnotation
+
+Set the selected annotation
+
+-   **ActionTypes**: [`ActionTypes.SET_SELECTED_ANNOTATION`][12]
+-   **Updaters**: [`visStateUpdaters.setSelectedAnnotationUpdater`][453]
+
+**Parameters**
+
+-   `id` **([string][379] | null)** id of annotation to select, or null to deselect
+-   `isEditingText` **[boolean][382]?** whether the text of the annotation is being edited
+
+Returns **Merge&lt;SetSelectedAnnotationUpdaterAction, {type: any}>** action
+
+### setSelectedFeature
+
+Set the current feature to be edited/deleted,
+and the context of how the feature was selected.
+
+-   **ActionTypes**: [`ActionTypes.SET_SELECTED_FEATURE`][12]
+-   **Updaters**: [`visStateUpdaters.setSelectedFeatureUpdater`][454]
+
+**Parameters**
+
+-   `feature` **(Feature | null)** 
+-   `selectionContext` **FeatureSelectionContext?** 
+
+Returns **Merge&lt;SetSelectedFeatureUpdaterAction, {type: any}>** action
+
+### setSpatialJoinConfig
+
+Update the config of a spatial join operation
+
+-   **ActionTypes**: [`ActionTypes.SET_SPATIAL_JOIN_CONFIG`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+-   `config` **Partial&lt;JoinOp>** changed properties
+
+Returns **Merge&lt;SetSpatialJoinConfigUpdaterAction, {type: any}>** action
+
+### setSuitabilityConfig
+
+Update the config of a suitability analysis operation
+
+-   **ActionTypes**: [`ActionTypes.SET_SUITABILITY_CONFIG`][12]
+
+**Parameters**
+
+-   `id` **[string][379]** operation id
+-   `config` **Partial&lt;SuitabilityOp>** changed properties
+
+Returns **Merge&lt;SetSuitabilityConfigUpdaterAction, {type: any}>** action
+
+### setTimeFilterSyncTimelineMode
+
+Set time filter sync timeline mode
+
+-   **ActionTypes**: [`ActionTypes.SYNC_TIME_FILTER_TIMELINE_MODE`][12]
+-   **Updaters**: [`visStateUpdaters.setTimeFilterTimelineModeUpdater`][455]
+
+**Parameters**
+
+-   `$0` **setTimeFilterSyncTimelineModeAction** 
+    -   `$0.id`  
+    -   `$0.mode`  
+-   `id`  
+-   `mode`  
+
+Returns **Merge&lt;setTimeFilterSyncTimelineModeAction, {type: any}>** action
+
+### showDatasetTable
+
+Display dataset table in a modal
+
+-   **ActionTypes**: [`ActionTypes.SHOW_DATASET_TABLE`][12]
+-   **Updaters**: [`uiStateUpdaters.showDatasetTableUpdater`][456], [`visStateUpdaters.showDatasetTableUpdater`][457]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id to show in table
+
+Returns **Merge&lt;ShowDatasetTableUpdaterAction, {type: any}>** action
+
+### sortTableColumn
+
+Sort dataset column, for table display
+
+-   **ActionTypes**: [`ActionTypes.SORT_TABLE_COLUMN`][12]
+-   **Updaters**: [`visStateUpdaters.sortTableColumnUpdater`][458]
+
+**Parameters**
+
+-   `dataId` **[string][379]** 
+-   `column` **[string][379]** 
+-   `mode` **[string][379]?** 
+
+Returns **Merge&lt;SortTableColumnUpdaterAction, {type: any}>** action
+
+### stageLoadedFiles
+
+Store processed files without adding them to the map or closing the modal.
+
+-   **ActionTypes**: [`ActionTypes.STAGE_LOADED_FILES`][12]
+-   **Updaters**: [`combinedUpdaters.stageLoadedFilesUpdater`][459]
+
+**Parameters**
+
+-   `result` **[Array][391]&lt;FileCacheItem>** processed file cache
+
+Returns **Merge&lt;StageLoadedFilesUpdaterAction, {type: any}>** action
+
+### swapLayerOrderEntries
+
+Move a layer or a layer group to the position of another one
+
+-   **ActionTypes**: [`ActionTypes.SWAP_LAYER_ORDER_ENTRIES`][12]
+-   **Updaters**: [`visStateUpdaters.swapLayerOrderEntriesUpdater`][460]
+
+**Parameters**
+
+-   `payload` **SwapLayerOrderEntriesUpdaterAction** `{originLayerId, destinationLayerId, originLayerGroupId, destinationLayerGroupId}`
+
+Returns **Merge&lt;SwapLayerOrderEntriesUpdaterAction, {type: any}>** action
+
+### syncTimeFilterWithLayerTimeline
+
+Sync time filter with layer timeline
+
+-   **ActionTypes**: [`ActionTypes.SYNC_TIME_FILTER_WITH_LAYER_TIMELINE`][12]
+-   **Updaters**: [`visStateUpdaters.syncTimeFilterWithLayerTimelineUpdater`][461]
+
+**Parameters**
+
+-   `idx` **any** 
+-   `enable` **any** 
+
+Returns **Merge&lt;SyncTimeFilterWithLayerTimelineAction, {type: any}>** action
+
+### toggleEditorVisibility
+
+Toggle editor layer visibility
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_EDITOR_VISIBILITY`][12]
+-   **Updaters**: [`visStateUpdaters.toggleEditorVisibilityUpdater`][462]
+
+Returns **Merge&lt;ToggleEditorVisibilityUpdaterAction, {type: any}>** action
+
+### toggleFilterAnimation
+
+Start and end filter animation
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_FILTER_ANIMATION`][12]
+-   **Updaters**: [`visStateUpdaters.toggleFilterAnimationUpdater`][463]
+
+**Parameters**
+
+-   `idx` **[number][414]** idx of filter
+
+Returns **Merge&lt;ToggleFilterAnimationUpdaterAction, {type: any}>** action
+
+### toggleFilterFeature
+
+Show/hide filter feature on map
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_FILTER_FEATURE`][12]
+-   **Updaters**: [`visStateUpdaters.toggleFilterFeatureUpdater`][464]
+
+**Parameters**
+
+-   `idx` **[number][414]** index of filter feature to show/hide
+
+Returns **Merge&lt;ToggleFilterFeatureUpdaterAction, {type: any}>** action
+
+### toggleLayerAnimation
+
+start end end layer animation
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_LAYER_ANIMATION`][12]
+-   **Updaters**: [`visStateUpdaters.toggleLayerAnimationUpdater`][465]
+
+Returns **Merge&lt;ToggleLayerAnimationUpdaterAction, {type: any}>** action
+
+### toggleLayerAnimationControl
+
+hide and show layer animation control
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_LAYER_ANIMATION_CONTROL`][12]
+-   **Updaters**: [`visStateUpdaters.toggleLayerAnimationControlUpdater`][466]
+
+Returns **Merge&lt;ToggleLayerAnimationControlUpdaterAction, {type: any}>** action
+
+### toggleLayerForMap
+
+Toggle visibility of a layer in a split map
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_LAYER_FOR_MAP`][12]
+-   **Updaters**: [`visStateUpdaters.toggleLayerForMapUpdater`][467]
+
+**Parameters**
+
+-   `mapIndex` **[number][414]** index of the split map
+-   `layerId` **[string][379]** id of the layer
+
+Returns **Merge&lt;ToggleLayerForMapUpdaterAction, {type: any}>** action
+
+### undoLayerEdit
+
+Undo the last layer edit
+
+-   **ActionTypes**: [`ActionTypes.UNDO_LAYER_EDIT`][12]
+
+Returns **any** action
+
+### updateAnnotation
+
+Update an annotation
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_ANNOTATION`][12]
+-   **Updaters**: [`visStateUpdaters.updateAnnotationUpdater`][468]
+
+**Parameters**
+
+-   `id` **[string][379]** id of the annotation to be updated
+-   `config` **AnnotationPropsPartial** partial annotation config to merge
+
+Returns **Merge&lt;UpdateAnnotationUpdaterAction, {type: any}>** action
+
+### updateChart
+
+Update a chart
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_CHART`][12]
+-   **Updaters**: [`visStateUpdaters.updateChartUpdater`][469]
+
+**Parameters**
+
+-   `id` **[string][379]** chart id
+-   `props` **Partial&lt;ChartConfig>** partial chart config
+
+Returns **Merge&lt;UpdateChartUpdaterAction, {type: any}>** action
+
+### updateDataset
+
+Update an existing dataset's schema (columns + fields) in place.
+Unlike `addDataToMap`, this keeps the dataset `id`/`label`/`color`/`metadata`
+and reconciles layers, filters and tooltip config that referenced the old
+columns. Used by the AI assistant's `map.add-column` command.
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_DATASET`][12]
+-   **Updaters**: [`visStateUpdaters.updateDatasetUpdater`][470]
+
+**Parameters**
+
+-   `dataId` **[string][379]** \***required** Id of the dataset to update
+-   `data` **any** \***required** New column data + field descriptors
+-   `renames` **Record&lt;[string][379], [string][379]>?** (Optional) old column name → new column name, so layers/filters follow a rename
+
+Returns **Merge&lt;UpdateDatasetUpdaterAction, {type: any}>** action
+
+### updateDatasetProps
+
+Update an existing dataset props in `visState`
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_DATASET_PROPS`][12]
+-   **Updaters**: [`visStateUpdaters.updateDatasetPropsUpdater`][471]
+
+**Parameters**
+
+-   `dataId` **[string][379]** \***required** Id of the dataset to update
+-   `props` **{label: [string][379]?, color: RGBColor?, metadata: Record&lt;[string][379], any>?}** \***required** New props to update
+
+Returns **Merge&lt;UpdateDatasetPropsUpdaterAction, {type: any}>** action
+
+### updateDatasetRows
+
+Change some values of existing rows in an in-memory row or Arrow dataset. Fields that
+are left out keep their values, and no key field is needed. Layers keep their identity
+and style, filters run again, and the change can be undone. The source file or database
+is not changed.
+
+An unknown field, an out-of-range index or a value that does not fit an Arrow column
+rejects the whole action. Arrow tables, including GeoArrow ones, accept values for
+string, number and boolean columns. DuckDB tables warn and are left unchanged.
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_DATASET_ROWS`][12]
+-   **Updaters**: [`visStateUpdaters.updateDatasetRowsUpdater`][472]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id
+-   `updates` **(DatasetRowUpdate | [Array][391]&lt;DatasetRowUpdate>)** one `{index, values}` update or an array of them, where `values` is keyed by field name
+
+**Examples**
+
+```javascript
+dispatch(updateDatasetRows('buildings', {index: 42, values: {height: 18}}));
+```
+
+Returns **Merge&lt;UpdateDatasetRowsUpdaterAction, {type: any}>** action
+
+### updateEffect
+
+Update an effect
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_EFFECT`][12]
+-   **Updaters**: [`visStateUpdaters.updateEffectUpdater`][473]
+
+**Parameters**
+
+-   `id` **[string][379]** 
+-   `props` **EffectPropsPartial** idx of the effect to be updated with specified props
+
+Returns **Merge&lt;UpdateEffectUpdaterAction, {type: any}>** action
+
+### updateFilterAnimationSpeed
+
+Change filter animation speed
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_FILTER_ANIMATION_SPEED`][12]
+-   **Updaters**: [`visStateUpdaters.updateFilterAnimationSpeedUpdater`][474]
+
+**Parameters**
+
+-   `idx` **[number][414]** `idx` of filter
+-   `speed` **[number][414]** `speed` to change it to. `speed` is a multiplier
+
+Returns **Merge&lt;UpdateFilterAnimationSpeedUpdaterAction, {type: any}>** action
+
+### updateLayerAnimationSpeed
+
+update trip layer animation speed
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_LAYER_ANIMATION_SPEED`][12]
+-   **Updaters**: [`visStateUpdaters.updateLayerAnimationSpeedUpdater`][475]
+
+**Parameters**
+
+-   `speed` **[number][414]** `speed` to change it to. `speed` is a multiplier
+
+Returns **Merge&lt;UpdateLayerAnimationSpeedUpdaterAction, {type: any}>** action
+
+### updateLayerBlending
+
+Update layer blending mode
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_LAYER_BLENDING`][12]
+-   **Updaters**: [`visStateUpdaters.updateLayerBlendingUpdater`][476]
+
+**Parameters**
+
+-   `mode` **(`"additive"` \| `"normal"` \| `"subtractive"`)** one of `additive`, `normal` and `subtractive`
+
+Returns **Merge&lt;UpdateLayerBlendingUpdaterAction, {type: any}>** action
+
+### updateLayerGroup
+
+Update a layer group
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_LAYER_GROUP`][12]
+-   **Updaters**: [`visStateUpdaters.updateLayerGroupUpdater`][477]
+
+**Parameters**
+
+-   `payload` **UpdateLayerGroupUpdaterAction** `{id, options}`, where `options` holds the changed properties, e.g. `{label: 'Roads'}`
+
+Returns **Merge&lt;UpdateLayerGroupUpdaterAction, {type: any}>** action
+
+### updateOverlayBlending
+
+Update overlay blending mode
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_OVERLAY_BLENDING`][12]
+-   **Updaters**: [`visStateUpdaters.updateOverlayBlendingUpdater`][478]
+
+**Parameters**
+
+-   `mode` **(`"screen"` \| `"normal"` \| `"darken"`)** one of `screen`, `normal` and `darken`
+
+Returns **Merge&lt;UpdateOverlayBlendingUpdaterAction, {type: any}>** action
+
+### updateTableColor
+
+Update dataset color to custom by means of color picker
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_TABLE_COLOR`][12]
+-   **Updaters**: [`visStateUpdaters.updateTableColorUpdater`][479]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset `id` this custom color is associated with
+-   `newColor` **RGBColor** custom color in RGBformat
+
+Returns **Merge&lt;UpdateDatasetColorUpdater, {type: any}>** action
+
+### updateVisData
+
+Add new dataset to `visState`, with option to load a map config along with the datasets
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_VIS_DATA`][12]
+-   **Updaters**: [`visStateUpdaters.updateVisDataUpdater`][480]
+
+**Parameters**
+
+-   `datasets` **([Array][391]&lt;[Object][381]> | [Object][381])** \***required** datasets can be a dataset or an array of datasets
+    Each dataset object needs to have `info` and `data` property.
+    -   `datasets.info` **[Object][381]** info of a dataset
+        -   `datasets.info.id` **[string][379]** id of this dataset. If config is defined, `id` should match the `dataId` in config.
+        -   `datasets.info.label` **[string][379]** A display name of this dataset
+    -   `datasets.data` **[Object][381]** \***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+        -   `datasets.data.fields` **[Array][391]&lt;[Object][381]>** \***required** Array of fields
+            -   `datasets.data.fields.name` **[string][379]** \***required** Name of the field
+        -   `datasets.data.rows` **[Array][391]&lt;[Array][391]>** \***required** Array of rows, in a tabular format with `fields` and `rows`
+-   `options` **[object][381]** 
+    -   `options.centerMap`  `default: true` if `centerMap` is set to `true` kepler.gl will
+        place the map view within the data points boundaries
+    -   `options.padding`  padding in pixels applied when `centerMap` is true so data is not hidden
+        under the side panel or other UI. Can be a number or `{top, bottom, left, right}`.
+    -   `options.readOnly`  `default: false` if `readOnly` is set to `true`
+        the left setting panel will be hidden
+-   `config` **ParsedConfig?** this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
+
+Returns **Merge&lt;UpdateVisDataUpdaterAction, {type: any}>** action
 
 ## mapStyleActions
 
-Actions handled mostly by `mapStyle` reducer.
+Actions handled mostly by  `mapStyle` reducer.
 They manage the display of base map, such as loading and receiving base map styles,
 hiding and showing map layers, user input of custom map style url.
 
@@ -242,116 +1874,170 @@ This action is called when user click confirm after putting in a valid style url
 It should not be called from outside kepler.gl without a valid `inputStyle` in the `mapStyle` reducer.
 param {void}
 
-- **ActionTypes**: [`ActionTypes.ADD_CUSTOM_MAP_STYLE`][12]
-- **Updaters**: [`mapStyleUpdaters.addCustomMapStyleUpdater`][166]
+-   **ActionTypes**: [`ActionTypes.ADD_CUSTOM_MAP_STYLE`][12]
+-   **Updaters**: [`mapStyleUpdaters.addCustomMapStyleUpdater`][481]
+
+Type: function (): {type: any}
+
+### editCustomMapStyle
+
+Edit map style from user input to reducer.
+This action is called when user clicks confirm after editing an existing custom style in the custom map style dialog.
+It should not be called from outside kepler.gl without a valid `inputStyle` in the `mapStyle` reducer.
+param {void}
+
+-   **ActionTypes**: [`ActionTypes.EDIT_CUSTOM_MAP_STYLE`][12]
+-   **Updaters**: [`mapStyleUpdaters.editCustomMapStyleUpdater`][482]
+
+Type: function (): {type: any}
 
 ### inputMapStyle
 
 Input a custom map style object
 
-- **ActionTypes**: [`ActionTypes.INPUT_MAP_STYLE`][12]
-- **Updaters**: [`mapStyleUpdaters.inputMapStyleUpdater`][167]
+-   **ActionTypes**: [`ActionTypes.INPUT_MAP_STYLE`][12]
+-   **Updaters**: [`mapStyleUpdaters.inputMapStyleUpdater`][483]
+
+Type: function (inputStyle: any, mapState: any): Merge&lt;InputMapStyleUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `inputStyle` **[Object][164]**
-  - `inputStyle.url` **[string][162]** style url e.g. `'mapbox://styles/heshan/xxxxxyyyyzzz'`
-  - `inputStyle.id` **[string][162]** style url e.g. `'custom_style_1'`
-  - `inputStyle.style` **[Object][164]** actual mapbox style json
-  - `inputStyle.name` **[string][162]** style name
-  - `inputStyle.layerGroups` **[Object][164]** layer groups that can be used to set map layer visibility
-  - `inputStyle.icon` **[Object][164]** icon image data url
-- `mapState` **[Object][164]** mapState is optional
+-   `inputStyle`  
+    -   `inputStyle.url`  style url e.g. `'mapbox://styles/heshan/xxxxxyyyyzzz'`
+    -   `inputStyle.id`  style id e.g. `'custom_style_1'`
+    -   `inputStyle.style`  actual mapbox style json
+    -   `inputStyle.label`  style name
+    -   `inputStyle.accessToken`  mapbox access token
+    -   `inputStyle.icon`  icon image data url
+-   `mapState`  mapState is optional
 
 ### loadCustomMapStyle
 
 Callback when a custom map style object is received
 
-- **ActionTypes**: [`ActionTypes.LOAD_CUSTOM_MAP_STYLE`][12]
-- **Updaters**: [`mapStyleUpdaters.loadCustomMapStyleUpdater`][168]
+-   **ActionTypes**: [`ActionTypes.LOAD_CUSTOM_MAP_STYLE`][12]
+-   **Updaters**: [`mapStyleUpdaters.loadCustomMapStyleUpdater`][484]
+
+Type: function (customMapStyle: any): Merge&lt;LoadCustomMapStyleUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `customMapStyle` **[Object][164]**
-  - `customMapStyle.icon` **[string][162]**
-  - `customMapStyle.style` **[Object][164]**
-  - `customMapStyle.error` **any**
+-   `customMapStyle`  
+    -   `customMapStyle.icon`  
+    -   `customMapStyle.style`  
+    -   `customMapStyle.error`  
 
 ### loadMapStyleErr
 
 Callback when load map style error
 
-- **ActionTypes**: [`ActionTypes.LOAD_MAP_STYLE_ERR`][12]
-- **Updaters**: [`mapStyleUpdaters.loadMapStyleErrUpdater`][169]
+-   **ActionTypes**: [`ActionTypes.LOAD_MAP_STYLE_ERR`][12]
+-   **Updaters**: [`mapStyleUpdaters.loadMapStyleErrUpdater`][485]
+
+Type: function (ids: any, error: any): Merge&lt;LoadMapStyleErrUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `error` **any**
+-   `ids`  
+-   `error`  
 
 ### loadMapStyles
 
 Callback when load map style success
 
-- **ActionTypes**: [`ActionTypes.LOAD_MAP_STYLES`][12]
-- **Updaters**: [`mapStyleUpdaters.loadMapStylesUpdater`][170]
+-   **ActionTypes**: [`ActionTypes.LOAD_MAP_STYLES`][12]
+-   **Updaters**: [`mapStyleUpdaters.loadMapStylesUpdater`][486]
+
+Type: function (newStyles: any, onSuccess: any): Merge&lt;LoadMapStylesUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `newStyles` **[Object][164]** a `{[id]: style}` mapping
+-   `newStyles`  a `{[id]: style}` mapping
 
 ### mapConfigChange
 
-Update `visibleLayerGroups` to change layer group visibility
+Update `visibleLayerGroups`to change layer group visibility
 
-- **ActionTypes**: [`ActionTypes.MAP_CONFIG_CHANGE`][12]
-- **Updaters**: [`mapStyleUpdaters.mapConfigChangeUpdater`][171]
+-   **ActionTypes**: [`ActionTypes.MAP_CONFIG_CHANGE`][12]
+-   **Updaters**: [`mapStyleUpdaters.mapConfigChangeUpdater`][487]
+
+Type: function (mapStyle: any): Merge&lt;MapConfigChangeUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `mapStyle` **[Object][164]** new config `{visibleLayerGroups: {label: false, road: true, background: true}}`
+-   `mapStyle`  new config `{visibleLayerGroups: {label: false, road: true, background: true}}`
 
 ### mapStyleChange
 
 Change to another map style. The selected style should already been loaded into `mapStyle.mapStyles`
 
-- **ActionTypes**: [`ActionTypes.MAP_STYLE_CHANGE`][12]
-- **Updaters**: [`mapStyleUpdaters.mapStyleChangeUpdater`][172]
+-   **ActionTypes**: [`ActionTypes.MAP_STYLE_CHANGE`][12]
+-   **Updaters**: [`mapStyleUpdaters.mapStyleChangeUpdater`][488]
+
+Type: function (styleType: any, onSuccess: any): Merge&lt;MapStyleChangeUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `styleType` **[string][162]** the style to change to
+-   `styleType`  the style to change to
+-   `onSuccess`  optional success callback function when an asynchronous basemap syle has loaded
+
+### removeCustomMapStyle
+
+Remove a custom map style from `state.mapStyle.mapStyles`.
+
+-   **ActionTypes**: [`ActionTypes.REMOVE_CUSTOM_MAP_STYLE`][12]
+-   **Updaters**: [`mapStyleUpdaters.removeCustomMapStyleUpdater`][489]
+
+Type: function (any): Merge&lt;RemoveCustomMapStyleUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `id`  
 
 ### requestMapStyles
 
 Request map style style object based on style.url.
 
-- **ActionTypes**: [`ActionTypes.REQUEST_MAP_STYLES`][12]
-- **Updaters**: [`mapStyleUpdaters.requestMapStylesUpdater`][173]
+-   **ActionTypes**: [`ActionTypes.REQUEST_MAP_STYLES`][12]
+-   **Updaters**: [`mapStyleUpdaters.requestMapStylesUpdater`][490]
 
-**Parameters**
-
-- `mapStyles` **[Array][174]&lt;[Object][164]>**
+Type: function (mapStyles: any, onSuccess: any): Merge&lt;RequestMapStylesUpdaterAction, {type: any}>
 
 ### set3dBuildingColor
 
 Set 3d building layer group color
 
-- **ActionTypes**: [`ActionTypes.SET_3D_BUILDING_COLOR`][12]
-- **Updaters**: [`mapStyleUpdaters.set3dBuildingColorUpdater`][175]
+-   **ActionTypes**: [`ActionTypes.SET_3D_BUILDING_COLOR`][12]
+-   **Updaters**: [`mapStyleUpdaters.set3dBuildingColorUpdater`][491]
+
+Type: function (color: any): Merge&lt;Set3dBuildingColorUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `color` **[Array][174]** [r, g, b]
+-   `color`  \[r, g, b]
+
+### setBackgroundColor
+
+Set background color
+
+-   **ActionTypes**: [`ActionTypes.SET_BACKGROUND_COLOR`][12]
+-   **Updaters**: [`mapStyleUpdaters.setBackgroundColorUpdater`][492]
+
+Type: function (color: any): Merge&lt;SetBackgroundColorUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `color`  \[r, g, b]
 
 ## main
 
 Main kepler.gl actions, these actions handles loading data and config into kepler.gl reducer. These actions
-are listened to by all subreducers.
+is listened by all subreducers,
 
 ### addDataToMap
 
 Add data to kepler.gl reducer, prepare map with preset configuration if config is passed.
-Kepler.gl provides a handy set of utils to parse data from different formats to the `data` object required in dataset. You rarely need to manually format the data object.
+Kepler.gl provides a handy set of utils to parse data from different formats to the `data` object required in dataset. You rarely need to manually format the data obejct.
 
 Use `KeplerGlSchema.getConfigToSave` to generate a json blob of the currents instance config.
 The config object value will always have higher precedence than the options properties.
@@ -359,28 +2045,33 @@ The config object value will always have higher precedence than the options prop
 Kepler.gl uses `dataId` in the config to match with loaded dataset. If you pass a config object, you need
 to match the `info.id` of your dataset to the `dataId` in each `layer`, `filter` and `interactionConfig.tooltips.fieldsToShow`
 
-- **ActionTypes**: [`ActionTypes.ADD_DATA_TO_MAP`][12]
-- **Updaters**: [`combinedUpdaters.addDataToMapUpdater`][176]
+-   **ActionTypes**: [`ActionTypes.ADD_DATA_TO_MAP`][12]
+-   **Updaters**: [`combinedUpdaters.addDataToMapUpdater`][493]
+
+Type: function (data: AddDataToMapPayload): {type: any, payload: AddDataToMapPayload}
 
 **Parameters**
 
-- `data` **[Object][164]**
-  - `data.datasets` **([Array][174]&lt;[Object][164]> | [Object][164])** **\*required** datasets can be a dataset or an array of datasets
-    Each dataset object needs to have `info` and `data` property.
-    - `data.datasets.info` **[Object][164]** \-info of a dataset
-      - `data.datasets.info.id` **[string][162]** id of this dataset. If config is defined, `id` should matches the `dataId` in config.
-      - `data.datasets.info.label` **[string][162]** A display name of this dataset
-    - `data.datasets.data` **[Object][164]** **\*required** The data object, in a tabular format with 2 properties `fields` and `rows`
-      - `data.datasets.data.fields` **[Array][174]&lt;[Object][164]>** **\*required** Array of fields,
-        - `data.datasets.data.fields.name` **[string][162]** **\*required** Name of the field,
-      - `data.datasets.data.rows` **[Array][174]&lt;[Array][174]>** **\*required** Array of rows, in a tabular format with `fields` and `rows`
-  - `data.options` **[Object][164]**
-    - `data.options.centerMap` **[boolean][165]** `default: true` if `centerMap` is set to `true` kepler.gl will
-      place the map view within the data points boundaries. `options.centerMap` will override `config.mapState` if passed in.
-    - `data.options.readOnly` **[boolean][165]** `default: false` if `readOnly` is set to `true`
-      the left setting panel will be hidden
-    - `data.options.keepExistingConfig` **[boolean][165]** whether to keep exiting map data and associated layer filter interaction config `default: false`.
-  - `data.config` **[Object][164]** this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
+-   `data` **[Object][381]** 
+    -   `data.datasets` **([Array][391]&lt;[Object][381]> | [Object][381])** \***required** datasets can be a dataset or an array of datasets
+        Each dataset object needs to have `info` and `data` property.
+        -   `data.datasets.info` **[Object][381]** \-info of a dataset
+            -   `data.datasets.info.id` **[string][379]** id of this dataset. If config is defined, `id` should matches the `dataId` in config.
+            -   `data.datasets.info.label` **[string][379]** A display name of this dataset
+        -   `data.datasets.data` **[Object][381]** \***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+            -   `data.datasets.data.fields` **[Array][391]&lt;[Object][381]>** \***required** Array of fields,
+                -   `data.datasets.data.fields.name` **[string][379]** \***required** Name of the field,
+            -   `data.datasets.data.rows` **[Array][391]&lt;[Array][391]>** \***required** Array of rows, in a tabular format with `fields` and `rows`
+    -   `data.options` **[Object][381]** 
+        -   `data.options.centerMap` **[boolean][382]** `default: true` if `centerMap` is set to `true` kepler.gl will
+            place the map view within the data points boundaries.  `options.centerMap` will override `config.mapState` if passed in.
+        -   `data.options.padding` **([Number][414] \| [Object][381])** padding in pixels applied when `centerMap` is true so data is not hidden
+            under the side panel or other UI. Can be a number or `{top, bottom, left, right}`.
+        -   `data.options.readOnly` **[boolean][382]** `default: false` if `readOnly` is set to `true`
+            the left setting panel will be hidden
+        -   `data.options.keepExistingConfig` **[boolean][382]** whether to keep exiting map data and associated layer filter  interaction config `default: false`.
+            To append, upsert, update, or delete rows on an existing in-memory row or Arrow dataset without replacing it or creating layers, use `addToDataset` / `updateDatasetRows` / `removeFromDataset`. DuckDB tables do not support those actions yet.
+    -   `data.config` **[Object][381]** this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
 
 **Examples**
 
@@ -389,16 +2080,16 @@ to match the `info.id` of your dataset to the `dataId` in each `layer`, `filter`
 import {addDataToMap} from '@kepler.gl/actions';
 
 const sampleTripData = {
-  fields: [
-    {name: 'tpep_pickup_datetime', format: 'YYYY-M-D H:m:s', type: 'timestamp'},
-    {name: 'pickup_longitude', format: '', type: 'real'},
-    {name: 'pickup_latitude', format: '', type: 'real'}
-  ],
-  rows: [
-    ['2015-01-15 19:05:39 +00:00', -73.99389648, 40.75011063],
-    ['2015-01-15 19:05:39 +00:00', -73.97642517, 40.73981094],
-    ['2015-01-15 19:05:40 +00:00', -73.96870422, 40.75424576]
-  ]
+ fields: [
+   {name: 'tpep_pickup_datetime', format: 'YYYY-M-D H:m:s', type: 'timestamp'},
+   {name: 'pickup_longitude', format: '', type: 'real'},
+   {name: 'pickup_latitude', format: '', type: 'real'}
+ ],
+ rows: [
+   ['2015-01-15 19:05:39 +00:00', -73.99389648, 40.75011063],
+   ['2015-01-15 19:05:39 +00:00', -73.97642517, 40.73981094],
+   ['2015-01-15 19:05:40 +00:00', -73.96870422, 40.75424576],
+ ]
 };
 
 const sampleConfig = {
@@ -413,7 +2104,7 @@ const sampleConfig = {
       }
     ]
   }
-};
+}
 
 this.props.dispatch(
   addDataToMap({
@@ -426,6 +2117,7 @@ this.props.dispatch(
     },
     options: {
       centerMap: true,
+      padding: {left: 300, top: 24, right: 24, bottom: 24},
       readOnly: false,
       keepExistingConfig: false
     },
@@ -442,15 +2134,18 @@ this.props.dispatch(
 
 Initialize kepler.gl reducer. It is used to pass in `mapboxApiAccessToken` to `mapStyle` reducer.
 
-- **ActionTypes**: [`ActionTypes.INIT`][12]
-- **Updaters**: [`mapStyleUpdaters.initMapStyleUpdater`][177]
+-   **ActionTypes**: [`ActionTypes.INIT`][12]
+-   **Updaters**: [`mapStyleUpdaters.initMapStyleUpdater`][494]
+
+Type: function (options: KeplerGlInitPayload): {type: any, payload: KeplerGlInitPayload}
 
 **Parameters**
 
-- `payload` **[Object][164]**
-  - `payload.mapboxApiAccessToken` **[string][162]** mapboxApiAccessToken to be saved to mapStyle reducer
-  - `payload.mapboxApiUrl` **[string][162]** mapboxApiUrl to be saved to mapStyle reducer.
-  - `payload.mapStylesReplaceDefault` **[Boolean][165]** mapStylesReplaceDefault to be saved to mapStyle reducer
+-   `payload` **[object][381]** 
+    -   `payload.mapboxApiAccessToken`  mapboxApiAccessToken to be saved to mapStyle reducer
+    -   `payload.mapboxApiUrl`  mapboxApiUrl to be saved to mapStyle reducer.
+    -   `payload.mapStylesReplaceDefault`  mapStylesReplaceDefault to be saved to mapStyle reducer
+    -   `payload.initialUiState`  initial ui state
 
 ### receiveMapConfig
 
@@ -465,18 +2160,23 @@ It is also useful when you want to prepare the kepler.gl instance with some pres
 **Note** Sequence is important, `receiveMapConfig` needs to be called **before** data is loaded. Currently kepler.gl doesn't allow calling `receiveMapConfig` after data is loaded.
 It will reset current configuration first then apply config to it.
 
-- **ActionTypes**: [`ActionTypes.RECEIVE_MAP_CONFIG`][12]
-- **Updaters**: [`mapStateUpdaters.receiveMapConfigUpdater`][178], [`mapStyleUpdaters.receiveMapConfigUpdater`][179], [`visStateUpdaters.receiveMapConfigUpdater`][180]
+-   **ActionTypes**: [`ActionTypes.RECEIVE_MAP_CONFIG`][12]
+-   **Updaters**: [`mapStateUpdaters.receiveMapConfigUpdater`][495], [`mapStyleUpdaters.receiveMapConfigUpdater`][496], [`uiStateUpdaters.receiveMapConfigUpdater`][497], [`visStateUpdaters.receiveMapConfigUpdater`][498]
+
+Type: function (config: any, options: any): {type: any, payload: ReceiveMapConfigPayload}
 
 **Parameters**
 
-- `config` **[Object][164]** **\*required** The Config Object
-- `options` **[Object][164]** **\*optional** The Option object
-  - `options.centerMap` **[boolean][165]** `default: true` if `centerMap` is set to `true` kepler.gl will
-    place the map view within the data points boundaries
-  - `options.readOnly` **[boolean][165]** `default: false` if `readOnly` is set to `true`
-    the left setting panel will be hidden
-  - `options.keepExistingConfig` **[boolean][165]** whether to keep exiting layer filter and interaction config `default: false`.
+-   `config` **[Object][381]** \***required** The Config Object
+-   `options` **[Object][381]** \***optional** The Option object
+    -   `options.centerMap` **[boolean][382]** `default: true` if `centerMap` is set to `true` kepler.gl will
+        place the map view within the data points boundaries
+    -   `options.padding` **([Number][414] \| [Object][381])** padding in pixels applied when `centerMap` is true so data is not hidden
+        under the side panel or other UI. Can be a number or `{top, bottom, left, right}`.
+    -   `options.readOnly` **[boolean][382]** `default: false` if `readOnly` is set to `true`
+        the left setting panel will be hidden
+    -   `options.keepExistingConfig` **[boolean][382]** whether to keep exiting layer filter and interaction config `default: false`.
+    -   `options.autoCreateLayers` **[boolean][382]** whether to automatically create layers based on dataset columns `default: true`.
 
 **Examples**
 
@@ -488,710 +2188,659 @@ const parsedConfig = KeplerGlSchema.parseSavedConfig(config);
 this.props.dispatch(receiveMapConfig(parsedConfig));
 ```
 
+### replaceDataInMap
+
+Replace a dataset and remap its layers and filters when the new table is ready.
+
+-   **ActionTypes**: [`ActionTypes.REPLACE_DATA_IN_MAP`][12]
+
+Type: function (payload: ReplaceDataInMapPayload): {type: any, payload: ReplaceDataInMapPayload}
+
+**Parameters**
+
+-   `payload`  
+    -   `payload.datasetToReplaceId`  ID of the dataset to replace
+    -   `payload.datasetToUse`  Dataset to load in its place
+    -   `payload.onSuccess`  Redux action to dispatch after a successful replacement
+
 ### resetMapConfig
 
 Reset all sub-reducers to its initial state. This can be used to clear out all configuration in the reducer.
 
-- **ActionTypes**: [`ActionTypes.RESET_MAP_CONFIG`][12]
-- **Updaters**: [`mapStateUpdaters.resetMapConfigUpdater`][181], [`mapStyleUpdaters.resetMapConfigMapStyleUpdater`][182], [`mapStyleUpdaters.resetMapConfigMapStyleUpdater`][182], [`visStateUpdaters.resetMapConfigUpdater`][183]
+-   **ActionTypes**: [`ActionTypes.RESET_MAP_CONFIG`][12]
+-   **Updaters**: [`mapStateUpdaters.resetMapConfigUpdater`][499], [`mapStyleUpdaters.resetMapConfigMapStyleUpdater`][500], [`visStateUpdaters.resetMapConfigUpdater`][501]
 
-## visStateActions
-
-Actions handled mostly by `visState` reducer.
-They manage how data is processed, filtered and displayed on the map by operates on layers,
-filters and interaction settings.
-
-### addFilter
-
-Add a new filter
-
-- **ActionTypes**: [`ActionTypes.ADD_FILTER`][12]
-- **Updaters**: [`visStateUpdaters.addFilterUpdater`][184]
-
-**Parameters**
-
-- `dataId` **[string][162]** dataset `id` this new filter is associated with
-
-Returns **{type: ActionTypes.ADD_FILTER, dataId: dataId}**
-
-### addLayer
-
-Add a new layer
-
-- **ActionTypes**: [`ActionTypes.ADD_LAYER`][12]
-- **Updaters**: [`visStateUpdaters.addLayerUpdater`][185]
-
-**Parameters**
-
-- `props` **[Object][164]** new layer props
-
-Returns **{type: ActionTypes.ADD_LAYER, props: props}**
-
-### addToDataset
-
-Append or upsert rows on an existing in-memory row or Arrow dataset without `addDataToMap`. Keeps layer identity and style. Pass `options.upsertBy` to replace rows that share that key and append the rest.
-
-DuckDB tables (no INSERT yet) warn and leave the table unchanged. Arrow tables support primitive columns; nested, binary, and geoarrow columns are rejected. Encoding failures and dictionary index overflow reject the whole edit batch. Use `addDataToMap` with `keepExistingConfig` for a full replace.
-
-- **ActionTypes**: `ActionTypes.ADD_TO_DATASET`
-- **Updaters**: `visStateUpdaters.addToDatasetUpdater`
-
-**Parameters**
-
-- `dataId` **[string][162]** dataset id
-- `rows` one row or an array of rows (column-ordered arrays, or objects keyed by field name)
-- `options` **[Object][164]** (optional) `{upsertBy: string}` unique key field
-
-Returns **{type: ActionTypes.ADD_TO_DATASET, dataId, rows, options}**
-
-### applyCPUFilter
-
-Trigger CPU filter of selected dataset
-
-- **ActionTypes**: [`ActionTypes.APPLY_CPU_FILTER`][12]
-- **Updaters**: [`visStateUpdaters.applyCPUFilterUpdater`][186]
-
-**Parameters**
-
-- `dataId` **([string][162] | Array&lt;[string][162]>)** single dataId or an array of dataIds
-
-Returns **{type: ActionTypes.APPLY_CPU_FILTER, dataId: [string][162]}**
-
-### enlargeFilter
-
-Show larger time filter at bottom for time playback (apply to time filter only)
-
-- **ActionTypes**: [`ActionTypes.ENLARGE_FILTER`][12]
-- **Updaters**: [`visStateUpdaters.enlargeFilterUpdater`][187]
-
-**Parameters**
-
-- `idx` **[Number][188]** index of filter to enlarge
-
-Returns **{type: ActionTypes.ENLARGE_FILTER, idx: idx}**
-
-### interactionConfigChange
-
-Update `interactionConfig`
-
-- **ActionTypes**: [`ActionTypes.INTERACTION_CONFIG_CHANGE`][12]
-- **Updaters**: [`visStateUpdaters.interactionConfigChangeUpdater`][189]
-
-**Parameters**
-
-- `config` **[Object][164]** new config as key value map: `{tooltip: {enabled: true}}`
-
-Returns **{type: ActionTypes.INTERACTION_CONFIG_CHANGE, config: config}**
-
-### layerConfigChange
-
-Update layer base config: dataId, label, column, isVisible
-
-- **ActionTypes**: [`ActionTypes.LAYER_CONFIG_CHANGE`][12]
-- **Updaters**: [`visStateUpdaters.layerConfigChangeUpdater`][190]
-
-**Parameters**
-
-- `oldLayer` **[Object][164]** layer to be updated
-- `newConfig` **[Object][164]** new config
-
-Returns **{type: ActionTypes.LAYER_CONFIG_CHANGE, oldLayer: oldLayer, newConfig: newConfig}**
-
-### layerTextLabelChange
-
-Update layer text label
-
-- **ActionTypes**: [`ActionTypes.LAYER_TEXT_LABEL_CHANGE`][12]
-- **Updaters**: [`visStateUpdaters.layerTextLabelChangeUpdater`][191]
-
-**Parameters**
-
-- `oldLayer` **[Object][164]** layer to be updated
-- `idx` **[Number][188]** \-`idx` of text label to be updated
-- `prop` **[string][162]** `prop` of text label, e,g, `anchor`, `alignment`, `color`, `size`, `field`
-- `value` **any** new value
-
-### layerTypeChange
-
-Update layer type. Previous layer config will be copied if applicable.
-
-- **ActionTypes**: [`ActionTypes.LAYER_TYPE_CHANGE`][12]
-- **Updaters**: [`visStateUpdaters.layerTypeChangeUpdater`][192]
-
-**Parameters**
-
-- `oldLayer` **[Object][164]** layer to be updated
-- `newType` **[string][162]** new type
-
-Returns **{type: ActionTypes.LAYER_TYPE_CHANGE, oldLayer: oldLayer, newType: newType}**
-
-### layerVisConfigChange
-
-Update layer `visConfig`
-
-- **ActionTypes**: [`ActionTypes.LAYER_VIS_CONFIG_CHANGE`][12]
-- **Updaters**: [`visStateUpdaters.layerVisConfigChangeUpdater`][193]
-
-**Parameters**
-
-- `oldLayer` **[Object][164]** layer to be updated
-- `newVisConfig` **[Object][164]** new visConfig as a key value map: e.g. `{opacity: 0.8}`
-
-Returns **{type: ActionTypes.LAYER_VIS_CONFIG_CHANGE, oldLayer: oldLayer, newVisConfig: newVisConfig}**
-
-### layerVisualChannelConfigChange
-
-Update layer visual channel
-
-- **ActionTypes**: [`ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE`][12]
-- **Updaters**: [`visStateUpdaters.layerVisualChannelChangeUpdater`][194]
-
-**Parameters**
-
-- `oldLayer` **[Object][164]** layer to be updated
-- `newConfig` **[Object][164]** new visual channel config
-- `channel` **[string][162]** channel to be updated
-
-Returns **{type: ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE, oldLayer: oldLayer, newConfig: newConfig, channel: channel}**
-
-### loadFiles
-
-Trigger file loading dispatch `addDataToMap` if succeed, or `loadFilesErr` if failed
-
-- **ActionTypes**: [`ActionTypes.LOAD_FILES`][12]
-- **Updaters**: [`uiStateUpdaters.loadFilesUpdater`][195], [`visStateUpdaters.loadFilesUpdater`][196]
-
-**Parameters**
-
-- `files` **[Array][174]&lt;[Object][164]>** array of fileblob
-
-Returns **{type: ActionTypes.LOAD_FILES, files: any}**
-
-### loadFilesErr
-
-Trigger loading file error
-
-- **ActionTypes**: [`ActionTypes.LOAD_FILES_ERR`][12]
-- **Updaters**: [`uiStateUpdaters.loadFilesErrUpdater`][197], [`visStateUpdaters.loadFilesErrUpdater`][198]
-
-**Parameters**
-
-- `error` **any**
-
-Returns **{type: ActionTypes.LOAD_FILES_ERR, error: [Object][164]}**
-
-### onLayerClick
-
-Trigger layer click event with clicked object
-
-- **ActionTypes**: [`ActionTypes.LAYER_CLICK`][12]
-- **Updaters**: [`visStateUpdaters.layerClickUpdater`][199]
-
-**Parameters**
-
-- `info` **[Object][164]** Object clicked, returned by deck.gl
-
-Returns **{type: ActionTypes.LAYER_CLICK, info: info}**
-
-### onLayerHover
-
-Trigger layer hover event with hovered object
-
-- **ActionTypes**: [`ActionTypes.LAYER_HOVER`][12]
-- **Updaters**: [`visStateUpdaters.layerHoverUpdater`][200]
-
-**Parameters**
-
-- `info` **[Object][164]** Object hovered, returned by deck.gl
-
-Returns **{type: ActionTypes.LAYER_HOVER, info: info}**
-
-### onMapClick
-
-Trigger map click event, unselect clicked object
-
-- **ActionTypes**: [`ActionTypes.MAP_CLICK`][12]
-- **Updaters**: [`visStateUpdaters.mapClickUpdater`][201]
-
-Returns **{type: ActionTypes.MAP_CLICK}**
-
-### onMouseMove
-
-Trigger map mouse move event, payload would be
-React-map-gl MapLayerMouseEvent
-[https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent][202]
-
-- **ActionTypes**: [`ActionTypes.MOUSE_MOVE`][12]
-- **Updaters**: [`visStateUpdaters.mouseMoveUpdater`][203]
-
-**Parameters**
-
-- `evt` **[Object][164]** MapLayerMouseEvent
-
-Returns **{type: ActionTypes.MOUSE_MOVE}**
-
-### removeDataset
-
-Remove a dataset and all layers, filters, tooltip configs that based on it
-
-- **ActionTypes**: [`ActionTypes.REMOVE_DATASET`][12]
-- **Updaters**: [`visStateUpdaters.removeDatasetUpdater`][204]
-
-**Parameters**
-
-- `key` **[string][162]** dataset id
-
-Returns **{type: ActionTypes.REMOVE_DATASET, key: key}**
-
-### updateDatasetRows
-
-Change some values of existing rows in an in-memory row or Arrow dataset. Fields that are left out keep their values, and no key field is needed. Layers keep their identity and style, filters run again, and the change can be undone. The source file or database is not changed.
-
-An unknown field, an out-of-range index or a value that does not fit an Arrow column rejects the whole action. Arrow tables, including GeoArrow ones, accept values for string, number and boolean columns. DuckDB tables warn and are left unchanged.
-
-- **ActionTypes**: `ActionTypes.UPDATE_DATASET_ROWS`
-- **Updaters**: `visStateUpdaters.updateDatasetRowsUpdater`
-
-**Parameters**
-
-- `dataId` **[string][162]** dataset id
-- `updates` one `{index, values}` update or an array of them, where `values` is keyed by field name
-
-```js
-dispatch(updateDatasetRows('buildings', {index: 42, values: {height: 18}}));
-```
-
-Returns **{type: ActionTypes.UPDATE_DATASET_ROWS, dataId, updates}**
-
-### removeFromDataset
-
-Delete rows from an existing in-memory row or Arrow dataset without restyling layers. The second argument is either row indexes or `{field, values}` to match a column (for example an id).
-
-DuckDB tables warn and leave the table unchanged. Arrow tables compact the retained rows while preserving nested values, exact timestamp storage, and shared dictionaries.
-
-- **ActionTypes**: `ActionTypes.REMOVE_FROM_DATASET`
-- **Updaters**: `visStateUpdaters.removeFromDatasetUpdater`
-
-**Parameters**
-
-- `dataId` **[string][162]** dataset id
-- `rowIndexesOrMatcher` one index, an array of indexes, or `{field, values}`
-
-Returns **{type: ActionTypes.REMOVE_FROM_DATASET, dataId, rowIndexes?, byField?}**
-
-### removeFilter
-
-Remove a filter from `visState.filters`, once a filter is removed, data will be re-filtered and layer will be updated
-
-- **ActionTypes**: [`ActionTypes.REMOVE_FILTER`][12]
-- **Updaters**: [`visStateUpdaters.removeFilterUpdater`][205]
-
-**Parameters**
-
-- `idx` **[Number][188]** idx of filter to be removed
-
-Returns **{type: ActionTypes.REMOVE_FILTER, idx: idx}**
-
-### removeLayer
-
-Remove a layer
-
-- **ActionTypes**: [`ActionTypes.REMOVE_LAYER`][12]
-- **Updaters**: [`visStateUpdaters.removeLayerUpdater`][206]
-
-**Parameters**
-
-- `idx` **[Number][188]** idx of layer to be removed
-
-Returns **{type: ActionTypes.REMOVE_LAYER, idx: idx}**
-
-### reorderLayer
-
-Reorder layer, order is an array of layer indexes, index 0 will be the one at the bottom
-
-- **ActionTypes**: [`ActionTypes.REORDER_LAYER`][12]
-- **Updaters**: [`visStateUpdaters.reorderLayerUpdater`][207]
-
-**Parameters**
-
-- `order` **[Array][174]&lt;[Number][188]>** an array of layer indexes
-
-**Examples**
-
-```javascript
-// bring `layers[1]` below `layers[0]`, the sequence layers will be rendered is `1`, `0`, `2`, `3`.
-// `1` will be at the bottom, `3` will be at the top.
-this.props.dispatch(reorderLayer([1, 0, 2, 3]));
-```
-
-Returns **{type: ActionTypes.REORDER_LAYER, order: order}**
-
-### setEditorMode
-
-Set the Draw on Map editor mode
-
-- **ActionTypes**: [`ActionTypes.SET_EDITOR_MODE`][12]
-- **Updaters**: [`visStateUpdaters.setEditorModeUpdater`][208]
-
-**Parameters**
-
-- `mode` **[string][162]** one of `EDITOR_MODES`: `EDIT`, `DRAW_POINT`, `DRAW_LINESTRING`, `DRAW_POLYGON`, `DRAW_RECTANGLE`, `DRAW_CIRCLE`
-
-**Examples**
-
-```javascript
-import {setEditorMode} from '@kepler.gl/actions';
-import {EDITOR_MODES} from '@kepler.gl/constants';
-
-this.props.dispatch(setEditorMode(EDITOR_MODES.DRAW_LINESTRING));
-```
-
-### setFilter
-
-Update filter property
-
-- **ActionTypes**: [`ActionTypes.SET_FILTER`][12]
-- **Updaters**: [`visStateUpdaters.setFilterUpdater`][209]
-
-**Parameters**
-
-- `idx` **[Number][188]** \-`idx` of filter to be updated
-- `prop` **[string][162]** `prop` of filter, e,g, `dataId`, `name`, `value`
-- `value` **any** new value
-- `valueIndex` **[Number][188]** array properties like dataset require index in order to improve performance
-
-Returns **{type: ActionTypes.SET_FILTER, idx: idx, prop: prop, value: value}**
-
-### setFilterPlot
-
-Set the property of a filter plot
-
-- **ActionTypes**: [`ActionTypes.SET_FILTER_PLOT`][12]
-- **Updaters**: [`visStateUpdaters.setFilterPlotUpdater`][210]
-
-**Parameters**
-
-- `idx` **[Number][188]**
-- `newProp` **[Object][164]** key value mapping of new prop `{yAxis: 'histogram'}`
-
-Returns **{type: ActionTypes.SET_FILTER_PLOT, idx: any, newProp: any}**
-
-### setMapInfo
-
-Set map info such as title and description
-
-- **ActionTypes**: [`ActionTypes.SET_MAP_INFO`][12]
-- **Updaters**: [`visStateUpdaters.setMapInfoUpdater`][211]
-
-**Parameters**
-
-- `info` **[Object][164]** map info object, e.g. `{title: 'My Map', description: 'My map description'}`
-
-Returns **{type: ActionTypes.SET_MAP_INFO, info: info}**
-
-### showDatasetTable
-
-Display dataset table in a modal
-
-- **ActionTypes**: [`ActionTypes.SHOW_DATASET_TABLE`][12]
-- **Updaters**: [`visStateUpdaters.showDatasetTableUpdater`][212]
-
-**Parameters**
-
-- `dataId` **[string][162]** dataset id to show in table
-
-Returns **{type: ActionTypes.SHOW_DATASET_TABLE, dataId: dataId}**
-
-### toggleFilterAnimation
-
-Start and end filter animation
-
-- **ActionTypes**: [`ActionTypes.TOGGLE_FILTER_ANIMATION`][12]
-- **Updaters**: [`visStateUpdaters.toggleFilterAnimationUpdater`][213]
-
-**Parameters**
-
-- `idx` **[Number][188]** idx of filter
-
-Returns **{type: ActionTypes.TOGGLE_FILTER_ANIMATION, idx: idx}**
-
-### toggleLayerForMap
-
-Toggle visibility of a layer in a split map
-
-- **ActionTypes**: [`ActionTypes.TOGGLE_LAYER_FOR_MAP`][12]
-- **Updaters**: [`visStateUpdaters.toggleLayerForMapUpdater`][214]
-
-**Parameters**
-
-- `mapIndex` **[Number][188]** index of the split map
-- `layerId` **[string][162]** id of the layer
-
-Returns **{type: ActionTypes.TOGGLE_LAYER_FOR_MAP, mapIndex: any, layerId: any}**
-
-### updateAnimationTime
-
-Reset animation
-
-- **ActionTypes**: [`ActionTypes.UPDATE_ANIMATION_TIME`][12]
-- **Updaters**: [`visStateUpdaters.updateAnimationTimeUpdater`][215]
-
-**Parameters**
-
-- `value` **[Number][188]** Current value of the slider
-
-Returns **{type: ActionTypes.UPDATE_ANIMATION_TIME, value: value}**
-
-### updateFilterAnimationSpeed
-
-Change filter animation speed
-
-- **ActionTypes**: [`ActionTypes.UPDATE_FILTER_ANIMATION_SPEED`][12]
-- **Updaters**: [`visStateUpdaters.updateFilterAnimationSpeedUpdater`][216]
-
-**Parameters**
-
-- `idx` **[Number][188]** `idx` of filter
-- `speed` **[Number][188]** `speed` to change it to. `speed` is a multiplier
-
-Returns **{type: ActionTypes.UPDATE_FILTER_ANIMATION_SPEED, idx: idx, speed: speed}**
-
-### updateLayerAnimationSpeed
-
-update trip layer animation speed
-
-- **ActionTypes**: [`ActionTypes.UPDATE_LAYER_ANIMATION_SPEED`][12]
-- **Updaters**: [`visStateUpdaters.updateLayerAnimationSpeedUpdater`][217]
-
-**Parameters**
-
-- `speed` **[Number][188]** `speed` to change it to. `speed` is a multiplier
-
-Returns **{type: ActionTypes.UPDATE_LAYER_ANIMATION_SPEED, speed: speed}**
-
-### updateLayerBlending
-
-Update layer blending mode
-
-- **ActionTypes**: [`ActionTypes.UPDATE_LAYER_BLENDING`][12]
-- **Updaters**: [`visStateUpdaters.updateLayerBlendingUpdater`][218]
-
-**Parameters**
-
-- `mode` **[string][162]** one of `additive`, `normal` and `subtractive`
-
-Returns **{type: ActionTypes.UPDATE_LAYER_BLENDING, mode: mode}**
-
-### updateVisData
-
-Add new dataset to `visState`, with option to load a map config along with the datasets
-
-- **ActionTypes**: [`ActionTypes.UPDATE_VIS_DATA`][12]
-- **Updaters**: [`visStateUpdaters.updateVisDataUpdater`][219]
-
-**Parameters**
-
-- `datasets` **([Array][174]&lt;[Object][164]> | [Object][164])** **\*required** datasets can be a dataset or an array of datasets
-  Each dataset object needs to have `info` and `data` property.
-  - `datasets.info` **[Object][164]** \-info of a dataset
-    - `datasets.info.id` **[string][162]** id of this dataset. If config is defined, `id` should matches the `dataId` in config.
-    - `datasets.info.label` **[string][162]** A display name of this dataset
-  - `datasets.data` **[Object][164]** **\*required** The data object, in a tabular format with 2 properties `fields` and `rows`
-    - `datasets.data.fields` **[Array][174]&lt;[Object][164]>** **\*required** Array of fields,
-      - `datasets.data.fields.name` **[string][162]** **\*required** Name of the field,
-    - `datasets.data.rows` **[Array][174]&lt;[Array][174]>** **\*required** Array of rows, in a tabular format with `fields` and `rows`
-- `options` **[Object][164]**
-  - `options.centerMap` **[boolean][165]** `default: true` if `centerMap` is set to `true` kepler.gl will
-    place the map view within the data points boundaries
-  - `options.readOnly` **[boolean][165]** `default: false` if `readOnly` is set to `true`
-    the left setting panel will be hidden
-- `config` **[Object][164]** this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
-
-Returns **{type: ActionTypes.UPDATE_VIS_DATA, datasets: datasets, options: options, config: config}**
+Type: function (): {type: any}
 
 ## uiStateActions
 
-Actions handled mostly by `uiState` reducer.
-They manage UI changes in the app, such as open and close side panel,
+Actions handled mostly by  `uiState` reducer.
+They manage UI changes in tha app, such as open and close side panel,
 switch between tabs in the side panel, open and close modal dialog for exporting data / images etc.
-It also manages which settings are selected during image and map export
+It also manges which settings are selected during image and map export
 
 ### addNotification
 
 Add a notification to be displayed.
-Existing notification is going to be updated in case of matching ids.
+Existing notification will be updated in case of matching id.
 
-- **ActionTypes**: [`ActionTypes.ADD_NOTIFICATION`][12]
-- **Updaters**: [`uiStateUpdaters.addNotificationUpdater`][220]
+-   **ActionTypes**: [`ActionTypes.ADD_NOTIFICATION`][12]
+-   **Updaters**: [`uiStateUpdaters.addNotificationUpdater`][502]
+
+Type: function (notification: any): Merge&lt;AddNotificationUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `notification` **[Object][164]** The `notification` object to be added
+-   `notification`  The `notification` object to be added or updated
 
 ### cleanupExportImage
 
 Delete cached export image
 
-- **ActionTypes**: [`ActionTypes.CLEANUP_EXPORT_IMAGE`][12]
-- **Updaters**: [`uiStateUpdaters.cleanupExportImage`][221]
+-   **ActionTypes**: [`ActionTypes.CLEANUP_EXPORT_IMAGE`][12]
+-   **Updaters**: [`uiStateUpdaters.cleanupExportImageUpdater`][503]
+
+Type: function (): {type: any}
+
+### controlCameraTour
+
+Control the shared camera-tour player independently of the side panel.
+
+-   **ActionTypes**: [`ActionTypes.CONTROL_CAMERA_TOUR`][12]
+-   **Updaters**: [`uiStateUpdaters.controlCameraTourUpdater`][504]
 
 ### hideExportDropdown
 
 Hide side panel header dropdown, activated by clicking the share link on top of the side panel
 
-- **ActionTypes**: [`ActionTypes.HIDE_EXPORT_DROPDOWN`][12]
-- **Updaters**: [`uiStateUpdaters.hideExportDropdownUpdater`][222]
+-   **ActionTypes**: [`ActionTypes.HIDE_EXPORT_DROPDOWN`][12]
+-   **Updaters**: [`uiStateUpdaters.hideExportDropdownUpdater`][505]
+
+Type: function (): {type: any}
 
 ### openDeleteModal
 
 Toggle active map control panel
 
-- **ActionTypes**: [`ActionTypes.OPEN_DELETE_MODAL`][12]
-- **Updaters**: [`uiStateUpdaters.openDeleteModalUpdater`][223]
+-   **ActionTypes**: [`ActionTypes.OPEN_DELETE_MODAL`][12]
+-   **Updaters**: [`uiStateUpdaters.openDeleteModalUpdater`][506]
+
+Type: function (datasetId: any): Merge&lt;OpenDeleteModalUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `datasetId` **[string][162]** `id` of the dataset to be deleted
+-   `datasetId`  `id` of the dataset to be deleted
+
+### openReplaceDatasetModal
+
+Open the add-data modal so the next confirmed upload replaces one dataset.
+Layers and filters are remapped onto the new table.
+
+-   **ActionTypes**: [`ActionTypes.OPEN_REPLACE_DATASET_MODAL`][12]
+-   **Updaters**: [`uiStateUpdaters.openReplaceDatasetModalUpdater`][507]
+
+Type: function (datasetId: any): Merge&lt;OpenReplaceDatasetModalUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `datasetId`  id of the dataset to replace
 
 ### removeNotification
 
 Remove a notification
 
-- **ActionTypes**: [`ActionTypes.REMOVE_NOTIFICATION`][12]
-- **Updaters**: [`uiStateUpdaters.removeNotificationUpdater`][224]
+-   **ActionTypes**: [`ActionTypes.REMOVE_NOTIFICATION`][12]
+-   **Updaters**: [`uiStateUpdaters.removeNotificationUpdater`][508]
+
+Type: function (id: any): Merge&lt;RemoveNotificationUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `id` **[string][162]** `id` of the notification to be removed
+-   `id`  `id` of the notification to be removed
 
 ### setExportData
 
 Whether to including data in map config, toggle between `true` or `false`
 
-- **ActionTypes**: [`ActionTypes.SET_EXPORT_DATA`][12]
-- **Updaters**: [`uiStateUpdaters.setExportDataUpdater`][225]
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_DATA`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportDataUpdater`][509]
+
+Type: function (): {type: any}
 
 ### setExportDataType
 
 Set data format for exporting data
 
-- **ActionTypes**: [`ActionTypes.SET_EXPORT_DATA_TYPE`][12]
-- **Updaters**: [`uiStateUpdaters.setExportDataTypeUpdater`][226]
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_DATA_TYPE`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportDataTypeUpdater`][510]
+
+Type: function (dataType: any): Merge&lt;SetExportDataTypeUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `dataType` **[string][162]** one of `'text/csv'`
+-   `dataType`  one of `'text/csv'`
 
 ### setExportFiltered
 
 Whether to export filtered data, `true` or `false`
 
-- **ActionTypes**: [`ActionTypes.SET_EXPORT_FILTERED`][12]
-- **Updaters**: [`uiStateUpdaters.setExportFilteredUpdater`][227]
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_FILTERED`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportFilteredUpdater`][511]
+
+Type: function (exportFiltered: any): Merge&lt;SetExportFilteredUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `payload` **[boolean][165]** set `true` to only export filtered data
+-   `payload`  set `true` to only export filtered data
+
+### setExportHTMLMapMode
+
+Set the HTML mode to use to export HTML mode
+
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_MAP_HTML_MODE`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportMapHTMLModeUpdater`][512]
+
+Type: function (mode: any): Merge&lt;SetExportHTMLMapModeUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `payload`  map mode
 
 ### setExportImageDataUri
 
 Set `exportImage.setExportImageDataUri` to a dataUri
 
-- **ActionTypes**: [`ActionTypes.SET_EXPORT_IMAGE_DATA_URI`][12]
-- **Updaters**: [`uiStateUpdaters.setExportImageDataUri`][228]
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_IMAGE_DATA_URI`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportImageDataUriUpdater`][513]
+
+Type: function (dataUri: any): Merge&lt;SetExportImageDataUriUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `dataUri` **[string][162]** export image data uri
+-   `dataUri`  export image data uri
+
+### setExportImageError
+
+Set Export image error
+
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_IMAGE_ERROR`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportImageErrorUpdater`][514]
+
+Type: function (error: any): Merge&lt;SetExportImageErrorUpdaterAction, {type: any}>
 
 ### setExportImageSetting
 
-Set `exportImage` settings: ratio, resolution, legend
+Set `exportImage` settings: ratio, resolution, legend, charts, transparent background, and custom camera
 
-- **ActionTypes**: [`ActionTypes.SET_EXPORT_IMAGE_SETTING`][12]
-- **Updaters**: [`uiStateUpdaters.setExportImageSetting`][229]
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_IMAGE_SETTING`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportImageSettingUpdater`][515]
+
+Type: function (newSetting: any): Merge&lt;SetExportImageSettingUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `newSetting` **[Object][164]** {ratio: '1x'}
+-   `newSetting`  {ratio: '1x'}
+
+### setExportIncludeLayerApiKeys
+
+Whether exported HTML and JSON maps keep access tokens stored on layers.
+
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_INCLUDE_LAYER_API_KEYS`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportIncludeLayerApiKeysUpdater`][516]
+
+Type: function (includeLayerApiKeys: any): Merge&lt;SetExportIncludeLayerApiKeysUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `includeLayerApiKeys`  include layer API keys in the export
+
+### setExportMapBranding
+
+Set application branding overrides for exported maps
+
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_MAP_BRANDING`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportMapBrandingUpdater`][517]
+
+Type: function (payload: any): Merge&lt;SetExportMapBrandingUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `payload`  application name, website, icon, and/or name color overrides
+
+### setExportMapFileName
+
+Set the filename used when exporting an HTML or JSON map
+
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_MAP_FILE_NAME`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportMapFileNameUpdater`][518]
+
+Type: function (fileName: any): Merge&lt;SetExportMapFileNameUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `fileName`  download name without extension
 
 ### setExportSelectedDataset
 
 Set selected dataset for export
 
-- **ActionTypes**: [`ActionTypes.SET_EXPORT_SELECTED_DATASET`][12]
-- **Updaters**: [`uiStateUpdaters.setExportSelectedDatasetUpdater`][230]
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_SELECTED_DATASET`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportSelectedDatasetUpdater`][519]
+
+Type: function (datasetId: any): Merge&lt;SetExportSelectedDatasetUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `datasetId` **[string][162]** dataset id
+-   `datasetId`  dataset id
+
+### setExportVideoSetting
+
+Set `exportVideo` settings: mediaType, cameraPreset, fileName, resolution, durationMs
+
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_VIDEO_SETTING`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportVideoSettingUpdater`][520]
+
+Type: function (newSetting: any): Merge&lt;SetExportVideoSettingUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `newSetting`  {mediaType: 'webm'}
+
+### setLocale
+
+Set `locale` value
+
+-   **ActionTypes**: [`ActionTypes.SET_LOCALE`][12]
+-   **Updaters**: [`uiStateUpdaters.setLocaleUpdater`][521]
+
+Type: function (locale: any): Merge&lt;SetLocaleUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `locale`  locale of the UI
+
+### setMapControlSettings
+
+Set map control settings
+
+-   **ActionTypes**: [`ActionTypes.SET_MAP_CONTROL_SETTINGS`][12]
+-   **Updaters**: [`uiStateUpdaters.setMapControlSettingsUpdater`][522]
+
+Type: function (panelId: [string][379], settings: Record&lt;[string][379], any>): Merge&lt;setMapControlSettingsUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `panelId`  map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][523]
+
+### setMapControlVisibility
+
+Toggle active map control panel
+
+-   **ActionTypes**: [`ActionTypes.SET_MAP_CONTROL_VISIBILITY`][12]
+-   **Updaters**: [`uiStateUpdaters.setMapControlVisibilityUpdater`][524]
+
+Type: function (panelId: any, show: any): Merge&lt;setMapControlVisibilityUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `panelId`  map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][523]
+
+### setTheme
+
+Set UI `theme` value (`light`, `dark`, or `space`)
+
+-   **ActionTypes**: [`ActionTypes.SET_THEME`][12]
+-   **Updaters**: [`uiStateUpdaters.setThemeUpdater`][525]
+
+Type: function (theme: any): Merge&lt;SetThemeUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `theme`  theme of the UI
 
 ### setUserMapboxAccessToken
 
 Whether we export a mapbox access token used to create a single map html file
 
-- **ActionTypes**: [`ActionTypes.SET_USER_MAPBOX_ACCESS_TOKEN`][12]
-- **Updaters**: [`uiStateUpdaters.setUserMapboxAccessTokenUpdater`][231]
+-   **ActionTypes**: [`ActionTypes.SET_USER_MAPBOX_ACCESS_TOKEN`][12]
+-   **Updaters**: [`uiStateUpdaters.setUserMapboxAccessTokenUpdater`][526]
+
+Type: function (payload: any): Merge&lt;SetUserMapboxAccessTokenUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `payload` **[string][162]** mapbox access token
+-   `payload`  mapbox access token
 
 ### showExportDropdown
 
 Hide and show side panel header dropdown, activated by clicking the share link on top of the side panel
 
-- **ActionTypes**: [`ActionTypes.SHOW_EXPORT_DROPDOWN`][12]
-- **Updaters**: [`uiStateUpdaters.showExportDropdownUpdater`][232]
+-   **ActionTypes**: [`ActionTypes.SHOW_EXPORT_DROPDOWN`][12]
+-   **Updaters**: [`uiStateUpdaters.showExportDropdownUpdater`][527]
+
+Type: function (id: any): Merge&lt;ShowExportDropdownUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `id` **[string][162]** id of the dropdown
+-   `id`  id of the dropdown
 
 ### startExportingImage
 
-Set `exportImage.exporting` to true
+Start exporting image flow
 
-- **ActionTypes**: [`ActionTypes.START_EXPORTING_IMAGE`][12]
-- **Updaters**: [`uiStateUpdaters.startExportingImage`][233]
+-   **ActionTypes**: [`ActionTypes.START_EXPORTING_IMAGE`][12]
+-   **Updaters**: [`uiStateUpdaters.startExportingImageUpdater`][528]
+
+Type: function (options: {ratio: [string][379]?, resolution: [string][379]?, legend: [string][379]?, transparentBackground: [boolean][382]?, center: [boolean][382]?, customMapState: any?}): Merge&lt;SetExportImageSettingUpdaterAction, {type: any}>
 
 ### toggleMapControl
 
 Toggle active map control panel
 
-- **ActionTypes**: [`ActionTypes.TOGGLE_MAP_CONTROL`][12]
-- **Updaters**: [`uiStateUpdaters.toggleMapControlUpdater`][234]
+-   **ActionTypes**: [`ActionTypes.TOGGLE_MAP_CONTROL`][12]
+-   **Updaters**: [`uiStateUpdaters.toggleMapControlUpdater`][529]
+
+Type: function (panelId: any, index: any): Merge&lt;ToggleMapControlUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `panelId` **[string][162]** map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][235]
+-   `panelId`  map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`][523]
 
 ### toggleModal
 
 Show and hide modal dialog
 
-- **ActionTypes**: [`ActionTypes.TOGGLE_MODAL`][12]
-- **Updaters**: [`uiStateUpdaters.toggleModalUpdater`][236]
+-   **ActionTypes**: [`ActionTypes.TOGGLE_MODAL`][12]
+-   **Updaters**: [`uiStateUpdaters.toggleModalUpdater`][530]
+
+Type: function (id: any): Merge&lt;ToggleModalUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `id` **([string][162] | null)** id of modal to be shown, null to hide modals. One of:- [`DATA_TABLE_ID`][237]
-  - [`DELETE_DATA_ID`][238]
-  - [`ADD_DATA_ID`][239]
-  - [`EXPORT_IMAGE_ID`][240]
-  - [`EXPORT_DATA_ID`][241]
-  - [`ADD_MAP_STYLE_ID`][242]
+-   `id`  id of modal to be shown, null to hide modals. One of:-   [`DATA_TABLE_ID`][531]
+    -   [`DELETE_DATA_ID`][531]
+    -   [`ADD_DATA_ID`][531]
+    -   [`EXPORT_IMAGE_ID`][531]
+    -   [`EXPORT_DATA_ID`][531]
+    -   [`ADD_MAP_STYLE_ID`][531]
+
+### togglePanelListView
+
+Toggle layer panel list view
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_PANEL_LIST_VIEW`][12]
+-   **Updaters**: [`uiStateUpdaters.togglePanelListViewUpdater`][532]
+
+Type: function (payload: any): Merge&lt;TogglePanelListViewAction, {type: any}>
+
+**Parameters**
+
+-   `payload`  
+    -   `payload.panelId`  panel id.
+    -   `payload.listView`  layer panel listView value. Can be 'list' or 'sortByDataset'
 
 ### toggleSidePanel
 
 Toggle active side panel
 
-- **ActionTypes**: [`ActionTypes.TOGGLE_SIDE_PANEL`][12]
-- **Updaters**: [`uiStateUpdaters.toggleSidePanelUpdater`][243]
+-   **ActionTypes**: [`ActionTypes.TOGGLE_SIDE_PANEL`][12]
+-   **Updaters**: [`uiStateUpdaters.toggleSidePanelUpdater`][533]
+
+Type: function (id: any): Merge&lt;ToggleSidePanelUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `id` **[string][162]** id of side panel to be shown, one of `layer`, `filter`, `interaction`, `map`
+-   `id`  id of side panel to be shown, one of `layer`, `filter`, `interaction`, `map`
+
+### toggleSidePanelCloseButton
+
+Toggle side panel close button
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_SIDE_PANEL_CLOSE_BUTTON`][12]
+-   **Updaters**: [`uiStateUpdaters.toggleSidePanelCloseButtonUpdater`][534]
+
+Type: function (show: [boolean][382]): Merge&lt;ToggleSidePanelCloseButtonUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `show`  if side panel button visible
+
+## applyFilterConfig
+
+Update filter config
+
+-   **ActionTypes**: [`ActionTypes.APPLY_FILTER_CONFIG`][12]
+-   **Updaters**: [`visStateUpdaters.applyFilterConfigUpdater`][535]
+
+**Parameters**
+
+-   `filterId` **[string][379]** id of the filter to be updated
+-   `newFilter` **Filter** new filter config
+
+Returns **Merge&lt;ApplyFilterConfigUpdaterAction, {type: any}>** action
+
+## applyLayerConfig
+
+Update layer base config: dataId, label, column, isVisible
+
+-   **ActionTypes**: [`ActionTypes.APPLY_LAYER_CONFIG`][12]
+-   **Updaters**: [`visStateUpdaters.applyLayerConfigUpdater`][536]
+
+**Parameters**
+
+-   `oldLayerId` **[string][379]** layer id to be updated
+-   `newLayerConfig` **ParsedLayer** new layer config
+-   `layerIndex` **[number][414]?** (Optional) Index of the layer to be updated (can be useful in some cases, because
+    the layer id might change during update, e.g. when the type of the layer changes)
+
+Returns **Merge&lt;ApplyLayerConfigUpdaterAction, {type: any}>** action
+
+## mapStateActions
+
+Actions handled mostly by  `mapState` reducer.
+They manage map viewport update, toggle between 2d and 3d map,
+toggle between single and split maps.
+
+### applyMapState
+
+Apply a partial map state, as used by the viewport JSON editor.
+Width and height of the current viewport are preserved.
+
+-   **ActionTypes**: [`ActionTypes.APPLY_MAP_STATE`][12]
+-   **Updaters**: [`mapStateUpdaters.applyMapStateUpdater`][537]
+
+Type: function (mapState: Partial&lt;MapState>, mapIndex: [number][414]): Merge&lt;ApplyMapStateUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `mapState`  Partial map state from saved JSON
+-   `mapIndex`  Split-map pane to apply camera fields to when viewports are unsynced
+
+### fitBounds
+
+Fit map viewport to bounds
+
+-   **ActionTypes**: [`ActionTypes.FIT_BOUNDS`][12]
+-   **Updaters**: [`mapStateUpdaters.fitBoundsUpdater`][538]
+
+Type: function (bounds: Bounds, padding: ViewportPadding): Merge&lt;FitBoundsUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `bounds` **[Array][391]&lt;[Number][414]>** as `[lngMin, latMin, lngMax, latMax]`
+-   `padding` **([Number][414] \| [Object][381])?** padding in pixels around the bounds. Can be a number or `{top, bottom, left, right}`.
+
+**Examples**
+
+```javascript
+import {fitBounds} from '@kepler.gl/actions';
+this.props.dispatch(fitBounds([-122.23, 37.127, -122.11, 37.456]));
+this.props.dispatch(fitBounds([-122.23, 37.127, -122.11, 37.456], {left: 300}));
+```
+
+### globeConfigChange
+
+Update globe configuration
+
+-   **ActionTypes**: [`ActionTypes.GLOBE_CONFIG_CHANGE`][12]
+-   **Updaters**: [`mapStateUpdaters.globeConfigChangeUpdater`][539]
+
+Type: function (config: Partial&lt;GlobeConfig>): Merge&lt;GlobeConfigChangeUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `config`  Partial globe config to merge
+
+### setMapSplitMode
+
+Set map split mode (single, dual, or swipe)
+
+-   **ActionTypes**: [`ActionTypes.SET_MAP_SPLIT_MODE`][12]
+-   **Updaters**: [`mapStateUpdaters.setMapSplitModeUpdater`][540]
+
+Type: function (payload: {mapSplitMode: MapSplitMode}): Merge&lt;SetMapSplitModeUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `payload` **[Object][381]** 
+    -   `payload.mapSplitMode` **MapSplitMode** The split mode to set
+
+### setMapViewMode
+
+Set map view mode (2D, 3D, or Globe)
+
+-   **ActionTypes**: [`ActionTypes.SET_MAP_VIEW_MODE`][12]
+-   **Updaters**: [`mapStateUpdaters.setMapViewModeUpdater`][541]
+
+Type: function (mapViewMode: MapViewMode): Merge&lt;SetMapViewModeUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `mapViewMode`  One of MapViewMode values
+
+### setSwipeComparePercentage
+
+Set the swipe compare divider position
+
+-   **ActionTypes**: [`ActionTypes.SET_SWIPE_COMPARE_PERCENTAGE`][12]
+-   **Updaters**: [`mapStateUpdaters.setSwipeComparePercentageUpdater`][542]
+
+Type: function (payload: {percentage: [number][414]}): Merge&lt;SetSwipeComparePercentageUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `payload` **[Object][381]** 
+    -   `payload.percentage` **[number][414]** The percentage position (0-100)
+
+### togglePerspective
+
+Toggle between 3d and 2d map.
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_PERSPECTIVE`][12]
+-   **Updaters**: [`mapStateUpdaters.togglePerspectiveUpdater`][543]
+
+Type: function (): Merge&lt;TogglePerspectiveUpdaterAction, {type: any}>
+
+**Examples**
+
+```javascript
+import {togglePerspective} from '@kepler.gl/actions';
+this.props.dispatch(togglePerspective());
+```
+
+### toggleSplitMap
+
+Toggle between single map or split maps
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_SPLIT_MAP`][12]
+-   **Updaters**: [`mapStateUpdaters.toggleSplitMapUpdater`][544], [`uiStateUpdaters.toggleSplitMapUpdater`][545], [`visStateUpdaters.toggleSplitMapUpdater`][546]
+
+Type: function (payload: [number][414]): Merge&lt;ToggleSplitMapUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `index` **[Number][414]?** index is provided, close split map at index
+
+**Examples**
+
+```javascript
+import {toggleSplitMap} from '@kepler.gl/actions';
+this.props.dispatch(toggleSplitMap());
+```
+
+### toggleSplitMapViewport
+
+For split maps, toggle between having (un)synced viewports and (un)locked zooms
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_SPLIT_MAP_VIEWPORT`][12]
+-   **Updaters**: [`mapStateUpdaters.toggleSplitMapViewportUpdater`][547]
+
+Type: function (payload: {isViewportSynced: [boolean][382]?, isZoomLocked: [boolean][382]?}): Merge&lt;ToggleSplitMapViewportUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `syncInfo` **[Object][381]** 
+    -   `syncInfo.isViewportSynced` **[boolean][382]?** Are the 2 split maps having synced viewports?
+    -   `syncInfo.isZoomLocked` **[boolean][382]?** If split, are the zooms locked to each other or independent?
+
+### updateMap
+
+Update map viewport
+
+-   **ActionTypes**: [`ActionTypes.UPDATE_MAP`][12]
+-   **Updaters**: [`mapStateUpdaters.updateMapUpdater`][548]
+
+Type: function (viewport: Viewport, mapIndex: [number][414]): Merge&lt;UpdateMapUpdaterAction, {type: any}>
+
+**Parameters**
+
+-   `viewport` **[Object][381]** viewport object container one or any of these properties `width`, `height`, `latitude` `longitude`, `zoom`, `pitch`, `bearing`, `dragRotate`
+    -   `viewport.width` **[Number][414]?** Width of viewport
+    -   `viewport.height` **[Number][414]?** Height of viewport
+    -   `viewport.zoom` **[Number][414]?** Zoom of viewport
+    -   `viewport.pitch` **[Number][414]?** Camera angle in degrees (0 is straight down)
+    -   `viewport.bearing` **[Number][414]?** Map rotation in degrees (0 means north is up)
+    -   `viewport.latitude` **[Number][414]?** Latitude center of viewport on map in mercator projection
+    -   `viewport.longitude` **[Number][414]?** Longitude Center of viewport on map in mercator projection
+    -   `viewport.dragRotate` **[boolean][382]?** Whether to enable drag and rotate map into perspective viewport
+-   `mapIndex` **[number][414]** Index of which map to update the viewport of
+
+**Examples**
+
+```javascript
+import {updateMap} from '@kepler.gl/actions';
+this.props.dispatch(updateMap({latitude: 37.75043, longitude: -122.34679, width: 800, height: 1200}, 0));
+```
+
+## changeTableColumnType
+
+Convert every value in a dataset column and update its field type atomically.
+Invalid values leave the dataset unchanged and produce an error notification.
+
+-   **ActionTypes**: [`ActionTypes.CHANGE_TABLE_COLUMN_TYPE`][12]
+-   **Updaters**: [`visStateUpdaters.changeTableColumnTypeUpdater`][549]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id
+-   `fieldName` **[string][379]** column name
+-   `newType` **[string][379]** target kepler.gl field type
+
+Returns **Merge&lt;ChangeTableColumnTypeUpdaterAction, {type: any}>** action
+
+## copyTableColumn
+
+Copy column, for table display
+
+-   **ActionTypes**: [`ActionTypes.COPY_TABLE_COLUMN`][12]
+-   **Updaters**: [`visStateUpdaters.copyTableColumnUpdater`][550]
+
+**Parameters**
+
+-   `dataId` **[string][379]** 
+-   `column` **[string][379]** 
+
+Returns **Merge&lt;CopyTableColumnUpdaterAction, {type: any}>** action
 
 ## rootActions
 
@@ -1207,12 +2856,13 @@ Delete an instance from `keplerGlReducer`. This action is called under-the-hood 
 If `mint` is set to be `true` in the component prop, the instance state will be deleted from the root reducer. Otherwise, the root reducer will keep
 the instance state and later transfer it to a newly mounted component with the same `id`
 
-- **ActionTypes**: [`ActionTypes.DELETE_ENTRY`][12]
-- **Updaters**:
+-   **ActionTypes**: [`ActionTypes.DELETE_ENTRY`][12]
+
+Type: function (id: [string][379]): {type: any, payload: {id: [string][379]}}
 
 **Parameters**
 
-- `id` **[string][162]** the id of the instance to be deleted
+-   `id` **[string][379]** the id of the instance to be deleted
 
 ### registerEntry
 
@@ -1220,387 +2870,1307 @@ Add a new kepler.gl instance in `keplerGlReducer`. This action is called under-t
 Note that if you dispatch actions such as adding data to a kepler.gl instance before the React component is mounted, the action will not be
 performed. Instance reducer can only handle actions when it is instantiated.
 
-- **ActionTypes**: [`ActionTypes.REGISTER_ENTRY`][12]
-- **Updaters**:
+-   **ActionTypes**: [`ActionTypes.REGISTER_ENTRY`][12]
+
+Type: function (entry: any): {type: any, payload: any}
 
 **Parameters**
 
-- `payload` **[Object][164]**
-  - `payload.id` **[string][162]** **\*required** The id of the instance
-  - `payload.mint` **[boolean][165]** Whether to use a fresh empty state, when `mint: true` it will _always_ load a fresh state when the component is re-mounted.
-    When `mint: false` it will register with existing instance state under the same `id`, when the component is unmounted then mounted again. Default: `true`
-  - `payload.mapboxApiAccessToken` **[string][162]** mapboxApiAccessToken to be saved in `map-style` reducer.
-  - `payload.mapboxApiUrl` **[string][162]** mapboxApiUrl to be saved in `map-style` reducer.
-  - `payload.mapStylesReplaceDefault` **[Boolean][165]** mapStylesReplaceDefault to be saved in `map-style` reducer.
+-   `payload`  
+    -   `payload.id`  \***required** The id of the instance
+    -   `payload.mint`  Whether to use a fresh empty state, when `mint: true` it will _always_ load a fresh state when the component is re-mounted.
+        When `mint: false` it will register with existing instance state under the same `id`, when the component is unmounted then mounted again. Default: `true`
+    -   `payload.mapboxApiAccessToken`  mapboxApiAccessToken to be saved in `map-style` reducer.
+    -   `payload.mapboxApiUrl`  mapboxApiUrl to be saved in `map-style` reducer.
+    -   `payload.mapStylesReplaceDefault`  mapStylesReplaceDefault to be saved in `map-style` reducer.
+    -   `payload.initialUiState`  initial ui state
 
 ### renameEntry
 
 Rename an instance in the root reducer, keep its entire state
 
-- **ActionTypes**: [`ActionTypes.RENAME_ENTRY`][12]
-- **Updaters**:
+-   **ActionTypes**: [`ActionTypes.RENAME_ENTRY`][12]
+
+Type: function (oldId: [string][379], newId: [string][379]): {type: any, payload: any}
 
 **Parameters**
 
-- `oldId` **[string][162]** **\*required** old id
-- `newId` **[string][162]** **\*required** new id
+-   `oldId` **[string][379]** \***required** old id
+-   `newId` **[string][379]** \***required** new id
 
-## mapStateActions
+## deleteTableColumn
 
-Actions handled mostly by `mapState` reducer.
-They manage map viewport update, toggle between 2d and 3d map,
-toggle between single and split maps.
+Delete a dataset column and drop references that required it.
 
-### fitBounds
-
-Fit map viewport to bounds
-
-- **ActionTypes**: [`ActionTypes.FIT_BOUNDS`][12]
-- **Updaters**: [`mapStateUpdaters.fitBoundsUpdater`][244]
+-   **ActionTypes**: [`ActionTypes.DELETE_TABLE_COLUMN`][12]
+-   **Updaters**: [`visStateUpdaters.deleteTableColumnUpdater`][551]
 
 **Parameters**
 
-- `bounds` **[Array][174]&lt;[Number][188]>** as `[lngMin, latMin, lngMax, latMax]`
+-   `dataId` **[string][379]** dataset id
+-   `fieldName` **[string][379]** column name
 
-**Examples**
+Returns **Merge&lt;DeleteTableColumnUpdaterAction, {type: any}>** action
 
-```javascript
-import {fitBounds} from '@kepler.gl/actions';
-this.props.dispatch(fitBounds([-122.23, 37.127, -122.11, 37.456]));
-```
+## layerConfigChange
 
-### togglePerspective
+Update layer base config: dataId, label, column, isVisible
 
-Toggle between 3d and 2d map.
-
-- **ActionTypes**: [`ActionTypes.TOGGLE_PERSPECTIVE`][12]
-- **Updaters**: [`mapStateUpdaters.togglePerspectiveUpdater`][245]
-
-**Examples**
-
-```javascript
-import {togglePerspective} from '@kepler.gl/actions';
-this.props.dispatch(togglePerspective());
-```
-
-### toggleSplitMap
-
-Toggle between single map or split maps
-
-- **ActionTypes**: [`ActionTypes.TOGGLE_SPLIT_MAP`][12]
-- **Updaters**: [`mapStateUpdaters.toggleSplitMapUpdater`][246], [`uiStateUpdaters.toggleSplitMapUpdater`][247], [`visStateUpdaters.toggleSplitMapUpdater`][248]
+-   **ActionTypes**: [`ActionTypes.LAYER_CONFIG_CHANGE`][12]
+-   **Updaters**: [`visStateUpdaters.layerConfigChangeUpdater`][552]
 
 **Parameters**
 
-- `index` **[Number][188]?** index is provided, close split map at index
+-   `oldLayer` **Layer** layer to be updated
+-   `newConfig` **Partial&lt;LayerBaseConfig>** new config to be merged with old config
 
-**Examples**
+Returns **Merge&lt;LayerConfigChangeUpdaterAction, {type: any}>** action
 
-```javascript
-import {toggleSplitMap} from '@kepler.gl/actions';
-this.props.dispatch(toggleSplitMap());
-```
+## layerSetIsValid
 
-### updateMap
+Changes value of isValid flag for a layer.
+The action also updates visibility of the layer based on isValid.
 
-Update map viewport
-
-- **ActionTypes**: [`ActionTypes.UPDATE_MAP`][12]
-- **Updaters**: [`mapStateUpdaters.updateMapUpdater`][249]
+-   **ActionTypes**: [`ActionTypes.LAYER_SET_IS_VALID`][12]
 
 **Parameters**
 
-- `viewport` **[Object][164]** viewport object container one or any of these properties `width`, `height`, `latitude` `longitude`, `zoom`, `pitch`, `bearing`, `dragRotate`
-  - `viewport.width` **[Number][188]?** Width of viewport
-  - `viewport.height` **[Number][188]?** Height of viewport
-  - `viewport.zoom` **[Number][188]?** Zoom of viewport
-  - `viewport.pitch` **[Number][188]?** Camera angle in degrees (0 is straight down)
-  - `viewport.bearing` **[Number][188]?** Map rotation in degrees (0 means north is up)
-  - `viewport.latitude` **[Number][188]?** Latitude center of viewport on map in mercator projection
-  - `viewport.longitude` **[Number][188]?** Longitude Center of viewport on map in mercator projection
-  - `viewport.dragRotate` **[boolean][165]?** Whether to enable drag and rotate map into perspective viewport
+-   `oldLayer` **Layer** layer to be updated
+-   `isValid` **[boolean][382]** new value for isValid flag
 
-**Examples**
+Returns **Merge&lt;LayerSetIsValidUpdaterAction, {type: any}>** action
 
-```javascript
-import {updateMap} from '@kepler.gl/actions';
-this.props.dispatch(
-  updateMap({latitude: 37.75043, longitude: -122.34679, width: 800, height: 1200})
-);
-```
+## layerTextLabelChange
 
-## layerColorUIChange
+Update layer text label
 
-Set the color palette ui for layer color
-
-- **ActionTypes**: [`ActionTypes.LAYER_COLOR_UI_CHANGE`][12]
-- **Updaters**: [`visStateUpdaters.layerColorUIChangeUpdater`][250]
+-   **ActionTypes**: [`ActionTypes.LAYER_TEXT_LABEL_CHANGE`][12]
+-   **Updaters**: [`visStateUpdaters.layerTextLabelChangeUpdater`][553]
 
 **Parameters**
 
-- `oldLayer` **[Object][164]** layer to be updated
-- `prop` **[String][162]** which color prop
-- `newConfig` **[object][164]** to be merged
+-   `oldLayer` **Layer** layer to be updated
+-   `idx` **([number][414] \| `"all"`)** \-`idx` of text label to be updated
+-   `prop` **[string][379]** `prop` of text label, e,g, `anchor`, `alignment`, `color`, `size`, `field`, `outlineWidth`, `outlineColor`
+-   `value` **any** new value
+
+Returns **Merge&lt;LayerTextLabelChangeUpdaterAction, {type: any}>** action
+
+## layerToggleVisibility
+
+Update layer visibility depends on splitMap single or dual
+
+-   **ActionTypes**: [`ActionTypes.LAYER_TOGGLE_VISIBILITY`][12]
+-   **Updaters**: [`visStateUpdaters.layerToggleVisibilityUpdater`][554]
+
+**Parameters**
+
+-   `layerId` **[string][379]** layerId to be updated
+-   `isVisible` **[boolean][382]** whether this layer is visible globally
+-   `splitMapId` **[string][379]?** id for this splitMap
+
+Returns **Merge&lt;LayerToggleVisibilityUpdaterAction, {type: any}>** action
+
+## pinTableColumn
+
+Pin dataset column, for table display
+
+-   **ActionTypes**: [`ActionTypes.PIN_TABLE_COLUMN`][12]
+-   **Updaters**: [`visStateUpdaters.pinTableColumnUpdater`][555]
+
+**Parameters**
+
+-   `dataId` **[string][379]** 
+-   `column` **[string][379]** 
+
+Returns **Merge&lt;PinTableColumnUpdaterAction, {type: any}>** action
+
+## renameTableColumn
+
+Rename a dataset column. The new name becomes the field identity stored in
+layers, filters, charts, dataset operations, and saved maps.
+
+-   **ActionTypes**: [`ActionTypes.RENAME_TABLE_COLUMN`][12]
+-   **Updaters**: [`visStateUpdaters.renameTableColumnUpdater`][556]
+
+**Parameters**
+
+-   `dataId` **[string][379]** dataset id
+-   `fieldName` **[string][379]** current column name
+-   `newName` **[string][379]** next column name
+
+Returns **Merge&lt;RenameTableColumnUpdaterAction, {type: any}>** action
+
+## setColumnDisplayFormat
+
+Set column display format
+
+-   **ActionTypes**: [`ActionTypes.SET_COLUMN_DISPLAY_FORMAT`][12]
+-   **Updaters**: [`visStateUpdaters.setColumnDisplayFormatUpdater`][557]
+
+**Parameters**
+
+-   `dataId` **any** 
+-   `formats` **any** 
+
+Returns **Merge&lt;SetColumnDisplayFormatUpdaterAction, {type: any}>** action
 
 ## setExportMapFormat
 
 Set the export map format (html, json)
 
-- **ActionTypes**: [`ActionTypes.SET_EXPORT_MAP_FORMAT`][12]
-- **Updaters**: [`uiStateUpdaters.setExportMapFormatUpdater`][251]
+-   **ActionTypes**: [`ActionTypes.SET_EXPORT_MAP_FORMAT`][12]
+-   **Updaters**: [`uiStateUpdaters.setExportMapFormatUpdater`][558]
+
+Type: function (mapFormat: any): Merge&lt;SetExportMapFormatUpdaterAction, {type: any}>
 
 **Parameters**
 
-- `payload` **[string][162]** map format
+-   `payload`  map format
+
+## showAllTableColumns
+
+Show every attribute-table column that was hidden.
+
+-   **ActionTypes**: [`ActionTypes.SHOW_ALL_TABLE_COLUMNS`][12]
+-   **Updaters**: [`visStateUpdaters.showAllTableColumnsUpdater`][559]
+
+**Parameters**
+
+-   `dataId` **[string][379]** 
+
+Returns **Merge&lt;ShowAllTableColumnsUpdaterAction, {type: any}>** action
+
+## toggleTableColumnHidden
+
+Hide or show a dataset column in the attribute table and in data export.
+
+-   **ActionTypes**: [`ActionTypes.TOGGLE_TABLE_COLUMN_HIDDEN`][12]
+-   **Updaters**: [`visStateUpdaters.toggleTableColumnHiddenUpdater`][560]
+
+**Parameters**
+
+-   `dataId` **[string][379]** 
+-   `column` **[string][379]** 
+
+Returns **Merge&lt;ToggleTableColumnHiddenUpdaterAction, {type: any}>** action
 
 [1]: #forwardactions
+
 [2]: #forwardto
+
 [3]: #parameters
+
 [4]: #examples
+
 [5]: #isforwardaction
+
 [6]: #parameters-1
+
 [7]: #unwrap
+
 [8]: #parameters-2
+
 [9]: #wrapto
+
 [10]: #parameters-3
+
 [11]: #examples-1
+
 [12]: #actiontypes
+
 [13]: #examples-2
-[14]: #mapstyleactions
-[15]: #addcustommapstyle
-[16]: #inputmapstyle
-[17]: #parameters-4
-[18]: #loadcustommapstyle
-[19]: #parameters-5
-[20]: #loadmapstyleerr
-[21]: #parameters-6
-[22]: #loadmapstyles
-[23]: #parameters-7
-[24]: #mapconfigchange
-[25]: #parameters-8
-[26]: #mapstylechange
-[27]: #parameters-9
-[28]: #requestmapstyles
-[29]: #parameters-10
-[30]: #set3dbuildingcolor
-[31]: #parameters-11
-[32]: #main
-[33]: #adddatatomap
-[34]: #parameters-12
-[35]: #examples-3
-[36]: #keplerglinit
-[37]: #parameters-13
-[38]: #receivemapconfig
-[39]: #parameters-14
-[40]: #examples-4
-[41]: #resetmapconfig
-[42]: #visstateactions
-[43]: #addfilter
-[44]: #parameters-15
-[45]: #addlayer
-[46]: #parameters-16
-[47]: #applycpufilter
-[48]: #parameters-17
-[49]: #enlargefilter
-[50]: #parameters-18
-[51]: #interactionconfigchange
-[52]: #parameters-19
-[53]: #layerconfigchange
-[54]: #parameters-20
-[55]: #layertextlabelchange
-[56]: #parameters-21
-[57]: #layertypechange
-[58]: #parameters-22
-[59]: #layervisconfigchange
-[60]: #parameters-23
-[61]: #layervisualchannelconfigchange
-[62]: #parameters-24
-[63]: #loadfiles
-[64]: #parameters-25
-[65]: #loadfileserr
-[66]: #parameters-26
-[67]: #onlayerclick
-[68]: #parameters-27
-[69]: #onlayerhover
-[70]: #parameters-28
-[71]: #onmapclick
-[72]: #onmousemove
-[73]: #parameters-29
-[74]: #removedataset
-[75]: #parameters-30
-[76]: #removefilter
-[77]: #parameters-31
-[78]: #removelayer
-[79]: #parameters-32
-[80]: #reorderlayer
-[81]: #parameters-33
-[82]: #examples-5
-[83]: #seteditormode
-[84]: #parameters-34
-[85]: #examples-6
-[86]: #setfilter
-[87]: #parameters-35
-[88]: #setfilterplot
-[89]: #parameters-36
-[90]: #setmapinfo
-[91]: #parameters-37
-[92]: #showdatasettable
-[93]: #parameters-38
-[94]: #togglefilteranimation
-[95]: #parameters-39
-[96]: #togglelayerformap
-[97]: #parameters-40
-[98]: #updateanimationtime
-[99]: #parameters-41
-[100]: #updatefilteranimationspeed
-[101]: #parameters-42
-[102]: #updatelayeranimationspeed
-[103]: #parameters-43
-[104]: #updatelayerblending
-[105]: #parameters-44
-[106]: #updatevisdata
-[107]: #parameters-45
-[108]: #uistateactions
-[109]: #addnotification
-[110]: #parameters-46
-[111]: #cleanupexportimage
-[112]: #hideexportdropdown
-[113]: #opendeletemodal
-[114]: #parameters-47
-[115]: #removenotification
-[116]: #parameters-48
-[117]: #setexportdata
-[118]: #setexportdatatype
-[119]: #parameters-49
-[120]: #setexportfiltered
-[121]: #parameters-50
-[122]: #setexportimagedatauri
-[123]: #parameters-51
-[124]: #setexportimagesetting
-[125]: #parameters-52
-[126]: #setexportselecteddataset
-[127]: #parameters-53
-[128]: #setusermapboxaccesstoken
-[129]: #parameters-54
-[130]: #showexportdropdown
-[131]: #parameters-55
-[132]: #startexportingimage
-[133]: #togglemapcontrol
-[134]: #parameters-56
-[135]: #togglemodal
-[136]: #parameters-57
-[137]: #togglesidepanel
-[138]: #parameters-58
-[139]: #rootactions
-[140]: #deleteentry
-[141]: #parameters-59
-[142]: #registerentry
-[143]: #parameters-60
-[144]: #renameentry
-[145]: #parameters-61
-[146]: #mapstateactions
-[147]: #fitbounds
-[148]: #parameters-62
-[149]: #examples-7
-[150]: #toggleperspective
-[151]: #examples-8
-[152]: #togglesplitmap
-[153]: #parameters-63
-[154]: #examples-9
-[155]: #updatemap
-[156]: #parameters-64
-[157]: #examples-10
-[158]: #layercoloruichange
-[159]: #parameters-65
-[160]: #setexportmapformat
-[161]: #parameters-66
-[162]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
-[163]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Statements/function
-[164]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
-[165]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
-[166]: ../reducers/map-style.md#mapstyleupdatersaddcustommapstyleupdater
-[167]: ../reducers/map-style.md#mapstyleupdatersinputmapstyleupdater
-[168]: ../reducers/map-style.md#mapstyleupdatersloadcustommapstyleupdater
-[169]: ../reducers/map-style.md#mapstyleupdatersloadmapstyleerrupdater
-[170]: ../reducers/map-style.md#mapstyleupdatersloadmapstylesupdater
-[171]: ../reducers/map-style.md#mapstyleupdatersmapconfigchangeupdater
-[172]: ../reducers/map-style.md#mapstyleupdatersmapstylechangeupdater
-[173]: ../reducers/map-style.md#mapstyleupdatersrequestmapstylesupdater
-[174]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
-[175]: ../reducers/map-style.md#mapstyleupdatersset3dbuildingcolorupdater
-[176]: ../reducers/combine.md#combinedupdatersadddatatomapupdater
-[177]: ../reducers/map-style.md#mapstyleupdatersinitmapstyleupdater
-[178]: ../reducers/map-state.md#mapstateupdatersreceivemapconfigupdater
-[179]: ../reducers/map-style.md#mapstyleupdatersreceivemapconfigupdater
-[180]: ../reducers/vis-state.md#visstateupdatersreceivemapconfigupdater
-[181]: ../reducers/map-state.md#mapstateupdatersresetmapconfigupdater
-[182]: ../reducers/map-style.md#mapstyleupdatersresetmapconfigmapstyleupdater
-[183]: ../reducers/vis-state.md#visstateupdatersresetmapconfigupdater
-[184]: ../reducers/vis-state.md#visstateupdatersaddfilterupdater
-[185]: ../reducers/vis-state.md#visstateupdatersaddlayerupdater
-[186]: ../reducers/vis-state.md#visstateupdatersapplycpufilterupdater
-[187]: ../reducers/vis-state.md#visstateupdatersenlargefilterupdater
-[188]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
-[189]: ../reducers/vis-state.md#visstateupdatersinteractionconfigchangeupdater
-[190]: ../reducers/vis-state.md#visstateupdaterslayerconfigchangeupdater
-[191]: ../reducers/vis-state.md#visstateupdaterslayertextlabelchangeupdater
-[192]: ../reducers/vis-state.md#visstateupdaterslayertypechangeupdater
-[193]: ../reducers/vis-state.md#visstateupdaterslayervisconfigchangeupdater
-[194]: ../reducers/vis-state.md#visstateupdaterslayervisualchannelchangeupdater
-[195]: ../reducers/ui-state.md#uistateupdatersloadfilesupdater
-[196]: ../reducers/vis-state.md#visstateupdatersloadfilesupdater
-[197]: ../reducers/ui-state.md#uistateupdatersloadfileserrupdater
-[198]: ../reducers/vis-state.md#visstateupdatersloadfileserrupdater
-[199]: ../reducers/vis-state.md#visstateupdaterslayerclickupdater
-[200]: ../reducers/vis-state.md#visstateupdaterslayerhoverupdater
-[201]: ../reducers/vis-state.md#visstateupdatersmapclickupdater
-[202]: https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
-[203]: ../reducers/vis-state.md#visstateupdatersmousemoveupdater
-[204]: ../reducers/vis-state.md#visstateupdatersremovedatasetupdater
-[205]: ../reducers/vis-state.md#visstateupdatersremovefilterupdater
-[206]: ../reducers/vis-state.md#visstateupdatersremovelayerupdater
-[207]: ../reducers/vis-state.md#visstateupdatersreorderlayerupdater
-[208]: ../reducers/vis-state.md#visstateupdatersseteditormodeupdater
-[209]: ../reducers/vis-state.md#visstateupdaterssetfilterupdater
-[210]: ../reducers/vis-state.md#visstateupdaterssetfilterplotupdater
-[211]: ../reducers/vis-state.md#visstateupdaterssetmapinfoupdater
-[212]: ../reducers/vis-state.md#visstateupdatersshowdatasettableupdater
-[213]: ../reducers/vis-state.md#visstateupdaterstogglefilteranimationupdater
-[214]: ../reducers/vis-state.md#visstateupdaterstogglelayerformapupdater
-[215]: ../reducers/vis-state.md#visstateupdatersupdateanimationtimeupdater
-[216]: ../reducers/vis-state.md#visstateupdatersupdatefilteranimationspeedupdater
-[217]: ../reducers/vis-state.md#visstateupdatersupdatelayeranimationspeedupdater
-[218]: ../reducers/vis-state.md#visstateupdatersupdatelayerblendingupdater
-[219]: ../reducers/vis-state.md#visstateupdatersupdatevisdataupdater
-[220]: ../reducers/ui-state.md#uistateupdatersaddnotificationupdater
-[221]: ../reducers/ui-state.md#uistateupdaterscleanupexportimage
-[222]: ../reducers/ui-state.md#uistateupdatershideexportdropdownupdater
-[223]: ../reducers/ui-state.md#uistateupdatersopendeletemodalupdater
-[224]: ../reducers/ui-state.md#uistateupdatersremovenotificationupdater
-[225]: ../reducers/ui-state.md#uistateupdaterssetexportdataupdater
-[226]: ../reducers/ui-state.md#uistateupdaterssetexportdatatypeupdater
-[227]: ../reducers/ui-state.md#uistateupdaterssetexportfilteredupdater
-[228]: ../reducers/ui-state.md#uistateupdaterssetexportimagedatauri
-[229]: ../reducers/ui-state.md#uistateupdaterssetexportimagesetting
-[230]: ../reducers/ui-state.md#uistateupdaterssetexportselecteddatasetupdater
-[231]: ../reducers/ui-state.md#uistateupdaterssetusermapboxaccesstokenupdater
-[232]: ../reducers/ui-state.md#uistateupdatersshowexportdropdownupdater
-[233]: ../reducers/ui-state.md#uistateupdatersstartexportingimage
-[234]: ../reducers/ui-state.md#uistateupdaterstogglemapcontrolupdater
-[235]: #default_map_controls
-[236]: ../reducers/ui-state.md#uistateupdaterstogglemodalupdater
-[237]: ../constants/default-settings.md#data_table_id
-[238]: ../constants/default-settings.md#delete_data_id
-[239]: ../constants/default-settings.md#add_data_id
-[240]: ../constants/default-settings.md#export_image_id
-[241]: ../constants/default-settings.md#export_data_id
-[242]: ../constants/default-settings.md#add_map_style_id
-[243]: ../reducers/ui-state.md#uistateupdaterstogglesidepanelupdater
-[244]: ../reducers/map-state.md#mapstateupdatersfitboundsupdater
-[245]: ../reducers/map-state.md#mapstateupdaterstoggleperspectiveupdater
-[246]: ../reducers/map-state.md#mapstateupdaterstogglesplitmapupdater
-[247]: ../reducers/ui-state.md#uistateupdaterstogglesplitmapupdater
-[248]: ../reducers/vis-state.md#visstateupdaterstogglesplitmapupdater
-[249]: ../reducers/map-state.md#mapstateupdatersupdatemapupdater
-[250]: ../reducers/vis-state.md#visstateupdaterslayercoloruichangeupdater
-[251]: ../reducers/ui-state.md#uistateupdaterssetexportmapformatupdater
+
+[14]: #visstateactions
+
+[15]: #addannotation
+
+[16]: #parameters-4
+
+[17]: #addcentroids
+
+[18]: #parameters-5
+
+[19]: #addchart
+
+[20]: #parameters-6
+
+[21]: #addeffect
+
+[22]: #parameters-7
+
+[23]: #addfilter
+
+[24]: #parameters-8
+
+[25]: #addgroupby
+
+[26]: #parameters-9
+
+[27]: #addjoin
+
+[28]: #parameters-10
+
+[29]: #addlayer
+
+[30]: #parameters-11
+
+[31]: #addlayergroup
+
+[32]: #parameters-12
+
+[33]: #addlayertolayergroup
+
+[34]: #parameters-13
+
+[35]: #addspatialjoin
+
+[36]: #parameters-14
+
+[37]: #addsuitability
+
+[38]: #parameters-15
+
+[39]: #addtodataset
+
+[40]: #parameters-16
+
+[41]: #appendstagedloadedfiles
+
+[42]: #parameters-17
+
+[43]: #applycpufilter
+
+[44]: #parameters-18
+
+[45]: #changestagedcolumntypes
+
+[46]: #parameters-19
+
+[47]: #clearstagedloadedfiles
+
+[48]: #confirmreplacedataset
+
+[49]: #parameters-20
+
+[50]: #converteditorfeaturestolayer
+
+[51]: #examples-3
+
+[52]: #createorupdatefilter
+
+[53]: #parameters-21
+
+[54]: #deletefeature
+
+[55]: #parameters-22
+
+[56]: #duplicateannotation
+
+[57]: #parameters-23
+
+[58]: #duplicatelayer
+
+[59]: #parameters-24
+
+[60]: #extractdatafromfeature
+
+[61]: #parameters-25
+
+[62]: #examples-4
+
+[63]: #interactionconfigchange
+
+[64]: #parameters-26
+
+[65]: #layercoloruichange
+
+[66]: #parameters-27
+
+[67]: #layertypechange
+
+[68]: #parameters-28
+
+[69]: #layervisconfigchange
+
+[70]: #parameters-29
+
+[71]: #layervisualchannelconfigchange
+
+[72]: #parameters-30
+
+[73]: #loadcolumnstats
+
+[74]: #parameters-31
+
+[75]: #loadfiles
+
+[76]: #parameters-32
+
+[77]: #loadfileserr
+
+[78]: #parameters-33
+
+[79]: #loadnextfile
+
+[80]: #parameters-34
+
+[81]: #onlayerclick
+
+[82]: #parameters-35
+
+[83]: #onlayerhover
+
+[84]: #parameters-36
+
+[85]: #onmapclick
+
+[86]: #onmousemove
+
+[87]: #parameters-37
+
+[88]: #redolayeredit
+
+[89]: #refreshdataset
+
+[90]: #parameters-38
+
+[91]: #removeannotation
+
+[92]: #parameters-39
+
+[93]: #removechart
+
+[94]: #parameters-40
+
+[95]: #removedataset
+
+[96]: #parameters-41
+
+[97]: #removedatasetop
+
+[98]: #parameters-42
+
+[99]: #removeeffect
+
+[100]: #parameters-43
+
+[101]: #removefilter
+
+[102]: #parameters-44
+
+[103]: #removefromdataset
+
+[104]: #parameters-45
+
+[105]: #removelayer
+
+[106]: #parameters-46
+
+[107]: #removelayerfromlayergroup
+
+[108]: #parameters-47
+
+[109]: #removelayergroup
+
+[110]: #parameters-48
+
+[111]: #renamedataset
+
+[112]: #parameters-49
+
+[113]: #reordereffect
+
+[114]: #parameters-50
+
+[115]: #reorderlayer
+
+[116]: #parameters-51
+
+[117]: #examples-5
+
+[118]: #runcentroids
+
+[119]: #parameters-52
+
+[120]: #rungroupby
+
+[121]: #parameters-53
+
+[122]: #runjoin
+
+[123]: #parameters-54
+
+[124]: #runspatialjoin
+
+[125]: #parameters-55
+
+[126]: #runsuitability
+
+[127]: #parameters-56
+
+[128]: #setadditionalattributions
+
+[129]: #setanimationconfig
+
+[130]: #parameters-57
+
+[131]: #setcamerabookmarks
+
+[132]: #setcameratour
+
+[133]: #setcentroidsconfig
+
+[134]: #parameters-58
+
+[135]: #seteditorfeatureproperties
+
+[136]: #parameters-59
+
+[137]: #seteditormode
+
+[138]: #parameters-60
+
+[139]: #examples-6
+
+[140]: #setfeatures
+
+[141]: #parameters-61
+
+[142]: #setfilter
+
+[143]: #parameters-62
+
+[144]: #setfilteranimationtime
+
+[145]: #parameters-63
+
+[146]: #setfilteranimationtimeconfig
+
+[147]: #parameters-64
+
+[148]: #setfilteranimationwindow
+
+[149]: #parameters-65
+
+[150]: #setfilterplot
+
+[151]: #parameters-66
+
+[152]: #setfilterview
+
+[153]: #parameters-67
+
+[154]: #setgroupbyconfig
+
+[155]: #parameters-68
+
+[156]: #setjoinconfig
+
+[157]: #parameters-69
+
+[158]: #setlayeranimationtime
+
+[159]: #parameters-70
+
+[160]: #setlayeranimationtimeconfig
+
+[161]: #parameters-71
+
+[162]: #setloadingindicator
+
+[163]: #parameters-72
+
+[164]: #setmapinfo
+
+[165]: #parameters-73
+
+[166]: #setpolygonfilteralllayers
+
+[167]: #parameters-74
+
+[168]: #setpolygonfilterlayer
+
+[169]: #parameters-75
+
+[170]: #setselectedannotation
+
+[171]: #parameters-76
+
+[172]: #setselectedfeature
+
+[173]: #parameters-77
+
+[174]: #setspatialjoinconfig
+
+[175]: #parameters-78
+
+[176]: #setsuitabilityconfig
+
+[177]: #parameters-79
+
+[178]: #settimefiltersynctimelinemode
+
+[179]: #parameters-80
+
+[180]: #showdatasettable
+
+[181]: #parameters-81
+
+[182]: #sorttablecolumn
+
+[183]: #parameters-82
+
+[184]: #stageloadedfiles
+
+[185]: #parameters-83
+
+[186]: #swaplayerorderentries
+
+[187]: #parameters-84
+
+[188]: #synctimefilterwithlayertimeline
+
+[189]: #parameters-85
+
+[190]: #toggleeditorvisibility
+
+[191]: #togglefilteranimation
+
+[192]: #parameters-86
+
+[193]: #togglefilterfeature
+
+[194]: #parameters-87
+
+[195]: #togglelayeranimation
+
+[196]: #togglelayeranimationcontrol
+
+[197]: #togglelayerformap
+
+[198]: #parameters-88
+
+[199]: #undolayeredit
+
+[200]: #updateannotation
+
+[201]: #parameters-89
+
+[202]: #updatechart
+
+[203]: #parameters-90
+
+[204]: #updatedataset
+
+[205]: #parameters-91
+
+[206]: #updatedatasetprops
+
+[207]: #parameters-92
+
+[208]: #updatedatasetrows
+
+[209]: #parameters-93
+
+[210]: #examples-7
+
+[211]: #updateeffect
+
+[212]: #parameters-94
+
+[213]: #updatefilteranimationspeed
+
+[214]: #parameters-95
+
+[215]: #updatelayeranimationspeed
+
+[216]: #parameters-96
+
+[217]: #updatelayerblending
+
+[218]: #parameters-97
+
+[219]: #updatelayergroup
+
+[220]: #parameters-98
+
+[221]: #updateoverlayblending
+
+[222]: #parameters-99
+
+[223]: #updatetablecolor
+
+[224]: #parameters-100
+
+[225]: #updatevisdata
+
+[226]: #parameters-101
+
+[227]: #mapstyleactions
+
+[228]: #addcustommapstyle
+
+[229]: #editcustommapstyle
+
+[230]: #inputmapstyle
+
+[231]: #parameters-102
+
+[232]: #loadcustommapstyle
+
+[233]: #parameters-103
+
+[234]: #loadmapstyleerr
+
+[235]: #parameters-104
+
+[236]: #loadmapstyles
+
+[237]: #parameters-105
+
+[238]: #mapconfigchange
+
+[239]: #parameters-106
+
+[240]: #mapstylechange
+
+[241]: #parameters-107
+
+[242]: #removecustommapstyle
+
+[243]: #parameters-108
+
+[244]: #requestmapstyles
+
+[245]: #set3dbuildingcolor
+
+[246]: #parameters-109
+
+[247]: #setbackgroundcolor
+
+[248]: #parameters-110
+
+[249]: #main
+
+[250]: #adddatatomap
+
+[251]: #parameters-111
+
+[252]: #examples-8
+
+[253]: #keplerglinit
+
+[254]: #parameters-112
+
+[255]: #receivemapconfig
+
+[256]: #parameters-113
+
+[257]: #examples-9
+
+[258]: #replacedatainmap
+
+[259]: #parameters-114
+
+[260]: #resetmapconfig
+
+[261]: #uistateactions
+
+[262]: #addnotification
+
+[263]: #parameters-115
+
+[264]: #cleanupexportimage
+
+[265]: #controlcameratour
+
+[266]: #hideexportdropdown
+
+[267]: #opendeletemodal
+
+[268]: #parameters-116
+
+[269]: #openreplacedatasetmodal
+
+[270]: #parameters-117
+
+[271]: #removenotification
+
+[272]: #parameters-118
+
+[273]: #setexportdata
+
+[274]: #setexportdatatype
+
+[275]: #parameters-119
+
+[276]: #setexportfiltered
+
+[277]: #parameters-120
+
+[278]: #setexporthtmlmapmode
+
+[279]: #parameters-121
+
+[280]: #setexportimagedatauri
+
+[281]: #parameters-122
+
+[282]: #setexportimageerror
+
+[283]: #setexportimagesetting
+
+[284]: #parameters-123
+
+[285]: #setexportincludelayerapikeys
+
+[286]: #parameters-124
+
+[287]: #setexportmapbranding
+
+[288]: #parameters-125
+
+[289]: #setexportmapfilename
+
+[290]: #parameters-126
+
+[291]: #setexportselecteddataset
+
+[292]: #parameters-127
+
+[293]: #setexportvideosetting
+
+[294]: #parameters-128
+
+[295]: #setlocale
+
+[296]: #parameters-129
+
+[297]: #setmapcontrolsettings
+
+[298]: #parameters-130
+
+[299]: #setmapcontrolvisibility
+
+[300]: #parameters-131
+
+[301]: #settheme
+
+[302]: #parameters-132
+
+[303]: #setusermapboxaccesstoken
+
+[304]: #parameters-133
+
+[305]: #showexportdropdown
+
+[306]: #parameters-134
+
+[307]: #startexportingimage
+
+[308]: #togglemapcontrol
+
+[309]: #parameters-135
+
+[310]: #togglemodal
+
+[311]: #parameters-136
+
+[312]: #togglepanellistview
+
+[313]: #parameters-137
+
+[314]: #togglesidepanel
+
+[315]: #parameters-138
+
+[316]: #togglesidepanelclosebutton
+
+[317]: #parameters-139
+
+[318]: #applyfilterconfig
+
+[319]: #parameters-140
+
+[320]: #applylayerconfig
+
+[321]: #parameters-141
+
+[322]: #mapstateactions
+
+[323]: #applymapstate
+
+[324]: #parameters-142
+
+[325]: #fitbounds
+
+[326]: #parameters-143
+
+[327]: #examples-10
+
+[328]: #globeconfigchange
+
+[329]: #parameters-144
+
+[330]: #setmapsplitmode
+
+[331]: #parameters-145
+
+[332]: #setmapviewmode
+
+[333]: #parameters-146
+
+[334]: #setswipecomparepercentage
+
+[335]: #parameters-147
+
+[336]: #toggleperspective
+
+[337]: #examples-11
+
+[338]: #togglesplitmap
+
+[339]: #parameters-148
+
+[340]: #examples-12
+
+[341]: #togglesplitmapviewport
+
+[342]: #parameters-149
+
+[343]: #updatemap
+
+[344]: #parameters-150
+
+[345]: #examples-13
+
+[346]: #changetablecolumntype
+
+[347]: #parameters-151
+
+[348]: #copytablecolumn
+
+[349]: #parameters-152
+
+[350]: #rootactions
+
+[351]: #deleteentry
+
+[352]: #parameters-153
+
+[353]: #registerentry
+
+[354]: #parameters-154
+
+[355]: #renameentry
+
+[356]: #parameters-155
+
+[357]: #deletetablecolumn
+
+[358]: #parameters-156
+
+[359]: #layerconfigchange
+
+[360]: #parameters-157
+
+[361]: #layersetisvalid
+
+[362]: #parameters-158
+
+[363]: #layertextlabelchange
+
+[364]: #parameters-159
+
+[365]: #layertogglevisibility
+
+[366]: #parameters-160
+
+[367]: #pintablecolumn
+
+[368]: #parameters-161
+
+[369]: #renametablecolumn
+
+[370]: #parameters-162
+
+[371]: #setcolumndisplayformat
+
+[372]: #parameters-163
+
+[373]: #setexportmapformat
+
+[374]: #parameters-164
+
+[375]: #showalltablecolumns
+
+[376]: #parameters-165
+
+[377]: #toggletablecolumnhidden
+
+[378]: #parameters-166
+
+[379]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+
+[380]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Statements/function
+
+[381]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+
+[382]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Boolean
+
+[383]: ../reducers/vis-state.md#addannotationupdater
+
+[384]: ../reducers/vis-state.md#addchartupdater
+
+[385]: ../reducers/vis-state.md#addeffectupdater
+
+[386]: ../reducers/vis-state.md#addfilterupdater
+
+[387]: ../reducers/vis-state.md#addlayerupdater
+
+[388]: ../reducers/vis-state.md#addlayergroupupdater
+
+[389]: ../reducers/vis-state.md#addlayertolayergroupupdater
+
+[390]: ../reducers/vis-state.md#addtodatasetupdater
+
+[391]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+
+[392]: ../reducers/combine.md#appendstagedloadedfilesupdater
+
+[393]: ../reducers/vis-state.md#applycpufilterupdater
+
+[394]: ../reducers/vis-state.md#changestagedcolumntypesupdater
+
+[395]: ../reducers/vis-state.md#clearstagedloadedfilesupdater
+
+[396]: ../reducers/combine.md#confirmreplacedatasetupdater
+
+[397]: ../reducers/vis-state.md#converteditorfeaturestolayerupdater
+
+[398]: ../reducers/vis-state.md#createorupdatefilterupdater
+
+[399]: ../reducers/vis-state.md#deletefeatureupdater
+
+[400]: ../reducers/vis-state.md#duplicateannotationupdater
+
+[401]: ../reducers/vis-state.md#duplicatelayerupdater
+
+[402]: ../reducers/vis-state.md#extractdatafromfeatureupdater
+
+[403]: ../reducers/vis-state.md#interactionconfigchangeupdater
+
+[404]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object/valueOf
+
+[405]: ../reducers/vis-state.md#layercoloruichangeupdater
+
+[406]: ../reducers/vis-state.md#layertypechangeupdater
+
+[407]: ../reducers/vis-state.md#layervisconfigchangeupdater
+
+[408]: ../reducers/vis-state.md#layervisualchannelchangeupdater
+
+[409]: ../reducers/vis-state.md#loadcolumnstatsupdater
+
+[410]: ../reducers/ui-state.md#loadfilesupdater
+
+[411]: ../reducers/vis-state.md#loadfilesupdater
+
+[412]: ../reducers/ui-state.md#loadfileserrupdater
+
+[413]: ../reducers/vis-state.md#loadfileserrupdater
+
+[414]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
+
+[415]: ../reducers/vis-state.md#loadnextfileupdater
+
+[416]: ../reducers/vis-state.md#layerclickupdater
+
+[417]: ../reducers/vis-state.md#layerhoverupdater
+
+[418]: ../reducers/vis-state.md#mapclickupdater
+
+[419]: https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
+
+[420]: ../reducers/vis-state.md#mousemoveupdater
+
+[421]: ../reducers/vis-state.md#refreshdatasetupdater
+
+[422]: ../reducers/vis-state.md#removeannotationupdater
+
+[423]: ../reducers/vis-state.md#removechartupdater
+
+[424]: ../reducers/vis-state.md#removedatasetupdater
+
+[425]: ../reducers/vis-state.md#removeeffectupdater
+
+[426]: ../reducers/vis-state.md#removefilterupdater
+
+[427]: ../reducers/vis-state.md#removefromdatasetupdater
+
+[428]: ../reducers/vis-state.md#removelayerfrommapupdater
+
+[429]: ../reducers/vis-state.md#removelayerfromlayergroupupdater
+
+[430]: ../reducers/vis-state.md#removelayergroupupdater
+
+[431]: ../reducers/vis-state.md#renamedatasetupdater
+
+[432]: ../reducers/vis-state.md#reordereffectupdater
+
+[433]: ../reducers/vis-state.md#reorderlayerupdater
+
+[434]: ../reducers/vis-state.md#setadditionalattributionsupdater
+
+[435]: ../reducers/vis-state.md#setanimationconfigupdater
+
+[436]: ../reducers/vis-state.md#setcamerabookmarksupdater
+
+[437]: ../reducers/vis-state.md#setcameratourupdater
+
+[438]: ../reducers/vis-state.md#seteditorfeaturepropertiesupdater
+
+[439]: ../reducers/vis-state.md#seteditormodeupdater
+
+[440]: ../reducers/vis-state.md#setfeaturesupdater
+
+[441]: ../reducers/vis-state.md#setfilterupdater
+
+[442]: ../reducers/vis-state.md#setfilteranimationtimeupdater
+
+[443]: ../reducers/vis-state.md#setfilteranimationtimeconfigupdater
+
+[444]: ../reducers/vis-state.md#setfilteranimationwindowupdater
+
+[445]: ../reducers/vis-state.md#setfilterplotupdater
+
+[446]: ../reducers/vis-state.md#setfilterviewupdater
+
+[447]: ../reducers/vis-state.md#setlayeranimationtimeupdater
+
+[448]: ../reducers/vis-state.md#setlayeranimationtimeconfigupdater
+
+[449]: ../reducers/vis-state.md#setloadingindicatorupdater
+
+[450]: ../reducers/vis-state.md#setmapinfoupdater
+
+[451]: ../reducers/vis-state.md#setpolygonfilteralllayersupdater
+
+[452]: ../reducers/vis-state.md#setpolygonfilterlayerupdater
+
+[453]: ../reducers/vis-state.md#setselectedannotationupdater
+
+[454]: ../reducers/vis-state.md#setselectedfeatureupdater
+
+[455]: ../reducers/vis-state.md#settimefiltertimelinemodeupdater
+
+[456]: ../reducers/ui-state.md#showdatasettableupdater
+
+[457]: ../reducers/vis-state.md#showdatasettableupdater
+
+[458]: ../reducers/vis-state.md#sorttablecolumnupdater
+
+[459]: ../reducers/combine.md#stageloadedfilesupdater
+
+[460]: ../reducers/vis-state.md#swaplayerorderentriesupdater
+
+[461]: ../reducers/vis-state.md#synctimefilterwithlayertimelineupdater
+
+[462]: ../reducers/vis-state.md#toggleeditorvisibilityupdater
+
+[463]: ../reducers/vis-state.md#togglefilteranimationupdater
+
+[464]: ../reducers/vis-state.md#togglefilterfeatureupdater
+
+[465]: ../reducers/vis-state.md#togglelayeranimationupdater
+
+[466]: ../reducers/vis-state.md#togglelayeranimationcontrolupdater
+
+[467]: ../reducers/vis-state.md#togglelayerformapupdater
+
+[468]: ../reducers/vis-state.md#updateannotationupdater
+
+[469]: ../reducers/vis-state.md#updatechartupdater
+
+[470]: ../reducers/vis-state.md#updatedatasetupdater
+
+[471]: ../reducers/vis-state.md#updatedatasetpropsupdater
+
+[472]: ../reducers/vis-state.md#updatedatasetrowsupdater
+
+[473]: ../reducers/vis-state.md#updateeffectupdater
+
+[474]: ../reducers/vis-state.md#updatefilteranimationspeedupdater
+
+[475]: ../reducers/vis-state.md#updatelayeranimationspeedupdater
+
+[476]: ../reducers/vis-state.md#updatelayerblendingupdater
+
+[477]: ../reducers/vis-state.md#updatelayergroupupdater
+
+[478]: ../reducers/vis-state.md#updateoverlayblendingupdater
+
+[479]: ../reducers/vis-state.md#updatetablecolorupdater
+
+[480]: ../reducers/vis-state.md#updatevisdataupdater
+
+[481]: ../reducers/map-style.md#addcustommapstyleupdater
+
+[482]: ../reducers/map-style.md#editcustommapstyleupdater
+
+[483]: ../reducers/map-style.md#inputmapstyleupdater
+
+[484]: ../reducers/map-style.md#loadcustommapstyleupdater
+
+[485]: ../reducers/map-style.md#loadmapstyleerrupdater
+
+[486]: ../reducers/map-style.md#loadmapstylesupdater
+
+[487]: ../reducers/map-style.md#mapconfigchangeupdater
+
+[488]: ../reducers/map-style.md#mapstylechangeupdater
+
+[489]: ../reducers/map-style.md#removecustommapstyleupdater
+
+[490]: ../reducers/map-style.md#requestmapstylesupdater
+
+[491]: ../reducers/map-style.md#set3dbuildingcolorupdater
+
+[492]: ../reducers/map-style.md#setbackgroundcolorupdater
+
+[493]: ../reducers/combine.md#adddatatomapupdater
+
+[494]: ../reducers/map-style.md#initmapstyleupdater
+
+[495]: ../reducers/map-state.md#receivemapconfigupdater
+
+[496]: ../reducers/map-style.md#receivemapconfigupdater
+
+[497]: ../reducers/ui-state.md#receivemapconfigupdater
+
+[498]: ../reducers/vis-state.md#receivemapconfigupdater
+
+[499]: ../reducers/map-state.md#resetmapconfigupdater
+
+[500]: ../reducers/map-style.md#resetmapconfigmapstyleupdater
+
+[501]: ../reducers/vis-state.md#resetmapconfigupdater
+
+[502]: ../reducers/ui-state.md#addnotificationupdater
+
+[503]: ../reducers/ui-state.md#cleanupexportimageupdater
+
+[504]: ../reducers/ui-state.md#controlcameratourupdater
+
+[505]: ../reducers/ui-state.md#hideexportdropdownupdater
+
+[506]: ../reducers/ui-state.md#opendeletemodalupdater
+
+[507]: ../reducers/ui-state.md#openreplacedatasetmodalupdater
+
+[508]: ../reducers/ui-state.md#removenotificationupdater
+
+[509]: ../reducers/ui-state.md#setexportdataupdater
+
+[510]: ../reducers/ui-state.md#setexportdatatypeupdater
+
+[511]: ../reducers/ui-state.md#setexportfilteredupdater
+
+[512]: ../reducers/ui-state.md#setexportmaphtmlmodeupdater
+
+[513]: ../reducers/ui-state.md#setexportimagedatauriupdater
+
+[514]: ../reducers/ui-state.md#setexportimageerrorupdater
+
+[515]: ../reducers/ui-state.md#setexportimagesettingupdater
+
+[516]: ../reducers/ui-state.md#setexportincludelayerapikeysupdater
+
+[517]: ../reducers/ui-state.md#setexportmapbrandingupdater
+
+[518]: ../reducers/ui-state.md#setexportmapfilenameupdater
+
+[519]: ../reducers/ui-state.md#setexportselecteddatasetupdater
+
+[520]: ../reducers/ui-state.md#setexportvideosettingupdater
+
+[521]: ../reducers/ui-state.md#setlocaleupdater
+
+[522]: ../reducers/ui-state.md#setmapcontrolsettingsupdater
+
+[523]: ../reducers/ui-state.md#default_map_controls
+
+[524]: ../reducers/ui-state.md#setmapcontrolvisibilityupdater
+
+[525]: ../reducers/ui-state.md#setthemeupdater
+
+[526]: ../reducers/ui-state.md#setusermapboxaccesstokenupdater
+
+[527]: ../reducers/ui-state.md#showexportdropdownupdater
+
+[528]: ../reducers/ui-state.md#startexportingimageupdater
+
+[529]: ../reducers/ui-state.md#togglemapcontrolupdater
+
+[530]: ../reducers/ui-state.md#togglemodalupdater
+
+[531]: ../../../src/constants/src/default-settings.ts
+
+[532]: ../reducers/ui-state.md#togglepanellistviewupdater
+
+[533]: ../reducers/ui-state.md#togglesidepanelupdater
+
+[534]: ../reducers/ui-state.md#togglesidepanelclosebuttonupdater
+
+[535]: ../reducers/vis-state.md#applyfilterconfigupdater
+
+[536]: ../reducers/vis-state.md#applylayerconfigupdater
+
+[537]: ../reducers/map-state.md#applymapstateupdater
+
+[538]: ../reducers/map-state.md#fitboundsupdater
+
+[539]: ../reducers/map-state.md#globeconfigchangeupdater
+
+[540]: ../reducers/map-state.md#setmapsplitmodeupdater
+
+[541]: ../reducers/map-state.md#setmapviewmodeupdater
+
+[542]: ../reducers/map-state.md#setswipecomparepercentageupdater
+
+[543]: ../reducers/map-state.md#toggleperspectiveupdater
+
+[544]: ../reducers/map-state.md#togglesplitmapupdater
+
+[545]: ../reducers/ui-state.md#togglesplitmapupdater
+
+[546]: ../reducers/vis-state.md#togglesplitmapupdater
+
+[547]: ../reducers/map-state.md#togglesplitmapviewportupdater
+
+[548]: ../reducers/map-state.md#updatemapupdater
+
+[549]: ../reducers/vis-state.md#changetablecolumntypeupdater
+
+[550]: ../reducers/vis-state.md#copytablecolumnupdater
+
+[551]: ../reducers/vis-state.md#deletetablecolumnupdater
+
+[552]: ../reducers/vis-state.md#layerconfigchangeupdater
+
+[553]: ../reducers/vis-state.md#layertextlabelchangeupdater
+
+[554]: ../reducers/vis-state.md#layertogglevisibilityupdater
+
+[555]: ../reducers/vis-state.md#pintablecolumnupdater
+
+[556]: ../reducers/vis-state.md#renametablecolumnupdater
+
+[557]: ../reducers/vis-state.md#setcolumndisplayformatupdater
+
+[558]: ../reducers/ui-state.md#setexportmapformatupdater
+
+[559]: ../reducers/vis-state.md#showalltablecolumnsupdater
+
+[560]: ../reducers/vis-state.md#toggletablecolumnhiddenupdater
