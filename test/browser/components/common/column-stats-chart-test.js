@@ -16,7 +16,7 @@ import {
 import {keplerGlReducerCore as coreReducer} from '@kepler.gl/reducers';
 import {getLayerColorScale, getLegendOfScale} from '@kepler.gl/utils';
 import {scaleLinear} from 'd3-scale';
-import cloneDeep from 'lodash/cloneDeep';
+import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import React from 'react';
 import sinon from 'sinon';
 import test from 'tape';
@@ -320,7 +320,7 @@ test('Components -> ColorBreaksPanel -> ColorBreaksDisplay', t => {
 
   const InitialProps1 = {
     currentBreaks: [],
-    onEdit: false
+    onEdit: null
   };
 
   t.doesNotThrow(() => {
@@ -334,7 +334,7 @@ test('Components -> ColorBreaksPanel -> ColorBreaksDisplay', t => {
   const {colorBreaks} = ColumnStatsChartProps();
   const InitialProps = {
     currentBreaks: colorBreaks,
-    onEdit: true
+    onEdit: () => {}
   };
 
   t.doesNotThrow(() => {

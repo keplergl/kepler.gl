@@ -3,15 +3,15 @@
 
 import '@testing-library/jest-dom';
 
-// Disable polyfills as // ReferenceError: ReadableStream is not defined in @loaders.gl/polyfills
-// import {installFilePolyfills} from '@loaders.gl/polyfills';
-// installFilePolyfills();
-
-// Remove once @loaders.gl/polyfills are reenabled
+// jsdom / Jest's node environment omit some Web/Node globals that Node 20+ has.
 const {TextDecoder, TextEncoder} = require('node:util');
+const {deserialize, serialize} = require('node:v8');
 Object.defineProperties(globalThis, {
   TextDecoder: {value: TextDecoder},
-  TextEncoder: {value: TextEncoder}
+  TextEncoder: {value: TextEncoder},
+  ...(typeof globalThis.structuredClone === 'function'
+    ? {}
+    : {structuredClone: {value: value => deserialize(serialize(value))}})
 });
 
 jest.mock('mapbox-gl/dist/mapbox-gl', () => ({

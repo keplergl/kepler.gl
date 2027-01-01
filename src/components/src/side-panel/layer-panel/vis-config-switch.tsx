@@ -42,7 +42,7 @@ function VisConfigSwitchFactory(InfoHelper: ReturnType<typeof InfoHelperFactory>
       <StyledVisConfigSwitch className="vis-config-switch">
         <div className="vis-config-switch__title">
           {label ? (
-            <PanelLabel>
+            <PanelLabel htmlFor={`${id}-${property}-switch`}>
               {(label && <FormattedMessage id={label} />) || capitalizeFirstLetter(property)}
             </PanelLabel>
           ) : null}
@@ -55,6 +55,7 @@ function VisConfigSwitchFactory(InfoHelper: ReturnType<typeof InfoHelperFactory>
         <div className="vis-config-switch__switch">
           <Switch
             checked={config.visConfig[property]}
+            disabled={disabled}
             id={`${id}-${property}-switch`}
             onChange={() => onChange({[property]: !config.visConfig[property]})}
           />

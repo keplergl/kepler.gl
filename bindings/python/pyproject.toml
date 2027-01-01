@@ -1,0 +1,80 @@
+[project]
+name = "keplergl"
+version = "0.5.0"
+description = "Interactive maps for large geospatial datasets in Jupyter and Python, powered by kepler.gl"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "Uber Technologies, Inc."}]
+keywords = [
+    "kepler.gl",
+    "maps",
+    "interactive map",
+    "geospatial",
+    "gis",
+    "visualization",
+    "geojson",
+    "geopandas",
+    "heatmap",
+    "h3",
+    "jupyter",
+    "deck.gl",
+]
+classifiers = [
+    "Framework :: Jupyter",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+dependencies = [
+    "anywidget>=0.9.0",
+    "traitlets>=5.0",
+    "geopandas>=0.14.3",
+    "pyarrow>=16.0.0",
+    "geoarrow-pyarrow>=0.1.2",
+    "geoarrow-pandas>=0.1.1",
+]
+
+[project.optional-dependencies]
+image = [
+    "playwright>=1.40",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=4.0",
+    "jupyterlab>=4.5.11",
+    "notebook>=7.0",
+]
+
+[build-system]
+requires = ["hatchling", "hatch-jupyter-builder>=0.9.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+# Included in the sdist even though the repo .gitignore excludes lockfiles,
+# so a wheel built from the sdist resolves the same dependency tree.
+artifacts = ["package-lock.json"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["keplergl"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"keplergl/static" = "share/jupyter/nbextensions/keplergl-jupyter"
+
+[tool.hatch.build.hooks.jupyter-builder]
+dependencies = ["hatch-jupyter-builder>=0.9.0"]
+build-function = "hatch_jupyter_builder.npm_builder"
+ensured-targets = ["keplergl/static/widget.js", "keplergl/static/widget.css"]
+
+[tool.hatch.build.hooks.jupyter-builder.build-kwargs]
+npm = ["npm"]
+build_cmd = "build"
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=8.0",
+    "pytest-cov>=4.0",
+    "jupyterlab>=4.5.11",
+    "notebook>=7.0",
+]

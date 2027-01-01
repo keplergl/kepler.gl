@@ -3,6 +3,11 @@
 
 import React from 'react';
 import test from 'tape';
+import {fireEvent, render} from '@testing-library/react';
+import {ThemeProvider} from 'styled-components';
+import {theme} from '@kepler.gl/styles';
+import {LayerClasses} from '@kepler.gl/layers';
+import {getApplicationConfig, initApplicationConfig} from '@kepler.gl/utils';
 
 import {
   LayerManagerFactory,
@@ -56,6 +61,73 @@ const defaultProps = {
   layerBlending: 'normal',
   overlayBlending: 'normal'
 };
+
+for (const {type, flag, label} of [
+  {type: 'contour', flag: 'enableContourLayer', label: 'Contour'},
+  {type: 'voronoi', flag: 'enableVoronoiLayer', label: 'Voronoi Mosaic'},
+  {type: 'donut', flag: 'enableDonutLayer', label: 'Donut'}
+]) {
+  test(`Components -> LayerManager -> ${type} picker follows application config in both list views`, t => {
+    const originalFlag = getApplicationConfig()[flag];
+    t.equal(originalFlag, true, `${label} is enabled by default`);
+    const dataId = Object.keys(defaultProps.datasets)[0];
+    const layer = new LayerClasses[type]({id: `optional-${type}`, dataId});
+    layer.updateLayerConfig({isConfigActive: true});
+    try {
+      for (const panelListView of ['list', 'byDataset']) {
+        initApplicationConfig({[flag]: false});
+        const props = {
+          ...defaultProps,
+          layers: [layer],
+          layerOrder: [layer.id],
+          layerClasses: LayerClasses,
+          panelListView
+        };
+        const view = render(<LayerManager {...props} />, {
+          wrapper: ({children}) => (
+            <ThemeProvider theme={theme}>
+              <IntlWrapper>{children}</IntlWrapper>
+            </ThemeProvider>
+          )
+        });
+        try {
+          const selector = view.container.querySelector('.layer-config__type');
+          t.ok(selector, `${panelListView}: existing ${label} layer remains configurable`);
+          t.equal(
+            selector.querySelector('.layer-type-selector__item__label').textContent.toLowerCase(),
+            label.toLowerCase(),
+            'still identifies the saved layer when its type is disabled'
+          );
+          fireEvent.click(selector.querySelector('.item-selector__dropdown'));
+
+          for (const enabled of [false, true, false, undefined]) {
+            initApplicationConfig({[flag]: enabled});
+            view.rerender(<LayerManager {...props} />);
+            const options = Array.from(
+              view.baseElement.querySelectorAll(
+                '.layer-type-selector__item .layer-type-selector__item__label'
+              ),
+              element => element.textContent.toLowerCase()
+            );
+            t.equal(
+              options.includes(label.toLowerCase()),
+              enabled === true,
+              `${panelListView}: ${label} is offered only when the flag is true (${enabled})`
+            );
+            t.ok(options.includes('point'), 'regular layer types stay available');
+            t.equal(layer.type, type, 'changing the flag does not replace the saved layer');
+          }
+        } finally {
+          view.unmount();
+          view.container.remove();
+        }
+      }
+    } finally {
+      initApplicationConfig({[flag]: originalFlag});
+    }
+    t.end();
+  });
+}
 
 test('Components -> LayerManager -> render -> list view', t => {
   // mount

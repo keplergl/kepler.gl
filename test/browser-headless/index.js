@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-const configure = require('enzyme').configure;
-const Adapter = require('@cfaester/enzyme-adapter-react-18').default;
-configure({adapter: new Adapter()});
-
 // test components
 import './component/map-container-test';
+import './component/transparent-export-test';
+import './collision-text-layer-test';
+
+// Exercise shader picking with a real WebGL device (Node uses NullDevice).
+import '../browser/layer-tests/flow-layer-specs';

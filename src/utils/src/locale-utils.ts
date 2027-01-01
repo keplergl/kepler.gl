@@ -19,6 +19,15 @@ export const flattenMessages = (nestedMessages, prefix = '') => {
   }, {});
 };
 
+function mergeOverrides(messages, overrides) {
+  const merged = {...messages, ...overrides};
+  // A custom storage tab name applies at every width unless it has its own compact label.
+  if ('modal.loadData.storage' in overrides && !('modal.loadData.storageShort' in overrides)) {
+    delete merged['modal.loadData.storageShort'];
+  }
+  return merged;
+}
+
 export const mergeMessages = (defaultMessages, userMessages) => {
   if (!isObject(userMessages) || !isObject(userMessages.en)) {
     Console.error(
@@ -29,14 +38,11 @@ export const mergeMessages = (defaultMessages, userMessages) => {
   }
 
   const userEnFlat = flattenMessages(userMessages.en);
-  return Object.keys(defaultMessages).reduce(
-    (acc, key) => ({
-      ...acc,
-      [key]:
-        key === 'en'
-          ? {...defaultMessages.en, ...userEnFlat}
-          : {...defaultMessages[key], ...userEnFlat, ...flattenMessages(userMessages[key] || {})}
-    }),
-    {}
+  return Object.fromEntries(
+    Object.keys(defaultMessages).map(locale => {
+      const messages = mergeOverrides(defaultMessages[locale], userEnFlat);
+      const overrides = locale !== 'en' && userMessages[locale];
+      return [locale, overrides ? mergeOverrides(messages, flattenMessages(overrides)) : messages];
+    })
   );
 };

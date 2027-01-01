@@ -5,7 +5,7 @@ import React, {useCallback} from 'react';
 import styled, {IStyledComponent} from 'styled-components';
 import classnames from 'classnames';
 import {processRowObject} from '@kepler.gl/processors';
-import {FlyToInterpolator} from '@deck.gl/core/typed';
+import {FlyToInterpolator} from '@deck.gl/core';
 import {getCenterAndZoomFromBounds} from '@kepler.gl/utils';
 import {
   GEOCODER_DATASET_NAME,
@@ -14,40 +14,58 @@ import {
   GEOCODER_ICON_COLOR,
   GEOCODER_ICON_SIZE
 } from '@kepler.gl/constants';
-import {AddDataToMapOptions, MapState, ProtoDataset, UiState, Viewport} from '@kepler.gl/types';
+import {
+  AddDataToMapOptions,
+  GeocoderFocusMode,
+  LayerOrder,
+  MapState,
+  ProtoDataset,
+  RGBColor,
+  UiState,
+  Viewport
+} from '@kepler.gl/types';
 import {ActionHandler, removeDataset, updateMap, updateVisData} from '@kepler.gl/actions';
 
 import Geocoder, {Result} from './geocoder/geocoder';
-import {MapViewState} from '@deck.gl/core/typed';
+import {isValidMapboxToken} from './geocoder/reverse-geocode';
+type MapViewState = {
+  latitude: number;
+  longitude: number;
+  zoom: number;
+  bearing?: number;
+  pitch?: number;
+  transitionDuration?: number;
+  transitionInterpolator?: object;
+};
 
 import {BaseComponentProps} from './types';
 
-const ICON_LAYER = {
-  id: GEOCODER_LAYER_ID,
-  type: 'icon',
-  config: {
-    label: 'Geocoder Layer',
-    color: GEOCODER_ICON_COLOR,
-    dataId: GEOCODER_DATASET_NAME,
-    columns: {
-      lat: 'lt',
-      lng: 'ln',
-      icon: 'icon',
-      label: 'text'
-    },
-    isVisible: true,
-    hidden: true,
-    visConfig: {
-      radius: GEOCODER_ICON_SIZE
+function generateConfig(color: RGBColor) {
+  const iconLayer = {
+    id: GEOCODER_LAYER_ID,
+    type: 'icon',
+    config: {
+      label: 'Geocoder Layer',
+      color,
+      dataId: GEOCODER_DATASET_NAME,
+      columns: {
+        lat: 'lt',
+        lng: 'ln',
+        icon: 'icon',
+        label: 'text'
+      },
+      isVisible: true,
+      hidden: true,
+      visConfig: {
+        radius: GEOCODER_ICON_SIZE
+      }
     }
-  }
-};
+  };
 
-function generateConfig(layerOrder) {
   return {
     visState: {
-      layers: [ICON_LAYER],
-      layerOrder: [ICON_LAYER.id, ...layerOrder]
+      layers: [iconLayer],
+      layerOrder: [iconLayer.id]
     }
   };
 }
@@ -100,10 +118,6 @@ function generateGeocoderDataset(lat: number, lon: number, text?: string): Proto
   };
 }
 
-function isValid(key) {
-  return /pk\..*\..*/.test(key);
-}
-
 export function getUpdateVisDataPayload(
   lat: number,
   lon: number,
@@ -121,7 +135,7 @@ export function getUpdateVisDataPayload(
   ];
 }
 
-interface GeocoderPanelProps {
+export interface GeocoderPanelProps {
   isGeocoderEnabled: boolean;
   mapState: MapState;
   uiState: UiState;
@@ -129,7 +143,10 @@ interface GeocoderPanelProps {
   updateVisData: ActionHandler<typeof updateVisData>;
   removeDataset: ActionHandler<typeof removeDataset>;
   updateMap: ActionHandler<typeof updateMap>;
-  layerOrder: string[];
+  layerOrder: LayerOrder;
+  limitSearch?: boolean;
+  focusMode?: GeocoderFocusMode;
+  color?: RGBColor;
 
   transitionDuration?: MapViewState['transitionDuration'];
   width?: number;
@@ -146,7 +163,9 @@ export default function GeocoderPanelFactory(): React.FC<GeocoderPanelProps> {
     updateVisData,
     removeDataset,
     updateMap,
-    layerOrder,
+    limitSearch = false,
+    focusMode,
+    color = GEOCODER_ICON_COLOR,
     transitionDuration = 3000,
     width,
     className,
@@ -168,22 +187,26 @@ export default function GeocoderPanelFactory(): React.FC<GeocoderPanelProps> {
         const updateVisDataPayload = getUpdateVisDataPayload(lat, lon, text);
         if (updateVisDataPayload) {
           removeGeocoderDataset();
-          updateVisData(...updateVisDataPayload, generateConfig(layerOrder));
+          updateVisData(...updateVisDataPayload, generateConfig(color));
         }
 
-        const bounds = bbox || [
-          lon - GEOCODER_GEO_OFFSET,
-          lat - GEOCODER_GEO_OFFSET,
-          lon + GEOCODER_GEO_OFFSET,
-          lat + GEOCODER_GEO_OFFSET
-        ];
-        const centerAndZoom = getCenterAndZoomFromBounds(bounds, {
-          width: mapState.width,
-          height: mapState.height
-        });
+        const centerOnPin = focusMode === 'centerPin';
+        // Don't fit the bounds in pin mode: keep the current pane's zoom and orientation.
+        const centerAndZoom = centerOnPin
+          ? Number.isFinite(lat) && Number.isFinite(lon)
+            ? {center: [lon, lat]}
+            : null
+          : getCenterAndZoomFromBounds(
+              bbox || [
+                lon - GEOCODER_GEO_OFFSET,
+                lat - GEOCODER_GEO_OFFSET,
+                lon + GEOCODER_GEO_OFFSET,
+                lat + GEOCODER_GEO_OFFSET
+              ],
+              {width: mapState.width, height: mapState.height}
+            );
 
         if (!centerAndZoom) {
-          // failed to fit bounds
           return;
         }
 
@@ -191,11 +214,11 @@ export default function GeocoderPanelFactory(): React.FC<GeocoderPanelProps> {
           {
             latitude: centerAndZoom.center[1],
             longitude: centerAndZoom.center[0],
-            // For marginal or invalid bounds, zoom may be NaN. Make sure to provide a valid value in order
-            // to avoid corrupt state and potential crashes as zoom is expected to be a number
-            ...(Number.isFinite(centerAndZoom.zoom) ? {zoom: centerAndZoom.zoom} : {}),
-            pitch: 0,
-            bearing: 0,
+            ...(!centerOnPin ? {pitch: 0, bearing: 0} : {}),
+            // Degenerate fit bounds may produce a non-finite zoom; leave it unchanged.
+            ...('zoom' in centerAndZoom && Number.isFinite(centerAndZoom.zoom)
+              ? {zoom: centerAndZoom.zoom}
+              : {}),
             transitionDuration,
             transitionInterpolator: new FlyToInterpolator()
           },
@@ -203,8 +226,9 @@ export default function GeocoderPanelFactory(): React.FC<GeocoderPanelProps> {
         );
       },
       [
+        color,
+        focusMode,
         index,
-        layerOrder,
         mapState,
         removeGeocoderDataset,
         transitionDuration,
@@ -221,12 +245,14 @@ export default function GeocoderPanelFactory(): React.FC<GeocoderPanelProps> {
         unsyncedViewports={unsyncedViewports}
         style={{display: isGeocoderEnabled ? 'block' : 'none'}}
       >
-        {isValid(mapboxApiAccessToken) && (
+        {isValidMapboxToken(mapboxApiAccessToken) && (
           <Geocoder
             mapboxApiAccessToken={mapboxApiAccessToken}
             onSelected={onSelected}
             onDeleteMarker={removeGeocoderDataset}
             width={width}
+            mapState={mapState}
+            limitSearch={limitSearch}
           />
         )}
       </StyledGeocoderPanel>

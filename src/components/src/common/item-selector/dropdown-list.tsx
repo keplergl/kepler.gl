@@ -20,7 +20,7 @@ export const classList = {
 
 export type ListItemProps<Option> = {
   value: Option;
-  displayOption: (opt: Option) => string;
+  displayOption: (opt: Option) => React.ReactNode;
   disabled?: boolean;
   light?: boolean;
 };
@@ -28,8 +28,12 @@ export type ListItemProps<Option> = {
 const defaultDisplay = d => d;
 export const ListItem = ({value, displayOption = defaultDisplay, disabled}: ListItemProps<any>) => {
   const displayValue = displayOption(value);
+  const title =
+    typeof displayValue === 'string' || typeof displayValue === 'number'
+      ? String(displayValue)
+      : undefined;
   return (
-    <span title={displayValue} className={classNames(classList.listItemAnchor, {disabled})}>
+    <span title={title} className={classNames(classList.listItemAnchor, {disabled})}>
       {displayValue}
     </span>
   );
@@ -62,11 +66,12 @@ interface DropdownListProps {
   allowCustomValues?: number;
   customClasses?: {listHeader?: string; listItem?: string; results?: string};
   customValues?: any[];
+  customValue?: string | null;
   customListItemComponent?: ElementType;
   customListHeaderComponent?: ElementType;
   selectionIndex?: number;
   onOptionSelected?: (option: Option, event: React.MouseEvent) => void;
-  displayOption?: (option: Option) => string;
+  displayOption?: (option: Option) => React.ReactNode;
   defaultClassNames?: boolean;
   areResultsTruncated?: boolean;
   resultsTruncatedMessage?: string;
@@ -98,7 +103,7 @@ export default class DropdownList extends Component<DropdownListProps, DropdownL
   initNumberOfOptions: number;
   page: number;
   prevY: number;
-  loadingRef: React.RefObject<HTMLDivElement>;
+  loadingRef: React.RefObject<HTMLDivElement | null>;
   observer: IntersectionObserver | undefined;
 
   constructor(props) {
@@ -108,7 +113,7 @@ export default class DropdownList extends Component<DropdownListProps, DropdownL
     this.initNumberOfOptions = INIT_FILTER_ITEMS_IN_DROPDOWN;
     this.page = 0;
     this.prevY = 0;
-    this.loadingRef = React.createRef();
+    this.loadingRef = React.createRef<HTMLDivElement | null>();
   }
 
   componentDidMount() {
@@ -185,8 +190,9 @@ export default class DropdownList extends Component<DropdownListProps, DropdownL
 
   _onClick(result, event) {
     event.preventDefault();
-    // only work when left is clicked
-    if ((event.type === 'mousedown' && event.button === LEFT_BUTTON) || event.type === 'click') {
+    const isPrimaryMouseDown = event.type === 'mousedown' && event.button === LEFT_BUTTON;
+    const isClickOnlyActivation = event.type === 'click' && !event.detail;
+    if (isPrimaryMouseDown || isClickOnlyActivation) {
       this.props.onOptionSelected?.(result, event);
     }
   }
@@ -205,10 +211,12 @@ export default class DropdownList extends Component<DropdownListProps, DropdownL
       return <div />;
     }
 
-    const valueOffset = Array.isArray(fixedOptions) ? fixedOptions.length : 0;
+    const hasCustomValue = allowCustomValues > 0 && this.props.customValue != null;
+    const customOffset = hasCustomValue ? 1 : 0;
+    const fixedOffset = Array.isArray(fixedOptions) ? fixedOptions.length : 0;
+    const valueOffset = fixedOffset + customOffset;
 
-    // For some reason onClick is not fired when clicked on an option
-    // onMouseDown is used here as a workaround of #205 and other
+    // onMouseDown works around #205; onClick handles non-pointer activation.
     return (
       <DropdownListWrapper
         className={classNames(classList.list, this.props.customClasses?.results)}
@@ -220,14 +228,26 @@ export default class DropdownList extends Component<DropdownListProps, DropdownL
           </div>
         ) : null}
 
-        {valueOffset > 0 ? (
+        {hasCustomValue ? (
+          <div
+            className={classNames(classList.listItem, this.props.customClasses?.listItem, {
+              hover: this.props.selectionIndex === 0
+            })}
+            onMouseDown={e => this._onClick(this.props.customValue, e)}
+            onClick={e => this._onClick(this.props.customValue, e)}
+          >
+            <CustomListItemComponent value={this.props.customValue} displayOption={display} />
+          </div>
+        ) : null}
+
+        {fixedOffset > 0 ? (
           <div className={classList.listSection}>
             {fixedOptions?.map((value, i) => (
               <div
                 className={classNames(
                   classList.listItem,
                   {
-                    hover: this.props.selectionIndex === i,
+                    hover: this.props.selectionIndex === i + customOffset,
                     [classList.listItemFixed]: true
                   },
                   this.props.customClasses?.listItem
@@ -248,8 +268,9 @@ export default class DropdownList extends Component<DropdownListProps, DropdownL
               classList.listItem,
               {
                 hover: this.props.selectionIndex === i + valueOffset,
+                // rich labels are new elements on every call, so match the option itself first
                 selected: (this.props.selectedItems || []).find(
-                  item => display(item) === display(value)
+                  item => item === value || display(item) === display(value)
                 )
               },
               this.props.customClasses?.listItem

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useState, MouseEvent} from 'react';
-import {FormattedMessage} from 'react-intl';
+import React, {forwardRef, useCallback, useRef, useState, MouseEvent} from 'react';
+import {FormattedMessage, useIntl} from 'react-intl';
 import styled from 'styled-components';
 import {useDismiss, useFloating, useInteractions} from '@floating-ui/react';
+import {activeElement, contains} from '@floating-ui/react/utils';
 
 import {ColorRange} from '@kepler.gl/types';
 import {ColorUI, NestedPartial, RGBAColor, RGBColor} from '@kepler.gl/types';
@@ -13,7 +14,8 @@ import {rgbToHex} from '@kepler.gl/utils';
 import RangeSliderFactory from '../../common/range-slider';
 import {PanelLabel, shouldForwardProp, StyledPanelDropdown} from '../../common/styled-components';
 import ColorPalette from './color-palette';
-import ColorRangeSelectorFactory from './color-range-selector';
+import ColorRangeSelectorFactory, {RangeProps} from './color-range-selector';
+import type {SetLayerVisualChannelConfigFunc} from './channel-by-value-selector';
 import SingleColorPalette from './single-color-palette';
 
 type ColorSelectorInputProps = {
@@ -29,13 +31,15 @@ export type ColorSet = {
   label?: string;
 };
 
-type ColorSelectorProps = {
+export type ColorSelectorProps = {
   colorSets: ColorSet[];
   colorUI?: ColorUI;
   inputTheme?: string;
   disabled?: boolean;
   useOpacity?: boolean;
   setColorUI?: (newConfig: NestedPartial<ColorUI>) => void;
+  rangeProps?: RangeProps;
+  setLayerVisualChannelConfig?: SetLayerVisualChannelConfigFunc;
 };
 
 const OpacitySliderWrapper = styled.div`
@@ -82,6 +86,11 @@ export const ColorSelectorInput = styled.div.withConfig({
     text-align: center;
     color: ${props => props.theme.inputPlaceholderColor};
   }
+
+  &&:focus-visible {
+    outline: 2px solid ${props => props.theme.textColorHl};
+    outline-offset: -2px;
+  }
 `;
 
 export const InputBoxContainer = styled.div`
@@ -96,6 +105,55 @@ export const InputBoxContainer = styled.div`
   }
 `;
 
+type ColorSetButtonProps = {
+  colorSet: ColorSet;
+  active: boolean;
+  disabled?: boolean;
+  inputTheme?: string;
+  onClick: (e: MouseEvent) => void;
+};
+
+const ColorSetButton = forwardRef<HTMLButtonElement, ColorSetButtonProps>(
+  ({colorSet, active, disabled, inputTheme, onClick}, ref) => {
+    const intl = useIntl();
+    const {selectedColor, isRange, label} = colorSet;
+    const colorName = isRange
+      ? (selectedColor as ColorRange).name
+      : Array.isArray(selectedColor)
+      ? rgbToHex(selectedColor)
+      : null;
+    const ariaLabel = [label || intl.formatMessage({id: 'layer.color'}), colorName]
+      .filter(Boolean)
+      .join(' ');
+
+    return (
+      <ColorSelectorInput
+        as="button"
+        ref={ref}
+        type="button"
+        className="color-selector__selector"
+        aria-label={ariaLabel}
+        aria-expanded={active}
+        active={active}
+        disabled={disabled}
+        inputTheme={inputTheme}
+        onClick={onClick}
+      >
+        {isRange ? (
+          <ColorPalette colors={(selectedColor as ColorRange).colors} />
+        ) : (
+          <ColorBlock
+            className="color-selector__selector__block"
+            backgroundcolor={selectedColor as RGBColor}
+          />
+        )}
+        {label ? <div className="color-selector__selector__label">{label}</div> : null}
+      </ColorSelectorInput>
+    );
+  }
+);
+ColorSetButton.displayName = 'ColorSetButton';
+
 ColorSelectorFactory.deps = [ColorRangeSelectorFactory, RangeSliderFactory];
 
 function ColorSelectorFactory(
@@ -108,9 +166,12 @@ function ColorSelectorFactory(
     inputTheme,
     disabled,
     useOpacity,
-    setColorUI
+    setColorUI,
+    rangeProps,
+    setLayerVisualChannelConfig
   }: ColorSelectorProps) => {
     const [showDropdown, setShowDropdown] = useState(colorUI ? colorUI.showDropdown : false);
+    const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
     const showSketcher = colorUI ? colorUI.showSketcher : false;
     const editingLookup = colorUI ? colorUI.showDropdown : showDropdown;
     const editingColorSet: ColorSet | false =
@@ -137,11 +198,20 @@ function ColorSelectorFactory(
       closePanelDropdown();
     }, [showSketcher, closePanelDropdown]);
 
+    // Escape removes the dropdown, so hand focus from inside it back to the input that opened it.
+    const restoreFocus = useCallback(() => {
+      const button = typeof editingLookup === 'number' ? buttonRefs.current[editingLookup] : null;
+      if (button && contains(button.closest('.color-selector'), activeElement(document))) {
+        button.focus();
+      }
+    }, [editingLookup]);
+
     // floating-ui boilerplate to establish close on outside click
     const {refs, context} = useFloating({
       open: true,
-      onOpenChange: v => {
+      onOpenChange: (v, event) => {
         if (!v) {
+          if (event?.type === 'keydown' && !Number.isInteger(showSketcher)) restoreFocus();
           handleClickOutside();
         }
       }
@@ -212,25 +282,16 @@ function ColorSelectorFactory(
         <InputBoxContainer>
           {colorSets.map((cSet, i) => (
             <div className="color-select__input-group" key={i}>
-              <ColorSelectorInput
-                className="color-selector__selector"
+              <ColorSetButton
+                ref={button => {
+                  buttonRefs.current[i] = button;
+                }}
+                colorSet={cSet}
                 active={editingLookup === i}
                 disabled={disabled}
                 inputTheme={inputTheme}
                 onClick={e => onToggleDropdown(e, i)}
-              >
-                {cSet.isRange ? (
-                  <ColorPalette colors={(cSet.selectedColor as ColorRange).colors} />
-                ) : (
-                  <ColorBlock
-                    className="color-selector__selector__block"
-                    backgroundcolor={cSet.selectedColor as RGBColor}
-                  />
-                )}
-                {cSet.label ? (
-                  <div className="color-selector__selector__label">{cSet.label}</div>
-                ) : null}
-              </ColorSelectorInput>
+              />
             </div>
           ))}
         </InputBoxContainer>
@@ -242,6 +303,8 @@ function ColorSelectorFactory(
                 onSelectColorRange={onSelectColor}
                 setColorPaletteUI={setColorUI}
                 colorPaletteUI={colorUI as ColorUI}
+                rangeProps={rangeProps}
+                setLayerVisualChannelConfig={setLayerVisualChannelConfig}
               />
             ) : (
               <SingleColorPalette

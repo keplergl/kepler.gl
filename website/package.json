@@ -6,36 +6,35 @@
   "main": "dist/index.js",
   "version": "0.0.1",
   "scripts": {
-    "dev": "node esbuild.config.mjs --start",
-    "esbuild": "yarn build-clean && yarn build-static && node esbuild.config.mjs --build",
-    "start": "webpack serve --mode development --env prod --static-directory ./src/static --progress --open",
-    "start-prod": "webpack serve --mode production --env prod --static-directory ./src/static --progress --open",
+    "dev": "yarn start",
+    "esbuild": "yarn build-clean && yarn build-static && yarn build-script",
+    "start": "yarn build-clean && yarn build-static && node esbuild.config.mjs --start",
+    "start-prod": "yarn build-clean && yarn build-static && node esbuild.config.mjs --start --production",
     "build-clean": "rm -rf ./dist && mkdir dist",
     "build-static": "cp -r ./src/static/* dist",
-    "build-script": "NODE_OPTIONS=--openssl-legacy-provider webpack --mode production --env prod",
-    "build": "yarn build-clean && yarn build-static && yarn esbuild",
-    "lint": "eslint src"
+    "build-script": "node esbuild.config.mjs --build",
+    "build": "yarn esbuild && yarn build:demo-next",
+    "build:demo-next": "cd ../examples/demo-app-sqlrooms && yarn build --demo-next && cp -R dist/demo-next ../../website/dist/",
+    "lint": "eslint src",
+    "test:build-config": "node --experimental-vm-modules --test test/esbuild-config.test.cjs"
   },
   "dependencies": {
     "classnames": "^2.2.5",
+    "es-toolkit": "^1.53.1",
     "global": "^4.3.2",
-    "lodash": "4.17.21",
     "prop-types": "^15.6.1",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-palm": "^3.1.2",
-    "react-redux": "^8.0.5",
-    "react-router": "3.2.6",
-    "react-router-redux": "^4.0.8",
-    "react-swipeable-views": "^0.12.13",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-redux": "^9.1.0",
+    "react-router-dom": "^6.30.6",
     "react-waypoint": "^9.0.1",
-    "redux": "^4.2.1",
+    "redux": "^5.0.0",
     "redux-actions": "^1.2.0",
     "redux-thunk": "^1.0.0",
-    "styled-components": "6.1.8"
+    "styled-components": "6.4.3"
   },
   "devDependencies": {
-    "@babel/core": "^7.12.1",
+    "@babel/core": "^7.29.6",
     "@babel/plugin-transform-class-properties": "^7.12.1",
     "@babel/plugin-transform-export-namespace-from": "^7.12.1",
     "@babel/plugin-transform-modules-commonjs": "^7.12.1",
@@ -49,7 +48,7 @@
     "babel-loader": "^8.0.0",
     "babel-plugin-module-resolver": "^3.0.0",
     "css-loader": "^6.8.1",
-    "esbuild": "^0.23.1",
+    "esbuild": "^0.28.1",
     "esbuild-plugin-replace": "^1.4.0",
     "eslint": "^5.16.0",
     "eslint-config-prettier": "^6.3.0",
@@ -63,21 +62,42 @@
     "source-map-loader": "^0.2.1",
     "style-loader": "^3.3.3",
     "url-loader": "^0.5.9",
-    "webpack": "^5.89.0",
+    "webpack": "^5.104.1",
     "webpack-cli": "^5.1.4",
-    "webpack-dev-middleware": "^6.1.1",
-    "webpack-dev-server": "^4.15.1",
+    "webpack-dev-middleware": "^7.4.5",
+    "webpack-dev-server": "^5.2.6",
     "webpack-hot-middleware": "^2.25.4"
   },
   "peerDependencies": {
-    "react": "18.x",
-    "react-dom": "18.x"
+    "react": ">=19",
+    "react-dom": ">=19"
+  },
+  "resolutions": {
+    "brace-expansion@npm:^1.1.7": "1.1.21",
+    "brace-expansion@npm:^2.0.2": "2.1.7",
+    "compression": "1.8.2",
+    "fast-uri": "3.1.9",
+    "ip-address": "10.7.4",
+    "js-yaml@npm:^3.13.0": "3.15.2",
+    "lodash": "4.18.1",
+    "mime": "1.6.0",
+    "min-document": "2.19.2",
+    "node-fetch": "2.7.0",
+    "postcss-selector-parser@npm:^7.0.0": "7.1.8",
+    "proxy-addr": "2.0.8",
+    "qs": "6.16.1",
+    "shell-quote": "1.11.0",
+    "socks": "2.8.9",
+    "source-map-js": "1.2.2",
+    "tmp": "0.2.7",
+    "flat-cache/flatted": "3.4.3",
+    "websocket-driver": "0.8.3"
   },
   "engines": {
-    "node": ">=18"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "volta": {
-    "node": "18.18.2",
+    "node": "24.21.0",
     "yarn": "4.4.0"
   },
   "packageManager": "yarn@4.4.0"

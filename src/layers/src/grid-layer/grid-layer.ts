@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
+
 import {GeoJsonLayer} from '@deck.gl/layers';
 import {EnhancedGridLayer} from '@kepler.gl/deckgl-layers';
 import AggregationLayer, {AggregationLayerConfig} from '../aggregation-layer';
-import {pointToPolygonGeo} from './grid-utils';
 import GridLayerIcon from './grid-layer-icon';
 import {
   ColorRange,
@@ -90,6 +91,25 @@ export default class GridLayer extends AggregationLayer {
     this.visConfigSettings.worldUnitSize.label = 'columns.grid.worldUnitSize';
   }
 
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {
+        name: 'coverage',
+        label: 'Coverage',
+        range: this.visConfigSettings.coverage.range,
+        step: this.visConfigSettings.coverage.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(prop => prop.name !== 'elevationScale' || this.config.visConfig.enable3d);
+  }
+
   get type(): 'grid' {
     return 'grid';
   }
@@ -102,33 +122,41 @@ export default class GridLayer extends AggregationLayer {
     const {data, objectHovered, mapState} = opts;
 
     const defaultAggregationLayerProps = this.getDefaultAggregationLayerProp(opts);
+    const countLabelProps = this.getCountLabelProps(opts);
     const zoomFactor = this.getZoomFactor(mapState);
     const {visConfig} = this.config;
     const cellSize = visConfig.worldUnitSize * 1000;
     const hoveredObject = this.hasHoveredObject(objectHovered);
+
+    // Use cellOutline computed in common space by ScaleEnhancedGridLayer.getPickingInfo
+    // so the outline aligns with rendered cells at all latitudes.
+    const outlineCoords = hoveredObject?.cellOutline;
 
     return [
       new EnhancedGridLayer({
         ...defaultAggregationLayerProps,
         ...data,
         wrapLongitude: false,
-        cellSize
+        cellSize,
+        ...countLabelProps
       }),
 
       // render an outline of each cell if not extruded
-      ...(hoveredObject && !visConfig.enable3d
+      ...(outlineCoords && !visConfig.enable3d
         ? [
             new GeoJsonLayer({
               ...this.getDefaultHoverLayerProps(),
               visible: defaultAggregationLayerProps.visible,
               wrapLongitude: false,
               data: [
-                pointToPolygonGeo({
-                  object: hoveredObject,
-                  cellSize,
-                  coverage: visConfig.coverage,
-                  mapState
-                })
+                {
+                  type: 'Feature' as const,
+                  properties: {},
+                  geometry: {
+                    coordinates: outlineCoords,
+                    type: 'LineString' as const
+                  }
+                }
               ],
               getLineColor: this.config.highlightColor,
               lineWidthScale: 8 * zoomFactor

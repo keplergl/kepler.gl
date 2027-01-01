@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {Field, Millisecond} from './types';
-import type {MapViewState} from '@deck.gl/core/typed';
+import {Field, Millisecond, RGBColor} from './types';
+import {ColorMap, ColorRange, ColorUI, LayerPropertyTransition} from './layers';
+import {MapSplitMode, MapViewMode} from '@kepler.gl/constants';
+type MapViewState = {
+  latitude: number;
+  longitude: number;
+  zoom: number;
+  bearing?: number;
+  pitch?: number;
+  transitionDuration?: number;
+  transitionInterpolator?: object;
+};
+import type {ExportResolutionOption} from '@kepler.gl/constants';
 
 export type MapState = {
   pitch: number;
@@ -15,9 +26,16 @@ export type MapState = {
   height: number;
   minZoom?: number;
   maxZoom?: number;
+  /** Zoom limits of the flat map, kept while globe mode uses its own. */
+  flatZoomLimits?: {minZoom?: number; maxZoom?: number};
+  maxPitch?: number;
   maxBounds?: Bounds;
   initialState?: any;
   scale?: number;
+  /** Render-only override when the host supplies deck.gl views. */
+  useMercatorSymbolSizing?: boolean;
+  /** Layer rendering parameters forwarded from visState for use during layer construction in globe mode. */
+  layerParameters?: Record<string, string | boolean>;
 
   // the following 4 properties assist with split viewports that can optionally have (un)synced viewports and zooms
   /**  Is the application split into 2 maps? */
@@ -28,9 +46,51 @@ export type MapState = {
   isZoomLocked: boolean;
   /**  An array of either 0 or 2 Viewport objects (index 0 for left map; index 1 for right map) */
   splitMapViewports: Viewport[];
+  mapViewMode?: MapViewMode;
+  globe?: {
+    enabled: boolean;
+    config: {
+      atmosphere: boolean;
+      hugeHalo?: boolean;
+      hugeHaloRadius?: number;
+      hugeHaloOpacity?: number;
+      azimuth: boolean;
+      azimuthAngle: number;
+      terminator: boolean;
+      terminatorOpacity: number;
+      basemap: boolean;
+      labels: boolean;
+      labelsColor: [number, number, number];
+      adminLines: boolean;
+      adminLinesColor: [number, number, number];
+      water: boolean;
+      waterColor: [number, number, number];
+      surfaceColor: [number, number, number];
+      surface: boolean;
+      backgroundColor?: [number, number, number];
+      stars?: boolean;
+    };
+  };
+  /** The current split map mode (single, dual, swipe) */
+  mapSplitMode: MapSplitMode;
+  /** Swipe compare divider position as a percentage (0-100) */
+  swipeComparePercentage: number;
 };
 
 export type Bounds = [number, number, number, number];
+
+/**
+ * Padding in pixels used when fitting the map viewport to bounds.
+ * A number applies the same padding on all sides.
+ */
+export type ViewportPadding =
+  | number
+  | {
+      top?: number;
+      bottom?: number;
+      left?: number;
+      right?: number;
+    };
 
 export type RangeFieldDomain = {
   domain: number[];
@@ -70,16 +130,49 @@ export interface LineDatum {
   pct: number | null;
 }
 
+export type LineChartSeries = {
+  lines: LineDatum[][];
+  markers: LineDatum[];
+  /** Stroke color for each line segment. Segments from one group share a color. */
+  colors?: string[];
+  /** Series name for each line segment. */
+  names?: string[];
+};
+
+export type LineChartGroupBy = {
+  fieldName: string;
+  numGroups: number | 'ALL';
+  groupOthers: boolean;
+  colors: string[] | null;
+  colorMap?: ColorMap | null;
+};
+
+export type PlotGroupBy = {
+  /** Omitted in older configs, which keep independent grouping. */
+  source?: 'independent' | 'layer';
+  layerId?: string;
+  fieldName?: string;
+  numGroups: number | 'ALL';
+  groupOthers: boolean;
+  colorRange?: ColorRange;
+  colorUI?: ColorUI;
+};
+
 export type LineChart = {
-  series: {x: number; y: number}[];
-  yDomain: number[] | undefined[];
+  series: LineChartSeries;
+  yDomain: [number, number] | [undefined, undefined];
   xDomain: number[];
 
   // Is this a valid part of LineChart?
   aggregation: string;
-  interval: string;
-  yAxis: string;
-  bins?: Bins;
+  interval: string | number | null;
+  title: string;
+  fieldType: string;
+  yAxis: string | null;
+  allTime: {title: string; value: number | undefined};
+  bins?: Bins | Bin[];
+  /** Cache key for timeline series grouping. Null when the plot is a single series. */
+  groupBy?: LineChartGroupBy | null;
 };
 
 type FilterViewType = 'side' | 'enlarged' | 'minified';
@@ -88,11 +181,20 @@ export type FilterBase<L extends LineChart> = {
   dataId: string[];
   id: string;
   enabled: boolean;
+  /**
+   * When true, rows that match the filter are hidden and the rest are kept.
+   * Undefined is treated as false so older saved maps stay unchanged.
+   */
+  inverted?: boolean;
 
   // time range filter specific
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   fixedDomain: boolean;
   view: FilterViewType;
   isAnimating: boolean;
+  animationWindow?: string;
+  /** Whether playback repeats. Missing values preserve looping in older saved maps. */
+  animationLoop?: boolean;
   speed: number;
   showTimeDisplay?: boolean;
 
@@ -113,7 +215,13 @@ export type FilterBase<L extends LineChart> = {
   // gpu filter
   gpu: boolean;
   gpuChannel?: number[];
+  gpuEndChannel?: number[];
   fieldType?: string;
+
+  // Optional end timestamp for duration-based time filters (parallel to name/fieldIdx)
+  endName?: (string | null | undefined)[];
+  endFieldIdx?: (number | null | undefined)[];
+  endMappedValue?: ((number | null)[] | null | undefined)[];
 
   // polygon
   layerId?: string[];
@@ -156,10 +264,18 @@ export type TimeRangeFilter = FilterBase<LineChart> &
     plotType: {
       [key: string]: any;
     };
-    syncedWithLayerTimeline: boolean;
-    syncTimelineMode: SyncTimelineMode;
+    syncedWithLayerTimeline?: boolean;
+    syncTimelineMode?: SyncTimelineMode;
     animationWindow: string;
-    invertTrendColor: boolean;
+    invertTrendColor?: boolean;
+    /**
+     * When set, a feature is visible while the playback window overlaps
+     * [startField, endField] rather than requiring a single timestamp in range.
+     */
+    endName?: (string | null | undefined)[];
+    endFieldIdx?: (number | null | undefined)[];
+    endMappedValue?: ((number | null)[] | null | undefined)[];
+    gpuEndChannel?: number[];
   };
 
 export type PolygonFilter = FilterBase<LineChart> & {
@@ -182,6 +298,8 @@ export interface Bin {
   indexes: number[];
   x0: number;
   x1: number;
+  /** Derived categorical counts within this bin; unrepresented rows retain the base color. */
+  segments?: {name: string; color: string; count: number}[];
 }
 
 export interface Bins {
@@ -196,10 +314,14 @@ export interface TimeBins {
 
 export interface PlotType {
   interval: ValueOf<Interval>;
+  numericInterval?: number;
   type: ValueOf<PlotTypes>;
   aggregation: ValueOf<AggregationTypes>;
   defaultTimeFormat: string;
   colorsByDataId?: {[dataId: string]: string};
+  /** Categorical split for timeline histogram bins and line chart series. */
+  groupBy?: PlotGroupBy | null;
+  yAxisAutoRange?: boolean;
 }
 
 export type Feature = {
@@ -240,10 +362,26 @@ export type SplitMap = {
   layers: SplitMapLayers;
 };
 
+export type LayerOrderGroup = {
+  id: string;
+  label: string;
+  isVisible: boolean;
+  layerOrder: LayerOrder;
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
+  isIncludedInLegend: boolean;
+};
+
+export type LayerOrderEntry = string | LayerOrderGroup;
+export type LayerOrder = LayerOrderEntry[];
+export type FlatLayerOrder = string[];
+export type LayerOrderHierarchyEntry = ['layer', any] | ['layerGroup', LayerOrderGroup];
+export type LayerOrderHierarchy = LayerOrderHierarchyEntry[];
+
 /** See "Locale aware formats" at https://momentjs.com/docs/#/parsing/string-format/ */
 export type AnimationConfigTimeFormat = 'L' | 'L LT' | 'L LTS';
 
 export type AnimationConfig = {
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
   domain: [number, number] | null;
   currentTime: number | null;
   speed: number;
@@ -260,16 +398,9 @@ export type AnimationConfig = {
   hideControl?: boolean;
 };
 
-export type FilterAnimationConfig = Pick<
-  TimeRangeFilter,
-  | 'dataId'
-  | 'value'
-  | 'animationWindow'
-  | 'speed'
-  | 'syncedWithLayerTimeline'
-  | 'syncTimelineMode'
-  | 'timezone'
->;
+export type FilterAnimationConfig = Pick<Filter, 'dataId' | 'value' | 'speed'> &
+  Required<Pick<Filter, 'animationWindow'>> &
+  Partial<Pick<TimeRangeFilter, 'syncedWithLayerTimeline' | 'syncTimelineMode' | 'timezone'>>;
 
 export type Timeline = {
   domain: [number, number] | null;
@@ -301,38 +432,105 @@ export type TooltipInfo = BaseInteraction & {
     fieldsToShow: {
       [key: string]: TooltipField[];
     };
+    timezone?: string | null;
     compareMode: boolean;
     compareType: CompareType;
   };
 };
+export type GeocoderFocusMode = 'fitBounds' | 'centerPin';
 export type Geocoder = BaseInteraction & {
   id: 'geocoder';
   position: number[] | null;
+  config: {
+    limitSearch: boolean;
+    color: RGBColor;
+    focusMode?: GeocoderFocusMode;
+    /** Offer Location info in the map context menu. Off when absent. */
+    showLocationInfo?: boolean;
+  };
 };
+export type BrushEndpoint = 'source' | 'target' | 'source_target';
 export type Brush = BaseInteraction & {
   id: 'brush';
   config: {
     size: number;
+    endpoint?: BrushEndpoint;
+    showBrush?: boolean;
   };
 };
 export type Coordinate = BaseInteraction & {
   id: 'coordinate';
   position: number[] | null;
 };
+export type AnnotationInteraction = BaseInteraction & {
+  id: 'annotation';
+};
+/** A transient selection shared by the visible legend and the map renderers. */
+export type LegendRangeHighlight = {
+  layerId: string;
+  classIndex: number;
+  getRowClass: (row: {index: number}) => number;
+};
+
+export type LegendInfo = BaseInteraction & {
+  id: 'legend';
+  config: {
+    hideInvisibleLayers: boolean;
+    highlightRanges?: boolean;
+    fadeOtherLayers?: boolean;
+  };
+};
+/** Zoom stops for a fade envelope. Opacity is 0 outside [appear, gone]. */
+export type ZoomOpacityStops = {
+  /** Zoom where opacity leaves 0. */
+  appear: number;
+  /** Zoom where opacity reaches the layer's full opacity. */
+  full: number;
+  /** Zoom where opacity starts falling. */
+  fade: number;
+  /** Zoom where opacity returns to 0. */
+  gone: number;
+};
+/** Layers and reserved map targets that share one zoom envelope. */
+export type ZoomOpacityController = {
+  id: string;
+  layerIds: string[];
+  stops: ZoomOpacityStops;
+};
+export type ZoomOpacityInteraction = BaseInteraction & {
+  id: 'zoomOpacity';
+  config: {
+    controllers: ZoomOpacityController[];
+  };
+};
 export type InteractionConfig = {
   tooltip: TooltipInfo;
+  legend: LegendInfo;
   geocoder: Geocoder;
   brush: Brush;
   coordinate: Coordinate;
+  annotation: AnnotationInteraction;
+  zoomOpacity: ZoomOpacityInteraction;
 };
 export type MapInfo = {
-  title: string;
-  description: string;
+  title?: string;
+  description?: string;
 };
+/** Options captured when a file load starts and forwarded to `addDataToMap`. */
+export type FileLoadingOptions = {
+  autoCreateLayers?: boolean;
+  /** Parse the files, then wait for an explicit add instead of calling `addDataToMap`. */
+  deferAddToMap?: boolean;
+};
+
 export type FileLoading = {
-  filesToLoad: FileList;
-  onFinish: (payload: any) => any;
+  /** Identifies this load so a delayed finish from an older one can be ignored. */
+  loadId: number;
+  filesToLoad: FileList | File[];
+  companionFiles?: File[];
+  onFinish: (payload: any, options?: FileLoadingOptions) => any;
   fileCache: any[];
+  options?: FileLoadingOptions;
 };
 export type FileLoadingProgress = {
   [key: string]: {
@@ -370,10 +568,21 @@ export type BaseMapStyle = {
   complimentaryStyleId?: string;
 };
 
+export type ExportImageCamera = Partial<
+  Pick<MapState, 'latitude' | 'longitude' | 'zoom' | 'bearing' | 'pitch'>
+>;
+
 export declare type ExportImage = {
-  ratio: 'SCREEN' | 'FOUR_BY_THREE' | 'SIXTEEN_BY_NINE' | 'CUSTOM';
-  resolution: 'ONE_X' | 'TWO_X';
+  ratio: EXPORT_IMG_RATIOS;
+  resolution: ExportResolutionOption;
+  customDimensions?: {width: number; height: number};
+  /** Optional camera for the exported image. Its fields override the live camera; `center` still sets the ones left out. */
+  customMapState?: ExportImageCamera;
   legend: boolean;
+  /** When true, include the charts panel in the exported image. */
+  charts: boolean;
+  /** When true, omit the basemap and preserve transparent pixels in the exported image. */
+  transparentBackground?: boolean;
   mapH: number;
   mapW: number;
   imageSize: {
@@ -388,6 +597,7 @@ export declare type ExportImage = {
   error: Error | false;
   center: boolean;
   escapeXhtmlForWebpack?: boolean;
+  fileName: string;
 };
 
 export type ExportData = {
@@ -408,6 +618,28 @@ export type ExportMap = {
   HTML: ExportHtml;
   JSON: ExportJson;
   format: 'HTML' | 'JSON';
+  fileName: string;
+  /** When false, dataset access tokens are omitted from exported HTML and JSON. */
+  includeLayerApiKeys: boolean;
+  /** Optional application name override for exported HTML and JSON. */
+  appName?: string;
+  /** Optional application website override for exported HTML and JSON. */
+  appWebsite?: string;
+  /** Optional application icon URL override for exported HTML and JSON. */
+  appIcon?: string;
+  /** Optional application name color override for exported HTML and JSON. */
+  appNameColor?: string;
+};
+
+export type ExportVideo = {
+  mediaType: string;
+  cameraPreset: string;
+  fileName: string;
+  resolution: string;
+  durationMs: number;
+  swipeStartPct: number;
+  swipeEndPct: number;
+  swipeEasing: 'linear' | 'ease-in-out';
 };
 
 export type MapControlItem = {
@@ -438,8 +670,15 @@ export type MapControls = {
   splitMap?: MapControlItem;
   mapDraw?: MapControlItem;
   mapLocale?: MapControlItem;
+  mapTheme?: MapControlItem;
   effect?: MapControlItem;
+  annotation?: MapControlItem;
+  chart?: MapControlItem;
+  viewportJson?: MapControlItem;
+  mapInfo?: MapControlItem;
+  sqlPanel?: MapControlItem;
   aiAssistant?: MapControlItem;
+  [key: string]: MapControlItem | MapControlMapLegend | undefined;
 };
 
 export type LoadFiles = {
@@ -457,13 +696,23 @@ export type Notifications = {
 
 export type Locale = string;
 
+export type UiTheme = string;
+
 export type PanelListView = string;
 
+/** Transient playback requests; never serialized with the saved map. */
+export type CameraTourPlaybackRequest =
+  | {action: 'play' | 'pause'}
+  | {action: 'seek'; elapsedMs: number};
+
 export type UiState = {
+  cameraTourPlaybackRequest?: CameraTourPlaybackRequest & {sequence: number};
   readOnly: boolean;
   activeSidePanel: string | null;
   currentModal: string | null;
   datasetKeyToRemove: string | null;
+  /** Dataset selected by the dataset-menu Replace action. Cleared when the modal closes. */
+  datasetToReplaceId: string | null;
   visibleDropdown: string | null;
   // export image modal ui
   exportImage: ExportImage;
@@ -471,6 +720,8 @@ export type UiState = {
   exportData: ExportData;
   // html export
   exportMap: ExportMap;
+  // export video modal ui
+  exportVideo: ExportVideo;
   // map control panels
   mapControls: MapControls;
   // ui notifications
@@ -479,6 +730,8 @@ export type UiState = {
   loadFiles: LoadFiles;
   // Locale of the UI
   locale: Locale;
+  // Theme of the UI (`light` | `dark` | `space`). First of `themes` is the default when set.
+  theme: UiTheme;
   // view layers by list or dataset
   layerPanelListView: PanelListView;
   // view filters by list or dataset
@@ -511,6 +764,8 @@ export type Viewport = {
   minZoom?: number;
   /**  Maximum allowed viewport zoom */
   maxZoom?: number;
+  /**  Maximum pitch angle in degrees */
+  maxPitch?: number;
   /**  Maximum geographical bounds, pan/zoom operations are constrained within those bounds */
   maxBounds?: Bounds;
   /** viewport transition duration use by geocoder panel **/
@@ -581,25 +836,9 @@ export type TypedMultiSelectFilter = FilterBaseOmitRedudant &
     value: string[];
   };
 
-export type TypedTimeRangeFilter = FilterBaseOmitRedudant &
-  TimeRangeFieldDomain & {
-    type: 'timeRange';
-    fieldType: 'timestamp';
-    fixedDomain: true;
-    value: [number, number];
-    plotType: {
-      [key: string]: any;
-    };
-    animationWindow: string;
-    invertTrendColor: boolean;
-  };
+export type TypedTimeRangeFilter = TimeRangeFilter;
 
-export type TypedPolygonFilter = FilterBaseOmitRedudant & {
-  layerId: string[];
-  type: 'polygon';
-  fixedDomain: true;
-  value: Feature;
-};
+export type TypedPolygonFilter = PolygonFilter;
 
 export type TypedFilter =
   | TypedRangeFilter

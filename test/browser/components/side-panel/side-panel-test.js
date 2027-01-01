@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React from 'react';
+import {renderWithTheme as renderWithThemeRTL} from 'test/helpers/rtl-utils';
 import test from 'tape';
 import sinon from 'sinon';
 import {
@@ -45,7 +46,12 @@ const SaveExportDropdown = appInjector.get(SaveExportDropdownFactory);
 import {InitialState} from 'test/helpers/mock-state';
 
 // Constants
-import {EXPORT_DATA_ID, EXPORT_MAP_ID, EXPORT_IMAGE_ID} from '@kepler.gl/constants';
+import {
+  EXPORT_DATA_ID,
+  EXPORT_MAP_ID,
+  EXPORT_IMAGE_ID,
+  EXPORT_VIDEO_ID
+} from '@kepler.gl/constants';
 
 // default props from initial state
 const defaultProps = {
@@ -66,6 +72,43 @@ const defaultProps = {
   mapStyleActions: MapStyleActions,
   availableProviders: {}
 };
+
+test('Components -> SidePanel -> shallow memo keeps custom panel inputs current', t => {
+  let renders = 0;
+  const Panel = ({mapState, filters, layers}) => {
+    renders++;
+    return <output>{JSON.stringify({longitude: mapState.longitude, filters, layers})}</output>;
+  };
+  const props = {
+    ...defaultProps,
+    mapState: InitialState.mapState,
+    panels: [{...SidePanel.defaultPanels[0], component: Panel}]
+  };
+  const tree = next => (
+    <IntlWrapper>
+      <SidePanel {...next} />
+    </IntlWrapper>
+  );
+  const view = renderWithThemeRTL(tree(props), {
+    baseElement: document.createElement('div')
+  });
+  t.equal(renders, 1, 'renders the injected panel');
+  view.rerender(tree(props));
+  t.equal(renders, 1, 'skips unchanged parent props');
+  const mapState = {...props.mapState, longitude: 123};
+  const filters = [{value: [1, 2]}];
+  const layers = [{id: 'layer', config: {label: 'Updated', visConfig: {opacity: 0.2}}}];
+  view.rerender(tree({...props, mapState, filters, layers}));
+  t.deepEqual(
+    JSON.parse(view.container.querySelector('output').textContent),
+    {longitude: 123, filters, layers},
+    'forwards camera and complete replacement inputs to custom panels'
+  );
+  view.rerender(tree({...props, uiState: {...props.uiState, activeSidePanel: null}}));
+  t.equal(view.container.querySelector('output'), null, 'still closes the panel');
+  view.unmount();
+  t.end();
+});
 
 test('Components -> SidePanel.mount -> no prop', t => {
   // mount
@@ -364,7 +407,7 @@ test('Components -> SidePanel -> PanelHeader -> ExportDropDown', t => {
   }, 'SidePanel should not fail');
 
   t.ok(wrapper.find(SaveExportDropdown).length === 1, 'should render SaveExportDropdown');
-  t.equal(wrapper.find(ToolbarItem).length, 3, 'should render 3 ToolbarItem');
+  t.equal(wrapper.find(ToolbarItem).length, 4, 'should render 4 ToolbarItem');
 
   // export image
   t.equal(
@@ -376,22 +419,31 @@ test('Components -> SidePanel -> PanelHeader -> ExportDropDown', t => {
   wrapper.find(ToolbarItem).at(0).find('.toolbar-item').simulate('click');
   t.ok(toggleModal.calledWith(EXPORT_IMAGE_ID), 'Should call toggleModal with EXPORT_IMAGE_ID');
 
-  // export data
+  // export video
   t.equal(
     wrapper.find(ToolbarItem).at(1).find('.toolbar-item__title').text(),
+    'Export Video',
+    'Should render Export Video'
+  );
+  wrapper.find(ToolbarItem).at(1).find('.toolbar-item').simulate('click');
+  t.ok(toggleModal.calledWith(EXPORT_VIDEO_ID), 'Should call toggleModal with EXPORT_VIDEO_ID');
+
+  // export data
+  t.equal(
+    wrapper.find(ToolbarItem).at(2).find('.toolbar-item__title').text(),
     'Export Data',
     'Should render Export Data'
   );
-  wrapper.find(ToolbarItem).at(1).find('.toolbar-item').simulate('click');
+  wrapper.find(ToolbarItem).at(2).find('.toolbar-item').simulate('click');
   t.ok(toggleModal.calledWith(EXPORT_DATA_ID), 'Should call toggleModal with EXPORT_DATA_ID');
 
   // export map
   t.equal(
-    wrapper.find(ToolbarItem).at(2).find('.toolbar-item__title').text(),
+    wrapper.find(ToolbarItem).at(3).find('.toolbar-item__title').text(),
     'Export Map',
     'Should render Export Map'
   );
-  wrapper.find(ToolbarItem).at(2).find('.toolbar-item').simulate('click');
+  wrapper.find(ToolbarItem).at(3).find('.toolbar-item').simulate('click');
   t.ok(toggleModal.calledWith(EXPORT_MAP_ID), 'Should call toggleModal with EXPORT_MAP_ID');
 
   t.end();

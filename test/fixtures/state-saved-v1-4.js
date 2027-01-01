@@ -219,13 +219,15 @@ mergedLayer0.config = {
       },
       color: [184, 15, 135, 255],
       size: 27,
+      weight: 400,
       offset: [-10, 0],
       anchor: 'end',
       alignment: 'center',
       outlineWidth: 0,
       outlineColor: [255, 0, 0, 255],
       background: false,
-      backgroundColor: [0, 0, 200, 255]
+      backgroundColor: [0, 0, 200, 255],
+      collisionEnabled: false
     }
   ],
   colorUI: {
@@ -257,7 +259,20 @@ mergedLayer0.config = {
     radiusRange: [0, 50],
     allowHover: true,
     showNeighborOnHover: false,
-    showHighlightColor: true
+    showHighlightColor: true,
+    drawOrderEnabled: false,
+    sizeUnits: 'auto',
+    drawOrderField: '',
+    glowEnabled: false,
+    glowExtent: 2,
+    glowStrength: 0.5,
+    pulseEnabled: false,
+    pulseMode: 'pulse',
+    pulseSpeed: 1,
+    pulseExpansion: 2,
+    pulseTrigger: 'continuous',
+    pulseTimeField: '',
+    pulseDurationMs: 1000
   },
   animation: {enabled: false}
 };

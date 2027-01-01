@@ -2,89 +2,92 @@
 
 ### Table of Contents
 
-- [forwardActions](#forwardactions)
-  - [forwardTo](#forwardto)
-  - [isForwardAction](#isforwardaction)
-  - [unwrap](#unwrap)
-  - [wrapTo](#wrapto)
-- [ActionTypes](#actiontypes)
-- [mapStyleActions](#mapstyleactions)
-  - [addCustomMapStyle](#addcustommapstyle)
-  - [inputMapStyle](#inputmapstyle)
-  - [loadCustomMapStyle](#loadcustommapstyle)
-  - [loadMapStyleErr](#loadmapstyleerr)
-  - [loadMapStyles](#loadmapstyles)
-  - [mapConfigChange](#mapconfigchange)
-  - [mapStyleChange](#mapstylechange)
-  - [requestMapStyles](#requestmapstyles)
-  - [set3dBuildingColor](#set3dbuildingcolor)
-- [main](#main)
-  - [addDataToMap](#adddatatomap)
-  - [keplerGlInit](#keplerglinit)
-  - [receiveMapConfig](#receivemapconfig)
-  - [resetMapConfig](#resetmapconfig)
-- [visStateActions](#visstateactions)
-  - [addFilter](#addfilter)
-  - [addLayer](#addlayer)
-  - [applyCPUFilter](#applycpufilter)
-  - [enlargeFilter](#enlargefilter)
-  - [interactionConfigChange](#interactionconfigchange)
-  - [layerConfigChange](#layerconfigchange)
-  - [layerTextLabelChange](#layertextlabelchange)
-  - [layerTypeChange](#layertypechange)
-  - [layerVisConfigChange](#layervisconfigchange)
-  - [layerVisualChannelConfigChange](#layervisualchannelconfigchange)
-  - [loadFiles](#loadfiles)
-  - [loadFilesErr](#loadfileserr)
-  - [onLayerClick](#onlayerclick)
-  - [onLayerHover](#onlayerhover)
-  - [onMapClick](#onmapclick)
-  - [onMouseMove](#onmousemove)
-  - [removeDataset](#removedataset)
-  - [removeFilter](#removefilter)
-  - [removeLayer](#removelayer)
-  - [reorderLayer](#reorderlayer)
-  - [setEditorMode](#seteditormode)
-  - [setFilter](#setfilter)
-  - [setFilterPlot](#setfilterplot)
-  - [setMapInfo](#setmapinfo)
-  - [showDatasetTable](#showdatasettable)
-  - [toggleFilterAnimation](#togglefilteranimation)
-  - [toggleLayerForMap](#togglelayerformap)
-  - [updateAnimationTime](#updateanimationtime)
-  - [updateFilterAnimationSpeed](#updatefilteranimationspeed)
-  - [updateLayerAnimationSpeed](#updatelayeranimationspeed)
-  - [updateLayerBlending](#updatelayerblending)
-  - [updateVisData](#updatevisdata)
-- [uiStateActions](#uistateactions)
-  - [addNotification](#addnotification)
-  - [cleanupExportImage](#cleanupexportimage)
-  - [hideExportDropdown](#hideexportdropdown)
-  - [openDeleteModal](#opendeletemodal)
-  - [removeNotification](#removenotification)
-  - [setExportData](#setexportdata)
-  - [setExportDataType](#setexportdatatype)
-  - [setExportFiltered](#setexportfiltered)
-  - [setExportImageDataUri](#setexportimagedatauri)
-  - [setExportImageSetting](#setexportimagesetting)
-  - [setExportSelectedDataset](#setexportselecteddataset)
-  - [setUserMapboxAccessToken](#setusermapboxaccesstoken)
-  - [showExportDropdown](#showexportdropdown)
-  - [startExportingImage](#startexportingimage)
-  - [toggleMapControl](#togglemapcontrol)
-  - [toggleModal](#togglemodal)
-  - [toggleSidePanel](#togglesidepanel)
-- [rootActions](#rootactions)
-  - [deleteEntry](#deleteentry)
-  - [registerEntry](#registerentry)
-  - [renameEntry](#renameentry)
-- [mapStateActions](#mapstateactions)
-  - [fitBounds](#fitbounds)
-  - [togglePerspective](#toggleperspective)
-  - [toggleSplitMap](#togglesplitmap)
-  - [updateMap](#updatemap)
-- [layerColorUIChange](#layercoloruichange)
-- [setExportMapFormat](#setexportmapformat)
+- [forwardActions][1]
+  - [forwardTo][2]
+  - [isForwardAction][5]
+  - [unwrap][7]
+  - [wrapTo][9]
+- [ActionTypes][12]
+- [mapStyleActions][14]
+  - [addCustomMapStyle][15]
+  - [inputMapStyle][16]
+  - [loadCustomMapStyle][18]
+  - [loadMapStyleErr][20]
+  - [loadMapStyles][22]
+  - [mapConfigChange][24]
+  - [mapStyleChange][26]
+  - [requestMapStyles][28]
+  - [set3dBuildingColor][30]
+- [main][32]
+  - [addDataToMap][33]
+  - [keplerGlInit][36]
+  - [receiveMapConfig][38]
+  - [resetMapConfig][41]
+- [visStateActions][42]
+  - [addFilter][43]
+  - [addLayer][45]
+  - [addToDataset](#addtodataset)
+  - [applyCPUFilter][47]
+  - [enlargeFilter][49]
+  - [interactionConfigChange][51]
+  - [layerConfigChange][53]
+  - [layerTextLabelChange][55]
+  - [layerTypeChange][57]
+  - [layerVisConfigChange][59]
+  - [layerVisualChannelConfigChange][61]
+  - [loadFiles][63]
+  - [loadFilesErr][65]
+  - [onLayerClick][67]
+  - [onLayerHover][69]
+  - [onMapClick][71]
+  - [onMouseMove][72]
+  - [removeDataset][74]
+  - [removeFromDataset](#removefromdataset)
+  - [updateDatasetRows](#updatedatasetrows)
+  - [removeFilter][76]
+  - [removeLayer][78]
+  - [reorderLayer][80]
+  - [setEditorMode][83]
+  - [setFilter][86]
+  - [setFilterPlot][88]
+  - [setMapInfo][90]
+  - [showDatasetTable][92]
+  - [toggleFilterAnimation][94]
+  - [toggleLayerForMap][96]
+  - [updateAnimationTime][98]
+  - [updateFilterAnimationSpeed][100]
+  - [updateLayerAnimationSpeed][102]
+  - [updateLayerBlending][104]
+  - [updateVisData][106]
+- [uiStateActions][108]
+  - [addNotification][109]
+  - [cleanupExportImage][111]
+  - [hideExportDropdown][112]
+  - [openDeleteModal][113]
+  - [removeNotification][115]
+  - [setExportData][117]
+  - [setExportDataType][118]
+  - [setExportFiltered][120]
+  - [setExportImageDataUri][122]
+  - [setExportImageSetting][124]
+  - [setExportSelectedDataset][126]
+  - [setUserMapboxAccessToken][128]
+  - [showExportDropdown][130]
+  - [startExportingImage][132]
+  - [toggleMapControl][133]
+  - [toggleModal][135]
+  - [toggleSidePanel][137]
+- [rootActions][139]
+  - [deleteEntry][140]
+  - [registerEntry][142]
+  - [renameEntry][144]
+- [mapStateActions][146]
+  - [fitBounds][147]
+  - [togglePerspective][150]
+  - [toggleSplitMap][152]
+  - [updateMap][155]
+- [layerColorUIChange][158]
+- [setExportMapFormat][160]
 
 ## forwardActions
 
@@ -175,8 +178,7 @@ A forward action looks like this
 **Parameters**
 
 - `id` **[string][162]** The id to forward to
-<!-- TODO: update this indranildeveloper -->
-- `action` **[Object][164]** the action object `{type: string, payload: \*}`
+- `action` **[Object][164]** the action object {type: string, payload: \*}
 
 **Examples**
 
@@ -203,7 +205,7 @@ Type: [Object][164]
 // store.js
 import {handleActions} from 'redux-actions';
 import {createStore, combineReducers, applyMiddleware} from 'redux';
-import {taskMiddleware} from 'react-palm/tasks';
+import {taskMiddleware} from '@kepler.gl/tasks';
 
 import keplerGlReducer from '@kepler.gl/reducers';
 import {ActionTypes} from '@kepler.gl/actions';
@@ -238,10 +240,7 @@ hiding and showing map layers, user input of custom map style url.
 Add map style from user input to reducer and set it to current style
 This action is called when user click confirm after putting in a valid style url in the custom map style dialog.
 It should not be called from outside kepler.gl without a valid `inputStyle` in the `mapStyle` reducer.
-
-<!-- TODO: update this indranildeveloper -->
-
-param `{void}`
+param {void}
 
 - **ActionTypes**: [`ActionTypes.ADD_CUSTOM_MAP_STYLE`][12]
 - **Updaters**: [`mapStyleUpdaters.addCustomMapStyleUpdater`][166]
@@ -302,7 +301,7 @@ Callback when load map style success
 
 ### mapConfigChange
 
-Update `visibleLayerGroups`to change layer group visibility
+Update `visibleLayerGroups` to change layer group visibility
 
 - **ActionTypes**: [`ActionTypes.MAP_CONFIG_CHANGE`][12]
 - **Updaters**: [`mapStyleUpdaters.mapConfigChangeUpdater`][171]
@@ -347,12 +346,12 @@ Set 3d building layer group color
 ## main
 
 Main kepler.gl actions, these actions handles loading data and config into kepler.gl reducer. These actions
-is listened by all subreducers,
+are listened to by all subreducers.
 
 ### addDataToMap
 
 Add data to kepler.gl reducer, prepare map with preset configuration if config is passed.
-Kepler.gl provides a handy set of utils to parse data from different formats to the `data` object required in dataset. You rarely need to manually format the data obejct.
+Kepler.gl provides a handy set of utils to parse data from different formats to the `data` object required in dataset. You rarely need to manually format the data object.
 
 Use `KeplerGlSchema.getConfigToSave` to generate a json blob of the currents instance config.
 The config object value will always have higher precedence than the options properties.
@@ -381,7 +380,7 @@ to match the `info.id` of your dataset to the `dataId` in each `layer`, `filter`
     - `data.options.readOnly` **[boolean][165]** `default: false` if `readOnly` is set to `true`
       the left setting panel will be hidden
     - `data.options.keepExistingConfig` **[boolean][165]** whether to keep exiting map data and associated layer filter interaction config `default: false`.
-  - `data.config` **[Object][164]** this object will contain the full kepler.gl instance configuration `{mapState, mapStyle, visState}`
+  - `data.config` **[Object][164]** this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
 
 **Examples**
 
@@ -512,8 +511,8 @@ Add a new filter
 **Parameters**
 
 - `dataId` **[string][162]** dataset `id` this new filter is associated with
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.ADD_FILTER, dataId: dataId}`**
+
+Returns **{type: ActionTypes.ADD_FILTER, dataId: dataId}**
 
 ### addLayer
 
@@ -525,8 +524,25 @@ Add a new layer
 **Parameters**
 
 - `props` **[Object][164]** new layer props
-    <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.ADD_LAYER, props: props}`**
+
+Returns **{type: ActionTypes.ADD_LAYER, props: props}**
+
+### addToDataset
+
+Append or upsert rows on an existing in-memory row or Arrow dataset without `addDataToMap`. Keeps layer identity and style. Pass `options.upsertBy` to replace rows that share that key and append the rest.
+
+DuckDB tables (no INSERT yet) warn and leave the table unchanged. Arrow tables support primitive columns; nested, binary, and geoarrow columns are rejected. Encoding failures and dictionary index overflow reject the whole edit batch. Use `addDataToMap` with `keepExistingConfig` for a full replace.
+
+- **ActionTypes**: `ActionTypes.ADD_TO_DATASET`
+- **Updaters**: `visStateUpdaters.addToDatasetUpdater`
+
+**Parameters**
+
+- `dataId` **[string][162]** dataset id
+- `rows` one row or an array of rows (column-ordered arrays, or objects keyed by field name)
+- `options` **[Object][164]** (optional) `{upsertBy: string}` unique key field
+
+Returns **{type: ActionTypes.ADD_TO_DATASET, dataId, rows, options}**
 
 ### applyCPUFilter
 
@@ -537,9 +553,9 @@ Trigger CPU filter of selected dataset
 
 **Parameters**
 
-- `dataId` **([string][162] | Arrary&lt;[string][162]>)** single dataId or an array of dataIds
-    <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.APPLY_CPU_FILTER, dataId: [string][162]}`**
+- `dataId` **([string][162] | Array&lt;[string][162]>)** single dataId or an array of dataIds
+
+Returns **{type: ActionTypes.APPLY_CPU_FILTER, dataId: [string][162]}**
 
 ### enlargeFilter
 
@@ -551,8 +567,8 @@ Show larger time filter at bottom for time playback (apply to time filter only)
 **Parameters**
 
 - `idx` **[Number][188]** index of filter to enlarge
-    <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.ENLARGE_FILTER, idx: idx}`**
+
+Returns **{type: ActionTypes.ENLARGE_FILTER, idx: idx}**
 
 ### interactionConfigChange
 
@@ -564,8 +580,8 @@ Update `interactionConfig`
 **Parameters**
 
 - `config` **[Object][164]** new config as key value map: `{tooltip: {enabled: true}}`
-    <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.INTERACTION_CONFIG_CHANGE, config: config}`**
+
+Returns **{type: ActionTypes.INTERACTION_CONFIG_CHANGE, config: config}**
 
 ### layerConfigChange
 
@@ -578,8 +594,8 @@ Update layer base config: dataId, label, column, isVisible
 
 - `oldLayer` **[Object][164]** layer to be updated
 - `newConfig` **[Object][164]** new config
-    <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LAYER_CONFIG_CHANGE, oldLayer: oldLayer, newConfig: newConfig}`**
+
+Returns **{type: ActionTypes.LAYER_CONFIG_CHANGE, oldLayer: oldLayer, newConfig: newConfig}**
 
 ### layerTextLabelChange
 
@@ -597,7 +613,7 @@ Update layer text label
 
 ### layerTypeChange
 
-Update layer type. Previews layer config will be copied if applicable.
+Update layer type. Previous layer config will be copied if applicable.
 
 - **ActionTypes**: [`ActionTypes.LAYER_TYPE_CHANGE`][12]
 - **Updaters**: [`visStateUpdaters.layerTypeChangeUpdater`][192]
@@ -606,8 +622,8 @@ Update layer type. Previews layer config will be copied if applicable.
 
 - `oldLayer` **[Object][164]** layer to be updated
 - `newType` **[string][162]** new type
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LAYER_TYPE_CHANGE, oldLayer: oldLayer, newType: newType}`**
+
+Returns **{type: ActionTypes.LAYER_TYPE_CHANGE, oldLayer: oldLayer, newType: newType}**
 
 ### layerVisConfigChange
 
@@ -620,8 +636,8 @@ Update layer `visConfig`
 
 - `oldLayer` **[Object][164]** layer to be updated
 - `newVisConfig` **[Object][164]** new visConfig as a key value map: e.g. `{opacity: 0.8}`
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LAYER_VIS_CONFIG_CHANGE, oldLayer: oldLayer, newVisConfig: newVisConfig}`**
+
+Returns **{type: ActionTypes.LAYER_VIS_CONFIG_CHANGE, oldLayer: oldLayer, newVisConfig: newVisConfig}**
 
 ### layerVisualChannelConfigChange
 
@@ -635,8 +651,8 @@ Update layer visual channel
 - `oldLayer` **[Object][164]** layer to be updated
 - `newConfig` **[Object][164]** new visual channel config
 - `channel` **[string][162]** channel to be updated
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE, oldLayer: oldLayer, newConfig: newConfig, channel: channel}`**
+
+Returns **{type: ActionTypes.LAYER_VISUAL_CHANNEL_CHANGE, oldLayer: oldLayer, newConfig: newConfig, channel: channel}**
 
 ### loadFiles
 
@@ -648,8 +664,8 @@ Trigger file loading dispatch `addDataToMap` if succeed, or `loadFilesErr` if fa
 **Parameters**
 
 - `files` **[Array][174]&lt;[Object][164]>** array of fileblob
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LOAD_FILES, files: any}`**
+
+Returns **{type: ActionTypes.LOAD_FILES, files: any}**
 
 ### loadFilesErr
 
@@ -661,8 +677,8 @@ Trigger loading file error
 **Parameters**
 
 - `error` **any**
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LOAD_FILES_ERR, error: [Object][164]}`**
+
+Returns **{type: ActionTypes.LOAD_FILES_ERR, error: [Object][164]}**
 
 ### onLayerClick
 
@@ -674,8 +690,8 @@ Trigger layer click event with clicked object
 **Parameters**
 
 - `info` **[Object][164]** Object clicked, returned by deck.gl
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LAYER_CLICK, info: info}`**
+
+Returns **{type: ActionTypes.LAYER_CLICK, info: info}**
 
 ### onLayerHover
 
@@ -687,8 +703,8 @@ Trigger layer hover event with hovered object
 **Parameters**
 
 - `info` **[Object][164]** Object hovered, returned by deck.gl
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.LAYER_HOVER, info: info}`**
+
+Returns **{type: ActionTypes.LAYER_HOVER, info: info}**
 
 ### onMapClick
 
@@ -696,14 +712,14 @@ Trigger map click event, unselect clicked object
 
 - **ActionTypes**: [`ActionTypes.MAP_CLICK`][12]
 - **Updaters**: [`visStateUpdaters.mapClickUpdater`][201]
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.MAP_CLICK}`**
+
+Returns **{type: ActionTypes.MAP_CLICK}**
 
 ### onMouseMove
 
-Trigger map mouse moveevent, payload would be
+Trigger map mouse move event, payload would be
 React-map-gl MapLayerMouseEvent
-[https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent][202]
+[https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent][202]
 
 - **ActionTypes**: [`ActionTypes.MOUSE_MOVE`][12]
 - **Updaters**: [`visStateUpdaters.mouseMoveUpdater`][203]
@@ -711,8 +727,8 @@ React-map-gl MapLayerMouseEvent
 **Parameters**
 
 - `evt` **[Object][164]** MapLayerMouseEvent
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.MAP_CLICK}`**
+
+Returns **{type: ActionTypes.MOUSE_MOVE}**
 
 ### removeDataset
 
@@ -725,7 +741,43 @@ Remove a dataset and all layers, filters, tooltip configs that based on it
 
 - `key` **[string][162]** dataset id
 
-Returns **`{type: ActionTypes.REMOVE_DATASET, key: key}`**
+Returns **{type: ActionTypes.REMOVE_DATASET, key: key}**
+
+### updateDatasetRows
+
+Change some values of existing rows in an in-memory row or Arrow dataset. Fields that are left out keep their values, and no key field is needed. Layers keep their identity and style, filters run again, and the change can be undone. The source file or database is not changed.
+
+An unknown field, an out-of-range index or a value that does not fit an Arrow column rejects the whole action. Arrow tables, including GeoArrow ones, accept values for string, number and boolean columns. DuckDB tables warn and are left unchanged.
+
+- **ActionTypes**: `ActionTypes.UPDATE_DATASET_ROWS`
+- **Updaters**: `visStateUpdaters.updateDatasetRowsUpdater`
+
+**Parameters**
+
+- `dataId` **[string][162]** dataset id
+- `updates` one `{index, values}` update or an array of them, where `values` is keyed by field name
+
+```js
+dispatch(updateDatasetRows('buildings', {index: 42, values: {height: 18}}));
+```
+
+Returns **{type: ActionTypes.UPDATE_DATASET_ROWS, dataId, updates}**
+
+### removeFromDataset
+
+Delete rows from an existing in-memory row or Arrow dataset without restyling layers. The second argument is either row indexes or `{field, values}` to match a column (for example an id).
+
+DuckDB tables warn and leave the table unchanged. Arrow tables compact the retained rows while preserving nested values, exact timestamp storage, and shared dictionaries.
+
+- **ActionTypes**: `ActionTypes.REMOVE_FROM_DATASET`
+- **Updaters**: `visStateUpdaters.removeFromDatasetUpdater`
+
+**Parameters**
+
+- `dataId` **[string][162]** dataset id
+- `rowIndexesOrMatcher` one index, an array of indexes, or `{field, values}`
+
+Returns **{type: ActionTypes.REMOVE_FROM_DATASET, dataId, rowIndexes?, byField?}**
 
 ### removeFilter
 
@@ -737,8 +789,8 @@ Remove a filter from `visState.filters`, once a filter is removed, data will be 
 **Parameters**
 
 - `idx` **[Number][188]** idx of filter to be removed
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.REMOVE_FILTER, idx: idx}`**
+
+Returns **{type: ActionTypes.REMOVE_FILTER, idx: idx}**
 
 ### removeLayer
 
@@ -750,8 +802,8 @@ Remove a layer
 **Parameters**
 
 - `idx` **[Number][188]** idx of layer to be removed
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.REMOVE_LAYER, idx: idx}`**
+
+Returns **{type: ActionTypes.REMOVE_LAYER, idx: idx}**
 
 ### reorderLayer
 
@@ -772,28 +824,26 @@ Reorder layer, order is an array of layer indexes, index 0 will be the one at th
 this.props.dispatch(reorderLayer([1, 0, 2, 3]));
 ```
 
-<!-- TODO: update this indranildeveloper -->
-
-Returns **`{type: ActionTypes.REORDER_LAYER, order: order}`**
+Returns **{type: ActionTypes.REORDER_LAYER, order: order}**
 
 ### setEditorMode
 
-Set the map mode
+Set the Draw on Map editor mode
 
 - **ActionTypes**: [`ActionTypes.SET_EDITOR_MODE`][12]
 - **Updaters**: [`visStateUpdaters.setEditorModeUpdater`][208]
 
 **Parameters**
 
-- `mode` **[string][162]** one of EDITOR_MODES
+- `mode` **[string][162]** one of `EDITOR_MODES`: `EDIT`, `DRAW_POINT`, `DRAW_LINESTRING`, `DRAW_POLYGON`, `DRAW_RECTANGLE`, `DRAW_CIRCLE`
 
 **Examples**
 
 ```javascript
-import {setMapMode} from '@kepler.gl/actions';
+import {setEditorMode} from '@kepler.gl/actions';
 import {EDITOR_MODES} from '@kepler.gl/constants';
 
-this.props.dispatch(setMapMode(EDITOR_MODES.DRAW_POLYGON));
+this.props.dispatch(setEditorMode(EDITOR_MODES.DRAW_LINESTRING));
 ```
 
 ### setFilter
@@ -809,8 +859,8 @@ Update filter property
 - `prop` **[string][162]** `prop` of filter, e,g, `dataId`, `name`, `value`
 - `value` **any** new value
 - `valueIndex` **[Number][188]** array properties like dataset require index in order to improve performance
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.SET_FILTER, idx: idx, prop: prop, value: value}`**
+
+Returns **{type: ActionTypes.SET_FILTER, idx: idx, prop: prop, value: value}**
 
 ### setFilterPlot
 
@@ -823,23 +873,21 @@ Set the property of a filter plot
 
 - `idx` **[Number][188]**
 - `newProp` **[Object][164]** key value mapping of new prop `{yAxis: 'histogram'}`
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.SET_FILTER_PLOT, idx: any, newProp: any}`**
+
+Returns **{type: ActionTypes.SET_FILTER_PLOT, idx: any, newProp: any}**
 
 ### setMapInfo
 
-Set the property of a filter plot
+Set map info such as title and description
 
 - **ActionTypes**: [`ActionTypes.SET_MAP_INFO`][12]
 - **Updaters**: [`visStateUpdaters.setMapInfoUpdater`][211]
 
 **Parameters**
 
-- `info`
-- `idx` **[Number][188]**
-- `newProp` **[Object][164]** key value mapping of new prop `{yAxis: 'histogram'}`
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.SET_FILTER_PLOT, idx: any, newProp: any}`**
+- `info` **[Object][164]** map info object, e.g. `{title: 'My Map', description: 'My map description'}`
+
+Returns **{type: ActionTypes.SET_MAP_INFO, info: info}**
 
 ### showDatasetTable
 
@@ -851,8 +899,8 @@ Display dataset table in a modal
 **Parameters**
 
 - `dataId` **[string][162]** dataset id to show in table
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.SHOW_DATASET_TABLE, dataId: dataId}`**
+
+Returns **{type: ActionTypes.SHOW_DATASET_TABLE, dataId: dataId}**
 
 ### toggleFilterAnimation
 
@@ -864,8 +912,8 @@ Start and end filter animation
 **Parameters**
 
 - `idx` **[Number][188]** idx of filter
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.TOGGLE_FILTER_ANIMATION, idx: idx}`**
+
+Returns **{type: ActionTypes.TOGGLE_FILTER_ANIMATION, idx: idx}**
 
 ### toggleLayerForMap
 
@@ -878,8 +926,8 @@ Toggle visibility of a layer in a split map
 
 - `mapIndex` **[Number][188]** index of the split map
 - `layerId` **[string][162]** id of the layer
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.TOGGLE_LAYER_FOR_MAP, mapIndex: any, layerId: any}`**
+
+Returns **{type: ActionTypes.TOGGLE_LAYER_FOR_MAP, mapIndex: any, layerId: any}**
 
 ### updateAnimationTime
 
@@ -891,8 +939,8 @@ Reset animation
 **Parameters**
 
 - `value` **[Number][188]** Current value of the slider
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.UPDATE_ANIMATION_TIME, value: value}`**
+
+Returns **{type: ActionTypes.UPDATE_ANIMATION_TIME, value: value}**
 
 ### updateFilterAnimationSpeed
 
@@ -905,8 +953,8 @@ Change filter animation speed
 
 - `idx` **[Number][188]** `idx` of filter
 - `speed` **[Number][188]** `speed` to change it to. `speed` is a multiplier
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.UPDATE_FILTER_ANIMATION_SPEED, idx: idx, speed: speed}`**
+
+Returns **{type: ActionTypes.UPDATE_FILTER_ANIMATION_SPEED, idx: idx, speed: speed}**
 
 ### updateLayerAnimationSpeed
 
@@ -918,8 +966,8 @@ update trip layer animation speed
 **Parameters**
 
 - `speed` **[Number][188]** `speed` to change it to. `speed` is a multiplier
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.UPDATE_LAYER_ANIMATION_SPEED, speed: speed}`**
+
+Returns **{type: ActionTypes.UPDATE_LAYER_ANIMATION_SPEED, speed: speed}**
 
 ### updateLayerBlending
 
@@ -931,8 +979,8 @@ Update layer blending mode
 **Parameters**
 
 - `mode` **[string][162]** one of `additive`, `normal` and `subtractive`
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.UPDATE_LAYER_BLENDING, mode: mode}`**
+
+Returns **{type: ActionTypes.UPDATE_LAYER_BLENDING, mode: mode}**
 
 ### updateVisData
 
@@ -957,16 +1005,16 @@ Add new dataset to `visState`, with option to load a map config along with the d
     place the map view within the data points boundaries
   - `options.readOnly` **[boolean][165]** `default: false` if `readOnly` is set to `true`
     the left setting panel will be hidden
-- `config` **[Object][164]** this object will contain the full kepler.gl instance configuration `{mapState, mapStyle, visState}`
-  <!-- TODO: update this indranildeveloper -->
-  Returns **`{type: ActionTypes.UPDATE_VIS_DATA, datasets: datasets, options: options, config: config}`**
+- `config` **[Object][164]** this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
+
+Returns **{type: ActionTypes.UPDATE_VIS_DATA, datasets: datasets, options: options, config: config}**
 
 ## uiStateActions
 
 Actions handled mostly by `uiState` reducer.
-They manage UI changes in tha app, such as open and close side panel,
+They manage UI changes in the app, such as open and close side panel,
 switch between tabs in the side panel, open and close modal dialog for exporting data / images etc.
-It also manges which settings are selected during image and map export
+It also manages which settings are selected during image and map export
 
 ### addNotification
 
@@ -1043,7 +1091,7 @@ Whether to export filtered data, `true` or `false`
 
 **Parameters**
 
-- `payload` **[boolean][165]** set `true` to ony export filtered data
+- `payload` **[boolean][165]** set `true` to only export filtered data
 
 ### setExportImageDataUri
 
@@ -1065,9 +1113,7 @@ Set `exportImage` settings: ratio, resolution, legend
 
 **Parameters**
 
-<!-- TODO: update this indranildeveloper -->
-
-- `newSetting` **[Object][164]** `{ratio: '1x'}`
+- `newSetting` **[Object][164]** {ratio: '1x'}
 
 ### setExportSelectedDataset
 
@@ -1482,7 +1528,7 @@ Set the export map format (html, json)
 [173]: ../reducers/map-style.md#mapstyleupdatersrequestmapstylesupdater
 [174]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
 [175]: ../reducers/map-style.md#mapstyleupdatersset3dbuildingcolorupdater
-[176]: ../reducers/composers.md#combinedupdatersadddatatomapupdater
+[176]: ../reducers/combine.md#combinedupdatersadddatatomapupdater
 [177]: ../reducers/map-style.md#mapstyleupdatersinitmapstyleupdater
 [178]: ../reducers/map-state.md#mapstateupdatersreceivemapconfigupdater
 [179]: ../reducers/map-style.md#mapstyleupdatersreceivemapconfigupdater
@@ -1508,7 +1554,7 @@ Set the export map format (html, json)
 [199]: ../reducers/vis-state.md#visstateupdaterslayerclickupdater
 [200]: ../reducers/vis-state.md#visstateupdaterslayerhoverupdater
 [201]: ../reducers/vis-state.md#visstateupdatersmapclickupdater
-[202]: https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent
+[202]: https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
 [203]: ../reducers/vis-state.md#visstateupdatersmousemoveupdater
 [204]: ../reducers/vis-state.md#visstateupdatersremovedatasetupdater
 [205]: ../reducers/vis-state.md#visstateupdatersremovefilterupdater

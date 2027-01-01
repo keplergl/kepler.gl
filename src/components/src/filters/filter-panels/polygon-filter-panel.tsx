@@ -10,9 +10,10 @@ import {EyeSeen, EyeUnseen} from '../../common/icons';
 import FilterPanelHeaderFactory from '../../side-panel/filter-panel/filter-panel-header';
 import {StyledFilterPanel} from '../components';
 
-import get from 'lodash/get';
+import get from 'es-toolkit/compat/get';
 import {PolygonFilterPanelComponent} from './types';
 import {KeplerTable} from '@kepler.gl/table';
+import FilterInvertToggle from '../filter-invert-toggle';
 
 PolygonFilterPanelFactory.deps = [
   FilterPanelHeaderFactory,
@@ -50,6 +51,12 @@ function PolygonFilterPanelFactory(
             />
           </FilterPanelHeader>
           <StyledFilterContent className="filter-panel__content">
+            <FilterInvertToggle
+              filter={filter}
+              idx={idx}
+              setFilter={setFilter}
+              isSupported={filterDatasets.every(dataset => !dataset?.disableDataOperation)}
+            />
             <div className="filter-panel__filter">
               <PolygonFilter filter={filter} layers={layers} setLayers={onSetLayers} />
             </div>

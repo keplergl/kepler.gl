@@ -7,7 +7,7 @@ import {useCloudListProvider} from '../hooks/use-cloud-list-provider';
 import {renderWithTheme} from 'test/helpers/component-jest-utils';
 import ShareMapUrlModalFactory from './share-map-modal';
 import {dataTestIds} from '@kepler.gl/constants';
-import {act} from '@testing-library/react';
+import {act, fireEvent} from '@testing-library/react';
 import {ThemeProvider} from 'styled-components';
 import {IntlProvider} from 'react-intl';
 import {theme} from '@kepler.gl/styles';
@@ -32,7 +32,30 @@ const DEFAULT_PROPS = {
   cleanupExportImage: jest.fn()
 };
 
+const mockShareableProvider = () => {
+  const mapProvider = {
+    name: 'test provider',
+    icon: jest.fn(),
+    getManagementUrl: jest.fn().mockImplementation(() => 'provider.url'),
+    listMaps: jest.fn().mockResolvedValue([]),
+    hasSharingUrl: jest.fn().mockImplementation(() => true)
+  };
+  useCloudListProvider.mockImplementation(() => ({
+    provider: mapProvider,
+    setProvider: jest.fn(),
+    cloudProviders: []
+  }));
+};
+
 describe('ShareMapModal', () => {
+  beforeEach(() => {
+    useCloudListProvider.mockImplementation(() => ({
+      provider: null,
+      setProvider: jest.fn(),
+      cloudProviders: []
+    }));
+  });
+
   afterEach(() => {
     jest.clearAllMocks();
   });
@@ -41,6 +64,85 @@ describe('ShareMapModal', () => {
     const {getByText, queryByTestId} = renderWithTheme(<ShareMapUrlModal {...DEFAULT_PROPS} />);
     expect(getByText('modal.shareMap.title')).toBeInTheDocument();
     expect(queryByTestId(dataTestIds.providerShareMap)).toBeNull();
+  });
+
+  test('warns about access keys before a provider is selected', () => {
+    const {getByText, queryByText, rerender} = renderWithTheme(
+      <ShareMapUrlModal {...DEFAULT_PROPS} />
+    );
+    expect(queryByText('modal.exportMap.publish.exposedKeys')).not.toBeInTheDocument();
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <ShareMapUrlModal {...DEFAULT_PROPS} exposedKeySources={['Roads', 'My style']} />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    expect(getByText(/access keys that will be public: Roads, My style/)).toBeInTheDocument();
+    expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
+  });
+
+  test('waits for confirmation before uploading a map with access keys', () => {
+    // The provider can already be selected, for example by saving the map
+    mockShareableProvider();
+    const {getByRole, rerender} = renderWithTheme(
+      <ShareMapUrlModal {...DEFAULT_PROPS} exposedKeySources={['Roads']} />
+    );
+    expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
+
+    fireEvent.click(getByRole('button', {name: 'Share'}));
+    expect(DEFAULT_PROPS.onExport).toHaveBeenCalledTimes(1);
+    expect(DEFAULT_PROPS.onExport.mock.calls[0][0].name).toBe('test provider');
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <ShareMapUrlModal {...DEFAULT_PROPS} exposedKeySources={['Roads']} isProviderLoading />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    expect(getByRole('button', {name: 'Share'})).toBeDisabled();
+    expect(DEFAULT_PROPS.onExport).toHaveBeenCalledTimes(1);
+  });
+
+  test('shows the result for a map with access keys only after confirmation', () => {
+    // Left over from an earlier upload
+    mockShareableProvider();
+    const {getByRole, getByText, queryByText} = renderWithTheme(
+      <ShareMapUrlModal
+        {...DEFAULT_PROPS}
+        exposedKeySources={['Roads']}
+        providerError="timeout"
+        successInfo={{shareUrl: 'http://example.com'}}
+      />
+    );
+    expect(queryByText('Share Url')).not.toBeInTheDocument();
+    expect(queryByText('timeout')).not.toBeInTheDocument();
+
+    fireEvent.click(getByRole('button', {name: 'Share'}));
+    expect(getByText('Share Url')).toBeInTheDocument();
+    expect(getByText('timeout')).toBeInTheDocument();
+  });
+
+  test('asks whether to include layer API keys before uploading', () => {
+    mockShareableProvider();
+    const onChangeIncludeLayerApiKeys = jest.fn();
+    const {getByRole} = renderWithTheme(
+      <ShareMapUrlModal
+        {...DEFAULT_PROPS}
+        hasLayerApiKeys
+        onChangeIncludeLayerApiKeys={onChangeIncludeLayerApiKeys}
+      />
+    );
+    expect(DEFAULT_PROPS.onExport).not.toHaveBeenCalled();
+    const checkbox = getByRole('checkbox');
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(onChangeIncludeLayerApiKeys).toHaveBeenCalledWith(true);
+
+    fireEvent.click(getByRole('button', {name: 'Share'}));
+    expect(DEFAULT_PROPS.onExport).toHaveBeenCalledTimes(1);
   });
 
   test('renders list of provider and sharing section', () => {
@@ -134,6 +236,7 @@ describe('ShareMapModal', () => {
   });
 
   it('displays share URL when provided', () => {
+    mockShareableProvider();
     const shareUrl = 'http://example.com';
     const {getByText} = renderWithTheme(
       <ShareMapUrlModal {...DEFAULT_PROPS} successInfo={{shareUrl}} />
@@ -142,9 +245,10 @@ describe('ShareMapModal', () => {
   });
 
   it('renders errors', () => {
+    mockShareableProvider();
     const {getByText} = renderWithTheme(
-      <ShareMapUrlModal {...DEFAULT_PROPS} providerError={new Error('timeout')} />
+      <ShareMapUrlModal {...DEFAULT_PROPS} providerError="timeout" />
     );
-    expect(getByText('modal.statusPanel.error')).toBeInTheDocument();
+    expect(getByText('timeout')).toBeInTheDocument();
   });
 });

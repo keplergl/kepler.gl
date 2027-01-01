@@ -33,7 +33,7 @@ export const countUnique = (data, accessor = identity) => {
       uniques[val] = uniques[val] || 0;
       uniques[val] += 1;
       return uniques;
-    }, {})
+    }, Object.create(null))
   ).length;
 };
 

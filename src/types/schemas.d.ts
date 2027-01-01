@@ -3,14 +3,34 @@
 
 import {RGBColor, Merge, RequireFrom} from './types';
 
-import {Filter, InteractionConfig, AnimationConfig, SplitMap, Feature} from './reducers';
+import {
+  Filter,
+  InteractionConfig,
+  AnimationConfig,
+  CustomStyleType,
+  SplitMap,
+  Feature,
+  MapLegendControlSettings
+} from './reducers';
 
-import {LayerTextLabel} from './layers';
+import {LayerTextLabel, LayerPropertyTransition} from './layers';
+import {ChartConfig} from './charts';
+import {DatasetAttribution} from './datasets';
+import {CameraBookmark, CameraTour} from './camera';
+
+type SavedFieldReference = {name: string; type: string};
+
+export type SavedTextLabelField =
+  | SavedFieldReference
+  | {field: SavedFieldReference; format?: string | null}[]
+  | null;
 
 export type SavedFilter = {
+  propertyTransitions?: Filter['propertyTransitions'];
   dataId: Filter['dataId'];
   id: Filter['id'];
   name: Filter['name'];
+  endName?: Filter['endName'];
   type: Filter['type'];
   value: Filter['value'];
   // deprecated
@@ -25,6 +45,8 @@ export type SavedFilter = {
   layerId: Filter['layerId'];
   syncedWithLayerTimeline: Filter['syncedWithLayerTimeline'];
   syncTimelineMode: Filter['syncTimelineMode'];
+  /** Hide rows that match the filter instead of keeping them. */
+  inverted?: boolean;
 };
 export type MinSavedFilter = RequireFrom<SavedFilter, 'dataId' | 'id' | 'name' | 'type' | 'value'>;
 export type ParsedFilter = SavedFilter | MinSavedFilter;
@@ -35,11 +57,27 @@ export type SavedInteractionConfig = {
   };
   geocoder: {
     enabled: boolean;
+    limitSearch?: boolean;
+    color?: RGBColor;
+    focusMode?: InteractionConfig['geocoder']['config']['focusMode'];
+    showLocationInfo?: boolean;
   };
   brush: InteractionConfig['brush']['config'] & {
     enabled: boolean;
   };
   coordinate: {
+    enabled: boolean;
+  };
+  annotation?: {
+    enabled: boolean;
+  };
+  legend?: {
+    enabled: boolean;
+    hideInvisibleLayers?: boolean;
+    highlightRanges?: boolean;
+    fadeOtherLayers?: boolean;
+  };
+  zoomOpacity?: InteractionConfig['zoomOpacity']['config'] & {
     enabled: boolean;
   };
 };
@@ -57,6 +95,7 @@ export type SavedLayer = {
     label: string;
     color: RGBColor;
     highlightColor?: RGBColor;
+    uniqueIdField?: string | null;
     columns: {
       [key: string]: string;
     };
@@ -64,7 +103,10 @@ export type SavedLayer = {
     isVisible: boolean;
     visConfig: Record<string, any>;
     hidden: boolean;
-    textLabel: Merge<LayerTextLabel, {field: {name: string; type: string} | null}>;
+    isIncludedInLegend?: boolean;
+    propertyTransitions?: Record<string, LayerPropertyTransition[]>;
+    tooltipFields?: string[];
+    textLabel: Merge<LayerTextLabel, {field: SavedTextLabelField}>[];
   };
   visualChannels: SavedVisualChannels;
 };
@@ -87,8 +129,11 @@ export type ParsedEffect = {
 export type SavedEffect = ParsedEffect;
 
 export type SavedAnimationConfig = {
+  propertyTransitions?: AnimationConfig['propertyTransitions'];
   currentTime: AnimationConfig['currentTime'];
   speed: AnimationConfig['speed'];
+  timeFormat?: AnimationConfig['timeFormat'];
+  timezone?: AnimationConfig['timezone'];
 };
 
 export type SavedEditor = {
@@ -97,22 +142,33 @@ export type SavedEditor = {
 };
 
 export type SavedVisState = {
+  cameraTour?: CameraTour;
+  additionalAttributions?: DatasetAttribution[];
+  cameraBookmarks?: CameraBookmark[];
   filters: SavedFilter[];
   layers: SavedLayer[];
   effects: SavedEffect[];
+  charts?: ChartConfig[];
   interactionConfig: SavedInteractionConfig;
   layerBlending: string;
   overlayBlending?: string;
   splitMaps: SplitMap[];
   animationConfig: SavedAnimationConfig;
   editor?: SavedEditor;
+  layerOrder?: any[];
+  groupBys?: any[];
+  joins?: any[];
 };
 
 // Min saved config can be passed to addDataToMap
 export type MinSavedVisStateV1 = {
+  cameraTour?: CameraTour;
+  additionalAttributions?: DatasetAttribution[];
+  cameraBookmarks?: CameraBookmark[];
   filters?: MinSavedFilter[];
   layers?: MinSavedLayer[];
   effects?: SavedEffect[];
+  charts?: ChartConfig[];
   interactionConfig?: Partial<SavedInteractionConfig>;
   layerBlending?: string;
   overlayBlending?: string;
@@ -122,27 +178,51 @@ export type MinSavedVisStateV1 = {
 };
 
 export type ParsedVisState = {
+  cameraTour?: CameraTour | null;
+  additionalAttributions?: DatasetAttribution[];
+  cameraBookmarks?: CameraBookmark[];
   layers?: ParsedLayer[];
   effects?: ParsedEffect[];
+  charts?: ChartConfig[];
   filters?: ParsedFilter[];
-  effects?: ParsedEffect[];
   interactionConfig?: Partial<SavedInteractionConfig>;
   layerBlending?: string;
   overlayBlending?: string;
   splitMaps?: SplitMap[];
   animationConfig?: Partial<SavedAnimationConfig>;
+  layerOrder?: any[];
+  groupBys?: any[];
+  joins?: any[];
 };
 
 export type ParsedUiState = {
-  mapControls: {
-    mapLegend: {
-      active: boolean;
-      settings: {
-        position: string;
-        contentHeight: number;
+  mapControls?: {
+    mapLegend?: {
+      active?: boolean;
+      settings?: {
+        position?: {
+          x: number;
+          y: number;
+          anchorX: 'left' | 'right';
+          anchorY: 'top' | 'bottom';
+        };
+        contentHeight?: number;
       };
     };
+    chart?: {
+      active?: boolean;
+    };
+    mapInfo?: {
+      active?: boolean;
+      show?: boolean;
+    };
+    cameraBookmarks?: {
+      show?: boolean;
+      settings?: Partial<MapLegendControlSettings>;
+    };
   };
+  locale?: string;
+  theme?: string;
 };
 
 export type SavedMapState = {
@@ -166,7 +246,7 @@ export type SavedLayerGroups = {
 export type SavedCustomMapStyle = {
   [key: string]: {
     accessToken?: string;
-    custom: boolean;
+    custom?: CustomStyleType;
     icon: string;
     id: string;
     label: string;
@@ -255,9 +335,21 @@ export type SavedMap = {
   info: {
     app: string;
     created_at: string;
-    title: string;
-    description: string;
+    title?: string;
+    description?: string;
+    source?: string;
+    appName?: string;
+    appWebsite?: string;
+    appIcon?: string;
+    appNameColor?: string;
   };
 };
 
-export type LoadedMap = {datasets?: ParsedDataset[] | null; config?: ParsedConfig | null};
+export type LoadedMap = {
+  datasets?: ParsedDataset[] | null;
+  config?: ParsedConfig | null;
+  info?: {
+    title?: string;
+    description?: string;
+  };
+};

@@ -1,24 +1,30 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import uniq from 'lodash/uniq';
+import uniq from 'es-toolkit/compat/uniq';
+import {isBlob} from 'es-toolkit';
 import KeplerTable, {Datasets} from './kepler-table';
 import {ProtoDataset, RGBColor} from '@kepler.gl/types';
-import Task from 'react-palm/tasks';
+import Task from '@kepler.gl/tasks-core';
+import type {TaskDescriptor} from '@kepler.gl/tasks-core';
 
 import {
+  ArcGISImageDatasetMetadata,
   DatasetType,
   RasterTileDatasetMetadata,
   PMTilesType,
   RemoteTileFormat,
   VectorTileDatasetMetadata,
-  WMSDatasetMetadata
+  WMSDatasetMetadata,
+  ZarrDatasetMetadata
 } from '@kepler.gl/constants';
+import {withPublicTitilerCorsCacheKey} from '@kepler.gl/common-utils';
 import {
   hexToRgb,
   validateInputData,
   datasetColorMaker,
-  getApplicationConfig
+  getApplicationConfig,
+  getArcGISImageMetadata
 } from '@kepler.gl/utils';
 
 import {load} from '@loaders.gl/core';
@@ -33,6 +39,8 @@ import {
   getFieldsFromTile,
   VectorTileMetadata
 } from './tileset/vector-tile-utils';
+import {buildWmsGetCapabilitiesUrl, wmsCapabilitiesToDatasetMetadata} from './tileset/wms-utils';
+import {clearZarrStoreCache, getZarrMetadata} from './tileset/zarr-utils';
 
 // apply a color for each dataset
 // to use as label colors
@@ -71,7 +79,7 @@ export function getNewDatasetColor(datasets: Datasets): RGBColor {
 export function createNewDataEntry(
   {info, data, ...opts}: ProtoDataset,
   datasets: Datasets = {}
-): Datasets | null {
+): TaskDescriptor | null {
   const TableClass = getApplicationConfig().table ?? KeplerTable;
   let dataValidator = validateInputData;
   if (typeof TableClass.getInputDataValidator === 'function') {
@@ -83,22 +91,24 @@ export function createNewDataEntry(
     return null;
   }
 
-  // check if dataset already exists, and update it when loading data by batches incrementally
-  if (info && info.id && datasets[info.id]) {
-    // get keplerTable from datasets
-    const keplerTable = datasets[info.id];
-    // update the data in keplerTable
-    return UPDATE_TABLE_TASK({table: keplerTable, data: validatedData});
+  const previous = info?.id ? datasets[info.id] : undefined;
+  if (previous) {
+    if (!isBlob(opts.metadata?.localPMTilesFile)) {
+      return UPDATE_TABLE_TASK({table: previous, data: validatedData});
+    }
+    // A reselected archive needs a fresh source and schema under the saved layer's dataset ID.
+    info = {...info, label: previous.label};
   }
 
   info = info || {};
-  const color = info.color || getNewDatasetColor(datasets);
+  const color = info.color || previous?.color || getNewDatasetColor(datasets);
 
   return CREATE_TABLE_TASK({
     info,
     color,
     opts,
-    data: data.arrowTable ? {...validatedData, arrowTable: data.arrowTable} : validatedData
+    data: data.arrowTable ? {...validatedData, arrowTable: data.arrowTable} : validatedData,
+    ...(previous ? {previous} : {})
   });
 }
 
@@ -108,6 +118,7 @@ async function updateTable({table, data}) {
 }
 
 type CreateTableProps = {
+  previous?: KeplerTable;
   info: any;
   color: RGBColor;
   opts: {
@@ -117,7 +128,8 @@ type CreateTableProps = {
 };
 
 async function createTable(datasetInfo: CreateTableProps) {
-  const {info, color, opts, data} = datasetInfo;
+  const {info, color, opts} = datasetInfo;
+  const {data} = datasetInfo;
 
   // update metadata for remote tiled datasets
   const refreshedMetadata = await refreshRemoteData(datasetInfo);
@@ -143,6 +155,11 @@ async function createTable(datasetInfo: CreateTableProps) {
     throw error;
   }
 
+  if (datasetInfo.previous) {
+    table.dataRevision = datasetInfo.previous.dataRevision + 1;
+    table.pinnedColumns = datasetInfo.previous.pinnedColumns;
+    table.hiddenColumns = datasetInfo.previous.hiddenColumns;
+  }
   return table;
 }
 const UPDATE_TABLE_TASK = Task.fromPromise(updateTable, 'UPDATE_TABLE_TASK');
@@ -162,6 +179,16 @@ async function refreshRemoteData(datasetInfo: CreateTableProps): Promise<object 
       return await refreshRasterTileMetadata(datasetInfo);
     case DatasetType.WMS_TILE:
       return await refreshWMSMetadata(datasetInfo);
+    case DatasetType.ARCGIS_IMAGE:
+      return await refreshArcGISImageMetadata(datasetInfo);
+    case DatasetType.ZARR:
+      return await refreshZarrMetadata(datasetInfo);
+    case DatasetType.TILE_3D:
+      return null;
+    case DatasetType.BITMAP:
+      return null;
+    case DatasetType.EXTERNALLY_HOSTED:
+      return null;
     default:
       return null;
   }
@@ -225,7 +252,7 @@ async function refreshRasterTileMetadata(datasetInfo: CreateTableProps): Promise
       }
     } else {
       // it's stac raster tiles
-      const response = await fetch(metadataUrl);
+      const response = await fetch(withPublicTitilerCorsCacheKey(metadataUrl));
       if (!response.ok) {
         throw new Error(`Failed Fetch ${metadataUrl}`);
       }
@@ -254,50 +281,52 @@ async function refreshWMSMetadata(datasetInfo: CreateTableProps): Promise<any | 
 
   try {
     const data = await getWMSCapabilities(tilesetDataUrl);
-    return wmsCapabilitiesToDatasetMetadata(data);
+    return wmsCapabilitiesToDatasetMetadata(data, tilesetDataUrl);
   } catch (err) {
     // ignore for now, and use old metadata
   }
   return null;
 }
 
-export async function getWMSCapabilities(wsmUrl: string): Promise<WMSCapabilities> {
-  return (await load(
-    `${wsmUrl}?service=WMS&request=GetCapabilities`,
-    WMSCapabilitiesLoader
-  )) as WMSCapabilities;
-}
+async function refreshArcGISImageMetadata(
+  datasetInfo: CreateTableProps
+): Promise<ArcGISImageDatasetMetadata | null> {
+  const {serviceUrl} = (datasetInfo.opts.metadata as ArcGISImageDatasetMetadata) || {};
 
-export function wmsCapabilitiesToDatasetMetadata(capabilities: WMSCapabilities): any | null {
-  // Flatten layers if they are nested
-  const layers = capabilities.layers.flatMap(layer => {
-    if (layer.layers && layer.layers.length > 0) {
-      return layer.layers;
-    }
-    return layer;
-  });
-
-  let availableLayers: WMSDatasetMetadata['layers'] = [];
-  if (Array.isArray(layers)) {
-    availableLayers = layers.map((layer: any) => {
-      const bb = layer.geographicBoundingBox;
-
-      let boundingBox: number[] | null = null;
-      if (Array.isArray(bb) && Array.isArray(bb[0]) && Array.isArray(bb[1])) {
-        boundingBox = [bb[0][0], bb[0][1], bb[1][0], bb[1][1]];
-      }
-
-      return {
-        name: layer.name,
-        title: layer.title || layer.name,
-        boundingBox,
-        queryable: layer.queryable
-      };
-    });
+  if (typeof serviceUrl !== 'string') {
+    return null;
   }
 
-  return {
-    layers: availableLayers,
-    version: capabilities.version || '1.3.0'
-  };
+  try {
+    return await getArcGISImageMetadata(serviceUrl);
+  } catch (err) {
+    // ignore for now, and use old metadata
+  }
+  return null;
+}
+
+async function refreshZarrMetadata(datasetInfo: CreateTableProps): Promise<any | null> {
+  const {url, variable, variables} = (datasetInfo.opts.metadata as ZarrDatasetMetadata) || {};
+
+  if (typeof url !== 'string') {
+    return null;
+  }
+
+  // Metadata built by the Add Data form is already complete; only re-read the
+  // store when a saved map config carries just the URL.
+  if (Array.isArray(variables) && variables.length > 0) {
+    return null;
+  }
+
+  // URL-only saves have no usable metadata to fall back to. Let failures reach
+  // the dataset-loading task's error handler instead of creating an empty table.
+  clearZarrStoreCache(url);
+  return await getZarrMetadata(url, {variable});
+}
+
+export async function getWMSCapabilities(wsmUrl: string): Promise<WMSCapabilities> {
+  const capabilitiesUrl = buildWmsGetCapabilitiesUrl(wsmUrl) || wsmUrl;
+  return (await load(capabilitiesUrl, WMSCapabilitiesLoader, {
+    wms: {includeRawJSON: true}
+  })) as WMSCapabilities;
 }

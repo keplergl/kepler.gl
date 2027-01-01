@@ -1,11 +1,31 @@
 {
   "name": "@kepler.gl/duckdb",
   "author": "Shan He <heshan0131@gmail.com>",
-  "version": "3.2.3",
+  "version": "3.3.0-alpha.54",
   "description": "DuckDB plugin for Kepler.gl",
   "license": "MIT",
-  "main": "dist/index.js",
+  "main": "dist/cjs/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js",
+      "default": "./dist/cjs/index.js"
+    },
+    "./components": {
+      "types": "./dist/components/index.d.ts",
+      "import": "./dist/esm/components/index.js",
+      "require": "./dist/cjs/components/index.js",
+      "default": "./dist/cjs/components/index.js"
+    },
+    "./table": {
+      "types": "./dist/table/index.d.ts",
+      "import": "./dist/esm/table/index.js",
+      "require": "./dist/cjs/table/index.js",
+      "default": "./dist/cjs/table/index.js"
+    }
+  },
   "keywords": [
     "duckdb"
   ],
@@ -14,27 +34,26 @@
     "url": "https://github.com/keplergl/kepler.gl.git"
   },
   "scripts": {
-    "build": "rm -fr dist && babel src --out-dir dist --source-maps inline --extensions '.ts,.tsx,.js,.jsx' --ignore '**/*.d.ts'",
-    "build:umd": "NODE_OPTIONS=--openssl-legacy-provider webpack --config ./webpack/umd.js --progress --env.prod",
+    "build": "rm -fr dist && babel src --out-dir dist/cjs --source-maps true --extensions '.ts,.tsx,.js,.jsx' --ignore '**/*.d.ts,**/*.spec.ts,**/*.spec.tsx,**/*.spec.js,**/*.spec.jsx,**/*.test.ts,**/*.test.tsx,**/*.test.js,**/*.test.jsx' && BABEL_ENV=esm babel src --out-dir dist/esm --source-maps true --extensions '.ts,.tsx,.js,.jsx' --ignore '**/*.d.ts,**/*.spec.ts,**/*.spec.tsx,**/*.spec.js,**/*.spec.jsx,**/*.test.ts,**/*.test.tsx,**/*.test.js,**/*.test.jsx'",
     "build:types": "tsc --project ./tsconfig.production.json",
     "prepublishOnly": "babel-node ../../scripts/license-header/bin --license ../../FILE-HEADER && yarn build && yarn build:types",
-    "stab": "mkdir -p dist && touch dist/index.js"
+    "stab": "mkdir -p dist/cjs/components dist/cjs/table dist/esm/components dist/esm/table && echo \"'use strict'; Object.assign(module.exports, require('../../src'));\" > dist/cjs/index.js && echo \"export * from '../../src';\" > dist/esm/index.js && echo \"'use strict'; Object.assign(module.exports, require('../../../src/components'));\" > dist/cjs/components/index.js && echo \"export * from '../../../src/components';\" > dist/esm/components/index.js && echo \"'use strict'; Object.assign(module.exports, require('../../../src/table'));\" > dist/cjs/table/index.js && echo \"export * from '../../../src/table';\" > dist/esm/table/index.js"
   },
   "files": [
-    "dist",
-    "umd"
+    "dist"
   ],
   "dependencies": {
-    "@duckdb/duckdb-wasm": "^1.28.0",
-    "@kepler.gl/common-utils": "3.2.3",
-    "@kepler.gl/constants": "3.2.3",
-    "@kepler.gl/processors": "3.2.3",
-    "@kepler.gl/table": "3.2.3",
-    "@kepler.gl/types": "3.2.3",
-    "@kepler.gl/utils": "3.2.3",
-    "@monaco-editor/react": "^4.6.0",
+    "@duckdb/duckdb-wasm": "^1.32.0",
+    "@kepler.gl/common-utils": "3.3.0-alpha.54",
+    "@kepler.gl/constants": "3.3.0-alpha.54",
+    "@kepler.gl/processors": "3.3.0-alpha.54",
+    "@kepler.gl/table": "3.3.0-alpha.54",
+    "@kepler.gl/types": "3.3.0-alpha.54",
+    "@kepler.gl/utils": "3.3.0-alpha.54",
+    "@monaco-editor/react": "^4.7.0",
     "@radix-ui/react-collapsible": "^1.1.0",
     "apache-arrow": ">=15.0.0",
+    "es-toolkit": "^1.39.10",
     "monaco-editor": "^0.52.0",
     "react-resizable-panels": "^2.1.7"
   },
@@ -45,14 +64,16 @@
   "maintainers": [
     "Shan He <heshan0131@gmail.com>",
     "Igor Dykhta <dikhta.igor@gmail.com>",
-    "Ilya Boyandin <ilya@boyandin.me>"
+    "Ilya Boyandin <ilya@boyandin.me>",
+    "Xun Li <lixun910@gmail.com>"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "volta": {
-    "node": "18.18.2",
+    "node": "24.21.0",
     "yarn": "4.4.0"
   },
-  "packageManager": "yarn@4.4.0"
+  "packageManager": "yarn@4.4.0",
+  "module": "dist/esm/index.js"
 }

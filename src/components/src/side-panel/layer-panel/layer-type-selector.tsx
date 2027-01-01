@@ -19,6 +19,8 @@ type Option = {
 
 export type LayerTypeSelectorProps = {
   selected: string | null;
+  /** Display an existing layer even when its type is unavailable in the menu. */
+  selectedOption?: LayerTypeOption;
   onSelect: (
     items:
       | readonly (string | number | boolean | object)[]
@@ -37,6 +39,18 @@ export type LayerTypeSelectorProps = {
 const StyledLayerTypeSelector = styled.div`
   .item-selector .item-selector__dropdown {
     padding: 4px 10px 4px 10px;
+    height: auto;
+    min-height: ${props => props.theme.inputBoxHeight};
+  }
+
+  .item-selector__dropdown__value .layer-type-selector__item__icon {
+    flex-shrink: 0;
+  }
+
+  .item-selector__dropdown__value .layer-type-selector__item__label {
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 `;
 
@@ -51,13 +65,14 @@ function LayerTypeSelectorFactory(
 ) {
   const LayerTypeSelector: React.FC<LayerTypeSelectorProps> = ({
     selected,
+    selectedOption,
     options,
     onSelect,
     disabled
   }) => {
     const selectedItems = useMemo(
-      () => options.find(op => op.id === selected),
-      [options, selected]
+      () => options.find(op => op.id === selected) || selectedOption,
+      [options, selected, selectedOption]
     );
 
     return (
@@ -69,6 +84,7 @@ function LayerTypeSelectorFactory(
             multiSelect={false}
             disabled={disabled}
             placeholder="placeholder.selectType"
+            deferOnChange
             onChange={onSelect}
             getOptionValue={getOptionValue}
             filterOption="label"

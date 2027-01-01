@@ -63,6 +63,29 @@ describe('LoadStorageMap', () => {
     expect(getByTestId(dataTestIds.providerSelect)).toBeInTheDocument();
   });
 
+  test('offers providers that store or share maps, but not ones that only publish pages', () => {
+    const provider = (name, hasPrivateStorage, hasSharingUrl) => ({
+      name,
+      getUser: () => new Promise(jest.fn()), // stays loading
+      hasPrivateStorage: () => hasPrivateStorage,
+      hasSharingUrl: () => hasSharingUrl
+    });
+    useCloudListProvider.mockImplementation(() => ({
+      provider: null,
+      setProvider: jest.fn(),
+      cloudProviders: [
+        provider('storage', true, false),
+        provider('sharing', false, true),
+        provider('publishing', false, false)
+      ]
+    }));
+
+    const {getByText, queryByText} = renderWithTheme(<LoadStorageMap {...DEFAULT_PROPS} />);
+    expect(getByText('storage')).toBeInTheDocument();
+    expect(getByText('sharing')).toBeInTheDocument();
+    expect(queryByText('publishing')).not.toBeInTheDocument();
+  });
+
   test('renders empty map list because fetchmaps return empty array', async () => {
     useCloudListProvider.mockImplementation(() => ({
       provider: DEFAULT_PROVIDER,

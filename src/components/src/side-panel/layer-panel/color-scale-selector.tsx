@@ -56,7 +56,7 @@ export type ColorScaleSelectorProps = {
   searchable: boolean;
   displayOption: string;
   getOptionValue: string;
-  aggregatedBins?: AggregatedBin[];
+  aggregatedBins?: Record<number, AggregatedBin>;
   channelKey: string;
 };
 
@@ -119,7 +119,14 @@ function ColorScaleSelectorFactory(
       <DropdownList {...props} />
       <DropdownPropContext.Consumer>
         {(context: any) => (
-          <DropdownBottom>
+          <DropdownBottom
+            onKeyDown={event => {
+              // Keep Tab navigation within the editor from selecting a scale in the typeahead.
+              if (event.key === 'Tab') {
+                event.stopPropagation();
+              }
+            }}
+          >
             <ColorBreaksPanel {...context} />
           </DropdownBottom>
         )}
@@ -334,6 +341,8 @@ function ColorScaleSelectorFactory(
           colorField: field,
           dataset,
           colorUIConfig,
+          range,
+          scaleType,
           colorBreaks,
           isCustomBreaks,
           allBins,

@@ -357,6 +357,8 @@ export const mapControlTop = 52;
 
 // Plot
 export const rangeBrushBgd = '#3A414C';
+// Recessed plot surface. Kept darker than the widget so the range brush wash stays visible.
+export const rangePlotBgd = '#242730';
 export const histogramFillInRange = activeColor;
 export const histogramFillOutRange = sliderBarColor;
 export const histogramOverlayColor = '#999999';
@@ -386,7 +388,7 @@ export const notificationPanelItemWidth = notificationPanelWidth - 60;
 export const notificationPanelItemHeight = 60;
 
 // Data Table
-const headerRowHeight = 70;
+const headerRowHeight = 40;
 const headerStatsControlHeight = 32;
 const headerRowWStatsHeight = 364;
 const rowHeight = 32;
@@ -461,8 +463,6 @@ export const breakPoints = {
   palm: 588,
   desk: 768
 };
-
-export const aiAssistantPanelWidth = 415;
 
 // effect manager
 export const effectConfiguratorMargin = '18px 0 18px 0';
@@ -1093,35 +1093,25 @@ const scrollBar = css`
 export const modalScrollBar = css`
   &::-webkit-scrollbar {
     width: 14px;
-    height: 16px;
+    height: 14px;
   }
 
   &::-webkit-scrollbar-track {
     background: white;
   }
-  &::-webkit-scrollbar-track:horizontal {
-    background: ${props => props.theme.textColorHl};
-  }
+
   &::-webkit-scrollbar-thumb {
     background: ${props => props.theme.scrollbarThumbColorLT};
     border: 4px solid white;
+    border-radius: 7px;
   }
 
   &::-webkit-scrollbar-corner {
-    background: ${props => props.theme.textColorHl};
+    background: white;
   }
 
   &::-webkit-scrollbar-thumb:hover {
     background: ${props => props.theme.scrollbarThumbColorHoverLT};
-  }
-
-  &::-webkit-scrollbar-thumb:vertical {
-    border-radius: 7px;
-  }
-
-  &::-webkit-scrollbar-thumb:horizontal {
-    border-radius: 9px;
-    border: 4px solid ${props => props.theme.textColorHl};
   }
 `;
 
@@ -1491,6 +1481,7 @@ export const theme = {
 
   // Plot
   rangeBrushBgd,
+  rangePlotBgd,
   histogramFillInRange,
   histogramFillOutRange,
   histogramOverlayColor,
@@ -1580,9 +1571,6 @@ export const theme = {
 
   // COLORS
   BLUE2: 'rgba(85, 88, 219, 0.2)',
-
-  // AI Assistant Panel
-  aiAssistantPanelWidth,
 
   // Effect panel
   effectPanelWidth,
@@ -1691,6 +1679,7 @@ export const themeLT = {
   linkBtnActColor: textColorLT,
 
   rangeBrushBgd: '#D3D8E0',
+  rangePlotBgd: '#FFFFFF',
   histogramFillInRange: activeColorLT,
   histogramFillOutRange: '#A0A7B4',
   axisFontColor: textColorLT
@@ -1765,6 +1754,7 @@ export const themeBS = {
   histogramFillInRange: '#000000',
   histogramFillOutRange: '#E2E2E2',
   rangeBrushBgd: '#E2E2E2',
+  rangePlotBgd: '#FFFFFF',
   sliderBarBgd: '#E2E2E2',
   sliderHandleColor: '#FFFFFF',
   sliderInactiveBorderColor: '#FFFFFF',

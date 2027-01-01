@@ -11,7 +11,7 @@
     "noImplicitAny": false,
     "noImplicitReturns": true,
     "noImplicitThis": true,
-    "noUnusedLocals": false, //TODO needs to be removed once all isolations are ready
+    "noUnusedLocals": true,
     "outDir": "dist",
     "sourceMap": true,
     "strictNullChecks": true,
@@ -24,5 +24,6 @@
     "isolatedModules": true,
     "baseUrl": "./src"
   },
-  "include": ["src"]
+  "include": ["src", "../deckgl-types.d.ts", "../styles/src/styled.d.ts"],
+  "exclude": ["**/*.spec.*", "**/*.test.*"]
 }

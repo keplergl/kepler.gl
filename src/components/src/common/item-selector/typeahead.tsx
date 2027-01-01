@@ -2,7 +2,6 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {Component, createRef, ElementType, KeyboardEventHandler} from 'react';
-import {polyfill} from 'react-lifecycles-compat';
 import fuzzy from 'fuzzy';
 import classNames from 'classnames';
 import styled, {IStyledComponent} from 'styled-components';
@@ -24,7 +23,7 @@ const DEFAULT_CLASS = 'typeahead';
 
 export type TypeaheadWrapperProps = BaseComponentProps & {
   light?: boolean;
-  ref: React.RefObject<HTMLDivElement>;
+  ref: React.RefObject<HTMLDivElement | null>;
 };
 
 const TypeaheadWrapper: IStyledComponent<'web', TypeaheadWrapperProps> = styled.div.withConfig({
@@ -52,7 +51,7 @@ export type TypeaheadInputProps = BaseComponentProps & {
   value?: string;
   type: string;
   disabled?: boolean;
-  ref: React.RefObject<HTMLDivElement>;
+  ref: React.RefObject<HTMLInputElement | null>;
   placeholder?: string | undefined;
 };
 
@@ -148,9 +147,10 @@ interface TypeaheadProps {
   onKeyUp?: KeyboardEventHandler<HTMLDivElement>;
   onFocus?: (event: React.FocusEvent<HTMLDivElement>) => void;
   onBlur?: (event: React.FocusEvent<HTMLInputElement>) => void;
-  filterOption?: string | ((o: Option, s: string) => boolean);
-  searchOptions?: (o: Option, s: string) => boolean;
-  displayOption?: string | ((o: Option) => string);
+  filterOption?: string | ((query: string, option: Option) => boolean);
+  searchOptions?: (query: string, options: ReadonlyArray<Option>) => ReadonlyArray<Option>;
+  /** Renders a dropdown option. Input and search accessors continue to use text. */
+  displayOption?: string | ((o: any) => React.ReactNode);
   inputDisplayOption?: string | ((o: Option) => string);
   formInputOption?: string | ((o: Option) => string);
   defaultClassNames?: boolean;
@@ -272,8 +272,8 @@ class Typeahead extends Component<TypeaheadProps, TypeaheadState> {
     }
   }
 
-  root = createRef<HTMLDivElement>();
-  entry = createRef<HTMLInputElement>();
+  root = createRef<HTMLDivElement | null>();
+  entry = createRef<HTMLInputElement | null>();
 
   focus = () => {
     if (this.entry.current) {
@@ -365,7 +365,12 @@ class Typeahead extends Component<TypeaheadProps, TypeaheadState> {
   };
 
   _onEnter = event => {
-    const selection = this.getSelection();
+    // With nothing highlighted, a typed filter picks its first result, like Tab does
+    const hasTypedFilter = this.props.searchable && Boolean(this.state.entryValue?.trim());
+    const selection =
+      this.getSelection() ??
+      this._getCustomValue() ??
+      (hasTypedFilter ? this.state.searchResults[0] : null);
     if (!selection) {
       this.props.onKeyDown?.(event);
     }
@@ -545,7 +550,5 @@ class Typeahead extends Component<TypeaheadProps, TypeaheadState> {
     );
   }
 }
-
-polyfill(Typeahead);
 
 export default Typeahead;

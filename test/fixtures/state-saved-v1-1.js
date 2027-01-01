@@ -664,7 +664,8 @@ export const savedStateV1 = {
                 stroked: true,
                 filled: true,
                 enable3d: true,
-                wireframe: false
+                wireframe: false,
+                allowHover: true
               }
             },
             visualChannels: {
@@ -713,7 +714,8 @@ export const savedStateV1 = {
                 stroked: true,
                 filled: false,
                 enable3d: false,
-                wireframe: false
+                wireframe: false,
+                allowHover: true
               }
             },
             visualChannels: {
@@ -916,6 +918,12 @@ mergedLayer0.config = {
   },
   heightScale: 'linear',
   heightDomain: [211.9244058, 858.5168842],
+  elevationOffsetField: null,
+  elevationOffsetScale: 'linear',
+  elevationOffsetDomain: [0, 1],
+  fillPatternField: null,
+  fillPatternScale: 'ordinal',
+  fillPatternDomain: [0, 1],
   radiusField: null,
   radiusScale: 'linear',
   radiusDomain: [0, 1],
@@ -967,12 +975,38 @@ mergedLayer0.config = {
     heightRange: [0, 500],
     elevationScale: 18,
     fixedHeight: false,
+    invertHeight: false,
+    elevationOffset: 0,
+    elevationOffsetRange: [0, 500],
+    fixedElevation: true,
+    sizeUnits: 'auto',
     stroked: true,
     filled: true,
     strokeColor: [181, 18, 65],
     strokeOpacity: 0.8,
+    dashedLines: false,
+    dashLength: 3,
+    gapLength: 2,
+    fillPattern: 'solid',
+    fillPatternSpacing: 6,
+    fillPatternThickness: 2,
+    fillPatternAngle: 0,
+    fillPatternBackground: false,
+    fillPatternRange: {
+      patterns: [
+        'diagonal',
+        'backDiagonal',
+        'crossHatch',
+        'horizontal',
+        'vertical',
+        'grid',
+        'dots'
+      ],
+      patternMap: null
+    },
     enable3d: true,
-    wireframe: false
+    wireframe: false,
+    allowHover: true
   },
   animation: {enabled: false}
 };
@@ -2732,6 +2766,12 @@ mergedLayer1.config = {
   heightField: null,
   heightScale: 'linear',
   heightDomain: [0, 1],
+  elevationOffsetField: null,
+  elevationOffsetScale: 'linear',
+  elevationOffsetDomain: [0, 1],
+  fillPatternField: null,
+  fillPatternScale: 'ordinal',
+  fillPatternDomain: [0, 1],
   radiusField: null,
   radiusScale: 'linear',
   radiusDomain: [0, 1],
@@ -2761,12 +2801,38 @@ mergedLayer1.config = {
     heightRange: [0, 500],
     elevationScale: 5,
     fixedHeight: false,
+    invertHeight: false,
+    elevationOffset: 0,
+    elevationOffsetRange: [0, 500],
+    fixedElevation: true,
+    sizeUnits: 'auto',
     stroked: true,
     filled: false,
     enable3d: false,
     wireframe: false,
     strokeColor: [221, 178, 124],
-    strokeOpacity: 0.8
+    strokeOpacity: 0.8,
+    dashedLines: false,
+    dashLength: 3,
+    gapLength: 2,
+    fillPattern: 'solid',
+    fillPatternSpacing: 6,
+    fillPatternThickness: 2,
+    fillPatternAngle: 0,
+    fillPatternBackground: false,
+    fillPatternRange: {
+      patterns: [
+        'diagonal',
+        'backDiagonal',
+        'crossHatch',
+        'horizontal',
+        'vertical',
+        'grid',
+        'dots'
+      ],
+      patternMap: null
+    },
+    allowHover: true
   },
   animation: {enabled: false}
 };
@@ -2789,6 +2855,7 @@ export const mergedInteraction = {
     ...defaultInteractionConfig.tooltip,
     enabled: false,
     config: {
+      timezone: null,
       compareMode: false,
       compareType: 'absolute',
       fieldsToShow: {

@@ -4,7 +4,17 @@
 import React, {HTMLAttributes, PropsWithChildren} from 'react';
 import {MapStyle} from '@kepler.gl/reducers';
 import {Layer, LayerClassesType} from '@kepler.gl/layers';
-import {Filter, InteractionConfig, UiState} from '@kepler.gl/types';
+import {
+  Annotation,
+  DatasetAttribution,
+  CameraBookmark,
+  CameraTour,
+  Filter,
+  InteractionConfig,
+  MapState,
+  UiState,
+  LayerOrder
+} from '@kepler.gl/types';
 
 import {
   MapStyleActions,
@@ -12,7 +22,7 @@ import {
   MapStateActions,
   UIStateActions
 } from '@kepler.gl/actions';
-import {Datasets} from '@kepler.gl/table';
+import {CentroidsOp, Datasets, GroupByOp, JoinOp, SuitabilityOp} from '@kepler.gl/table';
 
 export type BaseComponentProps = PropsWithChildren<HTMLAttributes<unknown>>;
 
@@ -20,7 +30,7 @@ export type SidePanelItem = {
   id: string;
   label: string;
   iconComponent: React.ComponentType<any>;
-  component: React.ComponentType<any>;
+  component?: React.ComponentType<any>;
 };
 
 export type SidePanelProps = {
@@ -31,12 +41,21 @@ export type SidePanelProps = {
   layerBlending: string;
   overlayBlending?: string;
   layers: Layer[];
+  annotations?: Annotation[];
+  additionalAttributions?: DatasetAttribution[];
+  cameraBookmarks?: CameraBookmark[];
+  cameraTour?: CameraTour | null;
   layerClasses: LayerClassesType;
-  layerOrder: string[];
+  layerOrder: LayerOrder;
   mapStyle: MapStyle;
+  mapState?: MapState;
   mapInfo: {title?: string; description?: string};
   width: number;
   datasets: Datasets;
+  groupBys?: GroupByOp[];
+  suitabilities?: SuitabilityOp[];
+  centroids?: CentroidsOp[];
+  joins?: JoinOp[];
   uiStateActions: typeof UIStateActions;
   visStateActions: typeof VisStateActions;
   mapStateActions: typeof MapStateActions;

@@ -3,7 +3,7 @@
 
 // @ts-nocheck
 
-import cloneDeep from 'lodash/cloneDeep';
+import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import {colorPaletteToColorRange} from '@kepler.gl/constants';
 import {
   getInitialInputStyle,
@@ -139,7 +139,17 @@ export function mockStateWithFileUpload() {
     );
   });
 
-  return updatedState;
+  // Saved-map fixtures deliberately use a uniform GeoJSON fill, independent of defaults.
+  return applyActions(keplerGlReducer, updatedState, [
+    {
+      action: VisStateActions.layerVisualChannelConfigChange,
+      payload: [
+        updatedState.visState.layers.find(layer => layer.type === 'geojson'),
+        {colorField: null},
+        'color'
+      ]
+    }
+  ]);
 }
 
 function mockStateWithLayerCustomColorBreaksLegends() {
@@ -794,6 +804,17 @@ function mockStateWithLayerStyling() {
   return prepareState;
 }
 
+// Schema stores the label field as {name, type}. New hexagon layers label point counts.
+const SAVED_AGGREGATION_COUNT_TEXT_LABEL = {
+  ...DEFAULT_TEXT_LABEL,
+  field: {name: 'pointCount', type: 'integer'},
+  anchor: 'middle',
+  alignment: 'center',
+  collisionEnabled: true,
+  outlineWidth: 1,
+  outlineColor: [0, 0, 0, 255]
+};
+
 // saved hexagon layer
 export const expectedSavedLayer0 = {
   id: 'hexagon-2',
@@ -803,6 +824,7 @@ export const expectedSavedLayer0 = {
     label: DEFAULT_LAYER_LABEL,
     highlightColor: DEFAULT_HIGHLIGHT_COLOR,
     color: [2, 2, 2],
+    columnMode: 'points',
     columns: {
       lat: 'gps_data.lat',
       lng: 'gps_data.lng'
@@ -823,9 +845,10 @@ export const expectedSavedLayer0 = {
       fixedHeight: false,
       colorAggregation: 'count',
       sizeAggregation: 'count',
-      enable3d: false
+      enable3d: false,
+      zeroCountHeight: false
     },
-    textLabel: [DEFAULT_TEXT_LABEL]
+    textLabel: [SAVED_AGGREGATION_COUNT_TEXT_LABEL]
   },
   visualChannels: {
     colorField: null,
@@ -843,6 +866,7 @@ export const expectedLoadedLayer0 = {
     label: DEFAULT_LAYER_LABEL,
     highlightColor: DEFAULT_HIGHLIGHT_COLOR,
     color: [2, 2, 2],
+    columnMode: 'points',
     columns: {
       lat: 'gps_data.lat',
       lng: 'gps_data.lng'
@@ -864,13 +888,14 @@ export const expectedLoadedLayer0 = {
       // LAYER_VIS_CONFIGS.aggregation.defaultValue is AGGREGATION_TYPES.average,
       colorAggregation: 'count',
       sizeAggregation: 'count',
-      enable3d: false
+      enable3d: false,
+      zeroCountHeight: false
     },
     colorField: null,
     colorScale: 'quantile',
     sizeField: null,
     sizeScale: 'linear',
-    textLabel: [DEFAULT_TEXT_LABEL]
+    textLabel: [SAVED_AGGREGATION_COUNT_TEXT_LABEL]
   }
 };
 
@@ -921,7 +946,20 @@ export const expectedSavedLayer1 = {
       radiusRange: [0, 50],
       allowHover: true,
       showNeighborOnHover: false,
-      showHighlightColor: true
+      showHighlightColor: true,
+      drawOrderEnabled: false,
+      sizeUnits: 'auto',
+      drawOrderField: '',
+      glowEnabled: false,
+      glowExtent: 2,
+      glowStrength: 0.5,
+      pulseEnabled: false,
+      pulseMode: 'pulse',
+      pulseSpeed: 1,
+      pulseExpansion: 2,
+      pulseTrigger: 'continuous',
+      pulseTimeField: '',
+      pulseDurationMs: 1000
     }
   },
   visualChannels: {
@@ -966,7 +1004,20 @@ export const expectedLoadedLayer1 = {
       radiusRange: [0, 50],
       allowHover: true,
       showNeighborOnHover: false,
-      showHighlightColor: true
+      showHighlightColor: true,
+      drawOrderEnabled: false,
+      sizeUnits: 'auto',
+      drawOrderField: '',
+      glowEnabled: false,
+      glowExtent: 2,
+      glowStrength: 0.5,
+      pulseEnabled: false,
+      pulseMode: 'pulse',
+      pulseSpeed: 1,
+      pulseExpansion: 2,
+      pulseTrigger: 'continuous',
+      pulseTimeField: '',
+      pulseDurationMs: 1000
     },
     colorField: {
       name: 'gps_data.types',
@@ -1014,13 +1065,39 @@ export const expectedSavedLayer2 = {
       sizeRange: [0, 10],
       radiusRange: [0, 50],
       heightRange: [0, 500],
-      elevationScale: 5,
+      elevationScale: 1,
       fixedHeight: false,
+      invertHeight: false,
+      elevationOffset: 0,
+      elevationOffsetRange: [0, 500],
+      fixedElevation: true,
+      sizeUnits: 'auto',
       stroked: true,
       filled: true,
       enable3d: false,
       wireframe: false,
-      strokeOpacity: 0.8
+      strokeOpacity: 0.8,
+      dashedLines: false,
+      dashLength: 3,
+      gapLength: 2,
+      fillPattern: 'solid',
+      fillPatternSpacing: 6,
+      fillPatternThickness: 2,
+      fillPatternAngle: 0,
+      fillPatternBackground: false,
+      fillPatternRange: {
+        patterns: [
+          'diagonal',
+          'backDiagonal',
+          'crossHatch',
+          'horizontal',
+          'vertical',
+          'grid',
+          'dots'
+        ],
+        patternMap: null
+      },
+      allowHover: true
     },
     textLabel: [DEFAULT_TEXT_LABEL]
   },
@@ -1033,6 +1110,10 @@ export const expectedSavedLayer2 = {
     sizeScale: 'linear',
     heightField: null,
     heightScale: 'linear',
+    elevationOffsetField: null,
+    elevationOffsetScale: 'linear',
+    fillPatternField: null,
+    fillPatternScale: 'ordinal',
     radiusField: null,
     radiusScale: 'linear'
   }
@@ -1059,16 +1140,42 @@ export const expectedLoadedLayer2 = {
       strokeColorRange: DEFAULT_COLOR_RANGE,
       strokeColor: [11, 11, 11],
       strokeOpacity: 0.8,
+      dashedLines: false,
+      dashLength: 3,
+      gapLength: 2,
+      fillPattern: 'solid',
+      fillPatternSpacing: 6,
+      fillPatternThickness: 2,
+      fillPatternAngle: 0,
+      fillPatternBackground: false,
+      fillPatternRange: {
+        patterns: [
+          'diagonal',
+          'backDiagonal',
+          'crossHatch',
+          'horizontal',
+          'vertical',
+          'grid',
+          'dots'
+        ],
+        patternMap: null
+      },
       radius: 10,
       sizeRange: [0, 10],
       radiusRange: [0, 50],
       heightRange: [0, 500],
-      elevationScale: 5,
+      elevationScale: 1,
       fixedHeight: false,
+      invertHeight: false,
+      elevationOffset: 0,
+      elevationOffsetRange: [0, 500],
+      fixedElevation: true,
+      sizeUnits: 'auto',
       stroked: true,
       filled: true,
       enable3d: false,
-      wireframe: false
+      wireframe: false,
+      allowHover: true
     },
     colorField: null,
     colorScale: 'quantile',
@@ -1078,6 +1185,10 @@ export const expectedLoadedLayer2 = {
     sizeScale: 'linear',
     heightField: null,
     heightScale: 'linear',
+    elevationOffsetField: null,
+    elevationOffsetScale: 'linear',
+    fillPatternField: null,
+    fillPatternScale: 'ordinal',
     radiusField: null,
     radiusScale: 'linear',
     textLabel: [DEFAULT_TEXT_LABEL]
@@ -1126,16 +1237,39 @@ export const expectedSavedTripLayer = {
       colorRange: DEFAULT_COLOR_RANGE,
       trailLength: 180,
       fadeTrail: true,
+      useShortestPath: false,
       billboard: false,
-      sizeRange: [0, 10]
+      sizeRange: [0, 10],
+      sizeScale: 1,
+      scenegraph: null,
+      scenegraphEnabled: false,
+      scenegraphColorEnabled: false,
+      scenegraphUseTrailColor: false,
+      scenegraphColor: null,
+      scenegraphCustomModelUrl: '',
+      adjustRoll: 0,
+      adjustPitch: 0,
+      adjustYaw: 0,
+      invertRoll: false,
+      invertPitch: false,
+      invertYaw: false,
+      fixedRoll: true,
+      fixedPitch: true,
+      fixedYaw: true
     },
-    textLabel: [DEFAULT_TEXT_LABEL]
+    textLabel: [{...DEFAULT_TEXT_LABEL, backgroundColor: null}]
   },
   visualChannels: {
     colorField: null,
     colorScale: 'quantile',
     sizeField: null,
-    sizeScale: 'linear'
+    sizeScale: 'linear',
+    rollField: null,
+    rollScale: 'linear',
+    pitchField: null,
+    pitchScale: 'linear',
+    yawField: null,
+    yawScale: 'linear'
   }
 };
 

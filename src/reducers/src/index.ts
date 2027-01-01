@@ -17,6 +17,8 @@ export {
   mapStyleLens
 } from './core';
 
+export {canApplyLayerEdit, groupLayerEdit} from './layer-edit-history';
+
 // Each individual reducer
 export {default as visStateReducer} from './vis-state';
 export {default as mapStateReducer} from './map-state';

@@ -3,6 +3,26 @@
 
 import {HexColor, RGBColor, RGBAColor} from './types';
 
+/** Visual properties that a layer allows the animation player to override. */
+export type LayerAnimatableProp =
+  | {
+      name: string;
+      label: string;
+      type?: 'number';
+      range: [number, number];
+      step: number;
+    }
+  | {name: string; label: string; type: 'color'}
+  | {name: string; label: string; type: 'toggle'};
+
+/** Endpoint values are validated against the property's supported range at playback time. */
+export type LayerPropertyTransition = {
+  id: string;
+  startTimeMs: number;
+  endTimeMs: number;
+  easing: 'linear' | 'easeInOut';
+} & ({startValue: number; endValue: number} | {startValue: RGBColor; endValue: RGBColor});
+
 export type LayerBaseConfig = {
   dataId: string;
   label: string;
@@ -13,6 +33,11 @@ export type LayerBaseConfig = {
   isConfigActive: boolean;
   highlightColor: RGBColor | RGBAColor;
   hidden: boolean;
+  /** Omit from the map legend when false. Missing or true keeps the layer in the legend. */
+  isIncludedInLegend?: boolean;
+  propertyTransitions?: Record<string, LayerPropertyTransition[]>;
+  /** Ordered tooltip field names. Omit to use the dataset's tooltip settings. */
+  tooltipFields?: string[];
 
   visConfig: LayerVisConfig;
   textLabel: LayerTextLabel[];
@@ -24,15 +49,22 @@ export type LayerBaseConfig = {
   animation: {
     enabled: boolean;
     domain?: [number, number] | null;
+    /** Discrete instants the layer can render, for layers without continuous time. */
+    timeSteps?: number[] | null;
+    startTime?: number | null;
+    duration?: number | null;
   };
 
   // for aggregate layer, aggregatedBins is returned for custom color scale
-  aggregatedBins?: AggregatedBin[];
+  aggregatedBins?: Record<number, AggregatedBin>;
 
   columnMode?: string;
   heightField?: VisualChannelField;
   heightDomain?: VisualChannelDomain;
   heightScale?: string;
+  elevationOffsetField?: VisualChannelField;
+  elevationOffsetDomain?: VisualChannelDomain;
+  elevationOffsetScale?: string;
 };
 
 /**
@@ -62,11 +94,23 @@ export type EnhancedFieldPair = {
   pair: FieldPair['pair'];
 };
 
+export type ColumnGroup = {
+  key: string;
+  label: string;
+  /** Column keys shown when this group is active (mutually exclusive with other groups). */
+  columns: string[];
+};
+
 export type SupportedColumnMode = {
   key: string;
   label: string;
   requiredColumns: string[];
   optionalColumns?: string[];
+  /**
+   * Optional mutually exclusive column sets rendered as tabs
+   * (e.g. Lat/Lng vs GeoJSON position source).
+   */
+  columnGroups?: ColumnGroup[];
   hasHelp?: boolean;
   verifyField?: (field: Field) => boolean;
 };
@@ -90,6 +134,11 @@ export type LayerHeightConfig = {
   heightDomain: VisualChannelDomain;
   heightScale: VisualChannelScale;
 };
+export type LayerElevationOffsetConfig = {
+  elevationOffsetField: VisualChannelField;
+  elevationOffsetDomain: VisualChannelDomain;
+  elevationOffsetScale: VisualChannelScale;
+};
 export type LayerStrokeColorConfig = {
   strokeColorField: VisualChannelField;
   strokeColorDomain: VisualChannelDomain;
@@ -107,6 +156,8 @@ export type LayerRadiusConfig = {
 };
 export type LayerWeightConfig = {
   weightField: VisualChannelField;
+  weightDomain?: VisualChannelDomain;
+  weightScale?: VisualChannelScale;
 };
 
 export type IndexBy = {
@@ -134,6 +185,8 @@ export type Field = {
   displayFormat?: string;
   isLoadingStats?: boolean;
   indexBy?: IndexBy;
+  /** Set when the user chose the type before adding the file. */
+  typeOverride?: {invalidCount: number};
 };
 
 export type FieldPair = {
@@ -147,6 +200,10 @@ export type FieldPair = {
       fieldIdx: number;
       value: string;
     };
+    radius?: {
+      fieldIdx: number;
+      value: string;
+    };
     altitude?: {
       fieldIdx: number;
       value: string;
@@ -157,17 +214,30 @@ export type FieldPair = {
 
 export type SizeRange = [number, number];
 
+/** One of the fields in a label that shows several. */
+export type LayerTextLabelEntry = {
+  field: Field;
+  /** Used when the field has no display format of its own. */
+  format?: string | null;
+};
+
 export type LayerTextLabel = {
-  field: Field | null;
+  /** A single field, or a list of fields drawn together, one per line. */
+  field: Field | LayerTextLabelEntry[] | null;
+  /** Point labels: name of an optional numeric field containing rotation in degrees. */
+  angleField?: string | null;
   color: RGBColor;
   background: boolean;
   size: number;
+  weight: number;
   offset: [number, number];
   anchor: string;
   alignment: string;
   outlineWidth: number;
   outlineColor: RGBAColor;
-  backgroundColor: RGBAColor;
+  backgroundColor: RGBAColor | null;
+  /** Hide labels that overlap other labels of the same field (GPU collision filter). */
+  collisionEnabled?: boolean;
 };
 
 export type ColorRangeConfig = {
@@ -180,6 +250,35 @@ export type ColorRangeConfig = {
 };
 
 export type ColorMap = [string[] | number[] | string | number | null, HexColor][];
+
+/** Field values, or the values of one class, mapped to a fill pattern type. */
+export type PatternMap = [(string | number)[], string][];
+
+/** Range of a pattern visual channel: one pattern per class or value. */
+export type PatternRange = {
+  /** Patterns used in turn by the automatic scales (ordinal, quantize, quantile). */
+  patterns: string[];
+  /** Explicit value-to-pattern assignment, used by the customOrdinal scale. */
+  patternMap?: PatternMap | null;
+};
+
+/** 3D model shown for some of a field's values. */
+export type ScenegraphModelMapEntry = {
+  values: (string | number | boolean)[];
+  /** Gallery model id, or 'custom' to load `url`. */
+  model: string;
+  url?: string;
+  /** Size of this model relative to the layer's model size. */
+  scale?: number;
+  /** [roll, pitch, yaw] in degrees, added to the layer's angles. */
+  angles?: [number, number, number];
+};
+
+/** Range of a model visual channel. */
+export type ScenegraphModelRange = {
+  modelMap: ScenegraphModelMapEntry[];
+};
+
 // Key is HexColor but as key we can use only string
 export type ColorLegends = {[key: HexColor]: string};
 
@@ -235,6 +334,8 @@ export type VisConfig = {
   ) => boolean;
 
   allowCustomValue?: boolean;
+  /** Label for the custom-value edit button when allowCustomValue is true. */
+  customInputLabel?: string;
 };
 
 export type VisConfigNumber = VisConfig & {
@@ -243,6 +344,8 @@ export type VisConfigNumber = VisConfig & {
   defaultValue: number;
   range: SizeRange;
   step: number;
+  focusRange?: [number, number];
+  focusWeight?: number;
 };
 
 export type VisConfigBoolean = VisConfig & {
@@ -287,6 +390,15 @@ export type VisConfigColorRange = VisConfig & {
   defaultValue: ColorRange;
 };
 
+/**
+ * A plain JSON value whose keys are not known until runtime. The layer renders
+ * its own UI for it; the value is saved and restored with the rest of visConfig.
+ */
+export type VisConfigObject = VisConfig & {
+  type: 'object';
+  defaultValue: Record<string, any>;
+};
+
 export type LayerVisConfigTypes =
   | VisConfigBoolean
   | VisConfigNumber
@@ -295,6 +407,7 @@ export type LayerVisConfigTypes =
   | VisConfigColorSelect
   | VisConfigInput
   | VisConfigSelect
+  | VisConfigObject
   | VisConfigObjectSelection;
 
 export type LayerVisConfigSettings = {
@@ -307,7 +420,10 @@ export type LayerVisConfigSettings = {
   fixedRadius: VisConfigBoolean;
   radiusRange: VisConfigRange;
   clusterRadius: VisConfigNumber;
+  clusterRadiusInMeters: VisConfigBoolean;
+  clusterRadiusMeters: VisConfigNumber;
   clusterRadiusRange: VisConfigRange;
+  minClusterSize: VisConfigNumber;
   opacity: VisConfigNumber;
   coverage: VisConfigNumber;
   outline: VisConfigBoolean;
@@ -324,6 +440,8 @@ export type LayerVisConfigSettings = {
   angle: VisConfigNumber;
   worldUnitSize: VisConfigNumber;
   elevationScale: VisConfigNumber;
+  elevationOffset: VisConfigNumber;
+  elevationOffsetRange: VisConfigRange;
   enableElevationZoomFactor: VisConfigBoolean;
   elevationRange: VisConfigRange;
   heightRange: VisConfigRange;
@@ -338,9 +456,17 @@ export type LayerVisConfigSettings = {
   heatmapRadius: VisConfigNumber;
   darkBaseMapEnabled: VisConfigBoolean;
   fixedHeight: VisConfigBoolean;
+  invertHeight: VisConfigBoolean;
+  fixedElevation: VisConfigBoolean;
   allowHover: VisConfigBoolean;
   showNeighborOnHover: VisConfigBoolean;
   showHighlightColor: VisConfigBoolean;
+  scenegraph: VisConfigInput;
+  scenegraphEnabled: VisConfigBoolean;
+  scenegraphCustomModelUrl: VisConfigInput;
+  scenegraphColorEnabled: VisConfigBoolean;
+  scenegraphUseTrailColor: VisConfigBoolean;
+  scenegraphColor: VisConfigColorSelect;
   [key: string]: LayerVisConfigTypes;
 };
 
@@ -404,14 +530,17 @@ export type TextConfigNumber = {
 
 export type LayerTextConfig = {
   fontSize: TextConfigNumber;
+  fontWeight: TextConfigNumber;
   outlineWidth: TextConfigNumber;
   textAnchor: TextConfigSelect;
   textAlignment: TextConfigSelect;
 };
 
 export type LayerCallbacks = {
+  onLayerError?: (idx: number, error: Error) => void;
   onLayerHover?: (idx: number, value: any) => void;
   onSetLayerDomain?: (idx: number, value: any) => void;
+  onLayerVisConfigChange?: (idx: number, value: Partial<LayerVisConfig>) => void;
   onFilteredItemsChange?: (
     idx: number,
     event: {
@@ -426,16 +555,24 @@ export type LayerCallbacks = {
       coordinate?: [number, number] | null;
     }
   ) => void;
+  onRedrawNeeded?: (idx: number) => void;
+  onFitBounds?: (idx: number, bounds: [number, number, number, number]) => void;
+  onTilesetLoadError?: (idx: number, kind: 'token' | 'generic' | null) => void;
 };
 
 export type BindedLayerCallbacks = {
+  onLayerError?: (error: Error) => void;
   onLayerHover?: (value: any) => void;
   onSetLayerDomain?: (value: any) => void;
+  onLayerVisConfigChange?: (value: Partial<LayerVisConfig>) => void;
   onFilteredItemsChange?: (event: {id: string; count: number}) => void;
-  onWMSFeatureInfo?: (
-    featureInfo: Array<{name: string; value: string}> | string | null,
-    coordinate?: [number, number]
-  ) => void;
+  onWMSFeatureInfo?: (props: {
+    featureInfo: Array<{name: string; value: string}> | string | null;
+    coordinate?: [number, number] | null;
+  }) => void;
+  onRedrawNeeded?: () => void;
+  onFitBounds?: (bounds: [number, number, number, number]) => void;
+  onTilesetLoadError?: (kind: 'token' | 'generic' | null) => void;
 };
 
 export type VisualChannelAggregation = 'colorAggregation' | 'sizeAggregation';
@@ -471,6 +608,8 @@ export type VisualChannel = {
 
   // TODO: define fixed
   fixed?: any;
+  // visConfig key that reverses this channel's scale output (e.g. invertHeight)
+  invert?: string;
 
   supportedFieldTypes?: Array<SupportedFieldTypes>;
 

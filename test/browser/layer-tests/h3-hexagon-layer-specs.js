@@ -16,8 +16,10 @@ import {
 } from 'test/helpers/layer-utils';
 import {KeplerGlLayers, h3DefaultElevation as defaultElevation} from '@kepler.gl/layers';
 import {getCentroid, idToPolygonGeo} from '@kepler.gl/common-utils';
+import {cellToBoundary, latLngToCell} from 'h3-js';
+import {INITIAL_MAP_STATE, INITIAL_VIS_STATE} from '@kepler.gl/reducers';
 
-import {copyTableAndUpdate} from '@kepler.gl/table';
+import {copyTableAndUpdate, getGpuFilterProps, KeplerTable} from '@kepler.gl/table';
 
 const {H3Layer} = KeplerGlLayers;
 const columns = {
@@ -84,6 +86,7 @@ test('#H3Layer -> formatLayerData', t => {
             }
           ],
           getElevation: () => {},
+          getElevationOffset: 0,
           getFilterValue: () => {},
           getFillColor: () => {},
           getLineColor: () => {},
@@ -95,7 +98,7 @@ test('#H3Layer -> formatLayerData', t => {
         t.deepEqual(
           Object.keys(layerData).sort(),
           Object.keys(expectedLayerData).sort(),
-          `layerData should have ${expectedLayerData.length} keys`
+          'H3 layerData should expose the expected keys'
         );
         t.deepEqual(
           layerData.data,
@@ -108,6 +111,11 @@ test('#H3Layer -> formatLayerData', t => {
         t.deepEqual(layerData.getLineColor, [2, 3, 4], 'getLineColor should be a constant');
         // getElevation
         t.deepEqual(layerData.getElevation, defaultElevation, 'getElevation should be a constant');
+        t.equal(
+          layerData.getElevationOffset,
+          expectedLayerData.getElevationOffset,
+          'H3 cells should start at ground level without an offset'
+        );
         // getHexId
         t.deepEqual(
           layerData.data.map(layerData.getHexId),
@@ -209,6 +217,42 @@ test('#H3Layer -> formatLayerData', t => {
             [moment.utc(testRows[4][0]).valueOf() - preparedFilterDomain0, 0, 0, 0]
           ],
           'getFilterValue should return [value, 0, 0, 0]'
+        );
+      }
+    },
+    {
+      name: 'H3 layer format data. with sizeField and fixedHeight',
+      layer: {
+        config: {
+          dataId,
+          label: 'h3.3',
+          columns,
+          color: [10, 10, 10],
+          sizeField: {
+            type: 'real',
+            name: 'trip_distance'
+          },
+          visConfig: {
+            enable3d: true,
+            fixedHeight: true
+          }
+        },
+        type: 'hexagonId',
+        id: 'test_layer_3'
+      },
+      datasets: {
+        [dataId]: copyTableAndUpdate(preparedDataset, {filteredIndex})
+      },
+      assert: result => {
+        const {layerData} = result;
+
+        // getElevation with fixedHeight uses column values directly (identity scale)
+        // domain: [1.59, 11]
+        // value [1.59, 2.37]
+        t.deepEqual(
+          layerData.data.map(layerData.getElevation),
+          [1.59, 2.37],
+          'getElevation should use column values when fixedHeight is enabled'
         );
       }
     }
@@ -316,13 +360,15 @@ test('#H3Layer -> renderLayer', t => {
             },
             color: [255, 255, 255],
             size: 18,
+            weight: 400,
             offset: [0, 0],
             anchor: 'middle',
             alignment: 'center',
             outlineWidth: 0,
             outlineColor: [255, 0, 0, 255],
             background: false,
-            backgroundColor: [0, 0, 200, 255]
+            backgroundColor: [0, 0, 200, 255],
+            collisionEnabled: false
           }
         ];
 
@@ -361,13 +407,13 @@ test('#H3Layer -> idToPolygonGeo', t => {
 
   const hexagonOutline = idToPolygonGeo(h3Object);
   const expectedCoordinates = [
-    [-73.9556604529423, 40.747207768842344],
-    [-73.96203986286912, 40.746155567377926],
-    [-73.96400718290255, 40.74169679631741],
-    [-73.95959600220597, 40.73829055843986],
-    [-73.95321761814058, 40.73934254051138],
-    [-73.9512493890226, 40.74380097982341],
-    [-73.9556604529423, 40.747207768842344]
+    [-73.9556604529423, 40.74720776884231],
+    [-73.96203986286912, 40.7461555673779],
+    [-73.96400718290255, 40.7416967963174],
+    [-73.95959600220597, 40.73829055843985],
+    [-73.95321761814058, 40.73934254051136],
+    [-73.9512493890226, 40.7438009798234],
+    [-73.9556604529423, 40.74720776884231]
   ];
 
   const expectedHexagonOutline = {
@@ -401,5 +447,121 @@ test('#H3Layer -> idToPolygonGeo', t => {
     'should generate geojson object of hexagon outline (LineString)'
   );
 
+  t.end();
+});
+
+test('#H3Layer -> coverage field reaches polygon and column renderers', t => {
+  const cases = [
+    {resolution: 3, longitude: -122.4},
+    {resolution: 9, longitude: -122.4},
+    {resolution: 3, longitude: 179.9}
+  ].map(({resolution, longitude}) => {
+    const id = latLngToCell(37.75, longitude, resolution);
+    const dataset = new KeplerTable({info: {id: dataId}, color: [255, 0, 0]});
+    dataset.importData({
+      data: {
+        fields: [
+          {name: 'hex_id', type: 'h3'},
+          {name: 'value', type: 'real'}
+        ],
+        // The coverage channel uses a square-root scale.
+        rows: [
+          [id, 0.0625],
+          [id, 0],
+          [id, 1],
+          [id, null]
+        ]
+      }
+    });
+    dataset.gpuFilter = getGpuFilterProps([], dataId, dataset.fields);
+
+    return {
+      name: `coverage field at resolution ${resolution}, longitude ${longitude}`,
+      layer: {
+        id: `coverage-${resolution}`,
+        type: 'hexagonId',
+        config: {
+          dataId,
+          columns: {hex_id: 'hex_id'},
+          coverageField: {name: 'value', type: 'real'},
+          visConfig: {coverageRange: [0, 1]}
+        }
+      },
+      datasets: {[dataId]: dataset},
+      assert: (deckLayers, layer, layerData) => {
+        const coverage = [0.25, 0, 1, 0];
+        t.deepEqual(layerData.data.map(layerData.getCoverage), coverage, 'field maps to coverage');
+        const assertCoverage = (cells, expected) => {
+          if (resolution === 9) {
+            t.equal(cells.constructor.layerName, 'EnhancedColumnLayer', 'fine cells use columns');
+            const attribute = cells.getAttributeManager().getAttributes().instanceCoverage;
+            t.deepEqual(
+              expected.map(
+                (_, index) =>
+                  attribute.value[attribute.isConstant ? 0 : index] * cells.props.coverage
+              ),
+              expected,
+              'column instances retain per-cell coverage'
+            );
+          } else {
+            t.equal(cells.constructor.layerName, 'PolygonLayer', 'coarse cells use polygons');
+            const boundary = cellToBoundary(id, true).flat();
+            const center = getCentroid({id});
+            // Check the geometry cached for drawing, including after property updates.
+            cells.state.paths.forEach(({path}, index) => {
+              t.ok(
+                path.every((value, i) => {
+                  const delta = value - center[i % 2];
+                  const fullDelta = boundary[i] - center[i % 2];
+                  const actual = i % 2 ? delta : ((delta + 540) % 360) - 180;
+                  const full = i % 2 ? fullDelta : ((fullDelta + 540) % 360) - 180;
+                  return Math.abs(actual - full * expected[index]) < 1e-10;
+                }),
+                `polygon vertices reflect coverage ${expected[index]}`
+              );
+            });
+          }
+        };
+        assertCoverage(deckLayers[1], coverage);
+
+        const manager = deckLayers[0].context.layerManager;
+        const renderUpdate = () => {
+          layerData = layer.formatLayerData({[dataId]: dataset}, layerData);
+          manager.setLayers(
+            layer.renderLayer({
+              data: layerData,
+              idx: 0,
+              gpuFilter: dataset.gpuFilter,
+              mapState: INITIAL_MAP_STATE,
+              interactionConfig: INITIAL_VIS_STATE.interactionConfig,
+              visible: true,
+              layerCallbacks: {}
+            })
+          );
+          return manager.getLayers()[1];
+        };
+
+        const paths = deckLayers[1].state.paths;
+        layer.updateLayerVisConfig({opacity: 0.5});
+        const updatedCells = renderUpdate();
+        t.equal(updatedCells.props.opacity, 0.5, 'opacity updates reach the cell renderer');
+        if (resolution !== 9) {
+          t.equal(updatedCells.state.paths, paths, 'opacity-only updates reuse polygon geometry');
+        }
+
+        layer.updateLayerVisConfig({coverageRange: [0, 0.5]});
+        assertCoverage(renderUpdate(), [0.125, 0, 0.5, 0]);
+
+        layer.updateLayerConfig({coverageField: null});
+        layer.updateLayerVisConfig({coverage: 0.5});
+        assertCoverage(renderUpdate(), [0.5, 0.5, 0.5, 0.5]);
+        layer.updateLayerVisConfig({coverage: 1});
+        assertCoverage(renderUpdate(), [1, 1, 1, 1]);
+        manager.finalize();
+      }
+    };
+  });
+
+  testRenderLayerCases(t, H3Layer, cases);
   t.end();
 });

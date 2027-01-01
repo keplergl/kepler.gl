@@ -2,6 +2,8 @@
 // Copyright contributors to the kepler.gl project
 
 import {SavedMap, ParsedConfig, SavedConfigV1, MinSavedConfigV1} from './schemas';
+import type {LayerVisConfig} from './layers';
+import type {ViewportPadding} from './reducers';
 
 /** EXPORT_FILE_TO_CLOUD */
 export type MapData = {
@@ -12,6 +14,8 @@ export type ExportFileOptions = {
   isPublic?: boolean;
   overwrite?: boolean;
   mapIdToOverwrite?: string | null;
+  /** Download name, without extension. Separate from the map title. */
+  fileName?: string;
 };
 export type OnErrorCallBack = (error: Error) => any;
 export type OnSuccessCallBack = (p: {
@@ -40,7 +44,26 @@ export type ProtoDatasetField = {
   analyzerType?: string;
   id?: string;
   metadata?: Record<string, any>;
+  /** Set when the user chose the type before adding the file, so it is not detected again. */
+  typeOverride?: {
+    /** Values that did not fit the chosen type and were left empty. */
+    invalidCount: number;
+  };
 };
+
+export type GeoArrowBinaryData = Record<
+  number,
+  Record<
+    number,
+    {
+      binaryGeometries: any[];
+      bounds: [number, number, number, number];
+      featureTypes: {point: boolean; line: boolean; polygon: boolean};
+      meanCenters?: Array<number[] | null>;
+    }
+  >
+>;
+
 export type ProtoDataset = {
   info: {
     id?: string;
@@ -55,6 +78,10 @@ export type ProtoDataset = {
     rows: any[][];
     cols?: any[];
     arrowTable?: arrow.Table;
+    /** GeoArrow chunks already converted to deck.gl binary features on workers. */
+    geoArrowBinaryData?: GeoArrowBinaryData;
+    /** Existing table in the configured DuckDB database; avoids re-importing its rows. */
+    duckdbTableName?: string;
   };
 
   // table-injected metadata
@@ -65,10 +92,17 @@ export type ProtoDataset = {
 
 export type AddDataToMapOptions = {
   centerMap?: boolean;
+  /**
+   * Padding in pixels applied when `centerMap` is true.
+   * Use this so a few points are not hidden under the side panel or other UI.
+   * A number applies the same padding on all sides.
+   */
+  padding?: ViewportPadding;
   readOnly?: boolean;
   keepExistingConfig?: boolean;
   autoCreateLayers?: boolean;
   autoCreateTooltips?: boolean;
+  layerVisConfig?: Partial<LayerVisConfig>;
 };
 
 export type AddDataToMapPayload = {

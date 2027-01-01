@@ -11,15 +11,15 @@ import {
   DefaultProps,
   GetPickingInfoParams,
   Layer,
-  LayersList,
-  assert
-} from '@deck.gl/core/typed';
-import {TextLayer} from '@deck.gl/layers/typed';
+  LayersList
+} from '@deck.gl/core';
+import {TextLayer} from '@deck.gl/layers';
 import type {TextLayerProps} from '@deck.gl/layers';
 import * as arrow from 'apache-arrow';
 import * as ga from '@geoarrow/geoarrow-js';
 
 import {GEOARROW_EXTENSIONS} from '@kepler.gl/constants';
+import {isArrowVector} from '@kepler.gl/utils';
 
 import {
   assignAccessor,
@@ -28,7 +28,8 @@ import {
   getGeometryVector
 } from '../utils/utils';
 import {GeoArrowExtraPickingProps, computeChunkOffsets, getPickingInfo} from '../utils/picking';
-import {ColorAccessor, FloatAccessor, GeoArrowPickingInfo, ExtensionProps} from '../types';
+import {Accessor, ColorAccessor, FloatAccessor, GeoArrowPickingInfo} from '../types';
+import {assert} from '../utils/utils';
 import {validateAccessors} from '../utils/validate';
 
 /** All properties supported by GeoArrowTextLayer */
@@ -107,7 +108,9 @@ type _GeoArrowTextLayerProps = {
    * Label offset from the anchor position, [x, y] in pixels
    * @default [0, 0]
    */
-  getPixelOffset?: arrow.Vector<arrow.FixedSizeList<arrow.Int>> | [number, number];
+  getPixelOffset?:
+    | arrow.Vector<arrow.FixedSizeList<arrow.Int>>
+    | Accessor<arrow.RecordBatch, [number, number]>;
 
   /**
    * If `true`, validate the arrays provided (e.g. chunk lengths)
@@ -130,18 +133,26 @@ const {
 // Default props added by us
 const ourDefaultProps: Pick<
   GeoArrowTextLayerProps,
-  'getTextAnchor' | 'getAlignmentBaseline' | 'getPixelOffset' | '_validate'
+  'getTextAnchor' | 'getAlignmentBaseline' | '_validate'
 > = {
   getTextAnchor: 'middle',
   getAlignmentBaseline: 'center',
-  getPixelOffset: [0, 0],
   _validate: true
 };
 
 // @ts-expect-error Type 'Uint8Array' is not assignable to type 'RGBAColor'
 const defaultProps: DefaultProps<GeoArrowTextLayerProps> = {
   ..._defaultProps,
-  ...ourDefaultProps
+  ...ourDefaultProps,
+  getPixelOffset: {
+    type: 'array',
+    value: [0, 0],
+    validate: value =>
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      typeof value === 'function' ||
+      isArrowVector(value)
+  }
 };
 
 export class GeoArrowTextLayer<ExtraProps extends object = object> extends CompositeLayer<
@@ -207,14 +218,13 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
       // @ts-expect-error how to properly retrieve batch offset?
       const batchOffset = geometryColumn._offsets[recordBatchIdx];
 
-      const props: TextLayerProps<any> & ExtensionProps = {
+      const props: Record<string, any> = {
         // Note: because this is a composite layer and not doing the rendering
         // itself, we still have to pass in our defaultProps
         ...ourDefaultProps,
         ...otherProps,
 
         // used for picking purposes
-        // @ts-expect-error
         recordBatchIdx,
         tableOffsets,
 
@@ -242,12 +252,16 @@ export class GeoArrowTextLayer<ExtraProps extends object = object> extends Compo
           }
         },
         // TODO privide more robust data comparators
-        dataComparator: (d1, d2) => {
+        dataComparator: (d1: {data: unknown}, d2: {data: unknown}) => {
           return d1.data === d2.data;
         },
+        // Keep any `_subLayerProps` the caller passed in (e.g. a globe-aware
+        // `characters` sublayer class) instead of replacing them wholesale.
         _subLayerProps: {
+          ...(this.props._subLayerProps as Record<string, any> | undefined),
           characters: {
-            dataComparator: (d1, d2) => {
+            ...(this.props._subLayerProps as Record<string, any> | undefined)?.characters,
+            dataComparator: (d1: {data: unknown}, d2: {data: unknown}) => {
               return d1.data === d2.data;
             }
           }

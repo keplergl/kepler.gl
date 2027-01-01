@@ -13,7 +13,7 @@ module.exports = {
   },
   parser: '@typescript-eslint/parser',
   extends: ['eslint:recommended', 'plugin:prettier/recommended', 'plugin:react-hooks/recommended'],
-  plugins: ['babel', 'prettier', 'react', 'enzyme-deprecation'],
+  plugins: ['babel', 'prettier', 'react'],
   rules: {
     'valid-jsdoc': 0,
     'no-var': 0,
@@ -37,8 +37,6 @@ module.exports = {
     camelcase: 0,
     'consistent-return': 0,
     'comma-dangle': 1,
-    'enzyme-deprecation/no-shallow': 2,
-    'enzyme-deprecation/no-mount': 2,
     'no-constant-condition': ['error', {checkLoops: false}],
     'no-unused-vars': ['warn', {argsIgnorePattern: '^_', varsIgnorePattern: '^_'}],
     '@typescript-eslint/no-unused-vars': [
@@ -71,6 +69,26 @@ module.exports = {
       plugins: ['jest'],
       extends: ['plugin:jest/recommended'],
       rules: {'jest/prefer-expect-assertions': 'off'}
+    },
+    {
+      // Match the remaining Jest testMatch patterns without changing the rules
+      // for the JavaScript specs covered above. Tape uses *-test.js.
+      files: ['src/**/*.spec.{js,ts,tsx}', 'test/**/*.spec.js'],
+      excludedFiles: ['src/**/src/**/*.spec.js'],
+      plugins: ['jest'],
+      extends: ['plugin:jest/recommended'],
+      rules: {
+        'jest/prefer-expect-assertions': 'off',
+        // Existing suites use conditional checks, dynamic titles, exported fixtures,
+        // setup assertions and promises awaited later. Surface these for review
+        // without blocking CI or rewriting unrelated tests during this rollout.
+        'jest/no-conditional-expect': 'warn',
+        'jest/no-identical-title': 'warn',
+        'jest/no-export': 'warn',
+        'jest/no-standalone-expect': 'warn',
+        'jest/valid-expect': 'warn',
+        'jest/valid-title': 'warn'
+      }
     }
   ],
   settings: {

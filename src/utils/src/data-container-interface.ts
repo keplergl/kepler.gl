@@ -12,12 +12,45 @@ export type RangeOptions = {
   start?: number;
   end?: number;
 };
+
+/** A new value for one cell. */
+export type CellUpdate = {rowIndex: number; columnIndex: number; value: unknown};
+
 export interface DataContainerInterface {
   /**
    * Updates the data container with new data.
    * @param updateData updated data, e.g. for arrow data container, it's an array of arrow columns or an arrow.Table; for row data container, it's an array of rows.
    */
-  update?(updateData: any[] | arrow.Table): void;
+  update?(updateData: any[] | arrow.Table, options?: Record<string, unknown>): void;
+
+  /**
+   * Append rows in place. Implemented by row and Arrow containers.
+   * @returns false when the rows are rejected (wrong shape or unsupported Arrow type) and the container is unchanged.
+   */
+  append?(rows: any[][]): boolean;
+
+  /**
+   * Replace one row in place. Implemented by row and Arrow containers.
+   * @returns false when the index or row is rejected and the container is unchanged.
+   */
+  replace?(index: number, row: any[]): boolean;
+
+  /**
+   * Replace single cells in place, leaving other columns untouched. Implemented by row and Arrow containers.
+   * @returns false when any cell is rejected and the container is unchanged.
+   */
+  updateCells?(cells: CellUpdate[]): boolean;
+
+  /**
+   * Whether `updateCells` accepts values for this column, and this value if one is given.
+   */
+  canUpdateColumn?(columnIndex: number, value?: unknown): boolean;
+
+  /**
+   * Remove rows by index in place. Implemented by row and Arrow containers.
+   * @returns false when any index is invalid and the container is unchanged.
+   */
+  remove?(indexes: number[]): boolean;
 
   /**
    * Returns the number of rows in the data container.

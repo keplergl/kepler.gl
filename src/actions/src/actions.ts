@@ -3,6 +3,7 @@
 
 import {default as ActionTypes} from './action-types';
 import {createAction} from '@reduxjs/toolkit';
+import type {AnyAction} from 'redux';
 
 import {
   AddDataToMapOptions,
@@ -46,9 +47,12 @@ export type ActionHandlers<T extends {[k: string]: Handler}> = {
  * @param {Object} data.options
  * @param {boolean} data.options.centerMap `default: true` if `centerMap` is set to `true` kepler.gl will
  * place the map view within the data points boundaries.  `options.centerMap` will override `config.mapState` if passed in.
+ * @param {Number|Object} data.options.padding padding in pixels applied when `centerMap` is true so data is not hidden
+ * under the side panel or other UI. Can be a number or `{top, bottom, left, right}`.
  * @param {boolean} data.options.readOnly `default: false` if `readOnly` is set to `true`
  * the left setting panel will be hidden
  * @param {boolean} data.options.keepExistingConfig whether to keep exiting map data and associated layer filter  interaction config `default: false`.
+ * To append, upsert, update, or delete rows on an existing in-memory row or Arrow dataset without replacing it or creating layers, use `addToDataset` / `updateDatasetRows` / `removeFromDataset`. DuckDB tables do not support those actions yet.
  * @param {Object} data.config this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
  * @public
  * @example
@@ -94,6 +98,7 @@ export type ActionHandlers<T extends {[k: string]: Handler}> = {
  *     },
  *     options: {
  *       centerMap: true,
+ *       padding: {left: 300, top: 24, right: 24, bottom: 24},
  *       readOnly: false,
  *       keepExistingConfig: false
  *     },
@@ -140,6 +145,8 @@ export type ReceiveMapConfigPayload = {
  * @param {Object} options - ***optional** The Option object
  * @param {boolean} options.centerMap `default: true` if `centerMap` is set to `true` kepler.gl will
  * place the map view within the data points boundaries
+ * @param {Number|Object} options.padding padding in pixels applied when `centerMap` is true so data is not hidden
+ * under the side panel or other UI. Can be a number or `{top, bottom, left, right}`.
  * @param {boolean} options.readOnly `default: false` if `readOnly` is set to `true`
  * the left setting panel will be hidden
  * @param {boolean} options.keepExistingConfig whether to keep exiting layer filter and interaction config `default: false`.
@@ -192,21 +199,31 @@ export const keplerGlInit: (options?: KeplerGlInitPayload) => {
 
 export type ReplaceDataToMapOptions = {
   centerMap?: boolean;
+  padding?: AddDataToMapOptions['padding'];
   keepExistingConfig?: boolean;
   autoCreateLayers?: boolean;
+  /**
+   * Remove the dataset being replaced from the map.
+   * Layers and filters are remapped onto the new dataset either way.
+   * Defaults to `true`.
+   */
+  deleteOriginalDataset?: boolean;
 };
 export type ReplaceDataInMapPayload = {
   datasetToReplaceId: string;
   datasetToUse: ProtoDataset;
   options?: ReplaceDataToMapOptions;
+  /** Optional Redux action dispatched after the replacement commits. */
+  onSuccess?: AnyAction;
 };
 
 /**
- * Initialize kepler.gl reducer. It is used to pass in `mapboxApiAccessToken` to `mapStyle` reducer.
+ * Replace a dataset and remap its layers and filters when the new table is ready.
  * @memberof main
  * @param payload
- * @param payload.datasetToReplaceId - mapboxApiAccessToken to be saved to mapStyle reducer
- * @param payload.datasetToUse - mapboxApiUrl to be saved to mapStyle reducer.
+ * @param payload.datasetToReplaceId - ID of the dataset to replace
+ * @param payload.datasetToUse - Dataset to load in its place
+ * @param payload.onSuccess - Redux action to dispatch after a successful replacement
  * @public
  */
 export const replaceDataInMap: (payload: ReplaceDataInMapPayload) => {

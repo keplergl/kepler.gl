@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import omit from 'es-toolkit/compat/omit';
 import {console as Console} from 'global/window';
 
+import {
+  ALL_FIELD_TYPES,
+  DatasetType,
+  GEOCODER_DATASET_NAME,
+  GEOCODER_LAYER_ID,
+  LAYER_TYPES
+} from '@kepler.gl/constants';
 import {Datasets} from '@kepler.gl/table';
 import datasetSchema from './dataset-schema';
 import mapStyleSchema from './map-style-schema';
@@ -12,7 +20,7 @@ import {visStateSchema} from './vis-state-schema';
 import uiStateSchema from './ui-state-schema';
 
 import {CURRENT_VERSION, VERSIONS} from './versions';
-import {isPlainObject} from '@kepler.gl/utils';
+import {isPlainObject, optionalMapInfo} from '@kepler.gl/utils';
 
 import {MapInfo, SavedVisState, SavedMapStyle, ParsedConfig, BaseMapStyle} from '@kepler.gl/types';
 
@@ -27,6 +35,31 @@ export type SavedMapState = {
   isViewportSynced?: true;
   isZoomLocked?: false;
   splitMapViewports?: [];
+  mapViewMode?: string;
+  globe?: {
+    enabled: boolean;
+    config: {
+      atmosphere: boolean;
+      hugeHalo?: boolean;
+      hugeHaloRadius?: number;
+      hugeHaloOpacity?: number;
+      azimuth: boolean;
+      azimuthAngle: number;
+      terminator: boolean;
+      terminatorOpacity: number;
+      basemap: boolean;
+      labels: boolean;
+      labelsColor: [number, number, number];
+      adminLines: boolean;
+      adminLinesColor: [number, number, number];
+      water: boolean;
+      waterColor: [number, number, number];
+      surface: boolean;
+      surfaceColor: [number, number, number];
+      backgroundColor: [number, number, number];
+      stars?: boolean;
+    };
+  };
 };
 
 export type SavedLayerGroups = {
@@ -60,15 +93,114 @@ export type SavedMap = {
   info: {
     app: string;
     created_at: string;
-    title: string;
-    description: string;
+    title?: string;
+    description?: string;
+    source?: string;
+    appName?: string;
+    appWebsite?: string;
+    appIcon?: string;
+    appNameColor?: string;
   };
 };
 
-export type LoadedMap = {datasets?: ParsedDataset[] | null; config?: ParsedConfig | null};
+/**
+ * The geocoder shows its search result as a hidden layer with a hidden dataset. They belong to the
+ * search, not to the map: a reopened map has no search to clear them with.
+ */
+function omitGeocoderPin(config: SavedConfigV1): SavedConfigV1 {
+  const visState = config.config.visState;
+  if (!visState) {
+    return config;
+  }
+  const {layers, layerOrder, splitMaps, interactionConfig} = visState;
+  const tooltip = interactionConfig?.tooltip;
+  return {
+    ...config,
+    config: {
+      ...config.config,
+      visState: {
+        ...visState,
+        ...(layers ? {layers: layers.filter(({id}) => id !== GEOCODER_LAYER_ID)} : {}),
+        ...(layerOrder ? {layerOrder: layerOrder.filter(id => id !== GEOCODER_LAYER_ID)} : {}),
+        ...(splitMaps
+          ? {
+              splitMaps: splitMaps.map(splitMap => ({
+                ...splitMap,
+                layers: omit(splitMap.layers, GEOCODER_LAYER_ID)
+              }))
+            }
+          : {}),
+        ...(tooltip?.fieldsToShow
+          ? {
+              interactionConfig: {
+                ...interactionConfig,
+                tooltip: {
+                  ...tooltip,
+                  fieldsToShow: omit(tooltip.fieldsToShow, GEOCODER_DATASET_NAME)
+                }
+              }
+            }
+          : {})
+      }
+    }
+  };
+}
+
+// The dataset schema flattens embedded Arrow tables to rows and saves their
+// geometry as GeoJSON. Point layers must use the matching row geometry mode.
+function saveEmbeddedPointLayerColumns(
+  config: SavedConfigV1,
+  datasets: SavedDatasetV1[]
+): SavedConfigV1 {
+  const visState = config.config.visState;
+  if (
+    !visState?.layers?.some(
+      layer => layer.type === LAYER_TYPES.point && layer.config.columnMode === 'geoarrow'
+    )
+  ) {
+    return config;
+  }
+  const byId = new Map(datasets.map(({data}) => [data.id, data]));
+  const layers = visState.layers.map(layer => {
+    const {dataId, columnMode, columns} = layer.config;
+    if (layer.type !== LAYER_TYPES.point || columnMode !== 'geoarrow' || !columns?.geoarrow) {
+      return layer;
+    }
+    const dataset = byId.get(dataId);
+    if (
+      !dataset ||
+      (dataset.type === DatasetType.EXTERNALLY_HOSTED && dataset.metadata?.source) ||
+      !dataset.fields.some(
+        field => field.name === columns.geoarrow && field.type === ALL_FIELD_TYPES.geojson
+      )
+    ) {
+      return layer;
+    }
+    const {geoarrow, ...otherColumns} = columns;
+    return {
+      ...layer,
+      config: {
+        ...layer.config,
+        columnMode: 'geojson',
+        columns: {...otherColumns, geojson: geoarrow}
+      }
+    };
+  });
+  return {...config, config: {...config.config, visState: {...visState, layers}}};
+}
+
+export type LoadedMap = {
+  datasets?: ParsedDataset[] | null;
+  config?: ParsedConfig | null;
+  info?: {title?: string; description?: string};
+};
 
 export const reducerSchema: {
-  [key: string]: typeof mapStateSchema | typeof visStateSchema | typeof mapStyleSchema;
+  [key: string]:
+    | typeof mapStateSchema
+    | typeof visStateSchema
+    | typeof mapStyleSchema
+    | typeof uiStateSchema;
 } = {
   visState: visStateSchema,
   mapState: mapStateSchema,
@@ -142,9 +274,10 @@ export class KeplerGLSchema {
    * @returns app state to save
    */
   save(state: any): SavedMap {
+    const datasets = this.getDatasetToSave(state);
     return {
-      datasets: this.getDatasetToSave(state),
-      config: this.getConfigToSave(state),
+      datasets,
+      config: saveEmbeddedPointLayerColumns(this.getConfigToSave(state), datasets),
       info: {
         app: 'kepler.gl',
         created_at: new Date().toString(),
@@ -154,7 +287,7 @@ export class KeplerGLSchema {
   }
 
   getMapInfo(state: any): MapInfo {
-    return state.visState.mapInfo;
+    return optionalMapInfo(state.visState?.mapInfo) || {};
   }
   /**
    *  Load saved map, argument can be (datasets, config) or ({datasets, config})
@@ -198,10 +331,12 @@ export class KeplerGLSchema {
 
     const {visState} = state;
 
-    const datasets = Object.values(visState.datasets as Datasets).map(ds => ({
-      version: this._version,
-      data: this._datasetSchema[this._version].save(ds)
-    }));
+    const datasets = Object.values(visState.datasets as Datasets)
+      .filter(({id}) => id !== GEOCODER_DATASET_NAME)
+      .map(ds => ({
+        version: this._version,
+        data: this._datasetSchema[this._version].save(ds)
+      }));
 
     // keep a copy of formatted datasets to save
     this._datasetLastSaved = visState.datasets;
@@ -213,9 +348,12 @@ export class KeplerGLSchema {
   /**
    * Get App config to save
    * @param state - app state
+   * @param options
+   * @param options.keepGeocoderPin - keep the layer of the current geocoder search result, for
+   * serializing a live map instead of saving it
    * @returns - config to save
    */
-  getConfigToSave(state: any): SavedConfigV1 {
+  getConfigToSave(state: any, options: {keepGeocoderPin?: boolean} = {}): SavedConfigV1 {
     const toSave =
       typeof this._composedReducerSchema?.save === 'function'
         ? this._composedReducerSchema.save(state)
@@ -228,11 +366,12 @@ export class KeplerGLSchema {
       {}
     );
 
-    return {
+    const saved: SavedConfigV1 = {
       version: this._version,
       // @ts-expect-error
       config
     };
+    return options.keepGeocoderPin ? saved : omitGeocoderPin(saved);
   }
 
   /**

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
+
 import * as arrow from 'apache-arrow';
 
 import Layer, {
@@ -27,29 +29,38 @@ import {isLayerHoveredFromArrow, createGeoArrowPointVector, getFilteredIndex} fr
 import {
   DEFAULT_LAYER_COLOR,
   PROJECTED_PIXEL_SIZE_MULTIPLIER,
-  ALL_FIELD_TYPES
+  ALL_FIELD_TYPES,
+  LAYER_VIS_CONFIGS
 } from '@kepler.gl/constants';
 
 import {
   ColorRange,
   RGBColor,
   Merge,
+  VisConfigBoolean,
   VisConfigColorRange,
   VisConfigColorSelect,
   VisConfigNumber,
   VisConfigRange,
+  VisConfigSelection,
   LayerColumn,
   Field,
   AnimationConfig
 } from '@kepler.gl/types';
+import {createTargetArrowLayers, targetArrowVisConfigs} from './target-arrow';
 import {KeplerTable} from '@kepler.gl/table';
 
 export type ArcLayerVisConfigSettings = {
   opacity: VisConfigNumber;
+  sourceOpacity?: VisConfigNumber;
+  targetOpacity?: VisConfigNumber;
   thickness: VisConfigNumber;
   colorRange: VisConfigColorRange;
   sizeRange: VisConfigRange;
   targetColor: VisConfigColorSelect;
+  targetArrowEnabled: VisConfigBoolean;
+  targetArrowShape: VisConfigSelection;
+  targetArrowSize: VisConfigNumber;
 };
 
 export type ArcLayerColumnsConfig = {
@@ -72,9 +83,14 @@ export type ArcLayerColumnsConfig = {
 export type ArcLayerVisConfig = {
   colorRange: ColorRange;
   opacity: number;
+  sourceOpacity?: number;
+  targetOpacity?: number;
   sizeRange: [number, number];
   targetColor: RGBColor;
   thickness: number;
+  targetArrowEnabled: boolean;
+  targetArrowShape: string;
+  targetArrowSize: number;
 };
 
 export type ArcLayerVisualChannelConfig = LayerColorConfig & LayerSizeConfig;
@@ -120,6 +136,21 @@ export const arcVisConfigs: {
   targetColor: 'targetColor'
 };
 
+const endpointOpacityVisConfigs: Record<'sourceOpacity' | 'targetOpacity', VisConfigNumber> = {
+  sourceOpacity: {
+    ...LAYER_VIS_CONFIGS.opacity,
+    defaultValue: 1,
+    label: 'layerVisConfigs.sourceOpacity',
+    property: 'sourceOpacity'
+  },
+  targetOpacity: {
+    ...LAYER_VIS_CONFIGS.opacity,
+    defaultValue: 1,
+    label: 'layerVisConfigs.targetOpacity',
+    property: 'targetOpacity'
+  }
+};
+
 export const COLUMN_MODE_POINTS = 'points';
 export const COLUMN_MODE_NEIGHBORS = 'neighbors';
 export const COLUMN_MODE_GEOARROW = 'geoarrow';
@@ -145,6 +176,48 @@ const DEFAULT_COLUMN_MODE = COLUMN_MODE_POINTS;
 const brushingExtension = new BrushingExtension();
 const arrowCPUFilterExtension = new FilterArrowExtension();
 
+type EndpointColor = RGBColor | [number, number, number, number];
+type EndpointColorAccessor = EndpointColor | ((...args: any[]) => EndpointColor);
+
+// Arrowheads use the color accessor itself as an update trigger. Reuse the
+// transformed accessor until the color or opacity changes, not on each pan.
+const sourceOpacityColors = new WeakMap<
+  EndpointColorAccessor,
+  {opacity: number; accessor: EndpointColorAccessor}
+>();
+const targetOpacityColors = new WeakMap<
+  EndpointColorAccessor,
+  {opacity: number; accessor: EndpointColorAccessor}
+>();
+
+function withEndpointOpacity(
+  color: EndpointColorAccessor | undefined,
+  opacity: number,
+  cache: typeof sourceOpacityColors
+): EndpointColorAccessor | undefined {
+  if (!color || opacity === 1) {
+    return color;
+  }
+  const previous = cache.get(color);
+  if (previous?.opacity === opacity) {
+    return previous.accessor;
+  }
+  const applyOpacity = ([r, g, b, a = 255]: EndpointColor): EndpointColor => [
+    r,
+    g,
+    b,
+    Math.round(a * opacity)
+  ];
+  const accessor: EndpointColorAccessor =
+    typeof color === 'function' ? (...args) => applyOpacity(color(...args)) : applyOpacity(color);
+  cache.set(color, {opacity, accessor});
+  return accessor;
+}
+
+function normalizeEndpointOpacity(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1;
+}
+
 function isH3Field(columns, allFields, key) {
   const field = allFields[columns[key].fieldIdx];
   return field?.type === ALL_FIELD_TYPES.h3;
@@ -158,7 +231,14 @@ export const arcPosAccessor =
         return d => {
           const start = dc.valueAt(d.index, geoarrow0.fieldIdx);
           const end = dc.valueAt(d.index, geoarrow1.fieldIdx);
-          return [start.get(0), start.get(1), 0, end.get(2), end.get(3), 0];
+          return [
+            start?.get(0),
+            start?.get(1),
+            start?.get(2) ?? 0,
+            end?.get(0),
+            end?.get(1),
+            end?.get(2) ?? 0
+          ];
         };
       case COLUMN_MODE_NEIGHBORS:
         return d => {
@@ -210,9 +290,38 @@ export default class ArcLayer extends Layer {
   constructor(props) {
     super(props);
 
-    this.registerVisConfig(arcVisConfigs);
+    this.registerVisConfig({
+      ...arcVisConfigs,
+      ...targetArrowVisConfigs,
+      ...endpointOpacityVisConfigs
+    });
     this.getPositionAccessor = (dataContainer: DataContainerInterface) =>
       arcPosAccessor(this.config.columns, this.config.columnMode)(dataContainer);
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Source color', type: 'color'},
+      {name: 'targetColor', label: 'Target color', type: 'color'},
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'targetArrowSize',
+        label: 'Target arrow size',
+        range: this.visConfigSettings.targetArrowSize.range,
+        step: this.visConfigSettings.targetArrowSize.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.type !== 'color' || !this.config.colorField) &&
+        (prop.name !== 'targetArrowSize' || this.config.visConfig.targetArrowEnabled)
+    );
   }
 
   get type() {
@@ -477,10 +586,13 @@ export default class ArcLayer extends Layer {
     });
 
     let tBounds: number[] | null = [];
-    if (this.config.columnMode === COLUMN_MODE_POINTS) {
+    if (
+      this.config.columnMode === COLUMN_MODE_POINTS ||
+      this.config.columnMode === COLUMN_MODE_GEOARROW
+    ) {
       tBounds = this.getPointsBounds(dataContainer, d => {
         const pos = getPosition(d);
-        return [pos[3], pos[4]];
+        return Number.isFinite(pos[3]) && Number.isFinite(pos[4]) ? [pos[3], pos[4]] : [];
       });
     } else {
       // when columnMode is neighbors, it reference the same collection of points
@@ -500,17 +612,52 @@ export default class ArcLayer extends Layer {
     this.updateMeta({bounds});
   }
 
+  protected getEndpointOpacityProps(
+    sourceColor: EndpointColorAccessor | undefined,
+    targetColor: EndpointColorAccessor | undefined
+  ) {
+    const sourceOpacity = normalizeEndpointOpacity(this.config.visConfig.sourceOpacity);
+    const targetOpacity = normalizeEndpointOpacity(this.config.visConfig.targetOpacity);
+    // deck.gl already interpolates RGBA endpoint colors; keep the shared layer opacity
+    // and multiply existing alpha (e.g. age styling) instead of replacing it.
+    return {
+      sourceOpacity,
+      targetOpacity,
+      getSourceColor: withEndpointOpacity(sourceColor, sourceOpacity, sourceOpacityColors),
+      getTargetColor: withEndpointOpacity(targetColor, targetOpacity, targetOpacityColors)
+    };
+  }
+
   renderLayer(opts) {
-    const {data, gpuFilter, objectHovered, interactionConfig, dataset} = opts;
+    opts = this.getAgeStyledLayerProps(opts);
+    const {data, gpuFilter, objectHovered, interactionConfig, dataset, mapState} = opts;
+    const {sourceOpacity, targetOpacity, getSourceColor, getTargetColor} =
+      this.getEndpointOpacityProps(data.getSourceColor, data.getTargetColor);
+    const colorTriggers = this.getVisualChannelUpdateTriggers(opts);
     const updateTriggers = {
       getPosition: this.config.columns,
       getFilterValue: gpuFilter.filterValueUpdateTriggers,
       getFiltered: this.filteredIndexTrigger,
-      ...this.getVisualChannelUpdateTriggers()
+      ...colorTriggers,
+      getSourceColor: {...colorTriggers.getSourceColor, sourceOpacity},
+      getTargetColor: {...colorTriggers.getTargetColor, targetOpacity}
     };
     const widthScale = this.config.visConfig.thickness * PROJECTED_PIXEL_SIZE_MULTIPLIER;
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
     const hoveredObject = this.hasHoveredObject(objectHovered);
+
+    // In globe mode deck.gl is configured with a global `cull: true` to backface-
+    // cull the globe surface. The arc is drawn as a billboarded triangle-strip
+    // ribbon whose back-facing triangles then get culled too, making arcs partly
+    // or fully invisible on the globe. Disable culling just for this layer so the
+    // whole ribbon renders, without changing the global culling that the globe
+    // surface relies on. Override the view's modern cullMode too; cull:false
+    // alone is overwritten when luma applies the inherited cullMode:'back'.
+    const isGlobeMode = Boolean(mapState?.globe?.enabled);
+    const blendingParameters = mapState?.layerParameters ?? {};
+    const globeParameters = isGlobeMode
+      ? {parameters: {cull: false, cullMode: 'none' as const, ...blendingParameters}}
+      : {};
 
     const useArrowLayer = Boolean(this.geoArrowVector0);
 
@@ -530,13 +677,30 @@ export default class ArcLayer extends Layer {
       };
     }
 
+    const arrowLayers = createTargetArrowLayers({
+      layer: this,
+      formattedData: data,
+      defaultLayerProps,
+      mapState,
+      interactionConfig,
+      greatCircle: isGlobeMode,
+      height: 1,
+      elevationScale: 1,
+      getColor: getTargetColor,
+      hoveredObject,
+      highlightColor: opts.ageStyleHighlightColor ?? this.config.highlightColor
+    });
+
     return [
       // @ts-expect-error
       new ArcLayerClass({
         ...defaultLayerProps,
         ...this.getBrushingExtensionProps(interactionConfig, 'source_target'),
         ...data,
+        ...(getSourceColor ? {getSourceColor} : {}),
+        ...(getTargetColor ? {getTargetColor} : {}),
         ...experimentalPropOverrides,
+        ...globeParameters,
         widthScale,
         updateTriggers,
         extensions: [
@@ -550,20 +714,23 @@ export default class ArcLayer extends Layer {
         ? [
             new DeckArcLayer({
               ...this.getDefaultHoverLayerProps(),
+              ...globeParameters,
               visible: defaultLayerProps.visible,
               data: [hoveredObject],
               widthScale,
-              getSourceColor: this.config.highlightColor,
-              getTargetColor: this.config.highlightColor,
+              getSourceColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
+              getTargetColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
               getWidth: data.getWidth
             })
           ]
-        : [])
+        : []),
+      ...arrowLayers
     ];
   }
 
   hasHoveredObject(objectInfo: {index: number}) {
     if (
+      this.geoArrowVector0 &&
       isLayerHoveredFromArrow(objectInfo, this.id) &&
       objectInfo.index >= 0 &&
       this.dataContainer

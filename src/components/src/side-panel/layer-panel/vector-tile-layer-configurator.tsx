@@ -4,8 +4,10 @@
 import React from 'react';
 import {connect} from 'react-redux';
 import styled from 'styled-components';
+import {FormattedMessage} from 'react-intl';
 
 import {VectorTileLayer} from '@kepler.gl/layers';
+import {RemoteTileFormat} from '@kepler.gl/constants';
 import {KeplerTable as KeplerDataset} from '@kepler.gl/table';
 
 import SourceDataSelectorFactory from '../common/source-data-selector';
@@ -13,7 +15,6 @@ import FieldSelectorFactory from '../../common/field-selector';
 import ChannelByValueSelectorFactory from './channel-by-value-selector';
 import LayerConfigGroupFactory, {ConfigGroupCollapsibleContent} from './layer-config-group';
 import {LayerColorRangeSelectorFactory, LayerColorSelectorFactory} from './layer-color-selector';
-import VisConfigByZoomInput from './radius-by-zoom-input';
 import VisConfigSliderFactory from './vis-config-slider';
 import VisConfigSwitchFactory from './vis-config-switch';
 
@@ -54,14 +55,22 @@ function VectorTileLayerConfiguratorFactory(
 ): React.FC<Props> {
   const VectorTileLayerConfigurator = ({
     layer,
+    dataset,
     visConfiguratorProps,
     layerChannelConfigProps,
     layerConfiguratorProps
   }: Props) => {
+    const metadata = dataset?.metadata as
+      | {bounds?: number[]; remoteTileFormat?: string}
+      | undefined;
     return (
       <StyledLayerConfigurator>
         {/* Fill Color */}
-        <LayerConfigGroup {...visConfiguratorProps} label="layer.fillColor">
+        <LayerConfigGroup
+          {...visConfiguratorProps}
+          label="layer.fillColor"
+          collapsible={Boolean(layer.config.colorField)}
+        >
           {layerChannelConfigProps.fields ? (
             <ChannelByValueSelector
               {...layerChannelConfigProps}
@@ -78,6 +87,9 @@ function VectorTileLayerConfiguratorFactory(
                 {...visConfiguratorProps}
                 channel={layer.visualChannels.color}
               />
+              <ConfigGroupCollapsibleContent>
+                <VisConfigSwitch {...visConfiguratorProps} {...layer.visConfigSettings.hideNulls} />
+              </ConfigGroupCollapsibleContent>
             </>
           ) : (
             <LayerColorSelector {...layerConfiguratorProps} />
@@ -90,7 +102,6 @@ function VectorTileLayerConfiguratorFactory(
           {...layer.visConfigSettings.stroked}
           {...visConfiguratorProps}
           label="layer.strokeColor"
-          collapsible
         >
           <ChannelByValueSelector
             {...layerChannelConfigProps}
@@ -109,9 +120,7 @@ function VectorTileLayerConfiguratorFactory(
               property="strokeColor"
             />
           )}
-          <ConfigGroupCollapsibleContent>
-            <VisConfigSlider {...layer.visConfigSettings.strokeOpacity} {...visConfiguratorProps} />
-          </ConfigGroupCollapsibleContent>
+          <VisConfigSlider {...layer.visConfigSettings.strokeOpacity} {...visConfiguratorProps} />
         </LayerConfigGroup>
 
         {/* Stroke Width */}
@@ -168,21 +177,11 @@ function VectorTileLayerConfiguratorFactory(
           description="Point radius in pixels or meters"
           collapsible
         >
-          {layer.config.visConfig.radiusByZoom?.enabled && visConfiguratorProps.onChange ? (
-            <VisConfigByZoomInput
-              config={layer.config.visConfig.radiusByZoom}
-              onChange={visConfiguratorProps.onChange}
-              label="Radius"
-              property="radiusByZoom"
-              unit="px"
-            />
-          ) : (
-            <VisConfigSlider
-              {...layer.visConfigSettings.radius}
-              {...visConfiguratorProps}
-              label={false}
-            />
-          )}
+          <VisConfigSlider
+            {...layer.visConfigSettings.radius}
+            {...visConfiguratorProps}
+            label={false}
+          />
 
           <ConfigGroupCollapsibleContent>
             {layerChannelConfigProps.fields ? (
@@ -206,6 +205,27 @@ function VectorTileLayerConfiguratorFactory(
             placeholder={'placeholder.selectField'}
             erasable
           />
+        </LayerConfigGroup>
+
+        <LayerConfigGroup {...visConfiguratorProps} label="layer.debug" collapsible>
+          <ConfigGroupCollapsibleContent>
+            <VisConfigSwitch
+              {...visConfiguratorProps}
+              {...layer.visConfigSettings.showBounds}
+              description={
+                metadata?.remoteTileFormat === RemoteTileFormat.PMTILES
+                  ? 'layer.pmtilesBoundsDescription'
+                  : 'layer.tilesetBoundsDescription'
+              }
+            />
+            <small>
+              {!metadata?.bounds ? (
+                <div>
+                  <FormattedMessage id="layer.tilesetBoundsUnavailable" />
+                </div>
+              ) : null}
+            </small>
+          </ConfigGroupCollapsibleContent>
         </LayerConfigGroup>
       </StyledLayerConfigurator>
     );

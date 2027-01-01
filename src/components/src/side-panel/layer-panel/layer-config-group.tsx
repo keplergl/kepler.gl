@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import styled from 'styled-components';
 import classnames from 'classnames';
-import {FormattedMessage} from 'react-intl';
+import {FormattedMessage, useIntl} from 'react-intl';
 import Switch from '../../common/switch';
 import InfoHelperFactory from '../../common/info-helper';
 import {VertThreeDots} from '../../common/icons';
@@ -25,6 +25,8 @@ export type LayerConfigGroupProps = {
   description?: string;
   collapsible?: boolean;
   expanded?: boolean;
+  /** Opens the mounted group when this value changes while `expanded` is true. Never closes it. */
+  expandKey?: string | null;
   disabled?: boolean;
   onChange?: (newVisConfig: Partial<LayerVisConfig>) => void;
   IconComponent?: React.ElementType;
@@ -35,6 +37,19 @@ export const StyledLayerConfigGroupAction = styled.div`
   display: flex;
   align-items: center;
   color: ${props => props.theme.textColor};
+`;
+
+const CollapseToggle = styled.button.attrs({type: 'button'})`
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: inherit;
+
+  &&:focus-visible {
+    outline: 2px solid ${props => props.theme.textColorHl};
+  }
 `;
 
 export const ConfigGroupCollapsibleContent = styled.div.attrs({
@@ -71,6 +86,8 @@ export const StyledLayerConfigGroup = styled.div`
       .layer-config-group__content__collapsible {
         overflow: hidden;
         max-height: 0;
+        /* Keep hidden settings out of the tab order, also while the group is closing */
+        visibility: hidden;
       }
     }
   }
@@ -101,7 +118,7 @@ export const StyledConfigGroupHeader = styled.div.withConfig({shouldForwardProp}
   }
 `;
 
-const ConfigGroupContent = styled.div`
+export const ConfigGroupContent = styled.div`
   &.disabled {
     opacity: 0.3;
     pointer-events: none;
@@ -164,12 +181,21 @@ function LayerConfigGroupFactory(
     description = '',
     disabled = false,
     expanded = false,
+    expandKey,
     IconComponent = VertThreeDots
   }) => {
+    const intl = useIntl();
     const [collapsed, toggleCollapsed] = useState(!expanded);
     const onToggleCollapsed = useCallback(() => {
       collapsible && toggleCollapsed(!collapsed);
     }, [collapsed, toggleCollapsed, collapsible]);
+
+    const prevExpandKey = useRef(expandKey);
+    useEffect(() => {
+      if (prevExpandKey.current === expandKey) return;
+      prevExpandKey.current = expandKey;
+      if (expanded) toggleCollapsed(false);
+    }, [expandKey, expanded]);
 
     return (
       <StyledLayerConfigGroup className={classnames('layer-config-group', {collapsed, disabled})}>
@@ -183,7 +209,19 @@ function LayerConfigGroupFactory(
                 onChange={() => onChange?.({[property]: !layer?.config.visConfig[property]})}
               />
             ) : null}
-            {collapsible ? <IconComponent height="18px" /> : null}
+            {collapsible ? (
+              // The click bubbles to the header, which toggles the group for pointer and keyboard
+              <CollapseToggle
+                aria-label={intl.formatMessage({
+                  id: label || 'misc.empty',
+                  defaultMessage: label
+                })}
+                aria-expanded={!collapsed}
+                disabled={disabled}
+              >
+                <IconComponent height="18px" />
+              </CollapseToggle>
+            ) : null}
           </StyledLayerConfigGroupAction>
         </StyledConfigGroupHeader>
         <ConfigGroupContent

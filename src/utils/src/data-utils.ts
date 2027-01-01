@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import assert from 'assert';
 import {format as d3Format} from 'd3-format';
 import moment from 'moment-timezone';
+import {StructRow} from 'apache-arrow';
 
-import {parseGeometryFromArrow} from '@loaders.gl/arrow';
+import {convertGeoArrowGeometryToGeoJSON} from '@loaders.gl/gis';
 
 import {
   ALL_FIELD_TYPES,
@@ -124,12 +124,34 @@ export function getSampleData(data, sampleSize = 500, getValue = d => d) {
   return output;
 }
 
+// CSV inference takes the format from one row. Other ISO timestamps in the
+// column can specify a different precision or zone.
+const ISO_DATE_TIME_FORMAT =
+  /^YYYY-MM?-DD?(?:[T ]|\[T\])(?:HH?|hh?):mm?(?::ss?(?:\.S+)?)?(?: a)?Z{0,2}$/;
+const ISO_ZONED_TIMESTAMP =
+  /^\d{4}-\d{2}-(\d{2})([T ])\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?(Z|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)$/;
+
 /**
  * Convert different time format to unix milliseconds
  */
 export function timeToUnixMilli(value: string | number | Date, format: string): Millisecond | null {
   if (notNullorUndefined(value)) {
     if (typeof value === 'string') {
+      const timestamp = ISO_ZONED_TIMESTAMP.exec(value);
+      if (timestamp && ISO_DATE_TIME_FORMAT.test(format)) {
+        const [, day, separator, fraction, zone] = timestamp;
+        // Date.parse accepts this standard form but can roll invalid month-end
+        // dates forward. Validate those and other ISO variants with Moment.
+        if (
+          day <= '28' &&
+          separator === 'T' &&
+          (!fraction || fraction.length === 3) &&
+          (zone === 'Z' || zone.includes(':'))
+        ) {
+          return Date.parse(value);
+        }
+        return moment.utc(value, moment.ISO_8601, true).valueOf();
+      }
       return moment.utc(value, format).valueOf();
     }
     if (typeof value === 'number') {
@@ -147,6 +169,20 @@ export function timeToUnixMilli(value: string | number | Date, format: string): 
  */
 export function isNumber(d: unknown): d is number {
   return Number.isFinite(d);
+}
+
+/** Project a live or JSON-encoded Int64 to Number for numeric operations. */
+export function int64ToNumber(value: unknown): unknown {
+  if (typeof value === 'bigint') return Number(value);
+  // Saved maps encode only unsafe Int64/Uint64 values as decimal strings.
+  if (typeof value === 'string' && /^-?[1-9]\d{15,19}$/.test(value)) {
+    const integer = BigInt(value);
+    const number = Number(integer);
+    if (!Number.isSafeInteger(number) && integer >= -(1n << 63n) && integer < 1n << 64n) {
+      return number;
+    }
+  }
+  return value;
 }
 
 /**
@@ -181,12 +217,22 @@ export function getSortingFunction(fieldType: string): typeof numberSort | undef
  * return as a string
  */
 export function preciseRound(num: number, decimals: number): string {
-  const t = Math.pow(10, decimals);
-  return (
-    Math.round(
-      num * t + (decimals > 0 ? 1 : 0) * (Math.sign(num) * (10 / Math.pow(100, decimals)))
-    ) / t
-  ).toFixed(decimals);
+  // Coerce as the previous num * 10^decimals did: null -> '0.0', undefined -> 'NaN', '1.24' -> '1.2'
+  const value = Number(num);
+  if (!Number.isFinite(value)) {
+    return value.toFixed(decimals);
+  }
+  // Shift the decimal point through the exponent instead of multiplying by 10^decimals, so
+  // 1.005 rounds to 1.01 (1.005 * 100 is 100.49999999999999) without adding a bias term.
+  // A bias of 10 / 100^decimals moved 1.24 up to 1.3 at one decimal.
+  const sign = Math.sign(value);
+  const [mantissa, exponent = '0'] = String(Math.abs(value)).split('e');
+  const shifted = Number(`${mantissa}e${Number(exponent) + decimals}`);
+  // Halves round away from zero with decimals (-1.25 -> -1.3). Whole numbers keep Math.round,
+  // which rounds halves up (-2.5 -> -2), as before.
+  const rounded = decimals > 0 ? sign * Math.round(shifted) : Math.round(sign * shifted);
+  const [roundedMantissa, roundedExponent = '0'] = String(rounded).split('e');
+  return Number(`${roundedMantissa}e${Number(roundedExponent) - decimals}`).toFixed(decimals);
 }
 
 /**
@@ -194,8 +240,16 @@ export function preciseRound(num: number, decimals: number): string {
  * e.g. 10 -> 10, 1.12345 -> 1.2345, 2.0 -> 2
  */
 export function roundToFour(num: number): number {
-  // @ts-expect-error
-  return Number(`${Math.round(`${num}e+4`)}e-4`);
+  if (!Number.isFinite(num)) {
+    return num;
+  }
+  // Shift the decimal point by changing the exponent, which avoids float noise from num * 1e4.
+  // String(num) is in exponent form below 1e-6 and from 1e21 (e.g. 1e-7), so add to its exponent
+  // instead of appending a second one
+  const [mantissa, exponent = '0'] = String(num).split('e');
+  const rounded = Math.round(Number(`${mantissa}e${Number(exponent) + 4}`));
+  const [roundedMantissa, roundedExponent = '0'] = String(rounded).split('e');
+  return Number(`${roundedMantissa}e${Number(roundedExponent) - 4}`);
 }
 /**
  * get number of decimals to round to for slider from step
@@ -204,8 +258,7 @@ export function roundToFour(num: number): number {
  */
 export function getRoundingDecimalFromStep(step: number): number {
   if (isNaN(step)) {
-    assert('step is not a number');
-    assert(step);
+    throw new Error('step is not a number');
   }
 
   const stepStr = step.toString();
@@ -317,11 +370,20 @@ export const FIELD_DISPLAY_FORMAT: {
       ? `[${String(d)}]`
       : '',
   [ALL_FIELD_TYPES.geoarrow]: (data, field) => {
+    if (
+      data instanceof StructRow &&
+      field?.metadata?.get('ARROW:extension:name') === 'geoarrow.point'
+    ) {
+      const {x, y, z} = data.toJSON();
+      const coordinates = [x, y];
+      if (z != null) coordinates.push(z);
+      return JSON.stringify({type: 'Point', coordinates});
+    }
     if (isArrowVector(data)) {
       try {
         const encoding = field?.metadata?.get('ARROW:extension:name');
         if (encoding) {
-          const geometry = parseGeometryFromArrow(data, encoding);
+          const geometry = convertGeoArrowGeometryToGeoJSON(data, encoding);
           return JSON.stringify(geometry);
         }
       } catch (error) {
@@ -367,7 +429,8 @@ export const parseFieldValue = (value: any, type: string, field?: Field): string
  */
 export function getFormatter(
   format?: string | Record<string, string> | null,
-  field?: Field
+  field?: Field,
+  timezone?: string | null
 ): FieldFormatter {
   if (!format) {
     return defaultFormatter;
@@ -375,9 +438,9 @@ export function getFormatter(
   const tooltipFormat = Object.values(TOOLTIP_FORMATS).find(f => f[TOOLTIP_KEY] === format);
 
   if (tooltipFormat) {
-    return applyDefaultFormat(tooltipFormat as TooltipFormat);
+    return applyDefaultFormat(tooltipFormat as TooltipFormat, timezone);
   } else if (typeof format === 'string' && field) {
-    return applyCustomFormat(format, field);
+    return applyCustomFormat(format, field, timezone);
   }
 
   return defaultFormatter;
@@ -408,19 +471,24 @@ export function applyValueMap(format) {
   return v => format[v];
 }
 
-export function applyDefaultFormat(tooltipFormat: TooltipFormat): (v: any) => string {
+export function applyDefaultFormat(
+  tooltipFormat: TooltipFormat,
+  timezone?: string | null
+): (v: any) => string {
   if (!tooltipFormat || !tooltipFormat.format) {
     return defaultFormatter;
   }
 
   switch (tooltipFormat.type) {
     case TOOLTIP_FORMAT_TYPES.DECIMAL:
-      return d3Format(tooltipFormat.format);
+      return formatNumeric(tooltipFormat.format);
     case TOOLTIP_FORMAT_TYPES.DATE:
     case TOOLTIP_FORMAT_TYPES.DATE_TIME:
-      return datetimeFormatter(null)(tooltipFormat.format);
-    case TOOLTIP_FORMAT_TYPES.PERCENTAGE:
-      return v => `${d3Format(TOOLTIP_FORMATS.DECIMAL_DECIMAL_FIXED_2.format)(v)}%`;
+      return datetimeFormatter(timezone)(tooltipFormat.format);
+    case TOOLTIP_FORMAT_TYPES.PERCENTAGE: {
+      const format = formatNumeric(TOOLTIP_FORMATS.DECIMAL_DECIMAL_FIXED_2.format);
+      return v => `${format(v)}%`;
+    }
     case TOOLTIP_FORMAT_TYPES.BOOLEAN:
       return getBooleanFormatter(tooltipFormat.format);
     default:
@@ -439,17 +507,27 @@ export function getBooleanFormatter(format: string): FieldFormatter {
   }
 }
 // Allow user to specify custom tooltip format via config
-export function applyCustomFormat(format, field: {type?: string}): FieldFormatter {
+export function applyCustomFormat(
+  format,
+  field: {type?: string},
+  timezone?: string | null
+): FieldFormatter {
   switch (field.type) {
     case ALL_FIELD_TYPES.real:
     case ALL_FIELD_TYPES.integer:
-      return d3Format(format);
+      return formatNumeric(format);
     case ALL_FIELD_TYPES.date:
     case ALL_FIELD_TYPES.timestamp:
-      return datetimeFormatter(null)(format);
+      return datetimeFormatter(timezone)(format);
     default:
       return v => v;
   }
+}
+
+/** d3-format cannot take BigInt; Int64 table cells are still raw bigint from valueAt. */
+function formatNumeric(spec: string): FieldFormatter {
+  const format = d3Format(spec);
+  return v => format(Number(v));
 }
 
 function formatLargeNumber(n) {
@@ -487,38 +565,57 @@ export function formatNumber(n: number, type?: string): string {
   }
 }
 
+// SI prefix -> power of ten
 const transformation = {
-  Y: Math.pow(10, 24),
-  Z: Math.pow(10, 21),
-  E: Math.pow(10, 18),
-  P: Math.pow(10, 15),
-  T: Math.pow(10, 12),
-  G: Math.pow(10, 9),
-  M: Math.pow(10, 6),
-  k: Math.pow(10, 3),
-  h: Math.pow(10, 2),
-  da: Math.pow(10, 1),
-  d: Math.pow(10, -1),
-  c: Math.pow(10, -2),
-  m: Math.pow(10, -3),
-  μ: Math.pow(10, -6),
-  n: Math.pow(10, -9),
-  p: Math.pow(10, -12),
-  f: Math.pow(10, -15),
-  a: Math.pow(10, -18),
-  z: Math.pow(10, -21),
-  y: Math.pow(10, -24)
+  Y: 24,
+  Z: 21,
+  E: 18,
+  P: 15,
+  T: 12,
+  G: 9,
+  M: 6,
+  k: 3,
+  h: 2,
+  da: 1,
+  d: -1,
+  c: -2,
+  m: -3,
+  // d3-format writes micro as 'µ' (U+00B5), not the Greek letter 'μ' (U+03BC)
+  µ: -6,
+  μ: -6,
+  n: -9,
+  p: -12,
+  f: -15,
+  a: -18,
+  z: -21,
+  y: -24
 };
+
+/**
+ * Multiply by 10^exponent by shifting the decimal exponent, so that '1.001k' gives 1001
+ * (1.001 * 1000 is 1000.9999999999999)
+ */
+function shiftDecimal(value: number, exponent: number): number {
+  if (!Number.isFinite(value)) {
+    return value * Math.pow(10, exponent);
+  }
+  const [mantissa, valueExponent] = value.toExponential().split('e');
+  return Number(`${mantissa}e${Number(valueExponent) + exponent}`);
+}
 
 /**
  * Convert a formatted number from string back to number
  */
 export function reverseFormatNumber(str: string): number {
   let returnValue: number | null = null;
-  const strNum = str.trim().replace(/,/g, '');
+  // d3-format writes negative numbers with the minus sign U+2212 ('−1.5k'), which parseFloat rejects
+  const strNum = str
+    .trim()
+    .replace(/,/g, '')
+    .replace(/\u2212/g, '-');
   Object.entries(transformation).forEach(d => {
     if (strNum.includes(d[0])) {
-      returnValue = parseFloat(strNum) * d[1];
+      returnValue = shiftDecimal(parseFloat(strNum), d[1]);
       return true;
     }
     return false;
@@ -535,8 +632,11 @@ export function reverseFormatNumber(str: string): number {
 export function datetimeFormatter(
   timezone?: string | null
 ): (format?: string) => (ts: number) => string {
-  return timezone
-    ? format => ts => moment.utc(ts).tz(timezone).format(format)
-    : // return empty string instead of 'Invalid date' if ts is undefined/null
-      format => ts => ts ? moment.utc(ts).format(format) : '';
+  // return empty string for missing values, while preserving Unix epoch zero
+  return format => ts =>
+    ts || ts === 0
+      ? timezone
+        ? moment.utc(ts).tz(timezone).format(format)
+        : moment.utc(ts).format(format)
+      : '';
 }

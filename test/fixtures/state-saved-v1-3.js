@@ -403,7 +403,20 @@ mergedLayer0.config = {
     strokeColor: [18, 147, 154],
     allowHover: true,
     showNeighborOnHover: false,
-    showHighlightColor: true
+    showHighlightColor: true,
+    drawOrderEnabled: false,
+    sizeUnits: 'auto',
+    drawOrderField: '',
+    glowEnabled: false,
+    glowExtent: 2,
+    glowStrength: 0.5,
+    pulseEnabled: false,
+    pulseMode: 'pulse',
+    pulseSpeed: 1,
+    pulseExpansion: 2,
+    pulseTrigger: 'continuous',
+    pulseTimeField: '',
+    pulseDurationMs: 1000
   },
   animation: {enabled: false}
 };
@@ -416,6 +429,7 @@ mergedLayer1.config = {
   dataId: 'fm8v2jcza',
   label: 'hexagon',
   color: [221, 178, 124],
+  columnMode: 'points',
   columns: {
     lat: {
       value: 'restaurant_lat',
@@ -444,6 +458,7 @@ mergedLayer1.config = {
   visConfig: {
     opacity: 0.8,
     worldUnitSize: 2.73,
+    zeroCountHeight: false,
     resolution: 8,
     colorRange: {
       name: 'Uber Viz Diverging',

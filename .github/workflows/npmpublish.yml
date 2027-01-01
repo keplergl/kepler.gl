@@ -6,6 +6,8 @@ on:
 
 jobs:
   publish-npm:
+    # Plugins have their own independent GitHub releases.
+    if: "!startsWith(github.event.release.tag_name, 'plugin-')"
     runs-on: ubuntu-latest
 
     env:
@@ -17,9 +19,13 @@ jobs:
       # use Volta to manage yarn/node versions
       - uses: volta-cli/action@v4
 
-      - run: yarn install
-      - run: yarn bootstrap
-      - run: npm i -g npm@8.19.2
+      - run: yarn install --immutable && yarn bootstrap:prepare
+        env:
+          HUSKY: 0
+          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
+
+      - name: Check workspace and bundle releases
+        run: yarn release:check
 
       - name: Login to NPM
         run: npm config set "//registry.npmjs.org/:_authToken=${NPM_AUTH_TOKEN}"

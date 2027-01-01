@@ -7,9 +7,15 @@ import {dotenvRun} from '@dotenv-run/esbuild';
 
 import process from 'node:process';
 import fs from 'node:fs';
-import {spawn} from 'node:child_process';
+import {execFileSync, execSync, spawn} from 'node:child_process';
+import {createRequire} from 'node:module';
 import {join} from 'node:path';
-import KeplerPackage from '../../package.json' assert {type: 'json'};
+import {dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import KeplerPackage from '../../package.json' with {type: 'json'};
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 
 const args = process.argv;
 
@@ -25,15 +31,91 @@ const EXTERNAL_DECK_SRC = join(LIB_DIR, 'deck.gl');
 // For debugging loaders.gl, load loaders.gl from external loaders.gl directory
 const EXTERNAL_LOADERS_SRC = join(LIB_DIR, 'loaders.gl');
 
-// For debugging hubble.gl, load hubble.gl from external hubble.gl directory
-const EXTERNAL_HUBBLE_SRC = join(LIB_DIR, '../../hubble.gl');
-
 const port = 8080;
 
-const getThirdPartyLibraryAliases = useKeplerNodeModules => {
-  const nodeModulesDir = useKeplerNodeModules ? NODE_MODULES_DIR : BASE_NODE_MODULES_DIR;
+/**
+ * Run the demo against the local kepler.gl source tree instead of the published
+ * `@kepler.gl/*` packages in examples/demo-app/node_modules (which shadow the
+ * root workspace symlinks and would leave core changes — e.g. the
+ * `UPDATE_DATASET` action/reducer — invisible to the bundle). Mirrors the
+ * existing `--env.deck_src` / `--env.loaders_src` flags; applied in both the
+ * `--start` and `--build` paths. `@kepler.gl/types` is types-only (imports are
+ * elided by esbuild) and intentionally excluded.
+ */
+const KEPLER_SRC_ALIASES = Object.fromEntries(
+  [
+    'actions',
+    'cloud-providers',
+    'common-utils',
+    'charts',
+    'components',
+    'constants',
+    'duckdb',
+    'layers',
+    'localization',
+    'mcp',
+    'processors',
+    'reducers',
+    'schemas',
+    'styles',
+    'table',
+    'utils'
+  ].map(pkg => [`@kepler.gl/${pkg}`, join(SRC_DIR, pkg, 'src', 'index.ts')])
+);
 
-  const localSources = useKeplerNodeModules
+const getKeplerAliases = () => ({
+  ...KEPLER_SRC_ALIASES,
+  // duckdb ships a components subpath (SqlPanel); esbuild picks the longest
+  // matching alias key, so this wins for `@kepler.gl/duckdb/components`.
+  '@kepler.gl/duckdb/components': join(SRC_DIR, 'duckdb', 'src', 'components', 'index.tsx'),
+  // Chart factories live on a package subpath so the main components barrel
+  // does not load `@kepler.gl/charts`. The `@kepler.gl/components` alias is a
+  // file (index.ts), so this longer key is required.
+  '@kepler.gl/components/charts': join(SRC_DIR, 'components', 'src', 'charts.ts'),
+  // mcp ships the map-management skill markdown as a subpath export; the
+  // longer key wins over the `@kepler.gl/mcp` src alias above.
+  '@kepler.gl/mcp/skill/kepler/SKILL.md': join(SRC_DIR, 'mcp', 'skill', 'kepler', 'SKILL.md')
+});
+
+/**
+ * The local kepler src is built against the workspace's deck.gl 9 / luma 9 /
+ * math.gl 4 / probe.gl stack in the ROOT node_modules, but the demo-app's own
+ * node_modules carries older versions (deck.gl 8 / luma.gl 8). Point every
+ * scoped module of those stacks at the root `src/` so the bundled kepler src
+ * sees the versions it was written against — deck/luma in particular must be a
+ * single instance shared with the rest of the bundle. Mirrors the existing
+ * `--env.deck` aliases but applies in every mode (kepler src is now always
+ * bundled). Scopes absent from root are left to normal resolution.
+ *
+ * `@loaders.gl` is deliberately NOT aliased: kepler src (3.3) needs loaders 4.4
+ * while the demo's own `src/actions.js` still uses 4.3-era names
+ * (`ParquetWasmLoader`, `_GeoJSONLoader`) that 4.4 renamed. esbuild resolves
+ * per-importing-file, so leaving the scope alone gives each tree its own copy —
+ * kepler src files walk up from /kepler.gl/src to root's 4.4, demo files to the
+ * demo's 4.3. The two copies are independent (no shared module state), so this
+ * is safe, unlike deck/luma which must not be duplicated.
+ */
+const getLocalSourceStackAliases = () => {
+  const aliases = {};
+  ['@deck.gl', '@luma.gl', '@math.gl', '@probe.gl'].forEach(scope => {
+    const scopeDir = join(NODE_MODULES_DIR, scope);
+    let items;
+    try {
+      items = fs.readdirSync(scopeDir);
+    } catch {
+      return; // not installed at root — keep node resolution
+    }
+    items.forEach(mdl => {
+      aliases[`${scope}/${mdl}`] = join(scopeDir, mdl, 'src');
+    });
+  });
+  return aliases;
+};
+
+const getThirdPartyLibraryAliases = useKeplerNodePackage => {
+  const nodeModulesDir = useKeplerNodePackage ? NODE_MODULES_DIR : BASE_NODE_MODULES_DIR;
+
+  const localSources = useKeplerNodePackage
     ? {
         // Suppress useless warnings from react-date-picker's dep
         'tiny-warning': `${SRC_DIR}/utils/src/noop.ts`
@@ -41,24 +123,32 @@ const getThirdPartyLibraryAliases = useKeplerNodeModules => {
     : {};
 
   return {
+    ...getKeplerAliases(),
+    ...getLocalSourceStackAliases(),
     ...localSources,
     react: `${nodeModulesDir}/react`,
     'react-dom': `${nodeModulesDir}/react-dom`,
-    'react-redux': `${nodeModulesDir}/react-redux/lib`,
+    'react-dom/client': `${nodeModulesDir}/react-dom/client`,
+    'react-redux': `${nodeModulesDir}/react-redux`,
     'styled-components': `${nodeModulesDir}/styled-components`,
     'react-intl': `${nodeModulesDir}/react-intl`,
-    'react-palm': `${nodeModulesDir}/react-palm`,
     // kepler.gl and loaders.gl need to use same apache-arrow
     'apache-arrow': `${nodeModulesDir}/apache-arrow`
   };
 };
+
+const getProductionReactAliases = nodeModulesDir => ({
+  react: `${nodeModulesDir}/react/cjs/react.production.js`,
+  'react/jsx-runtime': `${nodeModulesDir}/react/cjs/react-jsx-runtime.production.js`,
+  'react-dom': `${nodeModulesDir}/react-dom/cjs/react-dom.production.js`,
+  'react-dom/client': `${nodeModulesDir}/react-dom/cjs/react-dom-client.production.js`
+});
 
 // Env variables required for demo app
 const requiredEnvVariables = [
   'MapboxAccessToken',
   'DropboxClientId',
   'MapboxExportToken',
-  'CartoClientId',
   'FoursquareClientId',
   'FoursquareDomain',
   'FoursquareAPIURL',
@@ -79,13 +169,34 @@ const checkEnvVariables = () => {
 };
 
 const NODE_ENV = JSON.stringify(process.env.NODE_ENV || 'production');
+
+const dotenvOptions = {environment: NODE_ENV, root: '../../.env'};
+// `config.define` below reads process.env as soon as this module is evaluated,
+// before esbuild runs the plugin's setup, and its values win over the plugin's.
+// Load .env now; variables already set in the shell keep precedence.
+dotenvRun(dotenvOptions).setup({initialOptions: {}});
+
 const config = {
   platform: 'browser',
   format: 'iife',
+  // Dependencies aliased to TypeScript source also need the root compiler
+  // settings. Erase type-only fields such as ColumnGeometry.attributes so
+  // they do not overwrite values initialized by the superclass.
+  tsconfigRaw: {
+    extends: join(__dirname, '../../tsconfig.json'),
+    compilerOptions: {useDefineForClassFields: false}
+  },
   logLevel: 'info',
+  // Silence noisy warnings from prebuilt third-party deps (e.g. @deck.gl-community
+  // editable-layers ships files with a Preact `@jsxImportSource` pragma).
+  logOverride: {
+    'unsupported-jsx-comment': 'silent'
+  },
+  inject: ['src/react19-shim.js'],
   loader: {
     '.js': 'jsx',
     '.css': 'css',
+    '.md': 'text',
     '.ttf': 'file',
     '.woff': 'file',
     '.woff2': 'file'
@@ -99,63 +210,112 @@ const config = {
     'process.env.MapboxAccessToken': JSON.stringify(process.env.MapboxAccessToken || ''),
     'process.env.DropboxClientId': JSON.stringify(process.env.DropboxClientId || ''),
     'process.env.MapboxExportToken': JSON.stringify(process.env.MapboxExportToken || ''),
-    'process.env.CartoClientId': JSON.stringify(process.env.CartoClientId || ''),
     'process.env.FoursquareClientId': JSON.stringify(process.env.FoursquareClientId || ''),
     'process.env.FoursquareDomain': JSON.stringify(process.env.FoursquareDomain || ''),
     'process.env.FoursquareAPIURL': JSON.stringify(process.env.FoursquareAPIURL || ''),
     'process.env.FoursquareUserMapsURL': JSON.stringify(process.env.FoursquareUserMapsURL || ''),
+    'process.env.GoogleDriveClientId': JSON.stringify(process.env.GoogleDriveClientId || ''),
+    'process.env.HuggingFaceClientId': JSON.stringify(process.env.HuggingFaceClientId || ''),
     'process.env.NODE_ENV': NODE_ENV
   },
   plugins: [
-    dotenvRun({
-      verbose: true,
-      environment: NODE_ENV,
-      root: '../../.env'
-    }),
+    dotenvRun({...dotenvOptions, verbose: true}),
     // automatically injected kepler.gl package version into the bundle
     replace({
       __PACKAGE_VERSION__: KeplerPackage.version,
       include: /constants\/src\/default-settings\.ts/
-    })
+    }),
+    // @huggingface/hub maps its Node build to a browser build with the `browser` field,
+    // which esbuild ignores for packages that also have an `exports` map.
+    {
+      name: 'resolve-hugging-face-hub-browser',
+      setup(build) {
+        build.onResolve({filter: /^@huggingface\/hub$/}, args => {
+          const entry = require.resolve('@huggingface/hub', {paths: [args.resolveDir]});
+          return {path: join(dirname(entry), 'browser', 'index.mjs')};
+        });
+      }
+    },
+    // Resolve monaco-editor subpath imports (missing .js extension) used by @sqlrooms packages
+    {
+      name: 'resolve-monaco-editor',
+      setup(build) {
+        build.onResolve({filter: /^monaco-editor\/esm\//}, args => {
+          if (args.path.endsWith('.js') || args.path.endsWith('.css')) return null;
+          const subpath = args.path + '.js';
+          const resolved = join(process.cwd(), BASE_NODE_MODULES_DIR, subpath);
+          return {path: resolved};
+        });
+      }
+    },
+    // Resolve @sqlrooms/ai-core internal component imports that bypass the package exports map
+    {
+      name: 'resolve-sqlrooms-ai-core-internals',
+      setup(build) {
+        build.onResolve({filter: /^@sqlrooms\/ai-core\/components\//}, args => {
+          const subpath =
+            args.path.replace(
+              '@sqlrooms/ai-core/components/',
+              '@sqlrooms/ai-core/dist/components/'
+            ) + '.js';
+          const resolved = join(process.cwd(), BASE_NODE_MODULES_DIR, subpath);
+          return {path: resolved};
+        });
+      }
+    },
+    // styled-components: @hubble.gl/react nests its own copy.
+    // @sqlrooms/room-store: RoomStateProvider is a React context. Nested
+    // copies each have their own context, so AI Settings throws
+    // "Missing RoomStateProvider in the tree" and unmounts the app.
+    // Do not blanket-match `@sqlrooms/*` — nested packages like
+    // `@sqlrooms/db` are not installed at the demo-app root.
+    {
+      name: 'dedupe-singletons',
+      setup(build) {
+        build.onResolve(
+          {filter: /^(styled-components|react$|react-dom$|@sqlrooms\/room-store$)/},
+          async args => {
+            if (args.pluginData?.deduped) return;
+            const result = await build.resolve(args.path, {
+              resolveDir: __dirname,
+              kind: args.kind,
+              pluginData: {deduped: true}
+            });
+            return result;
+          }
+        );
+      }
+    }
   ]
+};
+
+// Force @luma.gl/* and @deck.gl/* to the root monorepo node_modules.
+// The demo-app may install newer patch versions, but kepler.gl was built
+// and tested against the root versions (luma.gl 9.3.2 / deck.gl 9.3.1).
+// NOT added to config.plugins directly — it is injected conditionally so
+// that --env.deck / --env.deck_src modes (which alias deck.gl to a local
+// source tree) are not overridden.
+const dedupeWebglPlugin = {
+  name: 'dedupe-webgl',
+  setup(build) {
+    build.onResolve({filter: /^(@luma\.gl\/|@deck\.gl\/)/}, async args => {
+      if (args.pluginData?.deduped) return;
+      const result = await build.resolve(args.path, {
+        resolveDir: NODE_MODULES_DIR,
+        kind: args.kind,
+        pluginData: {deduped: true}
+      });
+      return result;
+    });
+  }
 };
 
 function addAliases(externals, args) {
   const resolveAlias = getThirdPartyLibraryAliases(true);
 
   // Combine flags
-  const useLocalDeck = args.includes('--env.deck') || args.includes('--env.hubble_src');
+  const useLocalDeck = args.includes('--env.deck');
   const useRepoDeck = args.includes('--env.deck_src');
-  const useLocalAiAssistant = args.includes('--env.ai');
-
-  // resolve ai-assistant from local dir
-  if (useLocalAiAssistant) {
-    resolveAlias['@openassistant/core'] = join(LIB_DIR, '../openassistant/packages/core/src');
-    resolveAlias['@openassistant/ui'] = join(LIB_DIR, '../openassistant/packages/ui/src');
-    resolveAlias['@openassistant/echarts'] = join(
-      LIB_DIR,
-      '../openassistant/packages/components/echarts/src'
-    );
-    resolveAlias['@openassistant/tables'] = join(
-      LIB_DIR,
-      '../openassistant/packages/components/tables/src'
-    );
-    resolveAlias['@openassistant/geoda'] = join(
-      LIB_DIR,
-      '../openassistant/packages/tools/geoda/src'
-    );
-    resolveAlias['@openassistant/duckdb'] = join(
-      LIB_DIR,
-      '../openassistant/packages/tools/duckdb/src'
-    );
-    resolveAlias['@openassistant/plots'] = join(
-      LIB_DIR,
-      '../openassistant/packages/tools/plots/src'
-    );
-    resolveAlias['@openassistant/osm'] = join(LIB_DIR, '../openassistant/packages/tools/osm/src');
-    resolveAlias['@openassistant/utils'] = join(LIB_DIR, '../openassistant/packages/utils/src');
-    resolveAlias['@kepler.gl/ai-assistant'] = join(SRC_DIR, 'ai-assistant/src');
-  }
 
   // resolve deck.gl from local dir
   if (useLocalDeck || useRepoDeck) {
@@ -202,12 +362,6 @@ function addAliases(externals, args) {
     });
   }
 
-  if (args.includes('--env.hubble_src')) {
-    externals['hubble.gl'].forEach(mdl => {
-      resolveAlias[`@hubble.gl/${mdl}`] = `${EXTERNAL_HUBBLE_SRC}/modules/${mdl}/src`;
-    });
-  }
-
   return resolveAlias;
 }
 
@@ -225,9 +379,22 @@ function openURL(url) {
 }
 
 (async () => {
+  // Keep the HTML entry point in source control outside the generated output.
+  // Both builds and dev sessions must work after dist has been removed.
+  fs.mkdirSync('dist', {recursive: true});
+  fs.copyFileSync(join(__dirname, 'index.html'), 'dist/index.html');
+
+  // The demo bundles workspace sources directly, including the generated Excel
+  // worker. Fresh worktrees that reuse node_modules skip the bootstrap step
+  // that normally creates it.
+  execFileSync(process.execPath, ['build-excel.mjs', '--worker-only'], {
+    cwd: join(__dirname, SRC_DIR, 'processors'),
+    stdio: 'inherit'
+  });
+
   // local dev
 
-  const modules = ['@deck.gl', '@loaders.gl', '@luma.gl', '@probe.gl', '@hubble.gl'];
+  const modules = ['@deck.gl', '@loaders.gl', '@luma.gl', '@probe.gl'];
   const loadAllDirs = modules.map(
     dir =>
       new Promise(success => {
@@ -251,13 +418,24 @@ function openURL(url) {
     'deck.gl': results[0],
     'loaders.gl': results[1],
     'luma.gl': results[2],
-    'probe.gl': results[3],
-    'hubble.gl': results[4]
+    'probe.gl': results[3]
   }));
 
   const localAliases = addAliases(externals, args);
 
   if (args.includes('--build')) {
+    // Generate the Tailwind stylesheet for the production build. The dev
+    // (`--start`) path starts a watcher, but `--build` never ran Tailwind, so
+    // dist/tailwind.css (referenced by dist/index.html) only ever existed when
+    // a dev session had produced it. On a clean build (e.g. Netlify) it was
+    // missing and the @sqlrooms UI — including the Radix dropdown/dialog
+    // popups portaled to <body> — shipped unstyled.
+    console.log('⚡ Building Tailwind CSS...');
+    execSync(
+      './node_modules/.bin/tailwindcss -i src/styles.css -o dist/tailwind.css --minify',
+      {stdio: 'inherit'}
+    );
+
     await esbuild
       .build({
         ...config,
@@ -278,6 +456,7 @@ function openURL(url) {
         // Optionally generate a bundle analysis
         plugins: [
           ...config.plugins,
+          dedupeWebglPlugin,
           {
             name: 'bundle-analyzer',
             setup(build) {
@@ -301,15 +480,35 @@ function openURL(url) {
   }
 
   if (args.includes('--start')) {
+    const isLocal = process.env.NODE_ENV === 'local';
+    const baseAliases = isLocal ? localAliases : getThirdPartyLibraryAliases(false);
+    const nodeModulesDir = isLocal ? NODE_MODULES_DIR : BASE_NODE_MODULES_DIR;
+    // Skip dedupe-webgl when a local deck.gl source override is active so that
+    // --env.deck / --env.deck_src aliases are not overridden by the plugin.
+    const useDeckOverride = args.includes('--env.deck') || args.includes('--env.deck_src');
+
+    // Start Tailwind CSS watcher for sqlrooms UI components
+    spawn(
+      './node_modules/.bin/tailwindcss',
+      ['-i', 'src/styles.css', '-o', 'dist/tailwind.css', '--watch'],
+      {
+        stdio: 'inherit'
+      }
+    );
+
     await esbuild
       .context({
         ...config,
+        plugins: [
+          ...config.plugins,
+          ...(useDeckOverride ? [] : [dedupeWebglPlugin])
+        ],
         minify: false,
         sourcemap: true,
-        // add alias to resolve libraries so there is only one copy of them
-        ...(process.env.NODE_ENV === 'local'
-          ? {alias: localAliases}
-          : {alias: getThirdPartyLibraryAliases(false)}),
+        alias: {
+          ...baseAliases,
+          ...(!isLocal ? getProductionReactAliases(nodeModulesDir) : {})
+        },
         banner: {
           js: `new EventSource('/esbuild').addEventListener('change', () => location.reload());`
         }

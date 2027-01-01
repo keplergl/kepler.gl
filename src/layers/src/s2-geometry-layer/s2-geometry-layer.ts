@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
 import {S2Layer} from '@deck.gl/geo-layers';
+import type {Layer as DeckLayer} from '@deck.gl/core';
+import type {Feature, MultiPolygon, Polygon} from 'geojson';
+import {polygonFromRing} from '../selection-utils';
 import {
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
@@ -29,8 +33,9 @@ import {
   LayerColumn
 } from '@kepler.gl/types';
 import S2LayerIcon from './s2-layer-icon';
-import {getS2Center, validS2Token} from './s2-utils';
-import {DataContainerInterface, createDataContainer} from '@kepler.gl/utils';
+import {getS2Center, validS2Token, maybeStripQuotes} from './s2-utils';
+import {DataContainerInterface, createDataContainer, isInPolygon} from '@kepler.gl/utils';
+import {applyDefaultColorField} from '../layer-color-utils';
 
 export type S2GeometryLayerVisConfigSettings = {
   opacity: VisConfigNumber;
@@ -167,6 +172,34 @@ export default class S2GeometryLayer extends Layer {
       S2TokenAccessor(this.config.columns)(dataContainer);
   }
 
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {name: 'color', label: 'Fill color', type: 'color'},
+      {name: 'strokeColor', label: 'Stroke color', type: 'color'},
+      {
+        name: 'thickness',
+        label: 'Stroke width',
+        range: this.visConfigSettings.thickness.range,
+        step: this.visConfigSettings.thickness.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(
+      prop =>
+        (prop.name !== 'color' || (this.config.visConfig.filled && !this.config.colorField)) &&
+        (prop.name !== 'strokeColor' ||
+          (this.config.visConfig.stroked && !this.config.strokeColorField)) &&
+        (prop.name !== 'thickness' || this.config.visConfig.stroked) &&
+        (prop.name !== 'elevationScale' || this.config.visConfig.enable3d)
+    );
+  }
+
   get type(): 's2' {
     return 's2';
   }
@@ -212,6 +245,7 @@ export default class S2GeometryLayer extends Layer {
       },
       height: {
         property: 'height',
+        fixed: 'fixedHeight',
         field: 'heightField',
         scale: 'heightScale',
         domain: 'heightDomain',
@@ -247,6 +281,11 @@ export default class S2GeometryLayer extends Layer {
     };
   }
 
+  setInitialLayerConfig(dataset: KeplerTable) {
+    applyDefaultColorField(this, dataset);
+    return this;
+  }
+
   static findDefaultLayerProps({fields = []}: KeplerTable) {
     const foundColumns = this.findDefaultColumnField(S2_TOKEN_FIELDS, fields);
     if (!foundColumns || !foundColumns.length) {
@@ -262,6 +301,16 @@ export default class S2GeometryLayer extends Layer {
     };
   }
 
+  isInPolygon(
+    data: DataContainerInterface,
+    index: number,
+    polygon: Feature<Polygon | MultiPolygon>
+  ) {
+    const token = data.valueAt(index, this.config.columns.token.fieldIdx);
+    const center = validS2Token(token) ? getS2Center(token) : null;
+    return Boolean(center && center.every(Number.isFinite) && isInPolygon(center, polygon));
+  }
+
   calculateDataAttribute({filteredIndex}: KeplerTable, getS2Token) {
     const data: S2GeometryLayerData[] = [];
     for (let i = 0; i < filteredIndex.length; i++) {
@@ -270,7 +319,7 @@ export default class S2GeometryLayer extends Layer {
       if (validS2Token(token)) {
         data.push({
           index,
-          token
+          token: maybeStripQuotes(token)
         });
       }
     }
@@ -279,12 +328,14 @@ export default class S2GeometryLayer extends Layer {
 
   updateLayerMeta(dataset: KeplerTable, getS2Token) {
     const {dataContainer} = dataset;
-    // add safe row flag
     const centroids = dataContainer.reduce(
       (acc, entry, index) => {
         const s2Token = getS2Token({index});
         if (validS2Token(s2Token)) {
-          acc.push(getS2Center(s2Token));
+          const center = getS2Center(s2Token);
+          if (center) {
+            acc.push(center);
+          }
         }
 
         return acc;
@@ -320,7 +371,28 @@ export default class S2GeometryLayer extends Layer {
     };
   }
 
+  getSelectionFeature(object: S2GeometryLayerData | null, deckLayer?: DeckLayer) {
+    if (!object || !validS2Token(object.token) || !(deckLayer instanceof S2Layer)) {
+      return null;
+    }
+    // Use deck.gl's tessellated boundary, including curved edges and dateline handling.
+    const getPolygon = deckLayer.indexToBounds()?.getPolygon;
+    if (typeof getPolygon !== 'function') {
+      return null;
+    }
+    const positions = getPolygon(object, {index: object.index, data: [], target: []});
+    if (!(positions instanceof Float64Array)) {
+      return null;
+    }
+    const ring: number[][] = [];
+    for (let index = 0; index < positions.length; index += 2) {
+      ring.push([positions[index], positions[index + 1]]);
+    }
+    return polygonFromRing(ring);
+  }
+
   renderLayer(opts) {
+    opts = this.getAgeStyledLayerProps(opts);
     const {data, gpuFilter, interactionConfig, mapState} = opts;
 
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
@@ -331,7 +403,7 @@ export default class S2GeometryLayer extends Layer {
     const {visConfig} = config;
 
     const updateTriggers = {
-      ...this.getVisualChannelUpdateTriggers(),
+      ...this.getVisualChannelUpdateTriggers(opts),
       getFilterValue: gpuFilter.filterValueUpdateTriggers
     };
 
@@ -358,6 +430,7 @@ export default class S2GeometryLayer extends Layer {
         // Elevation
         elevationScale: visConfig.elevationScale * eleZoomFactor,
         extruded: visConfig.enable3d,
+        parameters: this.getExtrudedParameters(defaultLayerProps.parameters, data),
 
         wireframe: visConfig.wireframe,
 

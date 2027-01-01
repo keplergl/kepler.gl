@@ -1,0 +1,58 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "kepler-gl",
+  "version": "0.2.2",
+  "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map.",
+  "author": {
+    "name": "kepler.gl",
+    "url": "https://github.com/keplergl"
+  },
+  "homepage": "https://kepler.gl",
+  "repository": "https://github.com/keplergl/kepler.gl",
+  "license": "MIT",
+  "keywords": [
+    "maps",
+    "interactive map",
+    "geospatial",
+    "GIS",
+    "data visualization",
+    "heatmap",
+    "choropleth",
+    "hexbin",
+    "arcs",
+    "CSV",
+    "GeoJSON",
+    "DataFrame",
+    "pandas",
+    "Jupyter",
+    "HTML",
+    "kepler.gl",
+    "keplergl",
+    "deck.gl"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "kepler.gl",
+        "shortDescription": "Create interactive HTML maps",
+        "longDescription": "Turn a CSV or GeoJSON file into an interactive kepler.gl map saved as a single HTML file. Plot points, density heatmaps, hexagon counts, origin-destination arcs and regions colored by a value.\n\nFor analysts, data scientists and anyone with location data. The plugin can also write Python scripts and notebooks with the keplergl package, and edit a kepler.gl map that is already connected to the assistant.\n\nLimitations: files need WGS84 longitude and latitude. The HTML file contains the whole input dataset, so remove sensitive fields before sharing it. Opening it requires WebGL and internet access to load libraries and basemaps. The plugin does not geocode addresses or give directions.",
+        "developerName": "kepler.gl",
+        "category": "Data & Analytics",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://kepler.gl",
+        "defaultPrompt": [
+          "Plot these stores by visits and save an interactive HTML map",
+          "Show pickup density as a heatmap",
+          "Write a Python script to animate these trips"
+        ],
+        "brandColor": "#1FBAD6",
+        "composerIcon": "./assets/icon-large.svg",
+        "logo": "./assets/icon-large.svg",
+        "supportURL": "https://kepler.gl/policy"
+      }
+    }
+  }
+}

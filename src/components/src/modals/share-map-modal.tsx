@@ -16,7 +16,9 @@ import {
 import StatusPanel from './status-panel';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {useCloudListProvider} from '../hooks/use-cloud-list-provider';
+import {ExportMapNotice, IncludeLayerApiKeysToggle} from './export-map-modal/components';
 import {ProviderSelect} from './cloud-components/provider-select';
+import {CloudStorageDisclaimer} from './cloud-components/cloud-storage-disclaimer';
 import {Provider} from '@kepler.gl/cloud-providers';
 import {cleanupExportImage as cleanupExportImageAction} from '@kepler.gl/actions';
 import {dataTestIds} from '@kepler.gl/constants';
@@ -73,15 +75,16 @@ const StyledShareMapModal = styled(StyledModalContent)`
   margin: 0 -72px -40px -72px;
   display: flex;
   flex-direction: column;
+  min-height: 500px;
 `;
 
 const StyledInnerDiv = styled.div`
-  min-height: 500px;
+  flex: 1;
 `;
 
 const UNDERLINE_TEXT_DECORATION_STYLE = {textDecoration: 'underline'};
 
-const ShareMapHeader = ({cloudProviders}) => {
+const ShareMapHeader = ({cloudProviders, exposedKeySources}) => {
   const shareableCloudProviders = useMemo(
     () => cloudProviders.filter(cp => cp.hasSharingUrl()),
     [cloudProviders]
@@ -94,7 +97,17 @@ const ShareMapHeader = ({cloudProviders}) => {
           <FormattedMessage id={'modal.shareMap.title'} />
         </div>
       </div>
-      <ProviderSelect cloudProviders={shareableCloudProviders} />
+      <div>
+        <ProviderSelect cloudProviders={shareableCloudProviders} />
+        {exposedKeySources.length ? (
+          <ExportMapNotice>
+            <FormattedMessage
+              id="modal.exportMap.publish.exposedKeys"
+              values={{names: exposedKeySources.join(', ')}}
+            />
+          </ExportMapNotice>
+        ) : null}
+      </div>
     </StyledExportSection>
   );
 };
@@ -106,6 +119,12 @@ interface ShareMapUrlModalFactoryProps {
   successInfo?: {shareUrl?: string; folderLink?: string};
   onUpdateImageSetting: ImageModalContainerProps['onUpdateImageSetting'];
   cleanupExportImage: typeof cleanupExportImageAction;
+  /** Names of the datasets, layers and map styles that put access keys into the shared map */
+  exposedKeySources?: string[];
+  /** Whether the user has to choose if the shared map contains layer API keys */
+  hasLayerApiKeys?: boolean;
+  includeLayerApiKeys?: boolean;
+  onChangeIncludeLayerApiKeys?: (includeLayerApiKeys: boolean) => void;
 }
 
 export default function ShareMapUrlModalFactory() {
@@ -115,16 +134,34 @@ export default function ShareMapUrlModalFactory() {
     providerError = null,
     successInfo = {},
     onUpdateImageSetting = nop,
-    cleanupExportImage
+    cleanupExportImage,
+    exposedKeySources = [],
+    hasLayerApiKeys = false,
+    includeLayerApiKeys = false,
+    onChangeIncludeLayerApiKeys = nop
   }) => {
     const {provider, cloudProviders} = useCloudListProvider();
     const {shareUrl, folderLink} = successInfo;
 
+    const needsConfirmation = hasLayerApiKeys || exposedKeySources.length > 0;
+    const [confirmedProvider, setConfirmedProvider] = useState<Provider | null>(null);
+    // Until the user confirms, the link and the error are from an earlier upload
+    const showResult = !needsConfirmation || confirmedProvider === provider;
+
+    // The provider can already be selected when the dialog opens. Do not publish access keys
+    // before the user has seen what is shared and confirmed.
     useEffect(() => {
-      if (provider) {
+      if (provider && !needsConfirmation) {
         onExport(provider);
       }
-    }, [onExport, provider]);
+    }, [onExport, provider, needsConfirmation]);
+
+    const onConfirm = () => {
+      if (provider) {
+        setConfirmedProvider(provider);
+        onExport(provider);
+      }
+    };
 
     return (
       <ThemeProvider theme={themeLT}>
@@ -134,7 +171,14 @@ export default function ShareMapUrlModalFactory() {
           cleanupExportImage={cleanupExportImage}
         >
           <StyledShareMapModal className="export-cloud-modal">
-            <ShareMapHeader cloudProviders={cloudProviders} />
+            <ShareMapHeader cloudProviders={cloudProviders} exposedKeySources={exposedKeySources} />
+            {hasLayerApiKeys ? (
+              <IncludeLayerApiKeysToggle
+                id="share-include-layer-api-keys"
+                checked={includeLayerApiKeys}
+                onChange={onChangeIncludeLayerApiKeys}
+              />
+            ) : null}
             {provider?.hasSharingUrl() ? (
               <StyledInnerDiv data-testid={dataTestIds.providerShareMap}>
                 <StyledExportSection>
@@ -161,15 +205,24 @@ export default function ShareMapUrlModalFactory() {
                       <FormattedMessage id={'modal.shareMap.cloudSubtitle'} />
                     </div>
                   </div>
+                  {needsConfirmation ? (
+                    <div className="selection">
+                      <div>
+                        <Button type="button" cta disabled={isProviderLoading} onClick={onConfirm}>
+                          <FormattedMessage id="Share" />
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                 </StyledExportSection>
-                {isProviderLoading || providerError ? (
+                {isProviderLoading || (showResult && providerError) ? (
                   <StatusPanel
                     isLoading={isProviderLoading}
                     error={providerError}
                     providerIcon={provider.icon}
                   />
                 ) : null}
-                {shareUrl && (
+                {showResult && shareUrl && (
                   <StyledExportSection>
                     <div className="description">
                       <div className="title">Share Url</div>
@@ -192,6 +245,7 @@ export default function ShareMapUrlModalFactory() {
                 )}
               </StyledInnerDiv>
             ) : null}
+            <CloudStorageDisclaimer />
           </StyledShareMapModal>
         </ImageModalContainer>
       </ThemeProvider>

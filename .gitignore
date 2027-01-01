@@ -2,20 +2,29 @@ node_modules/
 */**/node_modules/
 coverage/
 *-coverage/
+visual-diff/
 .nyc_output/
 dist/
 build/
 umd/
 */**/dist/
+*.tsbuildinfo
 
+
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+bindings/python/keplergl/static/
 typedoc/
 
 examples/**/yarn.lock
 !examples/demo-app/yarn.lock
+!examples/demo-app-sqlrooms/yarn.lock
 
 yarn-error.log
 */**/package-lock.json
 package-lock.json
+!bindings/python/package-lock.json
 
 .DS_Store
 .idea
@@ -27,6 +36,7 @@ package-lock.json
 /index.html
 
 npm-debug.log
+lerna-debug.log
 .history/
 .yarn
 .npmrc
@@ -43,3 +53,7 @@ npm-debug.log
 .netlify
 meta.json
 .env
+docker/config.json
+
+# Local Cursor rules (not for upstream)
+.cursor/rules/private*

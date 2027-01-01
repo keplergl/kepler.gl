@@ -1,0 +1,58 @@
+# Compares data loading and processing time with the previous commit: the base
+# branch for a pull request, the parent commit for a push to master. Slowdowns
+# are reported as warnings and in the job summary. This never fails the build.
+
+name: Data pipeline benchmark
+
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - 'src/actions/**'
+      - 'src/common-utils/**'
+      - 'src/constants/**'
+      - 'src/deckgl-arrow-layers/**'
+      - 'src/deckgl-layers/**'
+      - 'src/layers/**'
+      - 'src/processors/**'
+      - 'src/reducers/**'
+      - 'src/schemas/**'
+      - 'src/table/**'
+      - 'src/tasks/**'
+      - 'src/tasks-core/**'
+      - 'src/utils/**'
+      - 'test/benchmark/**'
+      - 'yarn.lock'
+      - '.github/workflows/benchmark.yml'
+  pull_request:
+    branches: [master]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  benchmark:
+    name: benchmark (non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # HEAD^ is the base branch in a pull request's merge commit.
+          fetch-depth: 2
+      # use Volta to manage yarn/node versions
+      - uses: volta-cli/action@v4
+
+      - name: Install Dependencies
+        uses: ./.github/actions/install-dependencies
+
+      - name: Compare with the previous commit
+        continue-on-error: true
+        timeout-minutes: 30
+        run: yarn benchmark HEAD^

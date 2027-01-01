@@ -16,6 +16,8 @@ export type MapListItem = {
   description: string;
   loadParams: any;
   imageUrl?: string;
+  /** Data URL or remote URL for the map preview; may be filled lazily via getMapThumbnail */
+  thumbnail?: string;
   updatedAt?: Millisecond;
   privateMap?: boolean;
 };
@@ -37,6 +39,22 @@ export type ProviderProps = {
   storageMessage?: string;
   icon?: ComponentType<IconProps>;
   thumbnail?: Thumbnail;
+};
+
+export type PublishHtmlParams = {
+  /** Complete standalone HTML document */
+  html: string;
+  /** Human readable page name. Providers derive the page address from it. */
+  name: string;
+  /** Replace a page previously published under the same name */
+  overwrite?: boolean;
+};
+
+export type PublishedPage = {
+  /** Public address of the page */
+  url: string;
+  /** Where the user can edit or delete the page */
+  managementUrl?: string;
 };
 
 export interface IconProps {
@@ -202,6 +220,26 @@ export default class Provider {
   }
 
   /**
+   * Whether this provider can publish an exported HTML map as a public web page.
+   * If truthy, the provider is offered in the HTML section of the export map modal.
+   * @public
+   */
+  canPublishHtml(): boolean {
+    return false;
+  }
+
+  /**
+   * Publish an exported HTML map to a public web page owned by the logged in user.
+   * Reject with `this.getFileConflictError()` when a page with that name already exists
+   * and `overwrite` is not set, so the user can confirm replacing it.
+   * @public
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async publishHtml(params: PublishHtmlParams): Promise<PublishedPage> {
+    return Promise.reject(new Error('You must implement publishHtml'));
+  }
+
+  /**
    * This method is called to get a list of maps saved by the current logged in user.
    * @returns visualizations an array of Viz objects
    * @public
@@ -222,6 +260,28 @@ export default class Provider {
    */
   async listMaps(): Promise<MapListItem[]> {
     return [];
+  }
+
+  /**
+   * Optional: resolve a map preview when the storage gallery tile becomes visible.
+   * Providers that omit thumbnails from `listMaps` can implement this to lazy-load them.
+   * Default returns `map.thumbnail` when already present.
+   * @param map - list item from `listMaps`
+   * @returns thumbnail data URL / URL, or undefined
+   * @public
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async getMapThumbnail(map: MapListItem): Promise<string | undefined> {
+    return map.thumbnail || undefined;
+  }
+
+  /**
+   * When true, storage gallery tiles call `getMapThumbnail` once they become visible
+   * instead of expecting `listMaps` to include thumbnail bytes/URLs.
+   * @public
+   */
+  hasLazyThumbnails(): boolean {
+    return false;
   }
 
   /**

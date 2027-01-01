@@ -130,7 +130,7 @@ test('Components -> EffectTimeConfigurator -> pick time', t => {
     .simulate('change', {target: {value: '2022', name: 'year'}});
 
   t.deepEqual(
-    onDateTimeChange.getCall(3).args[0],
+    onDateTimeChange.lastCall.args[0],
     {timestamp: 1643820360000},
     `Date should be updated`
   );
@@ -148,7 +148,7 @@ test('Components -> EffectTimeConfigurator -> pick time', t => {
     .simulate('change', {target: {value: '30', name: 'minute'}});
 
   t.deepEqual(
-    onDateTimeChange.getCall(6).args[0],
+    onDateTimeChange.lastCall.args[0],
     {timestamp: 1690317000000},
     `Time should be updated`
   );
@@ -156,7 +156,7 @@ test('Components -> EffectTimeConfigurator -> pick time', t => {
   // pick current time button
   wrapper.find('Button').at(0).simulate('click');
   t.ok(
-    Math.abs(onDateTimeChange.getCall(7).args[0].timestamp - Date.now()) < 1000,
+    Math.abs(onDateTimeChange.lastCall.args[0].timestamp - Date.now()) < 1000,
     `Should pick current date & time`
   );
 
@@ -261,7 +261,7 @@ test('Components -> EffectTimeConfigurator -> time with custom timezone update',
     // Call twice to propagate chagne in date-time-picker
     .simulate('change', {target: {value: '20', name: 'hour24'}});
   t.deepEqual(
-    onDateTimeChange.getCall(1).args[0],
+    onDateTimeChange.lastCall.args[0],
     {timestamp: 1690848180000},
     `time changed & timezone taken into account`
   );
@@ -301,10 +301,93 @@ test('Components -> EffectTimeConfigurator -> date with custom timezone update',
     .simulate('change', {target: {value: '10', name: 'day'}});
 
   t.deepEqual(
-    onDateTimeChange.getCall(1).args[0],
+    onDateTimeChange.lastCall.args[0],
     {timestamp: 1689026580000},
     `date changed & timezone taken into account`
   );
 
+  t.end();
+});
+
+test('Components -> EffectTimeConfigurator -> day time slider does not echo same timestamp', t => {
+  const store = mockStore(ititialState);
+  const onDateTimeChange = sinon.spy();
+  // Already quantized to HH:mm:00 so a same-minute slider echo is a true no-op.
+  const quantizedTimestamp = Date.UTC(2023, 6, 25, 16, 46, 0, 0);
+  const props = {
+    timestamp: quantizedTimestamp,
+    timezone: 'UTC',
+    timeMode: LIGHT_AND_SHADOW_EFFECT_TIME_MODES.pick,
+    onChange: onDateTimeChange
+  };
+
+  let wrapper;
+  t.doesNotThrow(() => {
+    wrapper = mountWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <EffectTimeConfigurator {...props} />
+        </Provider>
+      </IntlWrapper>
+    );
+  }, `EffectTimeConfigurator should not fail`);
+
+  const sliderOnChange = wrapper.find('RangeSlider').at(0).props().onChange;
+  sliderOnChange([0, (16 * 60 + 46) / (24 * 60)]);
+  t.equal(
+    onDateTimeChange.callCount,
+    0,
+    'slider should not dispatch when quantized time matches the current timestamp'
+  );
+
+  sliderOnChange([0, (17 * 60 + 0) / (24 * 60)]);
+  t.equal(onDateTimeChange.callCount, 1, 'slider should dispatch when the minute actually changes');
+  t.ok(onDateTimeChange.lastCall.args[0].timestamp, 'updated timestamp should be set');
+
+  wrapper.unmount();
+  t.end();
+});
+
+test('Components -> EffectTimeConfigurator -> slider drag ignores time picker echo', t => {
+  const store = mockStore(ititialState);
+  const onDateTimeChange = sinon.spy();
+  const quantizedTimestamp = Date.UTC(2023, 6, 25, 16, 46, 0, 0);
+  const props = {
+    timestamp: quantizedTimestamp,
+    timezone: 'UTC',
+    timeMode: LIGHT_AND_SHADOW_EFFECT_TIME_MODES.pick,
+    onChange: onDateTimeChange
+  };
+
+  let wrapper;
+  t.doesNotThrow(() => {
+    wrapper = mountWithTheme(
+      <IntlWrapper>
+        <Provider store={store}>
+          <EffectTimeConfigurator {...props} />
+        </Provider>
+      </IntlWrapper>
+    );
+  }, `EffectTimeConfigurator should not fail`);
+
+  const sliderOnChange = wrapper.find('RangeSlider').at(0).props().onChange;
+  sliderOnChange([0, (17 * 60 + 0) / (24 * 60)]);
+  t.equal(onDateTimeChange.callCount, 1, 'slider should dispatch once');
+
+  // TimePicker can echo a 12-hour string when its controlled value is rewritten
+  // from the store. That echo must not dispatch while the pointer is down.
+  wrapper.update();
+  const timePickerOnChange = wrapper.find('TimePicker').at(0).props().onChange;
+  timePickerOnChange('04:00');
+  t.equal(onDateTimeChange.callCount, 1, 'time picker echo during slider drag should be ignored');
+
+  // jsdom's dispatchEvent rejects Node's Event; use the window constructor.
+  const MouseUpEvent = window.MouseEvent || window.Event;
+  document.dispatchEvent(new MouseUpEvent('mouseup'));
+  wrapper.update();
+  timePickerOnChange('18:00');
+  t.equal(onDateTimeChange.callCount, 2, 'time picker should work after drag ends');
+
+  wrapper.unmount();
   t.end();
 });

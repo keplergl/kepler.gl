@@ -22,6 +22,8 @@ type RowsAsObject = Record<string, unknown>[];
 type RowData = RowsAsArray | RowsAsObject;
 
 export type ProcessorResult = {
+  /** Read an existing table in the configured database without importing it again. */
+  duckdbTableName?: string;
   cols?: arrow.Vector[];
   rows: RowData;
   fields: ProtoDatasetField[];
@@ -31,7 +33,9 @@ enum COLUMN_TYPES {
   GEOMETRY = 'GEOMETRY',
   BOOLEAN = 'BOOLEAN',
   INTEGER = 'INTEGER',
+  BIGINT = 'BIGINT',
   FLOAT = 'FLOAT',
+  DOUBLE = 'DOUBLE',
   TIME = 'TIME',
   DATE = 'DATE',
   TIMESTAMP = 'TIMESTAMP',
@@ -42,7 +46,8 @@ export const COLUMN_TYPES_PRIORITIES = [
   'GEOMETRY',
   'BOOLEAN',
   'INTEGER',
-  'FLOAT',
+  'BIGINT',
+  'DOUBLE',
   'TIME',
   'DATE',
   'TIMESTAMP',
@@ -56,8 +61,10 @@ export function columnTypeToFieldType(columnType: string): string | null {
     case COLUMN_TYPES.DATE:
       return ALL_FIELD_TYPES.date;
     case COLUMN_TYPES.INTEGER:
+    case COLUMN_TYPES.BIGINT:
       return ALL_FIELD_TYPES.integer;
     case COLUMN_TYPES.FLOAT:
+    case COLUMN_TYPES.DOUBLE:
       return ALL_FIELD_TYPES.real;
     case COLUMN_TYPES.VARCHAR:
       return ALL_FIELD_TYPES.string;
@@ -81,7 +88,13 @@ export function fieldTypeToColumnType(fieldType: string): string | null {
     case ALL_FIELD_TYPES.integer:
       return COLUMN_TYPES.INTEGER;
     case ALL_FIELD_TYPES.real:
-      return COLUMN_TYPES.FLOAT;
+      // DuckDB's FLOAT is 32-bit and changes most decimal values.
+      return COLUMN_TYPES.DOUBLE;
+    // Stored as text, the same as DuckDB detects them in an uploaded CSV.
+    case ALL_FIELD_TYPES.h3:
+    case ALL_FIELD_TYPES.array:
+    case ALL_FIELD_TYPES.object:
+    case ALL_FIELD_TYPES.point:
     case ALL_FIELD_TYPES.string:
       return COLUMN_TYPES.VARCHAR;
     case ALL_FIELD_TYPES.timestamp:
@@ -153,9 +166,22 @@ export async function processCsvRowObject(
 
   const fieldsWAnalyzerType = getFieldsFromData(sample, header);
 
-  const fields = consolidateFieldTypes(fieldsWAnalyzerType, schema);
+  const fields = readTextNumbersAsStrings(consolidateFieldTypes(fieldsWAnalyzerType, schema));
 
   return {rows: rawData, fields};
+}
+
+/**
+ * The type analyzer reads values such as `1,234` or `01001` as numbers, but DuckDB keeps them
+ * as text. Describe these columns as strings, so that the field type matches the stored values.
+ */
+function readTextNumbersAsStrings(fields) {
+  return fields.map(field =>
+    field.duckDBColumnType === COLUMN_TYPES.VARCHAR &&
+    (field.type === ALL_FIELD_TYPES.integer || field.type === ALL_FIELD_TYPES.real)
+      ? {...field, type: ALL_FIELD_TYPES.string, analyzerType: 'STRING', format: ''}
+      : field
+  );
 }
 
 function cleanUpFalsyCsvValue(rows: RowData): void {
@@ -192,8 +218,8 @@ export function consolidateFieldTypes(fields, schema) {
 function toCSVRow(row: unknown[]): string {
   return `${row
     .map(r => {
-      const rToStr = notNullorUndefined(r) ? String(r).replace(/"/g, '\\"') : '';
-      return rToStr.includes(',') ? `"${rToStr}"` : rToStr;
+      const rToStr = notNullorUndefined(r) ? String(r) : '';
+      return /[",\r\n]/.test(rToStr) ? `"${rToStr.replace(/"/g, '""')}"` : rToStr;
     })
     .join(',')}\n`;
 }
@@ -221,10 +247,13 @@ async function sniffCsvSchema(sample: RowData) {
   await db.registerFileText(`${fileName}-${generateHashId}.csv`, csvContent);
 
   // https://duckdb.org/docs/data/csv/auto_detection.html
+  // Without BIGINT and DOUBLE, large integers and decimals are detected as 32-bit FLOAT.
+  // Without new_line, a CRLF inside a header is taken for the row separator and detection fails.
   const result = await c.query(`
         FROM sniff_csv('${fileName}-${generateHashId}.csv', 
         sample_size = 500,
-        auto_type_candidates = ['FLOAT', 'INTEGER', 'TIMESTAMP', 'DATE', 'TIME', 'VARCHAR', 'BOOLEAN']);
+        new_line = '\\n',
+        auto_type_candidates = ['DOUBLE', 'BIGINT', 'INTEGER', 'TIMESTAMP', 'DATE', 'TIME', 'VARCHAR', 'BOOLEAN']);
     `);
 
   const schemaResult = result.toArray().map(row => row.toJSON());

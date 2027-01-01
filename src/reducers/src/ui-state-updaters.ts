@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import isEqual from 'es-toolkit/compat/isEqual';
 import {
   ADD_DATA_ID,
   DATA_TABLE_ID,
@@ -11,16 +12,27 @@ import {
   EXPORT_IMG_RATIOS,
   EXPORT_MAP_FORMATS,
   RESOLUTIONS,
-  MAP_CONTROLS
+  MAP_CONTROLS,
+  THEME
 } from '@kepler.gl/constants';
 import {LOCALE_CODES} from '@kepler.gl/localization';
-import {createNotification, errorNotification, calculateExportImageSize} from '@kepler.gl/utils';
+import {
+  createNotification,
+  errorNotification,
+  calculateExportImageSize,
+  getExportImageCamera,
+  getApplicationConfig,
+  getConfiguredThemes,
+  getDefaultUiTheme,
+  isValidCustomPngSize
+} from '@kepler.gl/utils';
 import {payload_, apply_, compose_} from './composer-helpers';
 
 import {
   ActionTypes,
   KeplerGlInitPayload,
   LoadFilesErrUpdaterAction,
+  ReceiveMapConfigPayload,
   UIStateActions
 } from '@kepler.gl/actions';
 import {
@@ -29,7 +41,9 @@ import {
   ExportJson,
   ExportMap,
   ExportImage,
+  ExportVideo,
   MapControlItem,
+  MapControlMapLegend,
   MapControls,
   UiState
 } from '@kepler.gl/types';
@@ -99,21 +113,38 @@ const DEFAULT_MAP_LEGEND_CONTROL = {
  * @property toggle3d Default: `{show: true}`
  * @property splitMap Default: `{show: true}`
  * @property mapDraw Default: `{show: true, active: false}`
- * @property mapLocale Default: `{show: false, active: false}`
+ * @property mapLocale Default: `{show: true, active: false}`
+ * @property mapTheme Default: `{show: true, active: false}`
+ * @property viewportJson Default: `{show: true, active: false}`
+ * @property mapInfo Default: `{show: true, active: true}`. `show` hides the on-map name and description.
  * @public
  */
-export const DEFAULT_MAP_CONTROLS: MapControls = (
-  Object.keys(MAP_CONTROLS) as Array<keyof typeof MAP_CONTROLS>
-).reduce(
-  (final, current) => ({
-    ...final,
-    [current]:
-      current === MAP_CONTROLS.mapLegend
-        ? DEFAULT_MAP_LEGEND_CONTROL
-        : DEFAULT_MAP_CONTROLS_FEATURES
-  }),
-  {} as MapControls
-);
+export const DEFAULT_MAP_CONTROLS: MapControls = {
+  ...(Object.keys(MAP_CONTROLS) as Array<keyof typeof MAP_CONTROLS>).reduce(
+    (final, current) => ({
+      ...final,
+      [current]:
+        current === MAP_CONTROLS.mapLegend
+          ? DEFAULT_MAP_LEGEND_CONTROL
+          : DEFAULT_MAP_CONTROLS_FEATURES
+    }),
+    {} as MapControls
+  ),
+  // Camera controls are UI preferences; saved camera snapshots remain independent.
+  cameraTour: {...DEFAULT_MAP_CONTROLS_FEATURES},
+  cameraTourPath: {...DEFAULT_MAP_CONTROLS_FEATURES, show: false},
+  cameraBookmarks: {
+    ...DEFAULT_MAP_CONTROLS_FEATURES,
+    show: false,
+    active: true,
+    settings: {position: {x: 60, y: 20, anchorX: 'right', anchorY: 'top'}, contentHeight: -1}
+  },
+  // Open by default so a saved title shows on load. An empty map still hides the card.
+  mapInfo: {
+    ...DEFAULT_MAP_CONTROLS_FEATURES,
+    active: true
+  }
+};
 
 /**
  * Default image export config
@@ -122,13 +153,16 @@ export const DEFAULT_MAP_CONTROLS: MapControls = (
  * @property ratio Default: `'SCREEN'`,
  * @property resolution Default: `'ONE_X'`,
  * @property legend Default: `false`,
+ * @property charts Default: `false`,
+ * @property transparentBackground Default: `false`,
  * @property mapH Default: 0,
  * @property mapW Default: 0,
  * @property imageSize Default: {zoomOffset: 0, scale: 1, imageW: 0, imageH: 0},
  * @property imageDataUri Default: `''`,
  * @property exporting Default: `false`
  * @property error Default: `false`
- * @property escapeXhtmlForWebpack Default: `true`
+ * @property escapeXhtmlForWebpack Default: from application config (auto-detected: `true` for webpack)
+ * @property fileName Default: `''`
  * @public
  */
 export const DEFAULT_EXPORT_IMAGE: ExportImage = {
@@ -136,6 +170,8 @@ export const DEFAULT_EXPORT_IMAGE: ExportImage = {
   ratio: EXPORT_IMG_RATIOS.SCREEN,
   resolution: RESOLUTIONS.ONE_X,
   legend: false,
+  charts: false,
+  transparentBackground: false,
   mapH: 0,
   mapW: 0,
   imageSize: {
@@ -153,8 +189,10 @@ export const DEFAULT_EXPORT_IMAGE: ExportImage = {
   // processing: used as loading indicator when export image is being produced
   processing: false,
   error: false,
-  // whether to apply fix for uglify error in dom-to-image (should be true for webpack builds)
-  escapeXhtmlForWebpack: true
+  // whether to apply fix for uglify error in dom-to-image (from application config, auto-detects build tool)
+  escapeXhtmlForWebpack: getApplicationConfig().escapeXhtmlForWebpack,
+  fileName: '',
+  customMapState: {}
 };
 
 export const DEFAULT_LOAD_FILES = {
@@ -209,12 +247,39 @@ export const DEFAULT_EXPORT_JSON: ExportJson = {
  * @property HTML - Default: 'DEFAULT_EXPORT_HTML',
  * @property JSON - Default: 'DEFAULT_EXPORT_JSON',
  * @property format - Default: 'HTML',
+ * @property fileName Default: `''`,
+ * @property includeLayerApiKeys Default: `false`,
  * @public
  */
 export const DEFAULT_EXPORT_MAP: ExportMap = {
   [EXPORT_MAP_FORMATS.HTML]: DEFAULT_EXPORT_HTML,
   [EXPORT_MAP_FORMATS.JSON]: DEFAULT_EXPORT_JSON,
-  format: EXPORT_MAP_FORMATS.HTML
+  format: EXPORT_MAP_FORMATS.HTML,
+  fileName: '',
+  // Private layer tokens stay out of the file unless the user opts in.
+  includeLayerApiKeys: false
+};
+
+/**
+ * Default initial `exportVideo` settings
+ * @memberof uiStateUpdaters
+ * @constant
+ * @property mediaType Default: `'webm-native'` (legacy WebM when unsupported)
+ * @property cameraPreset Default: `'None'`
+ * @property fileName Default: `'kepler.gl'`
+ * @property resolution Default: `'1280x720'`
+ * @property durationMs Default: `1000`
+ * @public
+ */
+export const DEFAULT_EXPORT_VIDEO: ExportVideo = {
+  mediaType: 'webm-native', // the export modal probes codec support before choosing the encoder
+  cameraPreset: 'None',
+  fileName: 'kepler.gl',
+  resolution: '1280x720',
+  durationMs: 1000,
+  swipeStartPct: 0,
+  swipeEndPct: 100,
+  swipeEasing: 'ease-in-out'
 };
 
 /**
@@ -225,6 +290,7 @@ export const DEFAULT_EXPORT_MAP: ExportMap = {
  * @property activeSidePanel Default: `'layer'`
  * @property currentModal Default: `'addData'`
  * @property datasetKeyToRemove Default: `null`
+ * @property datasetToReplaceId Default: `null`
  * @property visibleDropdown Default: `null`
  * @property exportImage Default: [`DEFAULT_EXPORT_IMAGE`](#default_export_image)
  * @property exportData Default: [`DEFAULT_EXPORT_DATA`](#default_export_data)
@@ -233,6 +299,8 @@ export const DEFAULT_EXPORT_MAP: ExportMap = {
  * @property notifications Default: `[]`
  * @property notifications Default: `[]`
  * @property loadFiles
+ * @property locale Default: `'en'`
+ * @property theme Default: `'dark'`
  * @property isSidePanelCloseButtonVisible Default: `true`
  * @public
  */
@@ -241,6 +309,7 @@ export const INITIAL_UI_STATE: UiState = {
   activeSidePanel: DEFAULT_ACTIVE_SIDE_PANEL,
   currentModal: DEFAULT_MODAL,
   datasetKeyToRemove: null,
+  datasetToReplaceId: null,
   visibleDropdown: null,
   // export image modal ui
   exportImage: DEFAULT_EXPORT_IMAGE,
@@ -248,6 +317,8 @@ export const INITIAL_UI_STATE: UiState = {
   exportData: DEFAULT_EXPORT_DATA,
   // html export
   exportMap: DEFAULT_EXPORT_MAP,
+  // export video modal ui
+  exportVideo: DEFAULT_EXPORT_VIDEO,
   // map control panels
   mapControls: DEFAULT_MAP_CONTROLS,
   // ui notifications
@@ -256,12 +327,25 @@ export const INITIAL_UI_STATE: UiState = {
   loadFiles: DEFAULT_LOAD_FILES,
   // Locale of the UI
   locale: LOCALE_CODES.en,
+  // Theme of the UI (`light` | `dark` | `space`). First of `themes` is the default when set.
+  theme: THEME.dark,
   layerPanelListView: 'list',
   filterPanelListView: 'list',
   isSidePanelCloseButtonVisible: true
 };
 
 /* Updaters */
+export const controlCameraTourUpdater = (
+  state: UiState,
+  action: ReturnType<typeof UIStateActions.controlCameraTour>
+): UiState => ({
+  ...state,
+  cameraTourPlaybackRequest: {
+    ...action.payload,
+    sequence: (state.cameraTourPlaybackRequest?.sequence ?? 0) + 1
+  }
+});
+
 /**
  * @memberof uiStateUpdaters
  */
@@ -271,10 +355,19 @@ export const initUiStateUpdater = (
     type?: (typeof ActionTypes)['INIT'];
     payload: KeplerGlInitPayload;
   }
-): UiState => ({
-  ...state,
-  ...(action.payload || {}).initialUiState
-});
+): UiState => {
+  const initialUiState = (action.payload || {}).initialUiState || {};
+  const themes = getConfiguredThemes();
+  const requested = initialUiState.theme ?? state.theme;
+  const theme =
+    themes.length === 0 ? requested : themes.includes(requested) ? requested : getDefaultUiTheme();
+
+  return {
+    ...state,
+    ...initialUiState,
+    theme
+  };
+};
 
 /**
  * Toggle active side panel
@@ -317,7 +410,10 @@ export const toggleModalUpdater = (
   {payload: id}: UIStateActions.ToggleModalUpdaterAction
 ): UiState => ({
   ...state,
-  currentModal: id
+  currentModal: id,
+  // Add Data and every other modal open leave replace mode.
+  // Replace mode is entered only through openReplaceDatasetModal.
+  datasetToReplaceId: null
 });
 
 /**
@@ -356,6 +452,31 @@ export const toggleSidePanelCloseButtonUpdater = (
   isSidePanelCloseButtonVisible: show
 });
 
+// Map control dropdowns/menus that overlap each other visually and therefore
+// should be mutually exclusive: opening one closes all the others.
+// (split/view-mode menu, top/3d/globe menu, language menu)
+export const MUTUALLY_EXCLUSIVE_MAP_CONTROLS: string[] = [
+  MAP_CONTROLS.splitMap,
+  MAP_CONTROLS.toggle3d,
+  MAP_CONTROLS.mapLocale
+];
+
+// Tools that take clicks and drags on the map. Only one is on at a time.
+const MAP_TOOLS: string[] = [MAP_CONTROLS.mapDraw, MAP_CONTROLS.annotation];
+
+/** The controls that turn off when `panelId` turns on. */
+function getControlsToDeactivate(panelId: string): string[] {
+  if (MUTUALLY_EXCLUSIVE_MAP_CONTROLS.includes(panelId)) {
+    // Opening a menu leaves the current tool on, so changing the view does not end a drawing.
+    return MUTUALLY_EXCLUSIVE_MAP_CONTROLS;
+  }
+  if (panelId === MAP_CONTROLS.mapDraw) {
+    // The draw toolbar opens where the menus do.
+    return [...MAP_TOOLS, ...MUTUALLY_EXCLUSIVE_MAP_CONTROLS];
+  }
+  return MAP_TOOLS.includes(panelId) ? MAP_TOOLS : [];
+}
+
 /**
  * Toggle active map control panel
  * @memberof uiStateUpdaters
@@ -370,50 +491,22 @@ export const toggleMapControlUpdater = (
   {payload: {panelId, index = 0}}: UIStateActions.ToggleMapControlUpdaterAction
 ): UiState => {
   let updatedState = state;
-  // The effect panel and ai assistant panel can not be active at the same time
-  // so we need to deactivate the other panel when one is activated
-  const panelToDeactivate =
-    panelId === MAP_CONTROLS.effect
-      ? MAP_CONTROLS.aiAssistant
-      : panelId === MAP_CONTROLS.aiAssistant
-      ? MAP_CONTROLS.effect
-      : null;
 
-  // To to toggle the mapDraw and mapLocal dropdowns
-  // We have to deactivate the other active dropdown
-  const dropdownToDeactivate =
-    panelId === MAP_CONTROLS.mapDraw
-      ? MAP_CONTROLS.mapLocale
-      : panelId === MAP_CONTROLS.mapLocale
-      ? MAP_CONTROLS.mapDraw
-      : null;
-
-  // If we need to deactivate a competing panel and it's currently active
-  if (panelToDeactivate && state.mapControls[panelToDeactivate]?.active) {
-    updatedState = {
-      ...state,
-      mapControls: {
-        ...updatedState.mapControls,
-        [panelToDeactivate]: {
-          ...updatedState.mapControls[panelToDeactivate],
-          active: false
-        }
+  // Menus never overlap on screen, and two tools never take the same map clicks.
+  const isOpening = !updatedState.mapControls[panelId]?.active;
+  const controlsToDeactivate = isOpening ? getControlsToDeactivate(panelId) : [];
+  if (controlsToDeactivate.length) {
+    const nextMapControls = {...updatedState.mapControls};
+    let didDeactivate = false;
+    controlsToDeactivate.forEach(controlId => {
+      if (controlId !== panelId && nextMapControls[controlId]?.active) {
+        nextMapControls[controlId] = {...nextMapControls[controlId], active: false};
+        didDeactivate = true;
       }
-    };
-  }
-
-  // If we need to deactivate a competing dropdown and it's currently active
-  if (dropdownToDeactivate && state.mapControls[dropdownToDeactivate]?.active) {
-    updatedState = {
-      ...state,
-      mapControls: {
-        ...updatedState.mapControls,
-        [dropdownToDeactivate]: {
-          ...updatedState.mapControls[dropdownToDeactivate],
-          active: false
-        }
-      }
-    };
+    });
+    if (didDeactivate) {
+      updatedState = {...updatedState, mapControls: nextMapControls};
+    }
   }
 
   return {
@@ -421,8 +514,8 @@ export const toggleMapControlUpdater = (
     mapControls: {
       ...updatedState.mapControls,
       [panelId]: {
-        ...updatedState.mapControls[panelId],
-        active: !updatedState.mapControls[panelId].active,
+        ...(updatedState.mapControls[panelId] as MapControlItem),
+        active: !updatedState.mapControls[panelId]?.active,
         activeMapIndex: index
       }
     }
@@ -442,7 +535,12 @@ export const setMapControlVisibilityUpdater = (
   state: UiState,
   {payload: {panelId, show}}: UIStateActions.setMapControlVisibilityUpdaterAction
 ): UiState => {
-  if (!state.mapControls?.[panelId]) {
+  const mapControl =
+    state.mapControls?.[panelId] ??
+    (panelId === 'cameraBookmarks' || panelId === 'cameraTour' || panelId === 'cameraTourPath'
+      ? DEFAULT_MAP_CONTROLS[panelId]
+      : undefined);
+  if (!mapControl) {
     return state;
   }
 
@@ -451,7 +549,7 @@ export const setMapControlVisibilityUpdater = (
     mapControls: {
       ...state.mapControls,
       [panelId]: {
-        ...state.mapControls[panelId],
+        ...mapControl,
         show: Boolean(show)
       }
     }
@@ -471,7 +569,10 @@ export const setMapControlSettingsUpdater = (
   state: UiState,
   {payload: {panelId, settings}}: UIStateActions.setMapControlSettingsUpdaterAction
 ): UiState => {
-  const mapControl = state.mapControls?.[panelId];
+  const mapControl = (state.mapControls?.[panelId] ??
+    (panelId === 'cameraBookmarks' || panelId === 'cameraTour'
+      ? DEFAULT_MAP_CONTROLS[panelId]
+      : undefined)) as MapControlMapLegend | undefined;
   if (!mapControl) {
     return state;
   }
@@ -480,7 +581,10 @@ export const setMapControlSettingsUpdater = (
     ...state,
     mapControls: {
       ...state.mapControls,
-      [panelId]: {...mapControl, settings: {...mapControl.settings, ...settings}}
+      [panelId]: {
+        ...mapControl,
+        settings: {...mapControl.settings, ...settings}
+      } as MapControlMapLegend
     }
   };
 };
@@ -504,7 +608,25 @@ export const openDeleteModalUpdater = (
 });
 
 /**
- * Set `exportImage.legend` to `true` or `false`
+ * Open the add-data modal so the next confirmed upload replaces one dataset.
+ * @memberof uiStateUpdaters
+ * @param state `uiState`
+ * @param action
+ * @param action.payload dataset id
+ * @returns nextState
+ * @public
+ */
+export const openReplaceDatasetModalUpdater = (
+  state: UiState,
+  {payload: datasetToReplaceId}: UIStateActions.OpenReplaceDatasetModalUpdaterAction
+): UiState => ({
+  ...state,
+  currentModal: ADD_DATA_ID,
+  datasetToReplaceId
+});
+
+/**
+ * Set `exportImage` options such as `legend` and `charts` to `true` or `false`
  * @memberof uiStateUpdaters
  * @param state `uiState`
  * @returns nextState
@@ -515,15 +637,36 @@ export const setExportImageSettingUpdater = (
   {payload: newSetting}: UIStateActions.SetExportImageSettingUpdaterAction
 ): UiState => {
   const updated = {...state.exportImage, ...newSetting};
+  const {customDimensions} = updated;
+  if (
+    updated.ratio === EXPORT_IMG_RATIOS.CUSTOM &&
+    customDimensions &&
+    !isValidCustomPngSize(customDimensions.width, customDimensions.height)
+  ) {
+    return state;
+  }
   const imageSize = calculateExportImageSize(updated) || state.exportImage.imageSize;
+  const customSizeChanged =
+    ((updated.ratio === EXPORT_IMG_RATIOS.CUSTOM && customDimensions) ||
+      (state.exportImage.ratio === EXPORT_IMG_RATIOS.CUSTOM &&
+        state.exportImage.customDimensions)) &&
+    (updated.ratio !== state.exportImage.ratio ||
+      imageSize.imageW !== state.exportImage.imageSize.imageW ||
+      imageSize.imageH !== state.exportImage.imageSize.imageH ||
+      imageSize.scale !== state.exportImage.imageSize.scale);
+
+  const cameraChanged = !isEqual(
+    getExportImageCamera(state.exportImage.customMapState),
+    getExportImageCamera(updated.customMapState)
+  );
 
   return {
     ...state,
     exportImage: {
       ...updated,
-      // @ts-expect-error
-      // TODO: calculateExportImageSize does not return imageSize.zoomOffset,
-      // do we need take this value from current state, or return defaul value = 0
+      ...(customSizeChanged || cameraChanged
+        ? {processing: true, imageDataUri: '', error: false}
+        : {}),
       imageSize
     }
   };
@@ -576,15 +719,39 @@ export const setExportImageErrorUpdater = (
  * @memberof uiStateUpdaters
  * @public
  */
-export const cleanupExportImageUpdater = (state: UiState): UiState => ({
+export const cleanupExportImageUpdater = (state: UiState): UiState => {
+  const {customDimensions, ...exportImage} = state.exportImage;
+  return {
+    ...state,
+    exportImage: {
+      ...exportImage,
+      customMapState: {},
+      exporting: false,
+      imageDataUri: '',
+      error: false,
+      processing: false,
+      center: false
+    }
+  };
+};
+
+/**
+ * Set `exportVideo` settings: mediaType, cameraPreset, fileName, resolution, durationMs
+ * @memberof uiStateUpdaters
+ * @param state `uiState`
+ * @param action
+ * @param action.payload new video export settings
+ * @returns nextState
+ * @public
+ */
+export const setExportVideoSettingUpdater = (
+  state: UiState,
+  {payload: newSetting}: UIStateActions.SetExportVideoSettingUpdaterAction
+): UiState => ({
   ...state,
-  exportImage: {
-    ...state.exportImage,
-    exporting: false,
-    imageDataUri: '',
-    error: false,
-    processing: false,
-    center: false
+  exportVideo: {
+    ...state.exportVideo,
+    ...newSetting
   }
 });
 
@@ -731,6 +898,26 @@ export const setExportMapFormatUpdater = (
 });
 
 /**
+ * Set the filename used when exporting an HTML or JSON map
+ * @memberof uiStateUpdaters
+ * @param state `uiState`
+ * @param action
+ * @param action.payload file name without extension
+ * @returns nextState
+ * @public
+ */
+export const setExportMapFileNameUpdater = (
+  state: UiState,
+  {payload: fileName}: UIStateActions.SetExportMapFileNameUpdaterAction
+): UiState => ({
+  ...state,
+  exportMap: {
+    ...state.exportMap,
+    fileName
+  }
+});
+
+/**
  * Set the export html map mode
  * @param state - `uiState`
  * @param action
@@ -748,6 +935,42 @@ export const setExportMapHTMLModeUpdater = (
       ...state.exportMap[EXPORT_MAP_FORMATS.HTML],
       mode
     }
+  }
+});
+
+/**
+ * Set application branding overrides for exported maps.
+ * @param state - `uiState`
+ * @param action
+ * @param action.payload application name, website, icon, and/or name color overrides
+ * @return nextState
+ */
+export const setExportMapBrandingUpdater = (
+  state: UiState,
+  {payload}: UIStateActions.SetExportMapBrandingUpdaterAction
+): UiState => ({
+  ...state,
+  exportMap: {
+    ...state.exportMap,
+    ...payload
+  }
+});
+
+/**
+ * Whether to keep layer access tokens in exported HTML and JSON maps.
+ * @param state - `uiState`
+ * @param action
+ * @param action.payload - include layer API keys
+ * @return nextState
+ */
+export const setExportIncludeLayerApiKeysUpdater = (
+  state: UiState,
+  {payload: includeLayerApiKeys}: UIStateActions.SetExportIncludeLayerApiKeysUpdaterAction
+): UiState => ({
+  ...state,
+  exportMap: {
+    ...state.exportMap,
+    includeLayerApiKeys
   }
 });
 
@@ -867,7 +1090,7 @@ export const toggleSplitMapUpdater = (state: UiState): UiState => ({
     (acc, entry) => ({
       ...acc,
       [entry[0]]: {
-        ...entry[1],
+        ...(entry[1] as MapControlItem),
         activeMapIndex: 0
       }
     }),
@@ -904,6 +1127,24 @@ export const setLocaleUpdater = (
 });
 
 /**
+ * Set the theme of the UI
+ * @memberof uiStateUpdaters
+ * @param state `uiState`
+ * @param action
+ * @param action.payload
+ * @param action.payload.theme theme
+ * @returns nextState
+ * @public
+ */
+export const setThemeUpdater = (
+  state: UiState,
+  {payload: {theme}}: UIStateActions.SetThemeUpdaterAction
+): UiState => ({
+  ...state,
+  theme
+});
+
+/**
  * Toggle layer panel list view
  * @memberof uiStateUpdaters
  * @param state `uiState`
@@ -929,4 +1170,125 @@ export const togglePanelListViewUpdater = (
     ...state,
     [stateProp]: listView
   };
+};
+
+/**
+ * Merge received ui state config when loading a saved map
+ * @memberof uiStateUpdaters
+ * @param state `uiState`
+ * @param action
+ * @param action.payload saved map config `{mapStyle, visState, mapState, uiState}`
+ * @returns nextState
+ * @public
+ */
+export const receiveMapConfigUpdater = (
+  state: UiState,
+  {
+    payload: {config}
+  }: {
+    type?: (typeof ActionTypes)['RECEIVE_MAP_CONFIG'];
+    payload: ReceiveMapConfigPayload;
+  }
+): UiState => {
+  const {uiState} = config || {};
+  if (!uiState) {
+    return state;
+  }
+
+  let newState = state;
+
+  if (uiState.mapControls?.mapLegend?.active) {
+    const currentLegend = newState.mapControls.mapLegend;
+    newState = {
+      ...newState,
+      mapControls: {
+        ...newState.mapControls,
+        mapLegend: {
+          show: true,
+          ...currentLegend,
+          active: true,
+          activeMapIndex: 0
+        }
+      }
+    };
+  }
+
+  if (uiState.mapControls?.chart?.active) {
+    const currentChart = newState.mapControls.chart;
+    newState = {
+      ...newState,
+      mapControls: {
+        ...newState.mapControls,
+        chart: {
+          show: true,
+          ...currentChart,
+          active: true,
+          activeMapIndex: 0
+        }
+      }
+    };
+  }
+
+  // Honor an explicit collapsed or hidden state. A missing key keeps the default (shown, open).
+  const savedMapInfo = uiState.mapControls?.mapInfo;
+  const savedMapInfoActive = savedMapInfo?.active;
+  const savedMapInfoShow = savedMapInfo?.show;
+  if (typeof savedMapInfoActive === 'boolean' || typeof savedMapInfoShow === 'boolean') {
+    const currentMapInfo = newState.mapControls.mapInfo;
+    newState = {
+      ...newState,
+      mapControls: {
+        ...newState.mapControls,
+        mapInfo: {
+          show: true,
+          active: true,
+          ...currentMapInfo,
+          ...(typeof savedMapInfoShow === 'boolean' ? {show: savedMapInfoShow} : {}),
+          ...(typeof savedMapInfoActive === 'boolean' ? {active: savedMapInfoActive} : {}),
+          activeMapIndex: 0
+        }
+      }
+    };
+  }
+
+  const savedBookmarks = uiState.mapControls?.cameraBookmarks;
+  if (typeof savedBookmarks?.show === 'boolean') {
+    newState = {
+      ...newState,
+      mapControls: {
+        ...newState.mapControls,
+        cameraBookmarks: {
+          ...DEFAULT_MAP_CONTROLS.cameraBookmarks!,
+          ...newState.mapControls.cameraBookmarks,
+          show: savedBookmarks.show,
+          activeMapIndex: 0
+        }
+      }
+    };
+  }
+  if (savedBookmarks?.settings) {
+    newState = setMapControlSettingsUpdater(newState, {
+      payload: {panelId: 'cameraBookmarks', settings: savedBookmarks.settings}
+    } as UIStateActions.setMapControlSettingsUpdaterAction);
+  }
+
+  if (uiState.mapControls?.mapLegend?.settings) {
+    newState = setMapControlSettingsUpdater(newState, {
+      payload: {panelId: 'mapLegend', settings: uiState.mapControls.mapLegend.settings}
+    } as UIStateActions.setMapControlSettingsUpdaterAction);
+  }
+
+  if (uiState.locale) {
+    newState = setLocaleUpdater(newState, {
+      payload: {locale: uiState.locale}
+    } as UIStateActions.SetLocaleUpdaterAction);
+  }
+
+  if (uiState.theme) {
+    newState = setThemeUpdater(newState, {
+      payload: {theme: uiState.theme}
+    } as UIStateActions.SetThemeUpdaterAction);
+  }
+
+  return newState;
 };

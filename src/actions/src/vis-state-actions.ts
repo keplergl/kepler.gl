@@ -2,15 +2,17 @@
 // Copyright contributors to the kepler.gl project
 
 // vis-state-reducer
-import {PickInfo} from '@deck.gl/core/lib/deck';
 import {default as ActionTypes} from './action-types';
-import {FileCacheItem} from '@kepler.gl/processors';
+import {FileCacheItem, ZipArchiveExpansion} from '@kepler.gl/processors';
 import {Layer, LayerBaseConfig} from '@kepler.gl/layers';
-import {KeplerTable} from '@kepler.gl/table';
+import {CentroidsOp, GroupByOp, JoinOp, KeplerTable, SuitabilityOp} from '@kepler.gl/table';
 import {
+  AddDataToMapOptions,
   AddDataToMapPayload,
+  ViewportPadding,
   ValueOf,
   Merge,
+  PickInfo,
   RGBColor,
   NestedPartial,
   LayerVisConfig,
@@ -22,14 +24,25 @@ import {
   ParsedConfig,
   ParsedLayer,
   EffectPropsPartial,
+  AnnotationPropsPartial,
   SyncTimelineMode,
   AnimationConfig,
-  FilterAnimationConfig
+  FilterAnimationConfig,
+  LayerOrder,
+  LayerOrderGroup,
+  ProtoDataset,
+  ChartConfig,
+  DatasetAttribution,
+  CameraBookmark,
+  CameraTour
 } from '@kepler.gl/types';
 import {createAction} from '@reduxjs/toolkit';
 
 // TODO - import LoaderObject type from @loaders.gl/core when supported
 // TODO - import LoadOptions type from @loaders.gl/core when supported
+
+export const undoLayerEdit = createAction(ActionTypes.UNDO_LAYER_EDIT);
+export const redoLayerEdit = createAction(ActionTypes.REDO_LAYER_EDIT);
 
 export type ApplyLayerConfigUpdaterAction = {
   oldLayerId: string;
@@ -166,22 +179,30 @@ export function layerSetIsValid(
 export type LayerTypeChangeUpdaterAction = {
   oldLayer: Layer;
   newType: string;
+  /**
+   * Fit the map when this is the layer type dropdown assigning a type to an
+   * empty layer. Omitted for programmatic calls and saved-config applies.
+   */
+  fitBounds?: boolean;
 };
 /**
  * Update layer type. Previews layer config will be copied if applicable.
  * @param oldLayer - layer to be updated
  * @param newType - new type
+ * @param options.fitBounds fit the map when the layer type dropdown gives an empty layer its first type
  * @returns action
  * @public
  */
 export function layerTypeChange(
   oldLayer: Layer,
-  newType: string
+  newType: string,
+  options?: {fitBounds?: boolean}
 ): Merge<LayerTypeChangeUpdaterAction, {type: typeof ActionTypes.LAYER_TYPE_CHANGE}> {
   return {
     type: ActionTypes.LAYER_TYPE_CHANGE,
     oldLayer,
-    newType
+    newType,
+    ...(options?.fitBounds ? {fitBounds: true} : {})
   };
 }
 export type LayerVisualChannelConfigChangeUpdaterAction = {
@@ -201,7 +222,7 @@ export type LayerVisualChannelConfigChangeUpdaterAction = {
  */
 export function layerVisualChannelConfigChange(
   oldLayer: Layer,
-  newConfig: Partial<LayerBaseConfig>,
+  newConfig: Partial<Layer['config']>,
   channel: string,
   newVisConfig?: Partial<LayerVisConfig>
 ): Merge<
@@ -516,7 +537,7 @@ export function addLayer(
 }
 
 export type ReorderLayerUpdaterAction = {
-  order: string[];
+  order: LayerOrder;
 };
 /**
  * Reorder layer, order is an array of layer indexes, index 0 will be the one at the bottom
@@ -531,11 +552,102 @@ export type ReorderLayerUpdaterAction = {
  * this.props.dispatch(reorderLayer([`layers[1].id`, `layers[0].id`, `layers[2].id`, `layers[3].id`]));
  */
 export function reorderLayer(
-  order: string[]
+  order: LayerOrder
 ): Merge<ReorderLayerUpdaterAction, {type: typeof ActionTypes.REORDER_LAYER}> {
   return {
     type: ActionTypes.REORDER_LAYER,
     order
+  };
+}
+
+export type AddLayerGroupUpdaterAction = {
+  id?: string;
+  label?: string;
+  isVisible?: boolean;
+  layerOrder?: string[];
+  isIncludedInLegend?: boolean;
+};
+
+export function addLayerGroup(
+  payload: AddLayerGroupUpdaterAction
+): Merge<AddLayerGroupUpdaterAction, {type: typeof ActionTypes.ADD_LAYER_GROUP}> {
+  return {
+    type: ActionTypes.ADD_LAYER_GROUP,
+    ...payload
+  };
+}
+
+export type RemoveLayerGroupUpdaterAction = {
+  id: string;
+};
+
+export function removeLayerGroup(
+  payload: RemoveLayerGroupUpdaterAction
+): Merge<RemoveLayerGroupUpdaterAction, {type: typeof ActionTypes.REMOVE_LAYER_GROUP}> {
+  return {
+    type: ActionTypes.REMOVE_LAYER_GROUP,
+    ...payload
+  };
+}
+
+export type UpdateLayerGroupUpdaterAction = {
+  id: string;
+  options: Partial<Omit<LayerOrderGroup, 'id'>>;
+};
+
+export function updateLayerGroup(
+  payload: UpdateLayerGroupUpdaterAction
+): Merge<UpdateLayerGroupUpdaterAction, {type: typeof ActionTypes.UPDATE_LAYER_GROUP}> {
+  return {
+    type: ActionTypes.UPDATE_LAYER_GROUP,
+    ...payload
+  };
+}
+
+export type AddLayerToLayerGroupUpdaterAction = {
+  layerGroupId: string;
+  layerId: string;
+};
+
+export function addLayerToLayerGroup(
+  payload: AddLayerToLayerGroupUpdaterAction
+): Merge<AddLayerToLayerGroupUpdaterAction, {type: typeof ActionTypes.ADD_LAYER_TO_LAYER_GROUP}> {
+  return {
+    type: ActionTypes.ADD_LAYER_TO_LAYER_GROUP,
+    ...payload
+  };
+}
+
+export type RemoveLayerFromLayerGroupUpdaterAction = {
+  layerGroupId: string;
+  layerId: string;
+};
+
+export function removeLayerFromLayerGroup(
+  payload: RemoveLayerFromLayerGroupUpdaterAction
+): Merge<
+  RemoveLayerFromLayerGroupUpdaterAction,
+  {type: typeof ActionTypes.REMOVE_LAYER_FROM_LAYER_GROUP}
+> {
+  return {
+    type: ActionTypes.REMOVE_LAYER_FROM_LAYER_GROUP,
+    ...payload
+  };
+}
+
+export type SwapLayerOrderEntriesUpdaterAction = {
+  originLayerId: string;
+  destinationLayerId?: string;
+  originLayerGroupId?: string;
+  destinationLayerGroupId?: string;
+};
+
+export function swapLayerOrderEntries(
+  payload: SwapLayerOrderEntriesUpdaterAction
+): Merge<SwapLayerOrderEntriesUpdaterAction, {type: typeof ActionTypes.SWAP_LAYER_ORDER_ENTRIES}> {
+  return {
+    type: ActionTypes.SWAP_LAYER_ORDER_ENTRIES,
+    ...payload
   };
 }
 
@@ -679,6 +791,193 @@ export function updateEffect(
   };
 }
 
+// Chart Actions
+
+export type AddChartUpdaterAction = {
+  chart: ChartConfig;
+};
+
+/**
+ * Add a chart to the charts panel
+ * @memberof visStateActions
+ * @param chart - chart config
+ * @returns action
+ * @public
+ */
+export function addChart(
+  chart: ChartConfig
+): Merge<AddChartUpdaterAction, {type: typeof ActionTypes.ADD_CHART}> {
+  return {
+    type: ActionTypes.ADD_CHART,
+    chart
+  };
+}
+
+export type UpdateChartUpdaterAction = {
+  id: string;
+  props: Partial<ChartConfig>;
+};
+
+/**
+ * Update a chart
+ * @memberof visStateActions
+ * @param id - chart id
+ * @param props - partial chart config
+ * @returns action
+ * @public
+ */
+export function updateChart(
+  id: string,
+  props: Partial<ChartConfig>
+): Merge<UpdateChartUpdaterAction, {type: typeof ActionTypes.UPDATE_CHART}> {
+  return {
+    type: ActionTypes.UPDATE_CHART,
+    id,
+    props
+  };
+}
+
+export type RemoveChartUpdaterAction = {
+  id: string;
+};
+
+/**
+ * Remove a chart
+ * @memberof visStateActions
+ * @param id - chart id
+ * @returns action
+ * @public
+ */
+export function removeChart(
+  id: string
+): Merge<RemoveChartUpdaterAction, {type: typeof ActionTypes.REMOVE_CHART}> {
+  return {
+    type: ActionTypes.REMOVE_CHART,
+    id
+  };
+}
+
+/** Replace the credits authored for this map. */
+export const setAdditionalAttributions = createAction<DatasetAttribution[]>(
+  ActionTypes.SET_ADDITIONAL_ATTRIBUTIONS
+);
+
+/** Replace the ordered collection of saved camera bookmarks. */
+export const setCameraBookmarks = createAction<CameraBookmark[]>(ActionTypes.SET_CAMERA_BOOKMARKS);
+
+/** Replace the single authored camera tour; null removes it. */
+export const setCameraTour = createAction<CameraTour | null>(ActionTypes.SET_CAMERA_TOUR);
+
+// Annotation Actions
+
+export type AddAnnotationUpdaterAction = {
+  config?: AnnotationPropsPartial;
+};
+
+/**
+ * Add a new annotation
+ * @memberof visStateActions
+ * @param config - new annotation config
+ * @returns action
+ * @public
+ */
+export function addAnnotation(
+  config?: AnnotationPropsPartial
+): Merge<AddAnnotationUpdaterAction, {type: typeof ActionTypes.ADD_ANNOTATION}> {
+  return {
+    type: ActionTypes.ADD_ANNOTATION,
+    config
+  };
+}
+
+export type RemoveAnnotationUpdaterAction = {
+  id: string;
+};
+
+/**
+ * Remove an annotation
+ * @memberof visStateActions
+ * @param id id of the annotation to be removed
+ * @returns action
+ * @public
+ */
+export function removeAnnotation(
+  id: string
+): Merge<RemoveAnnotationUpdaterAction, {type: typeof ActionTypes.REMOVE_ANNOTATION}> {
+  return {
+    type: ActionTypes.REMOVE_ANNOTATION,
+    id
+  };
+}
+
+export type UpdateAnnotationUpdaterAction = {
+  id: string;
+  config: AnnotationPropsPartial;
+};
+
+/**
+ * Update an annotation
+ * @memberof visStateActions
+ * @param id id of the annotation to be updated
+ * @param config partial annotation config to merge
+ * @returns action
+ * @public
+ */
+export function updateAnnotation(
+  id: string,
+  config: AnnotationPropsPartial
+): Merge<UpdateAnnotationUpdaterAction, {type: typeof ActionTypes.UPDATE_ANNOTATION}> {
+  return {
+    type: ActionTypes.UPDATE_ANNOTATION,
+    id,
+    config
+  };
+}
+
+export type DuplicateAnnotationUpdaterAction = {
+  id: string;
+};
+
+/**
+ * Duplicate an annotation
+ * @memberof visStateActions
+ * @param id id of the annotation to be duplicated
+ * @returns action
+ * @public
+ */
+export function duplicateAnnotation(
+  id: string
+): Merge<DuplicateAnnotationUpdaterAction, {type: typeof ActionTypes.DUPLICATE_ANNOTATION}> {
+  return {
+    type: ActionTypes.DUPLICATE_ANNOTATION,
+    id
+  };
+}
+
+export type SetSelectedAnnotationUpdaterAction = {
+  id: string | null;
+  isEditingText?: boolean;
+};
+
+/**
+ * Set the selected annotation
+ * @memberof visStateActions
+ * @param id id of annotation to select, or null to deselect
+ * @param isEditingText whether the text of the annotation is being edited
+ * @returns action
+ * @public
+ */
+export function setSelectedAnnotation(
+  id: string | null,
+  isEditingText?: boolean
+): Merge<SetSelectedAnnotationUpdaterAction, {type: typeof ActionTypes.SET_SELECTED_ANNOTATION}> {
+  return {
+    type: ActionTypes.SET_SELECTED_ANNOTATION,
+    id,
+    isEditingText
+  };
+}
+
 export type RemoveDatasetUpdaterAction = {
   dataId: string;
 };
@@ -740,6 +1039,224 @@ export function updateTableColor(
   };
 }
 
+export type RefreshDatasetUpdaterAction = {
+  dataId: string;
+};
+/**
+ * Re-fetch an externally hosted dataset from its source URL.
+ * @memberof visStateActions
+ * @param dataId dataset id
+ * @returns action
+ * @public
+ */
+export function refreshDataset(
+  dataId: string
+): Merge<RefreshDatasetUpdaterAction, {type: typeof ActionTypes.REFRESH_DATASET}> {
+  return {
+    type: ActionTypes.REFRESH_DATASET,
+    dataId
+  };
+}
+
+export type RefreshDatasetSuccessUpdaterAction = {
+  dataId: string;
+  result: {
+    data: ProtoDataset['data'] | null;
+    notModified: boolean;
+    etag?: string;
+    lastModified?: string;
+    size?: number;
+  };
+};
+/**
+ * Apply a successful remote dataset refresh.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function refreshDatasetSuccess(
+  dataId: string,
+  result: RefreshDatasetSuccessUpdaterAction['result']
+): Merge<RefreshDatasetSuccessUpdaterAction, {type: typeof ActionTypes.REFRESH_DATASET_SUCCESS}> {
+  return {
+    type: ActionTypes.REFRESH_DATASET_SUCCESS,
+    dataId,
+    result
+  };
+}
+
+export type RefreshDatasetErrorUpdaterAction = {
+  dataId: string;
+  error: Error;
+};
+/**
+ * Record a failed remote dataset refresh.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function refreshDatasetError(
+  dataId: string,
+  error: Error
+): Merge<RefreshDatasetErrorUpdaterAction, {type: typeof ActionTypes.REFRESH_DATASET_ERROR}> {
+  return {
+    type: ActionTypes.REFRESH_DATASET_ERROR,
+    dataId,
+    error
+  };
+}
+
+export type RefreshDatasetProgressUpdaterAction = {
+  dataId: string;
+  percent: number;
+};
+/**
+ * Update download progress for an in-flight remote dataset refresh (0–100).
+ * @memberof visStateActions
+ * @returns action
+ */
+export function refreshDatasetProgress(
+  dataId: string,
+  percent: number
+): Merge<RefreshDatasetProgressUpdaterAction, {type: typeof ActionTypes.REFRESH_DATASET_PROGRESS}> {
+  return {
+    type: ActionTypes.REFRESH_DATASET_PROGRESS,
+    dataId,
+    percent
+  };
+}
+
+/**
+ * One dataset row: a column-ordered array (same as `ProtoDataset.data.rows`)
+ * or a field-name record. Missing keys become `null`.
+ */
+export type DatasetRow = any[] | Record<string, unknown>;
+
+export type AddToDatasetOptions = {
+  /**
+   * Field name used as a unique key. Matching rows are replaced in place;
+   * keys that are not in the table are appended. Last incoming row wins when
+   * the same key appears twice. DuckDB tables no-op with a warning. Nested, binary, and
+   * geoarrow Arrow columns also no-op (primitive Arrow columns concat in place).
+   */
+  upsertBy?: string;
+};
+
+export type AddToDatasetUpdaterAction = {
+  dataId: string;
+  rows: DatasetRow | DatasetRow[];
+  options?: AddToDatasetOptions;
+};
+/**
+ * Append rows to an existing in-memory row or Arrow dataset without `addDataToMap`.
+ * Keeps layer identity and style. Pass `options.upsertBy` to replace rows that
+ * share that key and append the rest.
+ *
+ * DuckDB tables (no INSERT yet) warn and leave the table unchanged. Arrow
+ * tables concat primitive columns in place; nested, binary, and geoarrow
+ * columns are rejected. Use `addDataToMap` with `keepExistingConfig` for a
+ * full replace.
+ * @memberof visStateActions
+ * @param dataId dataset id
+ * @param rows one row or an array of rows (arrays in field order, or objects keyed by field name)
+ * @param options optional `{upsertBy}` field name
+ * @returns action
+ * @public
+ */
+export function addToDataset(
+  dataId: string,
+  rows: DatasetRow | DatasetRow[],
+  options?: AddToDatasetOptions
+): Merge<AddToDatasetUpdaterAction, {type: typeof ActionTypes.ADD_TO_DATASET}> {
+  return {
+    type: ActionTypes.ADD_TO_DATASET,
+    dataId,
+    rows,
+    options
+  };
+}
+
+export type DatasetRowUpdate = {
+  /** Row index in the dataset, the same index that `removeFromDataset` takes. */
+  index: number;
+  /** New values by field name. Fields that are left out keep their values. */
+  values: Record<string, unknown>;
+};
+
+export type UpdateDatasetRowsUpdaterAction = {
+  dataId: string;
+  updates: DatasetRowUpdate | DatasetRowUpdate[];
+};
+/**
+ * Change some values of existing rows without restyling layers. Unlike `addToDataset`
+ * with `upsertBy`, this needs no key field and leaves the other columns as they are.
+ * The change stays in the map and never reaches the file or database the data came from.
+ *
+ * An unknown field, an out-of-range index or a value that does not fit an Arrow column
+ * rejects the whole action. Arrow tables, including GeoArrow ones, accept values for
+ * string, number and boolean columns. DuckDB tables warn and are left unchanged.
+ * @memberof visStateActions
+ * @param dataId dataset id
+ * @param updates one `{index, values}` update or an array of them
+ * @returns action
+ * @public
+ */
+export function updateDatasetRows(
+  dataId: string,
+  updates: DatasetRowUpdate | DatasetRowUpdate[]
+): Merge<UpdateDatasetRowsUpdaterAction, {type: typeof ActionTypes.UPDATE_DATASET_ROWS}> {
+  return {
+    type: ActionTypes.UPDATE_DATASET_ROWS,
+    dataId,
+    updates
+  };
+}
+
+export type RemoveFromDatasetByField = {
+  field: string;
+  values: unknown | unknown[];
+};
+
+export type RemoveFromDatasetUpdaterAction = {
+  dataId: string;
+  rowIndexes?: number | number[];
+  byField?: RemoveFromDatasetByField;
+};
+/**
+ * Delete rows from an existing in-memory row or Arrow dataset without restyling layers.
+ * The second argument is either row indexes or `{field, values}` to match a
+ * column (e.g. an id). Out-of-range indexes are a no-op for the whole action.
+ *
+ * DuckDB tables warn and leave the table unchanged. Arrow tables concat the
+ * kept slices in place. For a full table replace use `addDataToMap` with
+ * `keepExistingConfig`.
+ * @memberof visStateActions
+ * @param dataId dataset id
+ * @param rowIndexesOrMatcher one index, an array of indexes, or `{field, values}`
+ * @returns action
+ * @public
+ */
+export function removeFromDataset(
+  dataId: string,
+  rowIndexesOrMatcher: number | number[] | RemoveFromDatasetByField
+): Merge<RemoveFromDatasetUpdaterAction, {type: typeof ActionTypes.REMOVE_FROM_DATASET}> {
+  if (
+    rowIndexesOrMatcher &&
+    typeof rowIndexesOrMatcher === 'object' &&
+    !Array.isArray(rowIndexesOrMatcher) &&
+    'field' in rowIndexesOrMatcher
+  ) {
+    return {
+      type: ActionTypes.REMOVE_FROM_DATASET,
+      dataId,
+      byField: rowIndexesOrMatcher
+    };
+  }
+  return {
+    type: ActionTypes.REMOVE_FROM_DATASET,
+    dataId,
+    rowIndexes: rowIndexesOrMatcher
+  };
+}
+
 export type SortTableColumnUpdaterAction = {
   dataId: string;
   column: string;
@@ -786,6 +1303,49 @@ export function pinTableColumn(
     type: ActionTypes.PIN_TABLE_COLUMN,
     dataId,
     column
+  };
+}
+
+export type ToggleTableColumnHiddenUpdaterAction = {
+  dataId: string;
+  column: string;
+};
+/**
+ * Hide or show a dataset column in the attribute table and in data export.
+ * @param dataId
+ * @param column
+ * @returns action
+ * @public
+ */
+export function toggleTableColumnHidden(
+  dataId: string,
+  column: string
+): Merge<
+  ToggleTableColumnHiddenUpdaterAction,
+  {type: typeof ActionTypes.TOGGLE_TABLE_COLUMN_HIDDEN}
+> {
+  return {
+    type: ActionTypes.TOGGLE_TABLE_COLUMN_HIDDEN,
+    dataId,
+    column
+  };
+}
+
+export type ShowAllTableColumnsUpdaterAction = {
+  dataId: string;
+};
+/**
+ * Show every attribute-table column that was hidden.
+ * @param dataId
+ * @returns action
+ * @public
+ */
+export function showAllTableColumns(
+  dataId: string
+): Merge<ShowAllTableColumnsUpdaterAction, {type: typeof ActionTypes.SHOW_ALL_TABLE_COLUMNS}> {
+  return {
+    type: ActionTypes.SHOW_ALL_TABLE_COLUMNS,
+    dataId
   };
 }
 
@@ -839,8 +1399,92 @@ export function setColumnDisplayFormat(
   };
 }
 
+export type LoadColumnStatsUpdaterAction = {
+  dataId: string;
+  fieldName: string | string[];
+};
+
+/**
+ * Lazily compute column statistics for the data table header.
+ * @param dataId
+ * @param fieldName one or more field names
+ * @returns action
+ * @public
+ */
+export function loadColumnStats(
+  dataId: string,
+  fieldName: string | string[]
+): Merge<LoadColumnStatsUpdaterAction, {type: typeof ActionTypes.LOAD_COLUMN_STATS}> {
+  return {
+    type: ActionTypes.LOAD_COLUMN_STATS,
+    dataId,
+    fieldName
+  };
+}
+
+export type LoadColumnStatsSuccessUpdaterAction = {
+  dataId: string;
+  fieldName: string;
+  result: any;
+  filterProps?: any;
+  fieldType?: string;
+};
+
+/**
+ * Column statistics finished loading
+ * @returns action
+ * @public
+ */
+export function loadColumnStatsSuccess(
+  dataId: string,
+  fieldName: string,
+  result: any,
+  filterProps?: any,
+  request?: {fieldType: string}
+): Merge<
+  LoadColumnStatsSuccessUpdaterAction,
+  {type: typeof ActionTypes.LOAD_COLUMN_STATS_SUCCESS}
+> {
+  return {
+    type: ActionTypes.LOAD_COLUMN_STATS_SUCCESS,
+    dataId,
+    fieldName,
+    result,
+    filterProps,
+    ...request
+  };
+}
+
+export type LoadColumnStatsErrorUpdaterAction = {
+  dataId: string;
+  fieldName: string;
+  error: Error;
+  fieldType?: string;
+};
+
+/**
+ * Column statistics failed to load
+ * @returns action
+ * @public
+ */
+export function loadColumnStatsError(
+  dataId: string,
+  fieldName: string,
+  error: Error,
+  request?: {fieldType: string}
+): Merge<LoadColumnStatsErrorUpdaterAction, {type: typeof ActionTypes.LOAD_COLUMN_STATS_ERROR}> {
+  return {
+    type: ActionTypes.LOAD_COLUMN_STATS_ERROR,
+    dataId,
+    fieldName,
+    error,
+    ...request
+  };
+}
+
 export type AddDataToMapUpdaterOptions = {
   centerMap?: boolean;
+  padding?: ViewportPadding;
   readOnly?: boolean;
   keepExistingConfig?: boolean;
 };
@@ -865,6 +1509,8 @@ export type UpdateVisDataUpdaterAction = {
  * @param {object} options
  * @param options.centerMap `default: true` if `centerMap` is set to `true` kepler.gl will
  * place the map view within the data points boundaries
+ * @param options.padding padding in pixels applied when `centerMap` is true so data is not hidden
+ * under the side panel or other UI. Can be a number or `{top, bottom, left, right}`.
  * @param options.readOnly `default: false` if `readOnly` is set to `true`
  * the left setting panel will be hidden
  * @param config this object will contain the full kepler.gl instance configuration {mapState, mapStyle, visState}
@@ -936,6 +1582,116 @@ export function updateDatasetProps(
   };
 }
 
+export type UpdateDatasetUpdaterAction = {
+  dataId: string;
+  /** New column data + field descriptors, e.g. `{cols, fields, arrowTable}` (same shape `KeplerTable.importData` accepts). */
+  data: ProtoDataset['data'];
+  /**
+   * Optional old → new column-name map, used to carry layers/filters/tooltips
+   * across a rename (name-based reconciliation alone would treat a renamed
+   * column as removed).
+   */
+  renames?: Record<string, string>;
+};
+/**
+ * Update an existing dataset's schema (columns + fields) in place.
+ * Unlike `addDataToMap`, this keeps the dataset `id`/`label`/`color`/`metadata`
+ * and reconciles layers, filters and tooltip config that referenced the old
+ * columns. Used by the AI assistant's `map.add-column` command.
+ * @param dataId - ***required** Id of the dataset to update
+ * @param data - ***required** New column data + field descriptors
+ * @param renames - (Optional) old column name → new column name, so layers/filters follow a rename
+ * @returns action
+ */
+export function updateDataset(
+  dataId: string,
+  data: ProtoDataset['data'],
+  renames?: Record<string, string>
+): Merge<UpdateDatasetUpdaterAction, {type: typeof ActionTypes.UPDATE_DATASET}> {
+  return {
+    type: ActionTypes.UPDATE_DATASET,
+    dataId,
+    data,
+    renames
+  };
+}
+
+export type RenameTableColumnUpdaterAction = {
+  dataId: string;
+  fieldName: string;
+  newName: string;
+};
+/**
+ * Rename a dataset column. The new name becomes the field identity stored in
+ * layers, filters, charts, dataset operations, and saved maps.
+ * @param dataId - dataset id
+ * @param fieldName - current column name
+ * @param newName - next column name
+ * @returns action
+ * @public
+ */
+export function renameTableColumn(
+  dataId: string,
+  fieldName: string,
+  newName: string
+): Merge<RenameTableColumnUpdaterAction, {type: typeof ActionTypes.RENAME_TABLE_COLUMN}> {
+  return {
+    type: ActionTypes.RENAME_TABLE_COLUMN,
+    dataId,
+    fieldName,
+    newName
+  };
+}
+
+export type ChangeTableColumnTypeUpdaterAction = {
+  dataId: string;
+  fieldName: string;
+  newType: string;
+};
+/**
+ * Convert every value in a dataset column and update its field type atomically.
+ * Invalid values leave the dataset unchanged and produce an error notification.
+ * @param dataId - dataset id
+ * @param fieldName - column name
+ * @param newType - target kepler.gl field type
+ * @returns action
+ * @public
+ */
+export function changeTableColumnType(
+  dataId: string,
+  fieldName: string,
+  newType: string
+): Merge<ChangeTableColumnTypeUpdaterAction, {type: typeof ActionTypes.CHANGE_TABLE_COLUMN_TYPE}> {
+  return {
+    type: ActionTypes.CHANGE_TABLE_COLUMN_TYPE,
+    dataId,
+    fieldName,
+    newType
+  };
+}
+
+export type DeleteTableColumnUpdaterAction = {
+  dataId: string;
+  fieldName: string;
+};
+/**
+ * Delete a dataset column and drop references that required it.
+ * @param dataId - dataset id
+ * @param fieldName - column name
+ * @returns action
+ * @public
+ */
+export function deleteTableColumn(
+  dataId: string,
+  fieldName: string
+): Merge<DeleteTableColumnUpdaterAction, {type: typeof ActionTypes.DELETE_TABLE_COLUMN}> {
+  return {
+    type: ActionTypes.DELETE_TABLE_COLUMN,
+    dataId,
+    fieldName
+  };
+}
+
 export type ToggleFilterAnimationUpdaterAction = {
   idx: number;
 };
@@ -981,8 +1737,15 @@ export function updateFilterAnimationSpeed(
   };
 }
 
+/** Layer animation accepts partial updates; filter animation also needs its identifying fields. */
+export type FilterAnimationConfigUpdate = Partial<FilterAnimationConfig> &
+  Pick<FilterAnimationConfig, 'dataId' | 'animationWindow'>;
+export type AnimationConfigUpdate =
+  | (Partial<AnimationConfig> & {dataId?: never; animationWindow?: never})
+  | FilterAnimationConfigUpdate;
+
 export type SetAnimationConfigUpdaterAction = {
-  config: AnimationConfig | FilterAnimationConfig;
+  config: AnimationConfigUpdate;
 };
 /**
  * Set animation config: works with both layer animation and filter animation
@@ -990,7 +1753,7 @@ export type SetAnimationConfigUpdaterAction = {
  * @returns action
  */
 export function setAnimationConfig(
-  config: AnimationConfig | FilterAnimationConfig
+  config: AnimationConfigUpdate
 ): Merge<SetAnimationConfigUpdaterAction, {type: typeof ActionTypes.SET_ANIMATION_CONFIG}> {
   return {
     type: ActionTypes.SET_ANIMATION_CONFIG,
@@ -1112,7 +1875,7 @@ export function toggleFilterFeature(
 }
 
 export type OnLayerHoverUpdaterAction = {
-  info: PickInfo<any> | null;
+  info: PickInfo | null;
   mapIndex?: number;
 };
 /**
@@ -1124,7 +1887,7 @@ export type OnLayerHoverUpdaterAction = {
  * @public
  */
 export function onLayerHover(
-  info: PickInfo<any> | null,
+  info: PickInfo | null,
   mapIndex?: number
 ): Merge<OnLayerHoverUpdaterAction, {type: typeof ActionTypes.LAYER_HOVER}> {
   return {
@@ -1135,7 +1898,7 @@ export function onLayerHover(
 }
 
 export type OnLayerClickUpdaterAction = {
-  info: PickInfo<any> | null;
+  info: PickInfo | null;
 };
 /**
  * Trigger layer click event with clicked object
@@ -1145,7 +1908,7 @@ export type OnLayerClickUpdaterAction = {
  * @public
  */
 export function onLayerClick(
-  info: PickInfo<any> | null
+  info: PickInfo | null
 ): Merge<OnLayerClickUpdaterAction, {type: typeof ActionTypes.LAYER_CLICK}> {
   return {
     type: ActionTypes.LAYER_CLICK,
@@ -1172,7 +1935,7 @@ export type OnMouseMoveUpdaterAction = {
 /**
  * Trigger map mouse moveevent, payload would be
  * React-map-gl MapLayerMouseEvent
- * https://visgl.github.io/react-map-gl/docs/api-reference/types#maplayermouseevent
+ * https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
  *
  * @memberof visStateActions
  * @param evt - MapLayerMouseEvent
@@ -1213,7 +1976,10 @@ export function toggleLayerForMap(
 
 type FilterPlotNewProp = {
   yAxis?: null | Record<string, any>;
-  plotType?: {type: string};
+  plotType?: {
+    type?: string;
+    [key: string]: any;
+  };
 };
 export type SetFilterPlotUpdaterAction = {
   idx: number;
@@ -1261,25 +2027,36 @@ export function setMapInfo(
   };
 }
 
+export type LoadFilesOptions = AddDataToMapOptions & {
+  /** Parse the files, then wait for an explicit add instead of calling `addDataToMap`. */
+  deferAddToMap?: boolean;
+};
+
 export type LoadFilesUpdaterAction = {
   files: File[];
-  onFinish?(result: any): any;
+  onFinish?(result: any, options?: LoadFilesOptions): any;
+  /** Forwarded to `addDataToMap` when loading finishes. Omitted options keep their defaults. */
+  options?: LoadFilesOptions;
 };
 /**
  * Trigger file loading dispatch `addDataToMap` if succeed, or `loadFilesErr` if failed
  * @memberof visStateActions
  * @param files array of fileblob
+ * @param onFinish called with the processed file cache. Defaults to `loadFilesSuccess`
+ * @param options forwarded to `addDataToMap`. `autoCreateLayers` defaults to true when omitted
  * @returns action
  * @public
  */
 export function loadFiles(
   files: File[],
-  onFinish?: (result: any) => any
+  onFinish?: (result: any, options?: LoadFilesOptions) => any,
+  options?: LoadFilesOptions
 ): Merge<LoadFilesUpdaterAction, {type: typeof ActionTypes.LOAD_FILES}> {
   return {
     type: ActionTypes.LOAD_FILES,
     files,
-    onFinish
+    onFinish,
+    ...(options ? {options} : {})
   };
 }
 
@@ -1289,33 +2066,213 @@ export function loadFiles(
  * @returns action
  * @public
  */
-export function loadNextFile(): {type: typeof ActionTypes.LOAD_NEXT_FILE} {
+export function loadNextFile(loadId?: number): {
+  type: typeof ActionTypes.LOAD_NEXT_FILE;
+  loadId?: number;
+} {
   return {
-    type: ActionTypes.LOAD_NEXT_FILE
+    type: ActionTypes.LOAD_NEXT_FILE,
+    ...(loadId == null ? {} : {loadId})
+  };
+}
+
+export type ExpandZipArchiveSuccessAction = {
+  loadId: number;
+  archiveName: string;
+  expansion: ZipArchiveExpansion;
+};
+/**
+ * A zip in the load queue has been unpacked. The updater either parses a
+ * single shapefile archive or enqueues one dataset per supported member.
+ * @memberof visStateActions
+ */
+export function expandZipArchiveSuccess(
+  payload: ExpandZipArchiveSuccessAction
+): Merge<ExpandZipArchiveSuccessAction, {type: typeof ActionTypes.EXPAND_ZIP_ARCHIVE_SUCCESS}> {
+  return {
+    type: ActionTypes.EXPAND_ZIP_ARCHIVE_SUCCESS,
+    ...payload
   };
 }
 
 export type loadFilesSuccessUpdaterAction = {
   result: FileCacheItem[];
+  options?: AddDataToMapOptions;
+  /** Set when a file-load pause finishes, so a canceled load can be ignored. */
+  loadId?: number;
 };
 /**
  * called when all files are processed and loaded
  * @memberof visStateActions
  * @param result
+ * @param options forwarded to `addDataToMap`
  * @returns action
  */
 export function loadFilesSuccess(
-  result: FileCacheItem[]
+  result: FileCacheItem[],
+  options?: AddDataToMapOptions
 ): Merge<loadFilesSuccessUpdaterAction, {type: typeof ActionTypes.LOAD_FILES_SUCCESS}> {
   return {
     type: ActionTypes.LOAD_FILES_SUCCESS,
+    result,
+    ...(options ? {options} : {})
+  };
+}
+
+export type ConfirmReplaceDatasetUpdaterAction = {
+  result: FileCacheItem[];
+  datasetToReplaceId: string;
+  deleteOriginalDataset?: boolean;
+};
+/**
+ * Confirm a staged upload as a replacement for one dataset.
+ * The first dataset remaps that dataset's layers and filters. Further datasets are added.
+ * @memberof visStateActions
+ * @param payload.result staged file cache the user left checked
+ * @param payload.datasetToReplaceId dataset the menu action selected
+ * @param payload.deleteOriginalDataset drop the original table. Defaults to true
+ * @public
+ */
+export function confirmReplaceDataset(payload: {
+  result: FileCacheItem[];
+  datasetToReplaceId: string;
+  deleteOriginalDataset?: boolean;
+}): Merge<ConfirmReplaceDatasetUpdaterAction, {type: typeof ActionTypes.CONFIRM_REPLACE_DATASET}> {
+  return {
+    type: ActionTypes.CONFIRM_REPLACE_DATASET,
+    result: payload.result,
+    datasetToReplaceId: payload.datasetToReplaceId,
+    deleteOriginalDataset: payload.deleteOriginalDataset
+  };
+}
+
+export type StageLoadedFilesUpdaterAction = {
+  result: FileCacheItem[];
+  /** Set when a file-load pause finishes, so a canceled load can be ignored. */
+  loadId?: number;
+};
+/**
+ * Store processed files without adding them to the map or closing the modal.
+ * @memberof visStateActions
+ * @param result processed file cache
+ * @returns action
+ * @public
+ */
+export function stageLoadedFiles(
+  result: FileCacheItem[]
+): Merge<StageLoadedFilesUpdaterAction, {type: typeof ActionTypes.STAGE_LOADED_FILES}> {
+  return {
+    type: ActionTypes.STAGE_LOADED_FILES,
     result
+  };
+}
+
+/**
+ * Add already-parsed or remote datasets to the Add Data list without starting a file load.
+ * @memberof visStateActions
+ * @param result datasets to keep until Add Data
+ * @returns action
+ * @public
+ */
+export function appendStagedLoadedFiles(
+  result: FileCacheItem[]
+): Merge<StageLoadedFilesUpdaterAction, {type: typeof ActionTypes.APPEND_STAGED_LOADED_FILES}> {
+  return {
+    type: ActionTypes.APPEND_STAGED_LOADED_FILES,
+    result
+  };
+}
+
+export type ChangeStagedColumnTypesUpdaterAction = {
+  datasetId: string;
+  fieldTypes: Record<string, string>;
+};
+/**
+ * Parse a staged file again with the given column types, before it is added to the map.
+ * Values that do not fit a chosen type become empty.
+ * @memberof visStateActions
+ * @param datasetId id of the staged dataset
+ * @param fieldTypes types by column name. Columns left out use their detected type
+ * @returns action
+ * @public
+ */
+export function changeStagedColumnTypes(
+  datasetId: string,
+  fieldTypes: Record<string, string>
+): Merge<
+  ChangeStagedColumnTypesUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES,
+    datasetId,
+    fieldTypes
+  };
+}
+
+export type ChangeStagedColumnTypesSuccessUpdaterAction = {
+  requestId: number;
+  result: FileCacheItem;
+};
+/**
+ * Replace a staged dataset once its file has been parsed with the chosen column types.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function changeStagedColumnTypesSuccess(
+  requestId: number,
+  result: FileCacheItem
+): Merge<
+  ChangeStagedColumnTypesSuccessUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES_SUCCESS}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES_SUCCESS,
+    requestId,
+    result
+  };
+}
+
+export type ChangeStagedColumnTypesErrorUpdaterAction = {
+  requestId: number;
+  error: Error;
+};
+/**
+ * Keep a staged dataset as it was when its file could not be parsed again.
+ * @memberof visStateActions
+ * @returns action
+ */
+export function changeStagedColumnTypesError(
+  requestId: number,
+  error: Error
+): Merge<
+  ChangeStagedColumnTypesErrorUpdaterAction,
+  {type: typeof ActionTypes.CHANGE_STAGED_COLUMN_TYPES_ERROR}
+> {
+  return {
+    type: ActionTypes.CHANGE_STAGED_COLUMN_TYPES_ERROR,
+    requestId,
+    error
+  };
+}
+
+/**
+ * Drop files staged for the Add Data button and stop an in-progress modal load.
+ * @memberof visStateActions
+ * @returns action
+ * @public
+ */
+export function clearStagedLoadedFiles(): {type: typeof ActionTypes.CLEAR_STAGED_LOADED_FILES} {
+  return {
+    type: ActionTypes.CLEAR_STAGED_LOADED_FILES
   };
 }
 
 export type LoadFileStepSuccessAction = {
   fileName: string;
   fileCache: FileCacheItem[];
+  /** Set when the result belongs to one load, so a newer load can ignore it. */
+  loadId?: number;
 };
 /**
  * called when successfully loaded one file, ready to move on to the next one
@@ -1325,21 +2282,25 @@ export type LoadFileStepSuccessAction = {
  */
 export function loadFileStepSuccess({
   fileName,
-  fileCache
-}: {
-  fileName: string;
-  fileCache: FileCacheItem[];
-}): Merge<LoadFileStepSuccessAction, {type: typeof ActionTypes.LOAD_FILE_STEP_SUCCESS}> {
+  fileCache,
+  loadId
+}: LoadFileStepSuccessAction): Merge<
+  LoadFileStepSuccessAction,
+  {type: typeof ActionTypes.LOAD_FILE_STEP_SUCCESS}
+> {
   return {
     type: ActionTypes.LOAD_FILE_STEP_SUCCESS,
     fileName,
-    fileCache
+    fileCache,
+    ...(loadId == null ? {} : {loadId})
   };
 }
 
 export type LoadFilesErrUpdaterAction = {
   fileName: string;
   error: any;
+  /** Set when the failure belongs to one load, so a newer load can ignore it. */
+  loadId?: number;
 };
 /**
  * Trigger loading file error
@@ -1351,18 +2312,46 @@ export type LoadFilesErrUpdaterAction = {
 
 export function loadFilesErr(
   fileName: string,
-  error: any
+  error: any,
+  loadId?: number
 ): Merge<LoadFilesErrUpdaterAction, {type: typeof ActionTypes.LOAD_FILES_ERR}> {
   return {
     type: ActionTypes.LOAD_FILES_ERR,
     fileName,
-    error
+    error,
+    ...(loadId == null ? {} : {loadId})
   };
 }
 
 export type SetFeaturesUpdaterAction = {
   features: Feature[];
 };
+
+export type SetEditorFeaturePropertiesUpdaterAction = {
+  feature: Feature;
+  properties: Record<string, unknown>;
+};
+/**
+ * Set user-facing GeoJSON properties on a Draw on Map sketch.
+ * Editor-only keys such as `filterId` and `isClosed` are preserved.
+ * @memberof visStateActions
+ * @param feature
+ * @param properties
+ * @returns action
+ */
+export function setEditorFeatureProperties(
+  feature: Feature,
+  properties: Record<string, unknown>
+): Merge<
+  SetEditorFeaturePropertiesUpdaterAction,
+  {type: typeof ActionTypes.SET_EDITOR_FEATURE_PROPERTIES}
+> {
+  return {
+    type: ActionTypes.SET_EDITOR_FEATURE_PROPERTIES,
+    feature,
+    properties
+  };
+}
 /**
  * Store features to state
  * @memberof visStateActions
@@ -1397,6 +2386,27 @@ export function setPolygonFilterLayer(
   return {
     type: ActionTypes.SET_POLYGON_FILTER_LAYER,
     layer,
+    feature
+  };
+}
+
+export type SetPolygonFilterAllLayersUpdaterAction = {
+  feature: Feature;
+};
+/**
+ * Apply the provided feature as a polygon filter to all layers.
+ * @memberof visStateActions
+ * @param feature
+ * @returns action
+ */
+export function setPolygonFilterAllLayers(
+  feature: Feature
+): Merge<
+  SetPolygonFilterAllLayersUpdaterAction,
+  {type: typeof ActionTypes.SET_POLYGON_FILTER_ALL_LAYERS}
+> {
+  return {
+    type: ActionTypes.SET_POLYGON_FILTER_ALL_LAYERS,
     feature
   };
 }
@@ -1446,16 +2456,16 @@ export function deleteFeature(
 export type SetEditorModeUpdaterAction = {
   mode: string;
 };
-/** Set the map mode
+/** Set the Draw on Map editor mode.
  * @memberof visStateActions
- * @param mode one of EDITOR_MODES
+ * @param mode one of `EDITOR_MODES`: `EDIT`, `DRAW_POINT`, `DRAW_LINESTRING`, `DRAW_POLYGON`, `DRAW_RECTANGLE`, `DRAW_CIRCLE`
  * @returns action
  * @public
  * @example
- * import {setMapMode} from '@kepler.gl/actions';
+ * import {setEditorMode} from '@kepler.gl/actions';
  * import {EDITOR_MODES} from '@kepler.gl/constants';
  *
- * this.props.dispatch(setMapMode(EDITOR_MODES.DRAW_POLYGON));
+ * this.props.dispatch(setEditorMode(EDITOR_MODES.DRAW_LINESTRING));
  */
 export function setEditorMode(
   mode: string
@@ -1500,10 +2510,63 @@ export function toggleEditorVisibility(): Merge<
   };
 }
 
+export type ConvertEditorFeaturesToLayerUpdaterAction = void;
+/**
+ * Convert editor sketch features into a GeoJSON dataset and layer, then clear the sketches.
+ * The new dataset/layer is labeled `Drawn Geometry` plus a two-digit number.
+ * No-ops when `enableDrawOnMapSketches` is false in application config.
+ * @memberof visStateActions
+ * @return action
+ * @public
+ * @example
+ * import {convertEditorFeaturesToLayer} from '@kepler.gl/actions';
+ *
+ * this.props.dispatch(convertEditorFeaturesToLayer());
+ */
+export function convertEditorFeaturesToLayer(): Merge<
+  ConvertEditorFeaturesToLayerUpdaterAction,
+  {type: typeof ActionTypes.CONVERT_EDITOR_FEATURES_TO_LAYER}
+> {
+  return {
+    type: ActionTypes.CONVERT_EDITOR_FEATURES_TO_LAYER
+  };
+}
+
+export type ExtractDataFromFeatureUpdaterAction = {
+  layerId: string;
+};
+/**
+ * Copy in-memory rows that fall inside the currently selected Draw on Map polygon
+ * into a new local dataset. Vector tile layers extract a snapshot of features
+ * already loaded in the current view. Raster tile layers download a PNG clip and
+ * a GeoJSON file with the export rectangle and zonal stats. No-ops for WMS/3D/bitmap tiles, unsupported layer types,
+ * and non-polygon drawings.
+ * @memberof visStateActions
+ * @param layerId Layer whose dataset should be extracted
+ * @return action
+ * @public
+ * @example
+ * import {extractDataFromFeature} from '@kepler.gl/actions';
+ *
+ * this.props.dispatch(extractDataFromFeature({layerId: 'point-layer-id'}));
+ */
+export function extractDataFromFeature({
+  layerId
+}: ExtractDataFromFeatureUpdaterAction): Merge<
+  ExtractDataFromFeatureUpdaterAction,
+  {type: typeof ActionTypes.EXTRACT_DATA_FROM_FEATURE}
+> {
+  return {
+    type: ActionTypes.EXTRACT_DATA_FROM_FEATURE,
+    layerId
+  };
+}
+
 type FileContent = {
   fileName: string;
   header: string[];
   data: any;
+  prepareProgressiveReplay?: boolean;
 };
 export type NextFileBatchUpdaterAction = {
   payload: {
@@ -1513,6 +2576,10 @@ export type NextFileBatchUpdaterAction = {
     progress?: any;
     accumulated?: any;
     onFinish: (result: any) => any;
+    /** Carried across batches so progressive loads keep the original add-data options. */
+    options?: LoadFilesOptions;
+    /** Set when the batch belongs to one load, so a canceled load can be ignored. */
+    loadId?: number;
   };
 };
 /**
@@ -1534,6 +2601,8 @@ export type ProcessFileContentUpdaterAction = {
   payload: {
     content: FileContent;
     fileCache: FileCacheItem[];
+    /** Set when the content belongs to one load, so a canceled load can be ignored. */
+    loadId?: number;
   };
 };
 /**
@@ -1711,15 +2780,236 @@ export function setTimeFilterSyncTimelineMode({
 export type CreateNewDatasetSuccessPayload = {
   results: (PromiseFulfilledResult<KeplerTable> | PromiseRejectedResult)[];
   addToMapOptions: AddDataToMapPayload['options'];
+  /** Dataset ids whose hydrate download progress should be cleared. */
+  progressIds?: string[];
 };
 
-/**
- * Called when a new dataset is created successfully via async table methods
- * @memberof visStateActions
- * @param payload
- * @param payload.results - results of promises.allSettlted
- * @returns
- */
+export type AddGroupByUpdaterAction = {
+  dataId: string;
+};
+
+export function addGroupBy(
+  dataId: string
+): Merge<AddGroupByUpdaterAction, {type: typeof ActionTypes.ADD_GROUP_BY}> {
+  return {
+    type: ActionTypes.ADD_GROUP_BY,
+    dataId
+  };
+}
+
+export type SetGroupByConfigUpdaterAction = {
+  id: string;
+  config: Partial<GroupByOp>;
+};
+
+export function setGroupByConfig(
+  id: string,
+  config: Partial<GroupByOp>
+): Merge<SetGroupByConfigUpdaterAction, {type: typeof ActionTypes.SET_GROUP_BY_CONFIG}> {
+  return {
+    type: ActionTypes.SET_GROUP_BY_CONFIG,
+    id,
+    config
+  };
+}
+
+export type RunGroupByUpdaterAction = {
+  id: string;
+};
+
+export function runGroupBy(
+  id: string
+): Merge<RunGroupByUpdaterAction, {type: typeof ActionTypes.RUN_GROUP_BY}> {
+  return {
+    type: ActionTypes.RUN_GROUP_BY,
+    id
+  };
+}
+
+export type AddJoinUpdaterAction = {
+  dataId: string;
+  implementation?: JoinOp['implementation'];
+};
+
+export function addJoin(
+  dataId: string,
+  implementation: JoinOp['implementation'] = 'simple'
+): Merge<AddJoinUpdaterAction, {type: typeof ActionTypes.ADD_JOIN}> {
+  return {
+    type: ActionTypes.ADD_JOIN,
+    dataId,
+    implementation
+  };
+}
+
+export type SetJoinConfigUpdaterAction = {
+  id: string;
+  config: Partial<JoinOp>;
+};
+
+export function setJoinConfig(
+  id: string,
+  config: Partial<JoinOp>
+): Merge<SetJoinConfigUpdaterAction, {type: typeof ActionTypes.SET_JOIN_CONFIG}> {
+  return {
+    type: ActionTypes.SET_JOIN_CONFIG,
+    id,
+    config
+  };
+}
+
+export type RunJoinUpdaterAction = {
+  id: string;
+};
+
+export function runJoin(
+  id: string
+): Merge<RunJoinUpdaterAction, {type: typeof ActionTypes.RUN_JOIN}> {
+  return {
+    type: ActionTypes.RUN_JOIN,
+    id
+  };
+}
+
+export type AddSpatialJoinUpdaterAction = {
+  dataId: string;
+};
+
+export function addSpatialJoin(
+  dataId: string
+): Merge<AddSpatialJoinUpdaterAction, {type: typeof ActionTypes.ADD_SPATIAL_JOIN}> {
+  return {
+    type: ActionTypes.ADD_SPATIAL_JOIN,
+    dataId
+  };
+}
+
+export type SetSpatialJoinConfigUpdaterAction = {
+  id: string;
+  config: Partial<JoinOp>;
+};
+
+export function setSpatialJoinConfig(
+  id: string,
+  config: Partial<JoinOp>
+): Merge<SetSpatialJoinConfigUpdaterAction, {type: typeof ActionTypes.SET_SPATIAL_JOIN_CONFIG}> {
+  return {
+    type: ActionTypes.SET_SPATIAL_JOIN_CONFIG,
+    id,
+    config
+  };
+}
+
+export type RunSpatialJoinUpdaterAction = {
+  id: string;
+};
+
+export function runSpatialJoin(
+  id: string
+): Merge<RunSpatialJoinUpdaterAction, {type: typeof ActionTypes.RUN_SPATIAL_JOIN}> {
+  return {
+    type: ActionTypes.RUN_SPATIAL_JOIN,
+    id
+  };
+}
+
+export type AddSuitabilityUpdaterAction = {
+  dataId: string;
+};
+
+export function addSuitability(
+  dataId: string
+): Merge<AddSuitabilityUpdaterAction, {type: typeof ActionTypes.ADD_SUITABILITY}> {
+  return {
+    type: ActionTypes.ADD_SUITABILITY,
+    dataId
+  };
+}
+
+export type SetSuitabilityConfigUpdaterAction = {
+  id: string;
+  config: Partial<SuitabilityOp>;
+};
+
+export function setSuitabilityConfig(
+  id: string,
+  config: Partial<SuitabilityOp>
+): Merge<SetSuitabilityConfigUpdaterAction, {type: typeof ActionTypes.SET_SUITABILITY_CONFIG}> {
+  return {
+    type: ActionTypes.SET_SUITABILITY_CONFIG,
+    id,
+    config
+  };
+}
+
+export type RunSuitabilityUpdaterAction = {
+  id: string;
+};
+
+export function runSuitability(
+  id: string
+): Merge<RunSuitabilityUpdaterAction, {type: typeof ActionTypes.RUN_SUITABILITY}> {
+  return {
+    type: ActionTypes.RUN_SUITABILITY,
+    id
+  };
+}
+
+export type AddCentroidsUpdaterAction = {
+  dataId: string;
+};
+
+export function addCentroids(
+  dataId: string
+): Merge<AddCentroidsUpdaterAction, {type: typeof ActionTypes.ADD_CENTROIDS}> {
+  return {
+    type: ActionTypes.ADD_CENTROIDS,
+    dataId
+  };
+}
+
+export type SetCentroidsConfigUpdaterAction = {
+  id: string;
+  config: Partial<CentroidsOp>;
+};
+
+export function setCentroidsConfig(
+  id: string,
+  config: Partial<CentroidsOp>
+): Merge<SetCentroidsConfigUpdaterAction, {type: typeof ActionTypes.SET_CENTROIDS_CONFIG}> {
+  return {
+    type: ActionTypes.SET_CENTROIDS_CONFIG,
+    id,
+    config
+  };
+}
+
+export type RunCentroidsUpdaterAction = {
+  id: string;
+};
+
+export function runCentroids(
+  id: string
+): Merge<RunCentroidsUpdaterAction, {type: typeof ActionTypes.RUN_CENTROIDS}> {
+  return {
+    type: ActionTypes.RUN_CENTROIDS,
+    id
+  };
+}
+
+export type RemoveDatasetOpUpdaterAction = {
+  id: string;
+};
+
+export function removeDatasetOp(
+  id: string
+): Merge<RemoveDatasetOpUpdaterAction, {type: typeof ActionTypes.REMOVE_DATASET_OP}> {
+  return {
+    type: ActionTypes.REMOVE_DATASET_OP,
+    id
+  };
+}
+
 export const createNewDatasetSuccess = createAction<CreateNewDatasetSuccessPayload>(
   ActionTypes.CREATE_NEW_DATASET_SUCCESS
 );
@@ -1738,6 +3028,32 @@ export type SetLoadingIndicatorPayload = {
 export const setLoadingIndicator = createAction<SetLoadingIndicatorPayload>(
   ActionTypes.SET_LOADING_INDICATOR
 );
+
+export type SetLoadingProgressUpdaterAction = {
+  id: string;
+  percent: number;
+  /** Download is finished and the file is being parsed into a dataset. */
+  phase?: 'processing';
+};
+
+/**
+ * Update download progress for an in-flight dataset load shown on the map
+ * loading indicator (0–100).
+ * @memberof visStateActions
+ * @returns action
+ */
+export function setLoadingProgress(
+  id: string,
+  percent: number,
+  phase?: 'processing'
+): Merge<SetLoadingProgressUpdaterAction, {type: typeof ActionTypes.SET_LOADING_PROGRESS}> {
+  return {
+    type: ActionTypes.SET_LOADING_PROGRESS,
+    id,
+    percent,
+    ...(phase ? {phase} : {})
+  };
+}
 
 /**
  * This declaration is needed to group actions in docs

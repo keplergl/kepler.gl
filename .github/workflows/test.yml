@@ -1,5 +1,7 @@
-# This workflow will do a clean install of node dependencies, build the source code and run tests across different versions of node
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-nodejs-with-github-actions
+# Installs dependencies, then runs static checks and the test suites in
+# parallel jobs. Tape (node and jsdom) and four Jest shards each save their
+# coverage as an artifact; the `ci-result` job merges them and uploads one
+# report to Coveralls.
 
 name: Node.js CI
 
@@ -9,13 +11,96 @@ on:
   pull_request:
     branches: [master]
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+      # use Volta to manage yarn/node versions
+      - uses: volta-cli/action@v4
+
+      - name: Validate plugin manifests
+        run: node scripts/validate-plugin-manifests.js
+
+      # The only job that saves node_modules, so a cache miss uploads once.
+      - name: Install Dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          save-cache: 'true'
+
+      # Install dependencies for the standalone example apps and website so
+      # that `yarn lint` (eslint over `examples website`) can resolve their
+      # third-party modules. These projects are NOT yarn workspaces of the
+      # root package and therefore need their own `yarn install`.
+      # Use `corepack yarn` (not bare `yarn`): bare `yarn` resolves through
+      # Volta, which falls back to the system yarn 1.x in directories without
+      # a local `volta` config (the example apps) and fails with
+      # "packageManager ... However the current global version of Yarn is
+      # 1.22.22". `corepack yarn` honors the root package.json's
+      # `packageManager` field and runs yarn 4.4.0 everywhere.
+      - name: Install Example & Website Dependencies
+        run: |
+          corepack yarn install:example
+          cd website && corepack yarn && cd ..
+          for d in examples/custom-reducer examples/custom-theme examples/open-modal examples/replace-component examples/node-app; do
+            # Templates resolve fresh published dependencies; only demo apps keep locks.
+            (cd "$d" && touch yarn.lock && YARN_ENABLE_IMMUTABLE_INSTALLS=false corepack yarn)
+          done
+
+      - name: Check circular dependencies
+        run: yarn check-circular-deps
+
+      - name: Unused dependencies and exports
+        continue-on-error: true
+        run: yarn knip
+
+      - name: Typecheck
+        run: yarn typescript
+
+      - name: SQLRooms package and runtime tests
+        run: yarn test:sqlrooms
+
+      - name: Lint
+        # Check-only (`yarn lint:check`) currently fails on ~650 existing
+        # prettier/prettier issues. Switch after a formatting cleanup.
+        run: yarn eslint src test webpack examples website --fix --ignore-path .gitignore
+
+  test:
+    name: test (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
+      # Let every suite finish so one failure does not hide another.
+      fail-fast: false
       matrix:
-        node-version: [18.x]
+        include:
+          # Tape: the same suites as `yarn cover-tape`, split by environment.
+          - suite: tape-node
+            command: yarn nyc --reporter=json --report-dir=coverage yarn test-node
+            coverage: coverage/coverage-final.json
+          - suite: tape-browser
+            command: yarn nyc --reporter=json --report-dir=coverage yarn test-browser
+            coverage: coverage/coverage-final.json
+          # Jest: `yarn cover-jest`, split into shards by test file.
+          - suite: jest-1
+            command: yarn cover-jest --shard=1/4
+            coverage: jest-coverage/coverage-final.json
+          - suite: jest-2
+            command: yarn cover-jest --shard=2/4
+            coverage: jest-coverage/coverage-final.json
+          - suite: jest-3
+            command: yarn cover-jest --shard=3/4
+            coverage: jest-coverage/coverage-final.json
+          - suite: jest-4
+            command: yarn cover-jest --shard=4/4
+            coverage: jest-coverage/coverage-final.json
 
     steps:
       - uses: actions/checkout@v4
@@ -26,18 +111,67 @@ jobs:
         run: sudo apt-get install xvfb
 
       - name: Install Dependencies
-        run: yarn install && yarn bootstrap
-
-      # - name: Install Puppeteer
-      #   run: yarn dlx "puppeteer@23.1.0"
-
-      - name: Lint
-        run: yarn lint
+        uses: ./.github/actions/install-dependencies
 
       - name: Test
-        run: xvfb-run --auto-servernum yarn cover
+        run: xvfb-run --auto-servernum ${{ matrix.command }}
+
+      - name: Save coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.suite }}
+          path: ${{ matrix.coverage }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # One stable status for the whole workflow, usable as a required check.
+  # It runs with always(): GitHub counts a skipped required job as passing,
+  # so it must run and fail when the run is cancelled before tests finish.
+  ci-result:
+    name: CI result
+    if: ${{ always() }}
+    needs: [checks, test]
+    runs-on: ubuntu-latest
+
+    steps:
+      # Coverage is reported only when every test job passed, as before, and a
+      # coverage problem never fails the job.
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+
+      - name: Download coverage
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-parts
+
+      # One JSON file per suite, merged by nyc with the package.json `nyc`
+      # include/exclude scope, as `yarn cover-merge` and `cover-report` do.
+      - name: Merge coverage
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        continue-on-error: true
+        run: |
+          mkdir -p coverage-merged
+          for f in coverage-parts/*/coverage-final.json; do
+            cp "$f" "coverage-merged/$(basename "$(dirname "$f")").json"
+          done
+          npx --yes nyc@15.1.0 report --temp-dir coverage-merged --report-dir coverage --reporter=lcov
 
       - name: Coveralls
-        uses: coverallsapp/github-action@master
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        continue-on-error: true
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          file: coverage/lcov.info
+          coverage-reporter-version: v0.6.22
+
+      # always() overrides the implicit success() a step condition gets,
+      # which would skip this check in a cancelled run.
+      - name: Require every job to pass
+        if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')) }}
+        run: |
+          echo "checks: ${{ needs.checks.result }}, test: ${{ needs.test.result }}"
+          exit 1

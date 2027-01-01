@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {RasterTileLayerColorMaps, RasterTileLayerPresets} from './raster-tile-layer-schema';
 import {
   VisConfigBoolean,
   VisConfigNumber,
@@ -9,6 +8,8 @@ import {
   VisConfigObjectSelection,
   VisConfigInput
 } from '@kepler.gl/types';
+
+import {RasterTileLayerColorMaps, RasterTileLayerPresets} from './raster-tile-layer-schema';
 
 import {ColorRescaling, ConfigOption, PresetData, BandCombination} from './types';
 
@@ -129,6 +130,17 @@ export const DATA_SOURCE_COLOR_DEFAULTS: Record<DATA_SOURCE_IDS, ColorRescaling>
   [DATA_SOURCE_IDS.MODIS_09A1_061]: DEFAULT_MODIS_COLOR_DEFAULTS,
   [DATA_SOURCE_IDS.MODIS_43A4_061]: DEFAULT_MODIS_COLOR_DEFAULTS,
   [DATA_SOURCE_IDS.MOIDS_09Q1_061]: DEFAULT_MODIS_COLOR_DEFAULTS
+};
+
+/**
+ * Fallback color rescaling for unknown STAC items with high-bit (>8bit) integer data.
+ * Without contrast enhancement, uint16 imagery appears nearly black.
+ */
+export const HIGH_BIT_COLOR_DEFAULTS: ColorRescaling = {
+  gammaContrastFactor: 1.5,
+  sigmoidalContrastFactor: 10,
+  sigmoidalBiasFactor: 0.2,
+  saturationValue: 1.2
 };
 
 /**
@@ -620,6 +632,14 @@ export const rasterVisConfigs = {
     label: 'End Date',
     property: 'endDate'
   } as VisConfigInput,
+  useBandStatistics: {
+    type: 'boolean',
+    // Missing settings in saved/programmatic maps retain the legacy stretch.
+    defaultValue: false,
+    label: 'Use Band Statistics',
+    property: 'useBandStatistics',
+    description: 'Normalize continuous single-band data using its reported minimum and maximum'
+  } as VisConfigBoolean,
   dynamicColor: {
     type: 'boolean',
     defaultValue: false,
@@ -700,6 +720,18 @@ export const rasterVisConfigs = {
     step: 0.05,
     type: 'number'
   } as VisConfigNumber,
+  valueThresholdEnabled: {
+    type: 'boolean',
+    property: 'valueThresholdEnabled',
+    defaultValue: false,
+    label: 'Maximum band value'
+  } as VisConfigBoolean,
+  valueThreshold: {
+    type: 'input',
+    property: 'valueThreshold',
+    defaultValue: null,
+    label: 'Maximum band value'
+  } as VisConfigInput,
   filterEnabled: {
     type: 'boolean',
     property: 'filterEnabled',
@@ -727,6 +759,14 @@ export const rasterVisConfigs = {
     step: 0.05,
     type: 'number'
   } as VisConfigNumber,
+  allowHover: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'layerVisConfigs.allowHover',
+    description: 'layerVisConfigs.allowHoverDescription',
+    group: '',
+    property: 'allowHover'
+  } as VisConfigBoolean,
   _stacQuery: {
     defaultValue: null,
     type: 'input'
@@ -754,5 +794,38 @@ export const rasterVisConfigs = {
     label: 'Enable in Top view',
     group: '',
     property: 'enableTerrainTopView'
-  } as VisConfigBoolean
+  } as VisConfigBoolean,
+  showTileBorders: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'Show Tile Borders',
+    group: '',
+    property: 'showTileBorders',
+    description: 'Debug: render wireframe boundaries of raster tiles'
+  } as VisConfigBoolean,
+  showTileDebugInfo: {
+    type: 'boolean',
+    defaultValue: false,
+    label: 'Show Tile Debug Info',
+    group: '',
+    property: 'showTileDebugInfo',
+    description: 'Debug: overlay each tile with its coordinates, status, and pixel range'
+  } as VisConfigBoolean,
+  zoomOffset: {
+    type: 'number',
+    defaultValue: 0,
+    label: 'Zoom Offset',
+    isRanged: false,
+    range: [-5, 3],
+    step: 1,
+    group: '',
+    property: 'zoomOffset',
+    description: 'Force loading higher (+) or lower (-) zoom level tiles'
+  } as VisConfigNumber,
+  bandOverrides: {
+    type: 'input',
+    defaultValue: null,
+    label: 'Band Overrides',
+    property: 'bandOverrides'
+  } as VisConfigInput
 };

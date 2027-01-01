@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-/* eslint-disable enzyme-deprecation/no-mount */
 import {LayerManager, MapView} from '@deck.gl/core';
 import React from 'react';
-import {gl} from '@deck.gl/test-utils';
+import {device} from '@deck.gl/test-utils';
 import sinon from 'sinon';
-import {mount} from 'enzyme';
+import {render} from '@testing-library/react';
 import {console as Console} from 'global/window';
-import cloneDeep from 'lodash/cloneDeep';
+import cloneDeep from 'es-toolkit/compat/cloneDeep';
 
 import {
   INITIAL_MAP_STATE,
@@ -30,6 +29,7 @@ import csvData, {wktCsv} from '../fixtures/test-csv-data';
 import testLayerData, {bounds, fieldDomain, iconGeometry} from '../fixtures/test-layer-data';
 import {geojsonData} from '../fixtures/geojson';
 import tripGeoJson from '../fixtures/trip-geojson';
+import tripCsvData from '../fixtures/test-trip-csv-data';
 import {IntlWrapper} from './component-utils';
 
 import {logStep} from '../../scripts/log';
@@ -83,13 +83,13 @@ export function testCreateCases(t, LayerClass, testCases) {
       t.ok(typeof layer.type === 'string', 'layer type should be string');
       t.ok(typeof layer.id === 'string', 'layer id should be string');
       t.doesNotThrow(() => {
-        mount(<layer.layerIcon />);
+        render(<layer.layerIcon />);
       }, 'layer icon should be mountable');
 
       if (layer.layerInfoModal) {
         if (layer.layerInfoModal.template) {
           t.doesNotThrow(() => {
-            mount(
+            render(
               <IntlWrapper>
                 <layer.layerInfoModal.template />
               </IntlWrapper>
@@ -100,7 +100,7 @@ export function testCreateCases(t, LayerClass, testCases) {
           Object.keys(layer.layerInfoModal).forEach(mode => {
             const Template = layer.layerInfoModal[mode].template;
             t.doesNotThrow(() => {
-              mount(
+              render(
                 <IntlWrapper>
                   <Template />
                 </IntlWrapper>
@@ -209,7 +209,7 @@ export function testRenderDeckLayer(t, layerType, deckLayers, {viewport, layerMa
       height: viewport.height,
       viewState: viewport
     });
-    deckLayerManager = new LayerManager(gl, {viewport: testViewport});
+    deckLayerManager = new LayerManager(device, {viewport: testViewport});
   }
 
   const spy = sinon.spy(Console, 'error');
@@ -322,7 +322,7 @@ export function testUpdateLayer(t, {layerConfig, shouldUpdate}) {
     viewState: mapState
   });
 
-  const layerManager = new LayerManager(gl, {viewport: testViewport});
+  const layerManager = new LayerManager(device, {viewport: testViewport});
 
   let rendered = renderLayerByState(t, stateWithLayer, layerManager);
   const attributeValues = Object.keys(
@@ -480,3 +480,18 @@ export const prepareTripGeoDataset = stateWithTripGeojsonFilter.datasets[dataId]
 export const prepareTripGeoDatasetFilter = stateWithTripGeojsonFilter.filters[0];
 export const valueFilterDomain0 = prepareTripGeoDatasetFilter.domain[0];
 export const {animationConfig} = stateWithTripGeojsonFilter;
+
+/*
+ * trip table dataset (id / lat / lng / timestamp columns) with gpu filter
+ */
+export const {rows: tripCsvRows, fields: tripCsvFields} = processCsvData(tripCsvData);
+
+const stateWithTripTableFilter = addFilterToData(
+  {fields: tripCsvFields, rows: tripCsvRows},
+  dataId,
+  [{name: 'ground-speed', value: [0.3, 16]}]
+);
+
+export const prepareTripTableDataset = stateWithTripTableFilter.datasets[dataId];
+export const prepareTripTableDatasetFilter = stateWithTripTableFilter.filters[0];
+export const speedFilterDomain0 = prepareTripTableDatasetFilter.domain[0];

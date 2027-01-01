@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect, useMemo} from 'react';
+import React, {useCallback, useEffect, useMemo} from 'react';
 import styled from 'styled-components';
 
 import {PMTilesType} from '@kepler.gl/constants';
@@ -12,11 +12,11 @@ import {
   getSingleBandPresetOptions,
   isColormapAllowed,
   isFilterAllowed,
+  isRasterElevationAvailable,
   isRescalingAllowed,
   isSearchableStac,
   CompleteSTACObject,
   GetTileDataCustomProps,
-  DataSourceParams,
   PresetOption,
   RasterTileLayer,
   CATEGORICAL_COLORMAP_ID,
@@ -25,7 +25,7 @@ import {
   DATA_SOURCE_COLOR_DEFAULTS
 } from '@kepler.gl/layers';
 import {FormattedMessage} from '@kepler.gl/localization';
-import {capitalizeFirstLetter, getApplicationConfig} from '@kepler.gl/utils';
+import {capitalizeFirstLetter} from '@kepler.gl/utils';
 import {KeplerTable as KeplerDataset} from '@kepler.gl/table';
 import type {StacTypes} from '@kepler.gl/types';
 
@@ -135,6 +135,90 @@ function getBandSelectorOptions(stac: CompleteSTACObject): {id?: string; label?:
   }));
 }
 
+const COMMON_NAME_LABELS: Record<string, string> = {
+  red: 'Red Channel',
+  green: 'Green Channel',
+  blue: 'Blue Channel',
+  nir: 'NIR Band',
+  swir16: 'SWIR 1.6 Band',
+  swir22: 'SWIR 2.2 Band'
+};
+
+function getSlotLabel(commonName: string): string {
+  return COMMON_NAME_LABELS[commonName] || `${commonName} Band`;
+}
+
+const BandAssignmentRow = styled.div`
+  margin-bottom: 4px;
+`;
+
+/**
+ * Resolve the default band option for a preset slot from auto-detected eo:bands
+ */
+function getDefaultBandForSlot(
+  stac: CompleteSTACObject,
+  commonName: string,
+  bandOptions: {id?: string; label?: string}[]
+): {id?: string; label?: string} | undefined {
+  const eoBands = getEOBands(stac) || [];
+  const match = eoBands.find(b => b.common_name === commonName);
+  if (match) {
+    const bandId = match.name || match.common_name;
+    return bandOptions.find(o => o.id === bandId);
+  }
+  return undefined;
+}
+
+type BandAssignmentProps = {
+  stac: CompleteSTACObject;
+  commonNames: string[];
+  bandOptions: {id?: string; label?: string}[];
+  bandOverrides: Record<string, string> | null;
+  onChange: (value: any) => void;
+};
+
+const BandAssignment: React.FC<BandAssignmentProps> = ({
+  stac,
+  commonNames,
+  bandOptions,
+  bandOverrides,
+  onChange
+}) => {
+  const handleSlotChange = useCallback(
+    (slotName: string, bandId: string) => {
+      const current = bandOverrides || {};
+      const updated = {...current, [slotName]: bandId};
+      onChange({bandOverrides: JSON.stringify(updated)});
+    },
+    [bandOverrides, onChange]
+  );
+
+  return (
+    <>
+      {commonNames.map(commonName => {
+        const overrideId = bandOverrides?.[commonName];
+        const selectedItem = overrideId
+          ? bandOptions.find(o => o.id === overrideId)
+          : getDefaultBandForSlot(stac, commonName, bandOptions);
+        return (
+          <BandAssignmentRow key={commonName}>
+            <PanelLabel>{getSlotLabel(commonName)}</PanelLabel>
+            <ItemSelector
+              selectedItems={selectedItem}
+              options={bandOptions}
+              multiSelect={false}
+              searchable={false}
+              displayOption="label"
+              getOptionValue="id"
+              onChange={val => handleSlotChange(commonName, val as string)}
+            />
+          </BandAssignmentRow>
+        );
+      })}
+    </>
+  );
+};
+
 function getCategoricalColormapListItem(categoricalColorMap) {
   let categoricalItem: {label: string; id: string} | undefined;
   if (categoricalColorMap) {
@@ -157,16 +241,15 @@ function isDataSourceColorRangeAvailable(
   preset: string,
   singleBandPresetOptions: PresetOption['singleBand']
 ): boolean {
-  let minPixelValue: number | null = null;
-  let maxPixelValue: number | null = null;
-  const dataSourceParams: DataSourceParams | null = layer.getDataSourceParams(stac, preset, {
-    singleBand: singleBandPresetOptions
+  const dataSourceParams = layer.getDataSourceParams(stac, preset, {
+    singleBand: singleBandPresetOptions,
+    useBandStatistics:
+      layer.config.visConfig.useBandStatistics && !layer.config.visConfig.colorRange.colorMap
   });
-  if (dataSourceParams) {
-    minPixelValue = dataSourceParams.minPixelValue;
-    maxPixelValue = dataSourceParams.maxPixelValue;
-  }
-  return minPixelValue !== null && maxPixelValue !== null;
+  return (
+    Number.isFinite(dataSourceParams?.minPixelValue) &&
+    Number.isFinite(dataSourceParams?.maxPixelValue)
+  );
 }
 
 /**
@@ -258,10 +341,23 @@ function RasterTileLayerConfiguratorFactory(
       useSTACSearching,
       colorRange: {colorMap: categoricalColorMap},
       dynamicColor,
-      singleBandName
+      singleBandName,
+      bandOverrides: rawBandOverrides
     } = layer.config.visConfig;
 
     const stac = dataset?.metadata as GetTileDataCustomProps['stac'];
+
+    const bandOverrides: Record<string, string> | null = useMemo(() => {
+      if (!rawBandOverrides) return null;
+      if (typeof rawBandOverrides === 'string') {
+        try {
+          return JSON.parse(rawBandOverrides);
+        } catch {
+          return null;
+        }
+      }
+      return rawBandOverrides as unknown as Record<string, string>;
+    }, [rawBandOverrides]);
 
     const availablePresets = useMemo(() => filterAvailablePresets(stac, PRESET_OPTIONS), [stac]);
 
@@ -291,6 +387,7 @@ function RasterTileLayerConfiguratorFactory(
     }, [layer.visConfigSettings.colormapId.options, categoricalColorMap]);
 
     const {bandCombination} = PRESET_OPTIONS[preset] || {};
+    const currentPresetCommonNames = PRESET_OPTIONS[preset]?.commonNames;
     const colormapAllowed = isColormapAllowed(bandCombination);
     const rescalingAllowed = !categoricalColorMap && isRescalingAllowed(bandCombination);
     const filterAllowed = isFilterAllowed(bandCombination);
@@ -328,30 +425,41 @@ function RasterTileLayerConfiguratorFactory(
 
     // Default of `dynamicColor` is false. Set it true if it is not possible to get data source
     // wide color range
+    const onVisConfigChange = visConfiguratorProps.onChange;
     useEffect(() => {
       if (isDynamicColorsOnly && !dynamicColor) {
-        visConfiguratorProps.onChange({dynamicColor: true});
+        onVisConfigChange({dynamicColor: true});
       }
-    }, [visConfiguratorProps, dynamicColor, isDynamicColorsOnly]);
+    }, [onVisConfigChange, dynamicColor, isDynamicColorsOnly]);
+
+    useEffect(() => {
+      if (preset === 'singleBand' && !singleBandName && singleBandOptions.length > 0) {
+        onVisConfigChange({singleBandName: singleBandOptions[0].id});
+      }
+    }, [onVisConfigChange, preset, singleBandName, singleBandOptions]);
+
+    const interactionUI = (
+      <LayerConfigGroup {...visConfiguratorProps} label="layer.interaction" collapsible={false}>
+        <VisConfigSwitch {...visConfiguratorProps} {...layer.visConfigSettings.allowHover} />
+      </LayerConfigGroup>
+    );
 
     const elevationUI = (
       <>
-        {(stac.rasterServerSupportsElevation ??
-          getApplicationConfig().rasterServerSupportsElevation) &&
-          stac.rasterTileServerUrls?.length && (
-            <LayerConfigGroup
-              {...(layer.visConfigSettings.enableTerrain || {label: 'layer.color'})}
-              {...visConfiguratorProps}
-              collapsible
-            >
-              <ConfigGroupCollapsibleContent>
-                <VisConfigSwitch
-                  {...visConfiguratorProps}
-                  {...layer.visConfigSettings.enableTerrainTopView}
-                />
-              </ConfigGroupCollapsibleContent>
-            </LayerConfigGroup>
-          )}
+        {isRasterElevationAvailable(stac) && (
+          <LayerConfigGroup
+            {...(layer.visConfigSettings.enableTerrain || {label: 'layer.color'})}
+            {...visConfiguratorProps}
+            collapsible
+          >
+            <ConfigGroupCollapsibleContent>
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.enableTerrainTopView}
+              />
+            </ConfigGroupCollapsibleContent>
+          </LayerConfigGroup>
+        )}
       </>
     );
 
@@ -362,7 +470,21 @@ function RasterTileLayerConfiguratorFactory(
           <LayerConfigGroup {...visConfiguratorProps} label="Visual Settings" collapsible={false}>
             <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
           </LayerConfigGroup>
+          {interactionUI}
           {elevationUI}
+          <LayerConfigGroup {...visConfiguratorProps} label="Debug" collapsible>
+            <ConfigGroupCollapsibleContent>
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.showTileBorders}
+              />
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.showTileDebugInfo}
+              />
+              <VisConfigSlider {...visConfiguratorProps} {...layer.visConfigSettings.zoomOffset} />
+            </ConfigGroupCollapsibleContent>
+          </LayerConfigGroup>
         </StyledLayerConfigurator>
       );
     }
@@ -387,12 +509,17 @@ function RasterTileLayerConfiguratorFactory(
                 displayOption="label"
                 getOptionValue="id"
                 onChange={newPreset => {
-                  const overrides = updateColorParamsOnPresetChange(
-                    stac,
-                    visConfiguratorProps.layer.config.visConfig.preset,
-                    newPreset as string
-                  );
-                  visConfiguratorProps.onChange({...overrides, preset: newPreset});
+                  const overrides =
+                    updateColorParamsOnPresetChange(
+                      stac,
+                      visConfiguratorProps.layer.config.visConfig.preset,
+                      newPreset as string
+                    ) || {};
+                  visConfiguratorProps.onChange({
+                    ...overrides,
+                    preset: newPreset,
+                    bandOverrides: null
+                  });
                 }}
               />
               {selectedPreset?.description ? (
@@ -485,6 +612,27 @@ function RasterTileLayerConfiguratorFactory(
           </LayerConfigGroup>
         )}
 
+        {selectedPreset?.id !== 'singleBand' &&
+          currentPresetCommonNames &&
+          singleBandOptions.length > 0 && (
+            <LayerConfigGroup
+              {...visConfiguratorProps}
+              label="Band Assignment"
+              description="Override which physical band fills each channel. Useful when band metadata is incorrect or missing."
+              collapsible
+            >
+              <ConfigGroupCollapsibleContent>
+                <BandAssignment
+                  stac={stac}
+                  commonNames={currentPresetCommonNames}
+                  bandOptions={singleBandOptions}
+                  bandOverrides={bandOverrides}
+                  onChange={visConfiguratorProps.onChange}
+                />
+              </ConfigGroupCollapsibleContent>
+            </LayerConfigGroup>
+          )}
+
         <LayerConfigGroup {...visConfiguratorProps} label="Visual Settings" collapsible={false}>
           <VisConfigSlider {...layer.visConfigSettings.opacity} {...visConfiguratorProps} />
           {colormapAllowed && (
@@ -510,6 +658,12 @@ function RasterTileLayerConfiguratorFactory(
         {/* Rescaling */}
         {rescalingAllowed && (
           <LayerConfigGroup {...visConfiguratorProps} label="Rescaling">
+            {bandCombination === 'single' && (
+              <VisConfigSwitch
+                {...visConfiguratorProps}
+                {...layer.visConfigSettings.useBandStatistics}
+              />
+            )}
             <VisConfigSwitch
               {...visConfiguratorProps}
               {...layer.visConfigSettings.dynamicColor}
@@ -561,7 +715,54 @@ function RasterTileLayerConfiguratorFactory(
           </LayerConfigGroup>
         )}
 
+        {bandCombination === 'single' && (
+          <LayerConfigGroup
+            {...layer.visConfigSettings.valueThresholdEnabled}
+            {...visConfiguratorProps}
+            collapsible
+          >
+            <Input
+              key={layer.config.visConfig.valueThreshold}
+              type="number"
+              aria-label="Maximum band value in source units"
+              title="Maximum band value in source units"
+              step="any"
+              placeholder="No cutoff"
+              defaultValue={layer.config.visConfig.valueThreshold ?? undefined}
+              onBlur={event => {
+                const value = event.currentTarget.valueAsNumber;
+                if (Number.isFinite(Math.fround(value))) {
+                  onVisConfigChange({valueThreshold: value});
+                } else {
+                  event.currentTarget.value = String(layer.config.visConfig.valueThreshold ?? '');
+                }
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+          </LayerConfigGroup>
+        )}
+
         {elevationUI}
+        {interactionUI}
+
+        <LayerConfigGroup {...visConfiguratorProps} label="Debug" collapsible>
+          <ConfigGroupCollapsibleContent>
+            <VisConfigSwitch
+              {...visConfiguratorProps}
+              {...layer.visConfigSettings.showTileBorders}
+            />
+            <VisConfigSwitch
+              {...visConfiguratorProps}
+              {...layer.visConfigSettings.showTileDebugInfo}
+            />
+            <VisConfigSlider {...visConfiguratorProps} {...layer.visConfigSettings.zoomOffset} />
+          </ConfigGroupCollapsibleContent>
+        </LayerConfigGroup>
       </StyledLayerConfigurator>
     );
   };

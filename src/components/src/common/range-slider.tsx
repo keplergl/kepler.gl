@@ -2,7 +2,6 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {Component, ComponentType, createRef, ElementType} from 'react';
-import {polyfill} from 'react-lifecycles-compat';
 import {createSelector} from 'reselect';
 import styled from 'styled-components';
 import RangePlotFactory from './range-plot';
@@ -16,7 +15,8 @@ import {
   clamp,
   scaleSourceDomainToDestination
 } from '@kepler.gl/utils';
-import {LineChart, Filter, Bins} from '@kepler.gl/types';
+import type {SliderScaleConfig} from '@kepler.gl/utils';
+import {LineChart, Filter, Bins, KeplerLayer} from '@kepler.gl/types';
 import {Datasets} from '@kepler.gl/table';
 import {ActionHandler, setFilterPlot} from '@kepler.gl/actions';
 
@@ -61,9 +61,14 @@ interface RangeSliderProps {
   isRanged?: boolean;
   isEnlarged?: boolean;
   showInput?: boolean;
+  /** Disable the slider handles and number inputs. */
+  disabled?: boolean;
   inputTheme?: string;
   inputSize?: string;
+  inputIdPrefix?: string;
   step?: number;
+  /** Commit typed values without snapping them to the slider step. */
+  preserveInputPrecision?: boolean;
   sliderHandleWidth?: number;
   xAxis?: ElementType;
   subAnimations?: any[];
@@ -71,6 +76,7 @@ interface RangeSliderProps {
 
   timezone?: string | null;
   timeFormat?: string;
+  isTime?: boolean;
   playbackControlWidth?: number;
   lineChart?: LineChart;
   marks?: number[];
@@ -82,8 +88,10 @@ interface RangeSliderProps {
   animationWindow?: string;
   filter?: Filter;
   datasets?: Datasets;
+  layers?: readonly KeplerLayer[];
 
   invertTrendColor?: boolean;
+  scaleConfig?: SliderScaleConfig | null;
 }
 
 const RANGE_SLIDER_TIMELINE_PANEL_STYLE = {marginLeft: '-32px'};
@@ -153,6 +161,79 @@ export default function RangeSliderFactory(
       (value0, value1) => [value0, value1]
     );
 
+    _isTimeFilter = () => {
+      if (typeof this.props.isTime === 'boolean') {
+        return this.props.isTime;
+      }
+      return typeof this.props.timeFormat === 'string';
+    };
+
+    _getDisplayRangeInfo = () => {
+      const {range, bins, isRanged, filter} = this.props;
+      if (!range) {
+        return {displayRange: range, binStep: 0};
+      }
+
+      if (!bins) {
+        return {displayRange: range, binStep: 0};
+      }
+
+      const groupKeys = Object.keys(bins).filter(k => bins[k]?.length > 0);
+      if (groupKeys.length === 0) {
+        return {displayRange: range, binStep: 0};
+      }
+
+      if (this._isTimeFilter()) {
+        const fullDomain = filter?.domain || range;
+        const displayRange = [...range];
+        // Calendar bins can extend past the first/last timestamp. Include only
+        // those actual edge bins, without adding empty intervals or undoing zoom.
+        for (const key of groupKeys) {
+          const group = bins[key];
+          const first = group[0];
+          const last = group[group.length - 1];
+          if (
+            range[0] === fullDomain[0] &&
+            Number.isFinite(first.x0) &&
+            Number.isFinite(first.x1) &&
+            first.x1 > first.x0
+          ) {
+            displayRange[0] = Math.min(displayRange[0], first.x0);
+          }
+          if (
+            range[1] === fullDomain[1] &&
+            Number.isFinite(last.x0) &&
+            Number.isFinite(last.x1) &&
+            last.x1 > last.x0
+          ) {
+            displayRange[1] = Math.max(displayRange[1], last.x1);
+          }
+        }
+        return {displayRange, binStep: 0};
+      }
+
+      if (!isRanged) {
+        return {displayRange: range, binStep: 0};
+      }
+
+      const group = bins[groupKeys[0]];
+      const idx = group.length > 1 ? 1 : 0;
+      const binStep = group[idx].x1 - group[idx].x0;
+
+      if (binStep <= 0) {
+        return {displayRange: range, binStep: 0};
+      }
+
+      // Non-time range filters: pad by half a bin so edge bars aren't clipped
+      const pad = binStep / 2;
+      const displayRange = [range[0] - pad, range[1] + pad];
+      return {displayRange, binStep: pad};
+    };
+
+    _getDisplayRange = () => {
+      return this._getDisplayRangeInfo().displayRange;
+    };
+
     _roundValToStep = val => {
       const {range, step} = this.props;
       if (!range || !step) return;
@@ -160,18 +241,20 @@ export default function RangeSliderFactory(
     };
 
     _setRangeVal1 = val => {
-      const {value0, range, onChange = noop} = this.props;
-      if (!range) return;
+      const {value0, onChange = noop} = this.props;
+      const dr = this._getDisplayRange();
+      if (!dr) return;
       const val1 = Number(val);
-      onChange([value0, clamp([value0, range[1]], this._roundValToStep(val1))]);
+      onChange([value0, clamp([value0, dr[1]], this._roundValToStep(val1))]);
       return true;
     };
 
     _setRangeVal0 = val => {
-      const {value1, range, onChange = noop} = this.props;
-      if (!range) return;
+      const {value1, onChange = noop} = this.props;
+      const dr = this._getDisplayRange();
+      if (!dr) return;
       const val0 = Number(val);
-      onChange([clamp([range[0], value1], this._roundValToStep(val0)), value1]);
+      onChange([clamp([dr[0], value1], this._roundValToStep(val0)), value1]);
       return true;
     };
 
@@ -191,8 +274,23 @@ export default function RangeSliderFactory(
     _renderInput(key) {
       const setRange = key === 'value0' ? this._setRangeVal0 : this._setRangeVal1;
       const ref = key === 'value0' ? this.inputValue0 : this.inputValue1;
-      const update = e => {
-        if (!setRange(e.target.value)) {
+      const update = (e: React.SyntheticEvent<HTMLInputElement>) => {
+        if (this.props.preserveInputPrecision) {
+          const {value0, value1, onChange = noop} = this.props;
+          const range = this._getDisplayRange();
+          const input = e.currentTarget.value;
+          const value = input.trim() ? Number(input) : NaN;
+          if (!range || !Number.isFinite(value)) {
+            this.setState({[key]: this.props[key]});
+            return;
+          }
+          const next =
+            key === 'value0' ? clamp([range[0], value1], value) : clamp([value0, range[1]], value);
+          this.setState({[key]: next});
+          onChange(key === 'value0' ? [next, value1] : [value0, next]);
+          return;
+        }
+        if (!setRange(e.currentTarget.value)) {
           this.setState({[key]: this.state[key]});
         }
       };
@@ -203,15 +301,17 @@ export default function RangeSliderFactory(
         <SliderInput
           className="kg-range-slider__input"
           type="number"
+          step={this.props.step}
           ref={ref}
-          id={`slider-input-${key}`}
+          id={`${this.props.inputIdPrefix ?? 'slider-input'}-${key}`}
           key={key}
           value={this.state[key]}
+          disabled={this.props.disabled}
           onChange={onChange}
           onKeyPress={e => {
             if (e.key === 'Enter') {
-              update(e);
-              (ref.current as any).blur();
+              if (!this.props.preserveInputPrecision) update(e);
+              ref.current?.blur();
             }
           }}
           onBlur={update}
@@ -237,19 +337,28 @@ export default function RangeSliderFactory(
         step,
         timezone,
         timeFormat,
+        isTime,
         playbackControlWidth,
         setFilterPlot,
         animationWindow,
         subAnimations: subAnimations,
         filter,
-        datasets
+        datasets,
+        layers,
+        scaleConfig
       } = this.props;
 
       const {width} = this.state;
       const plotWidth = Math.max(width - Number(sliderHandleWidth), 0);
       const hasPlot = plotType?.type;
 
-      const value = this.props.plotValue || this.filterValueSelector(this.props);
+      const {displayRange} = this._getDisplayRangeInfo();
+
+      const rawValue = this.props.plotValue || this.filterValueSelector(this.props);
+      const value =
+        displayRange && Array.isArray(rawValue)
+          ? (rawValue.map(v => clamp([displayRange[0], displayRange[1]], v)) as typeof rawValue)
+          : rawValue;
       const scaledValue =
         subAnimations?.length && range
           ? scaleSourceDomainToDestination(value as [number, number], range as [number, number])
@@ -275,13 +384,15 @@ export default function RangeSliderFactory(
                   animationWindow={animationWindow}
                   filter={filter}
                   datasets={datasets}
-                  range={range}
+                  layers={layers}
+                  range={displayRange || range}
                   value={value}
                   width={plotWidth}
                   isRanged={isRanged}
                   step={step}
                   timezone={timezone}
                   timeFormat={timeFormat}
+                  isTime={isTime}
                   playbackControlWidth={playbackControlWidth}
                   setFilterPlot={setFilterPlot}
                   style={{paddingLeft: commonPadding}}
@@ -304,16 +415,17 @@ export default function RangeSliderFactory(
                     <this.props.xAxis
                       width={plotWidth}
                       timezone={timezone}
-                      domain={range}
+                      domain={displayRange}
                       isEnlarged={this.props.isEnlarged}
+                      isTime={isTime}
                     />
                   </div>
                 ) : null}
                 <Slider
                   marks={this.props.marks}
                   isRanged={isRanged}
-                  minValue={range[0]}
-                  maxValue={range[1]}
+                  minValue={(displayRange || range)[0]}
+                  maxValue={(displayRange || range)[1]}
                   value0={this.props.value0}
                   value1={this.props.value1}
                   step={step}
@@ -324,6 +436,8 @@ export default function RangeSliderFactory(
                     onChange([val0, val1]);
                   }}
                   enableBarDrag
+                  disabled={Boolean(this.props.disabled)}
+                  scaleConfig={scaleConfig}
                 />
                 {!isRanged && showInput ? this._renderInput('value1') : null}
               </SliderWrapper>
@@ -339,8 +453,6 @@ export default function RangeSliderFactory(
       );
     }
   }
-
-  polyfill(RangeSlider);
 
   return RangeSlider;
 }

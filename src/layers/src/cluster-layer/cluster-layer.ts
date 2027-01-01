@@ -9,6 +9,7 @@ import ClusterLayerIcon from './cluster-layer-icon';
 import {
   ColorRange,
   Merge,
+  VisConfigBoolean,
   VisConfigColorRange,
   VisConfigNumber,
   VisConfigRange,
@@ -16,20 +17,27 @@ import {
 } from '@kepler.gl/types';
 import {CHANNEL_SCALES, AggregationTypes} from '@kepler.gl/constants';
 import {VisualChannels} from '../base-layer';
+import {usesMercatorSymbolSizing} from '../symbol-radius';
 
 export type ClusterLayerVisConfigSettings = {
   opacity: VisConfigNumber;
   clusterRadius: VisConfigNumber;
+  clusterRadiusInMeters: VisConfigBoolean;
+  clusterRadiusMeters: VisConfigNumber;
   colorRange: VisConfigColorRange;
   radiusRange: VisConfigRange;
+  minClusterSize: VisConfigNumber;
   colorAggregation: VisConfigSelection;
 };
 
 export type ClusterLayerVisConfig = {
   opacity: number;
   clusterRadius: number;
+  clusterRadiusInMeters: boolean;
+  clusterRadiusMeters: number;
   colorRange: ColorRange;
   radiusRange: [number, number];
+  minClusterSize: number;
   colorAggregation: AggregationTypes;
 };
 
@@ -38,14 +46,20 @@ export type ClusterLayerConfig = Merge<AggregationLayerConfig, {visConfig: Clust
 export const clusterVisConfigs: {
   opacity: 'opacity';
   clusterRadius: 'clusterRadius';
+  clusterRadiusInMeters: 'clusterRadiusInMeters';
+  clusterRadiusMeters: 'clusterRadiusMeters';
   colorRange: 'colorRange';
   radiusRange: 'clusterRadiusRange';
+  minClusterSize: 'minClusterSize';
   colorAggregation: 'colorAggregation';
 } = {
   opacity: 'opacity',
   clusterRadius: 'clusterRadius',
+  clusterRadiusInMeters: 'clusterRadiusInMeters',
+  clusterRadiusMeters: 'clusterRadiusMeters',
   colorRange: 'colorRange',
   radiusRange: 'clusterRadiusRange',
+  minClusterSize: 'minClusterSize',
   colorAggregation: 'colorAggregation'
 };
 
@@ -103,9 +117,11 @@ export default class ClusterLayer extends AggregationLayer {
     };
 
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
+    const countLabelProps = this.getCountLabelProps(opts);
 
     const {_filterData: filterData, ...clusterData} = data;
     const hoveredObject = this.hasHoveredObject(objectHovered);
+    const radiusUnits = usesMercatorSymbolSizing(mapState) ? 'pixels' : 'meters';
 
     return [
       new DeckGLClusterLayer({
@@ -115,8 +131,14 @@ export default class ClusterLayer extends AggregationLayer {
 
         // radius
         radiusScale: 1,
+        radiusUnits,
         radiusRange: visConfig.radiusRange,
-        clusterRadius: visConfig.clusterRadius,
+        clusterRadius:
+          visConfig.clusterRadiusInMeters === true
+            ? visConfig.clusterRadiusMeters
+            : visConfig.clusterRadius,
+        clusterRadiusInMeters: visConfig.clusterRadiusInMeters === true,
+        minPointCount: visConfig.minClusterSize,
 
         // color
         colorRange: this.getColorRange(visConfig.colorRange),
@@ -132,18 +154,21 @@ export default class ClusterLayer extends AggregationLayer {
         updateTriggers,
 
         // call back from layer after calculate clusters
-        onSetColorDomain: layerCallbacks.onSetLayerDomain
+        onSetColorDomain: layerCallbacks.onSetLayerDomain,
+        ...countLabelProps
       }),
       // hover layer
       ...(hoveredObject
         ? [
-            new ScatterplotLayer<{scaledRadiusValue: number}>({
+            new ScatterplotLayer<{scaledRadiusValue: number; scaledRadiusPixels?: number}>({
               id: `${this.id}-hovered`,
               visible: defaultLayerProps.visible,
               data: [hoveredObject],
               getFillColor: this.config.highlightColor,
-              getRadius: (d: {scaledRadiusValue: number}) => d.scaledRadiusValue,
+              getRadius: d =>
+                radiusUnits === 'pixels' ? d.scaledRadiusPixels ?? 0 : d.scaledRadiusValue,
               radiusScale: 1,
+              radiusUnits,
               pickable: false
             })
           ]

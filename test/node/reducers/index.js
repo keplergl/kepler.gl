@@ -12,3 +12,15 @@ import './root-test';
 
 // test mergers
 import './vis-state-merger-test';
+import './annotation-merger-test';
+
+// test annotation updaters
+import './annotation-updater-test';
+
+// test charts
+import './chart-updater-test';
+
+// test layer groups
+import './layer-group-test';
+import './layer-group-updaters-test';
+import './zoom-opacity-test';

@@ -10,6 +10,7 @@
 
     <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
     <link href="https://unpkg.com/maplibre-gl@^3/dist/maplibre-gl.css" rel="stylesheet">
+    <link rel="stylesheet" href="/tailwind.css">
 
     <!-— facebook open graph tags -->
     <meta property="og:url" content="http://kepler.gl/" />
@@ -29,24 +30,49 @@
     <meta name="twitter:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets.">
     <meta name="twitter:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
 
-    <!-- Google Analytics -->
-    <!-- Global site tag (gtag.js) - Google Analytics -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=UA-64694404-19"></script>
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'UA-64694404-19', {
-        page_path: location.pathname + location.search + location.hash
-      });
-    </script>
-
-    <link rel="stylesheet" href="/bundle.css">
     <style>
-      body {margin: 0; padding: 0; overflow-x: hidden;}
+      html {margin: 0; padding: 0; width: 100%; min-height: 100%; overflow-x: hidden;}
+      body, #root {margin: 0; padding: 0; width: 100%; min-height: 100%;}
+      .js #static-home {display: none;}
     </style>
+    <script>document.documentElement.classList.add('js');</script>
   </head>
   <body>
+    <div id="root">
+      <!-- Shown without JavaScript. React replaces it when the app mounts. -->
+      <main id="static-home">
+        <h1>kepler.gl</h1>
+        <p>Kepler.gl is an open source tool for exploring large geospatial datasets on interactive maps. It runs in your browser with no install, embeds in web apps as a React and Redux component, and works in Jupyter notebooks. It is built on deck.gl and MapLibre GL and released under the MIT license.</p>
+        <ul>
+          <li><a href="/demo">Open the demo and map your data</a></li>
+          <li><a href="https://docs.kepler.gl/docs/user-guides">User guide</a></li>
+          <li><a href="https://docs.kepler.gl/docs/api-reference">API reference</a></li>
+          <li><a href="https://github.com/keplergl/kepler.gl">GitHub repository</a></li>
+          <li><a href="/policy">Support policy</a></li>
+        </ul>
+
+        <h2>Make maps without code</h2>
+        <p>Drag a file onto the map, then add layers, filters and time playback. Kepler.gl reads CSV, GeoJSON, GeoJSONL, KML, GPX, TCX, Shapefile, Excel, FlatGeobuf, Arrow and Parquet files. Files are parsed in your browser, so available memory limits their size.</p>
+        <p><a href="https://docs.kepler.gl/docs/user-guides/c-types-of-layers">Layer types</a> include point, arc, line, grid, hexbin, H3, heatmap, polygon, trip and tile layers. You can <a href="https://docs.kepler.gl/docs/user-guides/k-save-and-export">export a map</a> as an image, a video, an HTML file or a JSON configuration.</p>
+
+        <h2>Map data in Jupyter</h2>
+        <p>Install the Python package with <code>pip install keplergl</code> to map pandas DataFrames and GeoDataFrames in a notebook. Read the <a href="https://docs.kepler.gl/docs/keplergl-jupyter">Jupyter guide</a>.</p>
+
+        <h2>Embed maps in your app</h2>
+        <p>Install the React component with <code>npm install @kepler.gl/components maplibre-gl</code>. Follow the <a href="https://docs.kepler.gl/docs/api-reference/get-started">API get started guide</a> or copy one of the <a href="https://github.com/keplergl/kepler.gl/tree/master/examples">example apps</a>.</p>
+
+        <h2>Make maps with an AI assistant</h2>
+        <p>Ask Claude Code or Codex for a map of a CSV or GeoJSON file with the <a href="https://github.com/keplergl/kepler.gl/tree/master/plugins/kepler.gl">kepler.gl plugins</a>.</p>
+
+        <h2>Example maps</h2>
+        <ul>
+          <li><a href="/demo/earthquakes">California earthquakes</a></li>
+          <li><a href="/demo/nyctrips">New York City cab rides</a></li>
+          <li><a href="/demo/sfcontour">San Francisco elevation contours</a></li>
+          <li><a href="/demo/ukcommute">Commute patterns in the UK</a></li>
+        </ul>
+      </main>
+    </div>
     <script src="/bundle.js"></script>
   </body>
 </html>

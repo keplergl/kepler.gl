@@ -14,30 +14,41 @@ import React, {
 } from 'react';
 import styled, {withTheme} from 'styled-components';
 
-import {DndContext, useDraggable} from '@dnd-kit/core';
+import {DndContext, useDraggable, type Modifier} from '@dnd-kit/core';
 import {CSS} from '@dnd-kit/utilities';
 import {useMergeRefs} from '@floating-ui/react';
 
 import {ActionHandler, setMapControlSettings, toggleSplitMapViewport} from '@kepler.gl/actions';
 import {Layer} from '@kepler.gl/layers';
 import {breakPointValues} from '@kepler.gl/styles';
-import {LayerVisConfig, MapControlMapLegend, MapControls, MapState} from '@kepler.gl/types';
-import {hasPortableWidth} from '@kepler.gl/utils';
+import {
+  LayerVisConfig,
+  LayerOrder,
+  MapControlMapLegend,
+  MapControls,
+  MapState
+} from '@kepler.gl/types';
+import {getApplicationConfig, hasPortableWidth} from '@kepler.gl/utils';
 import {MapLegendControlSettings} from '@kepler.gl/types';
 
-import {Legend, DraggableDots, HorizontalResizeHandle} from '../common/icons';
+import {Legend, HorizontalResizeHandle} from '../common/icons';
 import {MapControlButton} from '../common/styled-components';
 import {RootContext} from '../context';
 import useLegendPosition from '../hooks/use-legend-position';
-import MapControlPanelFactory from './map-control-panel';
+import MapControlPanelFactory, {MapControlPanelDragContext} from './map-control-panel';
 import MapControlTooltipFactory from './map-control-tooltip';
 import MapLegendFactory from './map-legend';
+import {snapToFloatingWidgets} from './floating-widget-snapping';
 import {restrictToWindowEdges} from '@dnd-kit/modifiers';
 
 const DRAG_RESIZE_ID = 'map-legend-resize';
+const DRAG_RESIZE_TOP_ID = 'map-legend-resize-top';
 const DRAG_MOVE_ID = 'map-legend-move';
 
-const StyledDraggableLegendContent = styled.div<{contentHeight?: number}>`
+const StyledDraggableLegendContent = styled.div<{
+  $contentHeight?: number;
+  $maxContentHeight?: number;
+}>`
   position: absolute;
   outline: none;
   transition: border-color 0.2s ease-in-out;
@@ -55,20 +66,30 @@ const StyledDraggableLegendContent = styled.div<{contentHeight?: number}>`
     background-color: transparent;
   }
   &:hover,
+  &:focus-within,
   &.is-dragging {
-    .legend-move-handle {
-      opacity: 1;
-      pointer-events: auto;
-    }
+    .legend-top-handles,
     .legend-resize-handle {
       opacity: 1;
+    }
+    .legend-resize-handle {
       pointer-events: auto;
     }
     border-color: ${props => props.theme.activeColor};
   }
+  @media (hover: none), (pointer: coarse) {
+    .legend-top-handles,
+    .legend-resize-handle {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
   .map-control__panel-content {
-    max-height: calc(100vh - 100px);
-    ${props => (props.contentHeight ? `height: ${props.contentHeight}px;` : '')};
+    max-height: ${props =>
+      props.$maxContentHeight === undefined
+        ? 'calc(100vh - 100px)'
+        : `${props.$maxContentHeight}px`};
+    ${props => (props.$contentHeight ? `height: ${props.$contentHeight}px;` : '')};
   }
   border-radius: 4px;
   z-index: 2;
@@ -77,57 +98,61 @@ const StyledDraggableLegendContent = styled.div<{contentHeight?: number}>`
   }
 `;
 
-const StyledMoveHandle = styled.div`
+const StyledTopHandles = styled.div`
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.2s ease-in-out;
   position: absolute;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   color: white;
   z-index: 2;
   top: 0;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 48px;
-  height: 16px;
+  height: 12px;
   border-radius: 4px;
-  cursor: move;
   background-color: ${props => props.theme.activeColor};
 `;
 
-const StyledResizeHandle = styled.div`
+const StyledTopResizeHandle = styled.div`
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s ease-in-out;
-  position: absolute;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 12px;
+  cursor: ns-resize;
   color: #f7f8fa;
+`;
+
+const StyledResizeHandle = styled(StyledTopResizeHandle)`
+  opacity: 0;
+  transition: opacity 0.2s ease-in-out;
+  position: absolute;
   z-index: 2;
   bottom: 0;
   left: 50%;
-  transform: translate(-50%, -50%);
-  width: 48px;
-  height: 16px;
+  transform: translate(-50%, 50%);
   border-radius: 4px;
-  cursor: ns-resize;
+  background-color: ${props => props.theme.activeColor};
 `;
 
-const StyledFixedLegendContent = styled.div<{contentHeight?: number}>`
+const StyledFixedLegendContent = styled.div<{$contentHeight?: number}>`
   .map-control__panel-content {
     max-height: calc(100vh - 100px);
-    ${props => (props.contentHeight ? `height: ${props.contentHeight}px;` : '')};
+    ${props => (props.$contentHeight ? `height: ${props.$contentHeight}px;` : '')};
   }
 
-  /* Hide scrollbars in export to avoid OS default styling differences */
-  .styled-color-legend {
+  /* An exported image cannot scroll. Rounded sizes in the image also give rows that fit
+     a scrollbar, so hide the scrollbars of every element and not only of color legends. */
+  * {
     -ms-overflow-style: none; /* IE and old Edge */
     scrollbar-width: none; /* Firefox */
   }
-  .styled-color-legend::-webkit-scrollbar {
+  *::-webkit-scrollbar {
     width: 0 !important; /* Chrome, Safari, new Edge */
     height: 0 !important;
   }
@@ -141,35 +166,58 @@ export type MapLegendPanelFactoryDeps = [
 
 type DraggableLegendContentProps = {
   contentHeight?: number;
+  maxContentHeight?: number;
   positionStyles: Record<string, unknown>;
   children: React.ReactNode;
+  label: string;
 };
 
 const DraggableLegendContent = forwardRef((props: DraggableLegendContentProps, ref) => {
-  const {positionStyles, children} = props;
+  const {positionStyles, children, contentHeight, maxContentHeight, label} = props;
   const draggableMove = useDraggable({id: DRAG_MOVE_ID});
   const draggableResize = useDraggable({id: DRAG_RESIZE_ID});
+  const draggableResizeTop = useDraggable({id: DRAG_RESIZE_TOP_ID});
   const refs = useMergeRefs([draggableMove.setNodeRef, ref]);
-  const isDragging = draggableMove.isDragging || draggableResize.isDragging;
+  const isDragging =
+    draggableMove.isDragging || draggableResize.isDragging || draggableResizeTop.isDragging;
   return (
     <StyledDraggableLegendContent
       ref={refs}
       className={classnames('draggable-legend', {'is-dragging': isDragging})}
       style={{...positionStyles, transform: CSS.Translate.toString(draggableMove.transform)}}
-      contentHeight={props.contentHeight}
-      {...draggableMove.attributes}
+      $contentHeight={contentHeight}
+      $maxContentHeight={maxContentHeight}
     >
-      {children}
+      <MapControlPanelDragContext.Provider
+        value={{
+          attributes: draggableMove.attributes,
+          listeners: draggableMove.listeners,
+          setActivatorNodeRef: draggableMove.setActivatorNodeRef,
+          label
+        }}
+      >
+        {children}
+      </MapControlPanelDragContext.Provider>
       {isDragging ? <div className="legend-input-block" /> : null}
-      <StyledMoveHandle className="legend-move-handle" {...draggableMove.listeners}>
-        <DraggableDots height="16px" />
-      </StyledMoveHandle>
+      <StyledTopHandles className="legend-top-handles">
+        <StyledTopResizeHandle
+          className="legend-resize-handle legend-resize-handle--top"
+          aria-label={`Resize ${label}`}
+          ref={draggableResizeTop.setNodeRef}
+          {...draggableResizeTop.attributes}
+          {...draggableResizeTop.listeners}
+        >
+          <HorizontalResizeHandle height="12px" />
+        </StyledTopResizeHandle>
+      </StyledTopHandles>
       <StyledResizeHandle
         className="legend-resize-handle"
+        aria-label={`Resize ${label}`}
         ref={draggableResize.setNodeRef}
+        {...draggableResize.attributes}
         {...draggableResize.listeners}
       >
-        <HorizontalResizeHandle height="16px" />
+        <HorizontalResizeHandle height="12px" />
       </StyledResizeHandle>
     </StyledDraggableLegendContent>
   );
@@ -179,66 +227,96 @@ type DraggableLegendProps = PropsWithChildren<{
   isSidePanelShown: boolean;
   mapControls: MapControls;
   setMapControlSettings: typeof setMapControlSettings;
+  mapState?: MapState;
+  controlId?: string;
+  label?: string;
 }>;
 
-const DraggableLegend = withTheme(
+export const DraggableLegend = withTheme(
   ({
     isSidePanelShown,
     children,
     mapControls,
     setMapControlSettings,
+    mapState,
+    controlId = 'mapLegend',
+    label = 'legend',
     theme
   }: DraggableLegendProps & {theme: any}) => {
-    const settings = mapControls?.mapLegend?.settings;
+    const settings = (mapControls?.[controlId] as MapControlMapLegend)?.settings;
 
     const legendContentRef = useRef<HTMLElement>(null);
     const onChangeSettings = useCallback(
-      newSettings => setMapControlSettings('mapLegend', newSettings),
-      [setMapControlSettings]
+      newSettings => setMapControlSettings(controlId, newSettings),
+      [setMapControlSettings, controlId]
     );
-    const {positionStyles, updatePosition, startResize, resize, contentHeight} = useLegendPosition({
-      legendContentRef,
-      isSidePanelShown,
-      theme,
-      settings,
-      onChangeSettings
-    });
+    const {positionStyles, updatePosition, startResize, resize, contentHeight, maxContentHeight} =
+      useLegendPosition({
+        legendContentRef,
+        isSidePanelShown,
+        theme,
+        settings,
+        onChangeSettings,
+        mapHeight: mapState?.height,
+        mapWidth: mapState?.width
+      });
 
     const handleDragStart = useCallback(
       event => {
-        switch (event.active.id) {
-          case DRAG_RESIZE_ID:
-            startResize();
-            break;
-          default:
-            updatePosition();
+        if (event.active.id === DRAG_RESIZE_ID || event.active.id === DRAG_RESIZE_TOP_ID) {
+          startResize();
         }
       },
-      [updatePosition, startResize]
+      [startResize]
     );
-    const handleDragEnd = useCallback(updatePosition, [updatePosition]);
     const handleDragMove = useCallback(
       event => {
         switch (event.active.id) {
           case DRAG_RESIZE_ID:
-            resize(event.delta.y);
+            resize(event.delta.y, 'bottom');
+            break;
+          case DRAG_RESIZE_TOP_ID:
+            resize(event.delta.y, 'top');
             break;
         }
       },
       [resize]
+    );
+    const snapToWidgets = useCallback<Modifier>(
+      ({active, draggingNodeRect, transform}) => {
+        const element = legendContentRef.current;
+        if (
+          !getApplicationConfig().enableFloatingWidgetSnapping ||
+          active?.id !== DRAG_MOVE_ID ||
+          !element ||
+          !draggingNodeRect ||
+          (transform.x === 0 && transform.y === 0)
+        ) {
+          return transform;
+        }
+        return snapToFloatingWidgets(
+          element,
+          draggingNodeRect,
+          transform,
+          isSidePanelShown ? theme.sidePanel?.width || 0 : 0
+        );
+      },
+      [isSidePanelShown, theme.sidePanel?.width]
     );
 
     return (
       <DndContext
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
-        onDragEnd={handleDragEnd}
-        modifiers={[restrictToWindowEdges]}
+        onDragEnd={updatePosition}
+        modifiers={[snapToWidgets, restrictToWindowEdges]}
       >
         <DraggableLegendContent
           ref={legendContentRef}
+          label={label}
           positionStyles={positionStyles}
           contentHeight={contentHeight}
+          maxContentHeight={maxContentHeight}
         >
           {children}
         </DraggableLegendContent>
@@ -280,7 +358,7 @@ const ImageExportLegend = withTheme(({settings, isSidePanelShown, theme, childre
               ref={legendContentRef}
               style={{...positionStyles, position: 'absolute'}}
             >
-              <StyledFixedLegendContent contentHeight={contentHeight}>
+              <StyledFixedLegendContent $contentHeight={contentHeight}>
                 {children}
               </StyledFixedLegendContent>
             </div>,
@@ -300,6 +378,7 @@ interface MapLegendPanelIcons {
 export type MapLegendPanelProps = {
   theme: any;
   layers: ReadonlyArray<Layer>;
+  layerOrder?: LayerOrder;
   scale: number;
   onToggleMapControl: (control: string) => void;
   isExport: boolean;
@@ -308,6 +387,8 @@ export type MapLegendPanelProps = {
   mapControls: MapControls;
   mapState?: MapState;
   onLayerVisConfigChange?: (oldLayer: Layer, newVisConfig: Partial<LayerVisConfig>) => void;
+  onToggleLayerVisibility?: (layer: Layer) => void;
+  hideInvisibleLayers?: boolean;
   onToggleSplitMapViewport?: ActionHandler<typeof toggleSplitMapViewport>;
   isViewportUnsyncAllowed?: boolean;
   onClickControlBtn?: (e?: MouseEvent) => void;
@@ -316,6 +397,10 @@ export type MapLegendPanelProps = {
   isSidePanelShown: boolean;
   activeSidePanel: string | null;
   setMapControlSettings: any;
+  isSplit?: boolean;
+  splitMaps?: {layers: {[key: string]: boolean}}[];
+  onToggleLayerForMap?: (mapIndex: number, layerId: string) => void;
+  mapIndex?: number;
 };
 
 type MapLegendPanelComponents = {
@@ -332,6 +417,7 @@ const defaultActionIcons = {
 
 const MapLegendPanelComponent = ({
   layers,
+  layerOrder,
   mapControls,
   scale,
   onToggleMapControl,
@@ -340,12 +426,17 @@ const MapLegendPanelComponent = ({
   actionIcons = defaultActionIcons,
   mapState,
   onLayerVisConfigChange,
+  onToggleLayerVisibility,
+  hideInvisibleLayers,
   onToggleSplitMapViewport,
   onClickControlBtn,
   activeSidePanel,
   setMapControlSettings,
   isViewportUnsyncAllowed = true,
   className,
+  isSplit,
+  splitMaps,
+  onToggleLayerForMap,
   MapControlTooltip,
   MapControlPanel,
   MapLegend
@@ -359,11 +450,8 @@ const MapLegendPanelComponent = ({
 
   const onClick = useCallback(() => {
     onClickControlBtn?.();
-    if (mapControls?.mapDraw?.active) {
-      onToggleMapControl('mapDraw');
-    }
     onToggleMapControl('mapLegend');
-  }, [onClickControlBtn, onToggleMapControl, mapControls]);
+  }, [onClickControlBtn, onToggleMapControl]);
   const onCloseClick = useCallback(
     e => {
       e.preventDefault();
@@ -371,6 +459,10 @@ const MapLegendPanelComponent = ({
     },
     [onToggleMapControl]
   );
+
+  // In split view the map controls (and therefore this legend) are only
+  // rendered once, on the right-side / primary map. That gating happens in
+  // MapContainer, so no per-index suppression is needed here anymore.
 
   if (!mapLegend.show) {
     return null;
@@ -390,10 +482,16 @@ const MapLegendPanelComponent = ({
     >
       <MapLegend
         layers={layers}
+        layerOrder={layerOrder}
         mapState={mapState}
         disableEdit={disableEdit}
         isExport={isExport}
         onLayerVisConfigChange={onLayerVisConfigChange}
+        onToggleLayerVisibility={onToggleLayerVisibility}
+        hideInvisibleLayers={hideInvisibleLayers}
+        isSplit={isSplit}
+        splitMaps={splitMaps}
+        onMapToggleLayer={onToggleLayerForMap}
       />
     </MapControlPanel>
   ) : null;
@@ -413,6 +511,7 @@ const MapLegendPanelComponent = ({
               isSidePanelShown={isSidePanelShown}
               mapControls={mapControls}
               setMapControlSettings={setMapControlSettings}
+              mapState={mapState}
             >
               {legendPanel}
             </DraggableLegend>,

@@ -6,10 +6,15 @@ Trip layer can display animated path.
 
 ### How to use trip layer to animate path
 
-**Data format**
-Currently trip layer support a special `geoJSON` format where the coordinate `linestring` has a 4th element denoting timestamp.
+The trip layer supports two column modes: **GeoJSON** and **Table columns** (CSV and other tabular files).
 
-In order to animate the path, the `geoJSON` data needs to contain `LineString` in its features' geometry, and the coordinates in the `LineString` need to have 4 elements in the format of `[longitude, latitude, altitude, timestamp]`, with the last element being a timestamp. Valid timestamp formats include unix in seconds such as `1564184363` or in milliseconds such as `1564184363000`.
+#### GeoJSON
+
+The GeoJSON data needs to contain `LineString` in its features' geometry, and the coordinates in the `LineString` need to have 4 elements in the format of `[longitude, latitude, altitude, timestamp]`, with the last element being a timestamp. Valid timestamp formats include unix in seconds such as `1564184363` or in milliseconds such as `1564184363000`.
+
+**From a GeoDataFrame**
+
+In the Jupyter widget, `geodataframe_to_trip_geojson` reads point geometry and timestamps from a GeoDataFrame. It sorts each trip by time and sets `coordinates` to a list of `[longitude, latitude, altitude, timestamp]` positions. The [Jupyter data formats guide](../../keplergl-jupyter/data-formats.md#trip-geojson-from-points) shows one trip built this way. Loading that FeatureCollection creates a Trips layer.
 
 **Sample data**
 
@@ -35,7 +40,29 @@ In order to animate the path, the `geoJSON` data needs to contain `LineString` i
 }
 ```
 
-**Note** Support for more data formats such as csv will be added in future releases.
+#### Table columns
+
+Trips can also be created from a list of points (for example a CSV), grouped by a unique trip id, sorted by timestamp, and joined from latitude and longitude.
+
+| Column    | Required | Description                          |
+| --------- | -------- | ------------------------------------ |
+| id        | Yes      | Unique id that groups points into a trip |
+| lat       | Yes      | Latitude of each point               |
+| lng       | Yes      | Longitude of each point              |
+| timestamp | Yes      | Timestamp of each point              |
+| altitude  | No       | Altitude of each point               |
+
+**Sample CSV**
+
+```csv
+id,latitude,longitude,timestamp
+A,40.81773,-74.20986,1564184363
+A,40.81765,-74.20987,1564184396
+A,40.81746,-74.20998,1564184409
+B,40.64375,-74.33242,1565578213
+B,40.64353,-74.20987,1565578217
+B,40.64222,-74.33001,1565578243
+```
 
 **Layer attributes**
 
@@ -43,7 +70,7 @@ In order to animate the path, the `geoJSON` data needs to contain `LineString` i
 
   The path can be colored by an attribute from the properties.
 
-  <img src="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/k-trip-attribute-colors.png" width="256" title="Color Attribute"/>
+  <img src="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/k-trip-attribute-colors.png" width="256" title="Color Attribute">
 
 - Stroke Width
 
@@ -52,6 +79,10 @@ In order to animate the path, the `geoJSON` data needs to contain `LineString` i
 - Trail Length
 
   Trail length determines how long it takes for a path to completely fade out in seconds. This can be adjusted using the slider. Short trail length retains few historical locations while long trail length retain more and show a longer tail.
+
+- Dateline crossings
+
+  Trips follow the input longitudes by default. Turn on **Use shortest path** under **Trail Length** to take the shorter route between each pair of consecutive points. For example, a leg from 100°E to 90°W follows the input 190° west through Greenwich by default, or 170° east across the dateline with the switch on.
 
 - Animation speed
 

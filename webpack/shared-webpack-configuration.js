@@ -11,10 +11,9 @@ const NODE_MODULES_DIR = resolve(__dirname, '../node_modules');
 const resolveAlias = {
   react: `${NODE_MODULES_DIR}/react`,
   'react-dom': `${NODE_MODULES_DIR}/react-dom`,
-  'react-redux': `${NODE_MODULES_DIR}/react-redux/lib`,
+  'react-redux': `${NODE_MODULES_DIR}/react-redux`,
   'styled-components': `${NODE_MODULES_DIR}/styled-components`,
   'react-intl': `${NODE_MODULES_DIR}/react-intl`,
-  'react-palm': `${NODE_MODULES_DIR}/react-palm`,
   // Suppress useless warnings from react-date-picker's dep
   'tiny-warning': `${SRC_DIR}/utils/src/noop.ts`,
   // kepler.gl and loaders.gl need to use same apache-arrow
@@ -32,8 +31,7 @@ workspaces.forEach(workspace => {
 const ENV_VARIABLES_WITH_INSTRUCTIONS = {
   MapboxAccessToken: 'You can get the token at https://www.mapbox.com/help/how-access-tokens-work/',
   DropboxClientId: 'You can get the token at https://www.dropbox.com/developers',
-  CartoClientId: 'You can get the token at https://www.mapbox.com/help/how-access-tokens-work/',
-  MapboxExportToken: 'You can get the token at https://location.foursquare.com/developer',
+  MapboxExportToken: 'You can get the token at https://www.mapbox.com/help/how-access-tokens-work/',
   FoursquareClientId: 'You can get the token at https://location.foursquare.com/developer',
   FoursquareDomain: 'You can get the token at https://location.foursquare.com/developer',
   FoursquareAPIURL: 'You can get the token at https://location.foursquare.com/developer',
@@ -45,7 +43,11 @@ const WEBPACK_ENV_VARIABLES = Object.keys(ENV_VARIABLES_WITH_INSTRUCTIONS).reduc
     ...acc,
     [key]: null
   }),
-  {}
+  {
+    // Optional until set in Netlify / local env (not required for production build validation)
+    GoogleDriveClientId: null,
+    HuggingFaceClientId: null
+  }
 );
 
 module.exports = {

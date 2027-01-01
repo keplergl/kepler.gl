@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import memoize from 'lodash/memoize';
+import memoize from 'es-toolkit/compat/memoize';
+import {lruMemoize} from 'reselect';
 import Layer, {
   LayerBaseConfig,
   LayerBaseConfigPartial,
@@ -10,20 +11,42 @@ import Layer, {
   VisualChannelDescription,
   VisualChannels
 } from './base-layer';
-import {hexToRgb, aggregate, DataContainerInterface} from '@kepler.gl/utils';
+import {hexToRgb, aggregate, DataContainerInterface, naturalBreaks} from '@kepler.gl/utils';
 import {
   HIGHLIGH_COLOR_3D,
   CHANNEL_SCALES,
   FIELD_OPTS,
   DEFAULT_AGGREGATION,
-  AGGREGATION_TYPES
+  AGGREGATION_TYPES,
+  GEOJSON_FIELDS,
+  GEOARROW_METADATA_KEY,
+  SCALE_TYPES
 } from '@kepler.gl/constants';
-import {ColorRange, Field, LayerColumn, Merge} from '@kepler.gl/types';
-import {KeplerTable, Datasets} from '@kepler.gl/table';
+import {
+  AggregationCountLabel,
+  defaultAggregationCountLabel,
+  formatPointCount,
+  isPointCountLabel,
+  POINT_COUNT_CHARACTER_SET
+} from './aggregation-count-label';
+import {AnimationConfig, ColorRange, Field, LayerColumn, Merge} from '@kepler.gl/types';
+import {KeplerTable, Datasets, GpuFilter} from '@kepler.gl/table';
+import {DATA_TYPES} from 'type-analyzer';
+import {booleanWithin} from '@turf/boolean-within';
+import {point as turfPoint} from '@turf/helpers';
+import {Feature, Polygon} from 'geojson';
+
+import {getGeoArrowPointLayerProps, FindDefaultLayerPropsReturnValue} from './layer-utils';
+import {
+  parseGeoJsonRawFeature,
+  getCentroidFromGeometry,
+  getAllPositions
+} from './geojson-layer/geojson-utils';
 
 type AggregationLayerColumns = {
   lat: LayerColumn;
   lng: LayerColumn;
+  geojson: LayerColumn;
 };
 
 export type AggregationLayerData = {
@@ -38,6 +61,35 @@ export const pointPosAccessor =
 
 export const pointPosResolver = ({lat, lng}: AggregationLayerColumns) =>
   `${lat.fieldIdx}-${lng.fieldIdx}`;
+
+export const geojsonAccessor =
+  ({geojson}: AggregationLayerColumns) =>
+  (dc: DataContainerInterface) =>
+  (d: {index: number}) =>
+    dc.valueAt(d.index, geojson.fieldIdx);
+
+export const COLUMN_MODE_POINTS = 'points';
+export const COLUMN_MODE_GEOJSON = 'geojson';
+
+const SUPPORTED_ANALYZER_TYPES = {
+  [DATA_TYPES.GEOMETRY]: true,
+  [DATA_TYPES.GEOMETRY_FROM_STRING]: true,
+  [DATA_TYPES.PAIR_GEOMETRY_FROM_STRING]: true
+};
+
+const SUPPORTED_COLUMN_MODES = [
+  {
+    key: COLUMN_MODE_POINTS,
+    label: 'Points',
+    requiredColumns: ['lat', 'lng']
+  },
+  {
+    key: COLUMN_MODE_GEOJSON,
+    label: 'GeoJSON',
+    requiredColumns: ['geojson']
+  }
+];
+const DEFAULT_COLUMN_MODE = COLUMN_MODE_POINTS;
 
 export const getValueAggrFunc = getPointData => (field, aggregation) => points =>
   field
@@ -71,6 +123,13 @@ export default class AggregationLayer extends Layer {
   declare gpuFilterGetIndex: (any) => number;
   declare gpuFilterGetData: (dataContainer, data, fieldIndex) => any;
 
+  dataToFeature: any[] = [];
+  centroids: Array<number[] | null> = [];
+  private _geojsonFieldIdx = -1;
+  private _geojsonDataContainer: DataContainerInterface | null = null;
+  private _geojsonDataRevision: number | undefined;
+  private _geojsonBounds: [number, number, number, number] | null = null;
+
   constructor(
     props: {
       id?: string;
@@ -78,13 +137,17 @@ export default class AggregationLayer extends Layer {
   ) {
     super(props);
 
-    this.getPositionAccessor = dataContainer =>
-      pointPosAccessor(this.config.columns)(dataContainer);
+    this.getPositionAccessor = dataContainer => {
+      if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
+        return geojsonAccessor(this.config.columns)(dataContainer as DataContainerInterface);
+      }
+      return pointPosAccessor(this.config.columns)(dataContainer);
+    };
     this.getColorRange = memoize(getLayerColorRange);
 
-    // Access data of a point from aggregated bins, depends on how BinSorter works
-    // Deck.gl's BinSorter puts data in point.source
-    this.getPointData = pt => pt.source;
+    // Access data of a point from aggregated bins
+    // In deck.gl 9, aggregation layers pass original data items directly to getColorValue/getElevationValue
+    this.getPointData = pt => pt;
 
     this.gpuFilterGetIndex = pt => this.getPointData(pt).index;
     this.gpuFilterGetData = (dataContainer, data, fieldIndex) =>
@@ -95,8 +158,8 @@ export default class AggregationLayer extends Layer {
     return true;
   }
 
-  get requiredLayerColumns() {
-    return aggregateRequiredColumns;
+  get supportedColumnModes() {
+    return SUPPORTED_COLUMN_MODES;
   }
 
   get columnPairs() {
@@ -119,6 +182,104 @@ export default class AggregationLayer extends Layer {
       'enableElevationZoomFactor',
       'fixedHeight'
     ];
+  }
+
+  static findDefaultLayerProps(dataset: KeplerTable): FindDefaultLayerPropsReturnValue {
+    const altProps = getGeoArrowPointLayerProps(dataset);
+
+    const geojsonColumns = dataset.fields
+      .filter(
+        f =>
+          (f.type === 'geojson' || f.type === 'geoarrow') &&
+          f.analyzerType &&
+          SUPPORTED_ANALYZER_TYPES[f.analyzerType]
+      )
+      .map(f => f.name);
+
+    const defaultColumns = {
+      geojson: [...(GEOJSON_FIELDS.geojson || []), ...geojsonColumns]
+    };
+    const foundColumns = this.findDefaultColumnField(defaultColumns, dataset.fields);
+
+    if (foundColumns?.length) {
+      const {label} = dataset;
+      altProps.push(
+        ...foundColumns.map(columns => ({
+          label: (typeof label === 'string' && label.replace(/\.[^/.]+$/, '')) || 'aggregation',
+          columns,
+          columnMode: COLUMN_MODE_GEOJSON
+        }))
+      );
+    }
+
+    return {
+      props: [],
+      altProps
+    };
+  }
+
+  getDefaultLayerConfig(props: LayerBaseConfigPartial) {
+    return {
+      ...super.getDefaultLayerConfig(props),
+      columnMode: props?.columnMode ?? DEFAULT_COLUMN_MODE,
+      // Show the point count on each shape. Collision is on so dense grids
+      // hide overlapping numbers. Clearing the label field turns this off.
+      textLabel: [defaultAggregationCountLabel()]
+    };
+  }
+
+  getCountLabelProps(opts) {
+    const hasCountLabel = (this.config.textLabel || []).some(textLabel =>
+      isPointCountLabel(textLabel)
+    );
+    if (!hasCountLabel) {
+      return {};
+    }
+    return {
+      renderCountLabels: (data: AggregationCountLabel[]) => this.renderCountLabelLayers(data, opts),
+      // Compared by the deck layer so font, color, and collision changes redraw.
+      countLabelConfig: this.config.textLabel
+    };
+  }
+
+  /**
+   * Draw point-count labels the way extruded GeoJSON does: at the shape's base,
+   * not at the top of the column. renderTextLabelLayer disables the depth test
+   * in flat mode, so the glyphs paint on top of extruded hexes and grids.
+   */
+  renderCountLabelLayers(labelData: AggregationCountLabel[], opts) {
+    const textLabels = (this.config.textLabel || []).map(textLabel =>
+      isPointCountLabel(textLabel)
+        ? {
+            getText: (d: AggregationCountLabel) => formatPointCount(d.count),
+            characterSet: POINT_COUNT_CHARACTER_SET
+          }
+        : {getText: null, characterSet: []}
+    );
+    if (!textLabels.some(textLabel => textLabel.getText)) {
+      return [];
+    }
+
+    const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
+    return this.renderTextLabelLayer(
+      {
+        getPosition: (d: AggregationCountLabel) => d.position,
+        getPixelOffset: (textLabel: {offset?: [number, number]}) => textLabel.offset || [0, 0],
+        updateTriggers: {},
+        sharedProps: {
+          visible: defaultLayerProps.visible,
+          pickable: false,
+          wrapLongitude: false
+        }
+      },
+      {
+        ...opts,
+        data: {
+          data: labelData,
+          textLabels
+        }
+      }
+    );
   }
 
   get visualChannels(): VisualChannels {
@@ -173,22 +334,42 @@ export default class AggregationLayer extends Layer {
     };
   }
 
-  getHoverData(object: any, dataContainer: DataContainerInterface, fields: Field[]): any {
+  getHoverData(
+    object: any,
+    dataContainer: DataContainerInterface,
+    fields: Field[],
+    _animationConfig?: AnimationConfig,
+    hoverInfo?: {index: number; layer?: {props?: Record<string, unknown>}}
+  ): any {
     if (!object) return object;
+    // Grid and Hexbin retain the bin's original membership; their visual
+    // aggregations use this same predicate for rows handled by GPU filtering
+    // elsewhere. Cluster already applies it before constructing its bins.
+    const filterData = hoverInfo?.layer?.props?._filterData;
+    const points =
+      Array.isArray(object.points) && typeof filterData === 'function'
+        ? object.points.filter(point => filterData(point))
+        : object.points;
+    if (Array.isArray(object.points) && object.points.length && !points.length) {
+      return null;
+    }
     const measure = this.config.visConfig.colorAggregation;
-    // aggregate all fields for the hovered group
+    // Only aggregate fields that support the selected color measure.
     const aggregatedData = fields.reduce((accu, field) => {
+      if (!FIELD_OPTS[field.type]?.scale[CHANNEL_SCALES.colorAggr]?.[measure]) {
+        return accu;
+      }
       accu[field.name] = {
         measure,
-        value: aggregate(object.points, measure, (d: {index: number}) => {
-          return dataContainer.valueAt(d.index, field.fieldIdx);
+        value: aggregate(points, measure, (d: {index: number}) => {
+          return field.valueAccessor(d);
         })
       };
       return accu;
     }, {});
 
     // return aggregated object
-    return {aggregatedData, ...object};
+    return {aggregatedData, ...object, points};
   }
 
   getFilteredItemCount() {
@@ -202,6 +383,46 @@ export default class AggregationLayer extends Layer {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   updateLayerVisualChannel({dataContainer}, channel) {
     this.validateVisualChannel(channel);
+
+    // When the color scale type or palette size changes, recompute colorDomain from
+    // stored aggregatedBins. Quantile needs the full sorted array; Jenks needs k-1
+    // thresholds from those bins; other scales need [min, max].
+    // aggregatedBins is only populated from onSetColorDomain, so restrict to the color channel.
+    const visualChannel = this.visualChannels[channel];
+    if (channel === 'color' && visualChannel && this.config.aggregatedBins) {
+      const scaleType = this.config[visualChannel.scale];
+      const domainKey = visualChannel.domain;
+      const bins = Object.values(this.config.aggregatedBins) as {value: number}[];
+      if (bins.length > 0) {
+        if (scaleType === 'quantile') {
+          const sorted = bins
+            .map(b => b.value)
+            .filter(Number.isFinite)
+            .sort((a, b) => a - b);
+          this.updateLayerConfig({[domainKey]: sorted});
+        } else if (scaleType === SCALE_TYPES.jenks) {
+          const values = bins.map(b => b.value).filter(Number.isFinite) as number[];
+          const colorRange = visualChannel.range
+            ? this.config.visConfig[visualChannel.range]
+            : undefined;
+          const k = Array.isArray(colorRange?.colors) ? colorRange.colors.length : 0;
+          this.updateLayerConfig({[domainKey]: naturalBreaks(values, k)});
+        } else if (scaleType !== SCALE_TYPES.ordinal) {
+          // Categories do not depend on the scale or palette, so keep the ordinal domain.
+          let min = Infinity;
+          let max = -Infinity;
+          for (const b of bins) {
+            if (Number.isFinite(b.value)) {
+              if (b.value < min) min = b.value;
+              if (b.value > max) max = b.value;
+            }
+          }
+          if (Number.isFinite(min) && Number.isFinite(max)) {
+            this.updateLayerConfig({[domainKey]: [min, max]});
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -234,6 +455,18 @@ export default class AggregationLayer extends Layer {
       // current aggregation type is not supported by this field
       // set aggregation to the first supported option
       this.updateLayerVisConfig({[aggregation]: aggregationOptions[0]});
+    } else if (
+      this.config[field] &&
+      this.config.visConfig[aggregation] === AGGREGATION_TYPES.count
+    ) {
+      // When a field is selected but aggregation is still 'count' (carried over
+      // from the no-field / "Count Points" state), switch to a meaningful default.
+      // 'count' ignores the field values entirely, so keeping it would make the
+      // field selection appear to have no effect.
+      const meaningful = aggregationOptions.find(opt => opt !== AGGREGATION_TYPES.count);
+      if (meaningful) {
+        this.updateLayerVisConfig({[aggregation]: meaningful});
+      }
     }
   }
 
@@ -277,15 +510,100 @@ export default class AggregationLayer extends Layer {
     return this;
   }
 
-  updateLayerMeta(dataset: KeplerTable, getPosition) {
+  updateLayerMeta(dataset: KeplerTable, getPosition?) {
     const {dataContainer} = dataset;
-    // get bounds from points
-    const bounds = this.getPointsBounds(dataContainer, getPosition);
 
-    this.updateMeta({bounds});
+    if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
+      const getFeature = this.getPositionAccessor(dataContainer);
+      const geoField = dataset.fields?.[this.config.columns.geojson.fieldIdx];
+      const encoding =
+        geoField?.metadata && typeof (geoField.metadata as Map<string, string>).get === 'function'
+          ? (geoField.metadata as Map<string, string>).get(GEOARROW_METADATA_KEY)
+          : (geoField?.metadata as Record<string, string> | undefined)?.[GEOARROW_METADATA_KEY];
+      this._buildGeojsonDataToFeature(dataset, getFeature, encoding);
+      this.updateMeta({bounds: this._geojsonBounds});
+    } else {
+      this.dataToFeature = [];
+      this.centroids = [];
+      if (!getPosition) {
+        getPosition = this.getPositionAccessor(dataContainer);
+      }
+      const bounds = this.getPointsBounds(dataContainer, getPosition);
+      this.updateMeta({bounds});
+    }
+  }
+
+  private _buildGeojsonDataToFeature(
+    dataset: KeplerTable,
+    getFeature: any,
+    geoArrowEncoding?: string | null
+  ) {
+    const {dataContainer, dataRevision} = dataset;
+    const fieldIdx = this.config.columns.geojson.fieldIdx;
+    if (
+      this.dataToFeature.length === dataContainer.numRows() &&
+      this._geojsonFieldIdx === fieldIdx &&
+      this._geojsonDataContainer === dataContainer &&
+      this._geojsonDataRevision === dataRevision
+    ) {
+      return;
+    }
+    this._geojsonFieldIdx = fieldIdx;
+    this._geojsonDataContainer = dataContainer;
+    this._geojsonDataRevision = dataRevision;
+    this.dataToFeature = [];
+    this.centroids = [];
+
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let hasValid = false;
+
+    for (let i = 0; i < dataContainer.numRows(); i++) {
+      const rawFeature = getFeature({index: i});
+      const feature = parseGeoJsonRawFeature(rawFeature, geoArrowEncoding);
+      this.dataToFeature[i] = feature;
+      this.centroids[i] = feature?.geometry ? getCentroidFromGeometry(feature.geometry) : null;
+
+      if (feature?.geometry) {
+        const positions = getAllPositions(feature.geometry);
+        for (const pos of positions) {
+          const lng = pos[0];
+          const lat = pos[1];
+          if (Number.isFinite(lng) && Number.isFinite(lat)) {
+            hasValid = true;
+            if (lng < minLng) minLng = lng;
+            if (lng > maxLng) maxLng = lng;
+            if (lat < minLat) minLat = lat;
+            if (lat > maxLat) maxLat = lat;
+          }
+        }
+      }
+    }
+
+    this._geojsonBounds = hasValid ? [minLng, minLat, maxLng, maxLat] : null;
+  }
+
+  isInPolygon(data: DataContainerInterface, index: number, polygon: Feature<Polygon>): boolean {
+    if (this.centroids.length === 0 || !this.centroids[index]) {
+      return false;
+    }
+    const point = this.centroids[index];
+    if (!point) return false;
+    const isRectangleSearchBox = polygon.properties?.shape === 'Rectangle';
+    if (isRectangleSearchBox && polygon.properties?.bbox) {
+      const [minX, minY, maxX, maxY] = polygon.properties.bbox;
+      return point[0] >= minX && point[0] <= maxX && point[1] >= minY && point[1] <= maxY;
+    }
+    return booleanWithin(turfPoint(point), polygon);
   }
 
   calculateDataAttribute({filteredIndex}: KeplerTable, getPosition) {
+    if (this.config.columnMode === COLUMN_MODE_GEOJSON) {
+      return this._calculateGeojsonDataAttribute(filteredIndex);
+    }
+
     const data: AggregationLayerData[] = [];
 
     for (let i = 0; i < filteredIndex.length; i++) {
@@ -304,12 +622,56 @@ export default class AggregationLayer extends Layer {
     return data;
   }
 
+  private _calculateGeojsonDataAttribute(filteredIndex: number[]) {
+    const data: {index: number; position: number[]}[] = [];
+
+    for (let i = 0; i < filteredIndex.length; i++) {
+      const index = filteredIndex[i];
+      const centroid =
+        this.centroids[index] ||
+        (this.dataToFeature[index]?.geometry
+          ? getCentroidFromGeometry(this.dataToFeature[index].geometry)
+          : null);
+      if (centroid && Number.isFinite(centroid[0]) && Number.isFinite(centroid[1])) {
+        data.push({index, position: [centroid[0], centroid[1]]});
+      }
+    }
+
+    return data;
+  }
+
+  // Keep a picked bin valid when a metadata update reformats the same data.
+  private getBinFilter = lruMemoize(
+    (
+      gpuFilter: GpuFilter,
+      dataContainer: DataContainerInterface,
+      getIndex: (point: any) => number
+    ) => {
+      // An active selection at the domain minimum also normalizes to [0, 0].
+      const active = Object.values(gpuFilter.filterValueUpdateTriggers).some(
+        trigger => trigger !== null
+      );
+      return active
+        ? getFilterDataFunc(
+            gpuFilter.filterRange,
+            gpuFilter.filterValueAccessor(dataContainer)(getIndex)
+          )
+        : undefined;
+    }
+  );
+
   formatLayerData(datasets: Datasets, oldLayerData) {
     if (this.config.dataId === null) {
       return {};
     }
     const {gpuFilter, dataContainer} = datasets[this.config.dataId];
-    const getPosition = this.getPositionAccessor(dataContainer);
+    const isGeojsonMode = this.config.columnMode === COLUMN_MODE_GEOJSON;
+
+    const getPosition = isGeojsonMode
+      ? (d: {position: number[]}) => d.position
+      : this.getPositionAccessor(dataContainer);
+
+    const filterData = this.getBinFilter(gpuFilter, dataContainer, this.gpuFilterGetIndex);
 
     const aggregatePoints = getValueAggrFunc(this.getPointData);
     const getColorValue = aggregatePoints(
@@ -321,29 +683,35 @@ export default class AggregationLayer extends Layer {
       this.config.sizeField,
       this.config.visConfig.sizeAggregation
     );
-    const hasFilter = Object.values(gpuFilter.filterRange).some((arr: any) =>
-      arr.some(v => v !== 0)
-    );
 
-    const getFilterValue = gpuFilter.filterValueAccessor(dataContainer)(
-      this.gpuFilterGetIndex,
-      this.gpuFilterGetData
-    );
-    const filterData = hasFilter
-      ? getFilterDataFunc(gpuFilter.filterRange, getFilterValue)
-      : undefined;
+    // Mask bins emptied by filtering with NaN: deck.gl skips them in cell
+    // rendering and scale domains. Retained points may legitimately aggregate to 0.
+    const getFilteredColorValue =
+      filterData && getColorValue
+        ? points => {
+            const filteredPoints = points.filter(filterData);
+            return filteredPoints.length ? getColorValue(filteredPoints) : NaN;
+          }
+        : getColorValue;
+    const getFilteredElevationValue =
+      filterData && getElevationValue
+        ? points => {
+            const filteredPoints = points.filter(filterData);
+            return filteredPoints.length ? getElevationValue(filteredPoints) : NaN;
+          }
+        : getElevationValue;
 
     const {data} = this.updateData(datasets, oldLayerData);
 
-    return {
+    const result = {
       data,
       getPosition,
       _filterData: filterData,
-      // @ts-expect-error
-      ...(getColorValue ? {getColorValue} : {}),
-      // @ts-expect-error
-      ...(getElevationValue ? {getElevationValue} : {})
+      ...(getFilteredColorValue ? {getColorValue: getFilteredColorValue} : {}),
+      ...(getFilteredElevationValue ? {getElevationValue: getFilteredElevationValue} : {})
     };
+
+    return result;
   }
 
   getDefaultDeckLayerProps(opts): any {
@@ -367,17 +735,39 @@ export default class AggregationLayer extends Layer {
         colorField: this.config.colorField,
         colorAggregation: this.config.visConfig.colorAggregation,
         colorRange: visConfig.colorRange,
-        colorMap: visConfig.colorRange.colorMap
+        colorMap: visConfig.colorRange.colorMap,
+        colorScale: this.config.colorScale,
+        filterRange: gpuFilter.filterRange,
+        ...gpuFilter.filterValueUpdateTriggers
       },
       getElevationValue: {
         sizeField: this.config.sizeField,
-        sizeAggregation: this.config.visConfig.sizeAggregation
-      },
-      _filterData: {
+        sizeAggregation: this.config.visConfig.sizeAggregation,
         filterRange: gpuFilter.filterRange,
         ...gpuFilter.filterValueUpdateTriggers
       }
     };
+
+    // deck.gl's aggregation shader maps bin values to a color texture using a
+    // simple linear interpolation: (value - domain[0]) / (domain[1] - domain[0]).
+    // It only understands 'quantize', 'quantile', 'ordinal', and 'linear'.
+    // kepler.gl's 'custom' and 'jenks' scales (d3.scaleThreshold) cannot be
+    // represented in the shader directly.  Instead, ScaleEnhanced*Layer
+    // reclassifies each bin's raw value into a break index [0 … N-1].  We then
+    // tell deck.gl to use 'quantize' over [0, N-1] so each index maps to the
+    // correct color pixel.
+    let colorScaleType = this.config.colorScale as string;
+    let customColorDomain: [number, number] | undefined;
+    const isCustomScale = colorScaleType === SCALE_TYPES.custom;
+    const isJenksScale = colorScaleType === SCALE_TYPES.jenks;
+    const colorMap = isCustomScale ? visConfig.colorRange.colorMap : undefined;
+    // deck.gl also spreads ordinal values evenly over the palette, while the legend gives
+    // each category the next color. The Enhanced*Layer looks up the color index here too.
+    const isOrdinalScale = colorScaleType === SCALE_TYPES.ordinal;
+    if ((isCustomScale && colorMap) || isJenksScale || isOrdinalScale) {
+      colorScaleType = SCALE_TYPES.quantize;
+      customColorDomain = [0, visConfig.colorRange.colors.length - 1];
+    }
 
     return {
       ...this.getDefaultDeckLayerProps(opts),
@@ -385,10 +775,14 @@ export default class AggregationLayer extends Layer {
 
       // color
       colorRange: this.getColorRange(visConfig.colorRange),
-      colorMap: visConfig.colorRange.colorMap,
-      colorScaleType: this.config.colorScale,
-      upperPercentile: visConfig.percentile[1],
-      lowerPercentile: visConfig.percentile[0],
+      colorMap,
+      colorScaleType,
+      jenksScale: isJenksScale,
+      ordinalScale: isOrdinalScale,
+      ...(customColorDomain ? {colorDomain: customColorDomain} : {}),
+      // A percentile of categories has no meaning.
+      upperPercentile: isOrdinalScale ? 100 : visConfig.percentile[1],
+      lowerPercentile: isOrdinalScale ? 0 : visConfig.percentile[0],
       colorAggregation: visConfig.colorAggregation,
 
       // elevation
@@ -404,8 +798,8 @@ export default class AggregationLayer extends Layer {
       // updateTriggers
       updateTriggers,
 
-      // callbacks
-      onSetColorDomain: layerCallbacks.onSetLayerDomain
+      // Keep deck.gl's default callback when there is no legend to update.
+      ...(layerCallbacks.onSetLayerDomain && {onSetColorDomain: layerCallbacks.onSetLayerDomain})
     };
   }
 }

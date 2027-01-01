@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
+
 import {GeoJsonLayer} from '@deck.gl/layers';
 import AggregationLayer, {AggregationLayerConfig} from '../aggregation-layer';
 import {EnhancedHexagonLayer} from '@kepler.gl/deckgl-layers';
-import {hexagonToPolygonGeo} from './hexagon-utils';
 import HexagonLayerIcon from './hexagon-layer-icon';
 import {
   ColorRange,
@@ -15,7 +16,7 @@ import {
   VisConfigSelection,
   Merge
 } from '@kepler.gl/types';
-import {AggregationTypes} from '@kepler.gl/constants';
+import {AggregationTypes, PROPERTY_GROUPS, SCALE_TYPES} from '@kepler.gl/constants';
 
 export type HexagonLayerVisConfigSettings = {
   opacity: VisConfigNumber;
@@ -31,6 +32,7 @@ export type HexagonLayerVisConfigSettings = {
   colorAggregation: VisConfigSelection;
   sizeAggregation: VisConfigSelection;
   enable3d: VisConfigBoolean;
+  zeroCountHeight: VisConfigBoolean;
 };
 
 export type HexagonLayerVisConfig = {
@@ -47,6 +49,7 @@ export type HexagonLayerVisConfig = {
   colorAggregation: AggregationTypes;
   sizeAggregation: AggregationTypes;
   enable3d: boolean;
+  zeroCountHeight?: boolean;
 };
 
 export type HexagonLayerConfig = Merge<AggregationLayerConfig, {visConfig: HexagonLayerVisConfig}>;
@@ -66,6 +69,7 @@ export const hexagonVisConfigs: {
   colorAggregation: 'colorAggregation';
   sizeAggregation: 'sizeAggregation';
   enable3d: 'enable3d';
+  zeroCountHeight: VisConfigBoolean;
 } = {
   opacity: 'opacity',
   worldUnitSize: 'worldUnitSize',
@@ -80,7 +84,22 @@ export const hexagonVisConfigs: {
   fixedHeight: 'fixedHeight',
   colorAggregation: 'colorAggregation',
   sizeAggregation: 'sizeAggregation',
-  enable3d: 'enable3d'
+  enable3d: 'enable3d',
+  zeroCountHeight: {
+    defaultValue: false,
+    type: 'boolean',
+    label: 'layerVisConfigs.zeroCountHeight',
+    description: 'layerVisConfigs.zeroCountHeightDescription',
+    group: PROPERTY_GROUPS.height,
+    property: 'zeroCountHeight',
+    condition: config =>
+      config.visConfig.enable3d &&
+      !config.visConfig.fixedHeight &&
+      !config.sizeField &&
+      config.sizeScale === SCALE_TYPES.linear &&
+      config.visConfig.sizeRange[0] === 0 &&
+      config.visConfig.elevationPercentile[0] === 0
+  }
 };
 
 export default class HexagonLayer extends AggregationLayer {
@@ -92,6 +111,29 @@ export default class HexagonLayer extends AggregationLayer {
 
     this.registerVisConfig(hexagonVisConfigs);
     this.visConfigSettings.worldUnitSize.label = 'columns.hexagon.worldUnitSize';
+  }
+
+  get noneLayerDataAffectingProps() {
+    return [...super.noneLayerDataAffectingProps, 'zeroCountHeight'];
+  }
+
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {
+        name: 'coverage',
+        label: 'Coverage',
+        range: this.visConfigSettings.coverage.range,
+        step: this.visConfigSettings.coverage.step
+      },
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(prop => prop.name !== 'elevationScale' || this.config.visConfig.enable3d);
   }
 
   get type(): 'hexagon' {
@@ -110,29 +152,45 @@ export default class HexagonLayer extends AggregationLayer {
     const {data, objectHovered, mapState} = opts;
 
     const defaultAggregationLayerProps = this.getDefaultAggregationLayerProp(opts);
+    const countLabelProps = this.getCountLabelProps(opts);
     const zoomFactor = this.getZoomFactor(mapState);
     const {visConfig} = this.config;
     const radius = visConfig.worldUnitSize * 1000;
     const hoveredObject = this.hasHoveredObject(objectHovered);
+
+    // Use cellOutline computed in common space by ScaleEnhancedHexagonLayer.getPickingInfo
+    // so the outline aligns with rendered cells at all latitudes.
+    const outlineCoords = hoveredObject?.cellOutline;
 
     return [
       new EnhancedHexagonLayer({
         ...defaultAggregationLayerProps,
         ...data,
         wrapLongitude: false,
-        radius
+        radius,
+        zeroCountHeight:
+          visConfig.zeroCountHeight &&
+          this.visConfigSettings.zeroCountHeight.condition?.(this.config),
+        ...countLabelProps
       }),
 
       // render an outline of each hexagon if not extruded
-      ...(hoveredObject && !visConfig.enable3d
+      ...(outlineCoords && !visConfig.enable3d
         ? [
             new GeoJsonLayer({
               ...this.getDefaultHoverLayerProps(),
               visible: defaultAggregationLayerProps.visible,
               wrapLongitude: false,
               data: [
-                hexagonToPolygonGeo(hoveredObject, {}, radius * visConfig.coverage, mapState)
-              ].filter(d => d),
+                {
+                  type: 'Feature' as const,
+                  properties: {},
+                  geometry: {
+                    coordinates: outlineCoords,
+                    type: 'LineString' as const
+                  }
+                }
+              ],
               getLineColor: this.config.highlightColor,
               lineWidthScale: 8 * zoomFactor
             })

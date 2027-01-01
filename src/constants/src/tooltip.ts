@@ -34,6 +34,18 @@ export const TOOLTIP_FORMATS = {
     format: '.1s',
     type: TOOLTIP_FORMAT_TYPES.DECIMAL
   },
+  DECIMAL_ROUNDED_INT: {
+    id: 'DECIMAL_ROUNDED_INT',
+    label: '1234.567 → 1235',
+    format: 'd',
+    type: TOOLTIP_FORMAT_TYPES.DECIMAL
+  },
+  DECIMAL_ROUNDED_INT_COMMA: {
+    id: 'DECIMAL_ROUNDED_INT_COMMA',
+    label: '1234.567 → 1,235',
+    format: ',d',
+    type: TOOLTIP_FORMAT_TYPES.DECIMAL
+  },
   DECIMAL_COMMA: {
     id: 'DECIMAL_COMMA',
     label: '12345 → 12,345',

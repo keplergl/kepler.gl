@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Development Setup](./#development-setup)
+- [Troubleshooting: gl package install](./#troubleshooting-gl-package-install)
 - [Running Tests](./#running-tests)
 - [Coding Rules](./#coding-rules)
 - [Commit Message Guidelines](./#git-commit-guidelines)
@@ -22,9 +23,9 @@ Before you can build Kepler.gl, you must install and configure the following dep
 
 - [Git](http://git-scm.com/): The [Github Guide to Installing Git][git-setup] is a good source of information.
 
-- [Node.js ^18.x](http://nodejs.org): We use Node to generate the documentation, run a
+- [Node.js 24.21.0](http://nodejs.org) (see `.nvmrc`): We use Node to generate the documentation, run a
   development web server, run tests, and generate distributable files. Depending on your system,
-  you can install Node either from source or as a pre-packaged bundle.
+  you can install Node either from source or as a pre-packaged bundle. Published packages accept Node >= 20.
 
   We recommend using [nvm](https://github.com/creationix/nvm) (or
   [nvm-windows](https://github.com/coreybutler/nvm-windows))
@@ -37,7 +38,7 @@ Before you can build Kepler.gl, you must install and configure the following dep
 
 #### Fork Kepler.gl Repo
 
-If you plan to contribute code to kepler.gl, you must have a [GitHub account](https://github.com/signup/free) so you can push code and open Pull Requests in the [GitHub Repository][github]. You must [fork](http://help.github.com/forking) the
+If you plan to contribute code to kepler.gl, you must have a [GitHub account](https://github.com/signup/free) so you can push code and open Pull Requests in the [GitHub Repository][github]. You must [fork](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/fork-a-repo) the
 [main kepler.gl repository][github] to [create a Pull Request][github-pr].
 
 #### Developing kepler.gl
@@ -68,6 +69,7 @@ On Unix, MacOS
 # install Volta on Unix
 curl https://get.volta.sh | bash
 ```
+
 On Windows
 
 ```bash
@@ -94,16 +96,15 @@ Install dependencies with Yarn
 yarn dlx puppeteer
 
 
-# Install JavaScript dependencies:
-yarn install
-yarn bootstrap
+# Install JavaScript dependencies, then prepare compatibility patches and workspace entries:
+yarn install --immutable
+yarn bootstrap:prepare
 
 # Setup Mapbox access token locally
 export MapboxAccessToken=<MapboxAccessToken>
 # Set up other environment variables
 export DropboxClientId=<DropboxClientId>
 export MapboxExportToken=<MapboxExportToken>
-export CartoClientId=<CartoClientId>
 export FoursquareClientId=<FoursquareClientId>
 export FoursquareDomain=<FoursquareDomain>
 export FoursquareAPIURL=<FoursquareAPIURL>
@@ -113,9 +114,42 @@ export FoursquareUserMapsURL=<FoursquareUserMapsURL>
 yarn start
 ```
 
+After the first install, `yarn bootstrap` can reinstall dependencies and run the same preparation.
+The initial `yarn install` is required because Yarn 4 cannot run project scripts before its
+`node_modules` state exists.
+
 An demo app will be served at `http://localhost:8080/`
 
 This is the demo app we hosted on [http://kepler.gl/#/demo][demo-app]. By default, it serves non-minified source code inside the src directory.
+
+### Troubleshooting: gl package install
+
+Yarn may report that the `gl` package (a dev dependency used for headless WebGL in tests) **could not be built**. That usually happens for one of two reasons:
+
+1. **No prebuilt binary for your Node version and platform**  
+   `prebuild-install` only ships binaries for certain Node releases and OS/arch pairs (for example, very new Node versions on Apple Silicon often have none). Yarn then falls back to compiling `gl` from source with `node-gyp`.
+
+2. **Source build needs a `python` command**  
+   The ANGLE sources invoked during that compile run `python` (not `python3`). macOS Command Line Tools typically install `python3` only, so the log shows `python: command not found` and `gyp ERR! configure error` even though `node-gyp` found Python 3.
+
+**What to do**
+
+- **Use the Node version pinned for this repo** (see `.nvmrc`, currently 24.21.0). After `nvm install` and `nvm use` (or Volta, as above), run `yarn install` / `yarn bootstrap` again. `gl@9.0.0-rc.10` has no Node 24 prebuild, so this pin compiles `gl` from source.
+
+- **Install the native build dependencies.** On macOS, install Python 3 and the Xcode Command Line Tools. On Ubuntu/Debian, install Python 3 and the OpenGL/X11 toolchain:
+
+  ```bash
+  sudo apt-get install -y build-essential libxi-dev libglu1-mesa-dev libglew-dev pkg-config python3 python-is-python3
+  ```
+
+- **Ensure `python` is on your `PATH` and points to Python 3.** The pinned Node version compiles `gl` from source, so this also applies when using Node 24.21.0. For example, on macOS:
+
+  ```bash
+  sudo mkdir -p /usr/local/bin
+  sudo ln -sf /usr/bin/python3 /usr/local/bin/python
+  ```
+
+  Use another location if `/usr/local/bin` is not early in your `PATH`.
 
 #### Develop with deck.gl
 
@@ -131,71 +165,121 @@ npm run start:deck-src
 
 ## Running Tests
 
-- We write node and browser tests with [Tape][tape], [Enzyme][enzyme], [jsDom](https://www.npmjs.com/package/jsdom) and [@probe.gl/test-util](https://uber-web.github.io/probe.gl/docs/modules/test-utils/browser-driver), and lint with [ESLint][eslint]. Make sure to run test before submitting your PR. To run all of the tests once
+Run commands from the repository root on Node >= 20 (the Volta pin matches CI).
+The test suite combines [Jest](https://jestjs.io/) with [Tape][tape]:
+
+- Jest discovers `*.spec.ts` and `*.spec.tsx` beside the source in `src/`, plus
+  `*.spec.js` under `src/` and `test/`. Use [Testing Library](https://testing-library.com/)
+  for new React component tests.
+- Tape tests live under `test/node/` and `test/browser/`. Import each new `*-test.js`
+  file in the nearest `index.js`; an unimported file will not run. Browser Tape
+  tests normally run in [jsdom](https://www.npmjs.com/package/jsdom).
 
 ```bash
+# Jest, then Tape in Node and jsdom (does not run lint or headless browser tests)
 yarn test
-```
 
-- Yarn test runs lint and 3 tests in different env. To run them separately
+# Run one Jest suite while iterating
+yarn test-jest --runTestsByPath src/layers/src/layer-text-label.spec.ts --watchAll=false
 
-```bash
-# lint
-yarn lint
-
-# node tests
+# Run each harness separately
+yarn test-jest --watchAll=false
 yarn test-node
-
-# jsdom tests
 yarn test-browser
 
-# headless browser tests, uses probe.gl to run browser tests with puppeteer
-yarn test-headless
+# Tape in Node and jsdom without tap-spec formatting (does not run Jest)
+yarn test-fast
+
+# Typecheck plus Jest
+yarn agent:check
+
+# Required local verification: circular dependencies, typecheck, Jest, Tape and SQLRooms
+yarn agent:verify
 ```
 
-- Here are some handy scripts / tricks for debugging tests
+ESLint is separate from `yarn test`. `yarn lint:check` typechecks and runs ESLint
+without changing files. `yarn lint` also applies fixes, so it can rewrite unrelated
+files. CI currently uses ESLint with `--fix` because of existing formatting issues.
+The Jest lint override covers the discovered spec extensions; some rules remain
+warnings while existing test patterns are reviewed. Do not commit focused `.only`
+tests after debugging.
 
-1. add `.only` to errored tests to only run 1 test at a time
-
-```js
-test.only('MapContainerFactory', t => {
-  // tests
-}
-```
-
-2. run all tests in chromium browser. This runs node, browser and headless browser tests in chromium browser and logs the output, you can step through the code with chrome developer tools
+The browser-driver commands are separate, optional checks:
 
 ```bash
+# Headless Chromium via Puppeteer and probe.gl
+yarn test-headless
+
+# Open Chromium to debug the browser suites with developer tools
 yarn test-browser-drive
 ```
 
-3. Fast tests, runs node and browser tests without tap-spec output
-
-```bash
-yarn test-fast
-```
-
-To generate a coverage report
+To generate and merge Tape and Jest coverage reports:
 
 ```bash
 yarn cover
 ```
 
+### Visual tests
+
+The `Visual diff` workflow draws every layer type with a pull request and with its base commit,
+and compares the screenshots. Each scene is one screenshot of several maps side by side, one per
+set of layer options. No reference images are stored: the base branch is the reference, so
+merging a pull request updates it.
+
+When the job fails, open the summary of its run and click `View the images` to see the reference,
+actual and diff images side by side. You need to be signed in to GitHub, and the images are kept
+for 14 days. If the change is intended, a maintainer adds the `visual-change` label and re-runs
+the job. The label does not accept scenes that failed to render.
+
+Scenes are in `test/visual/scenes.ts`. Add a variant there when you add a layer option that
+changes how a layer looks, or that filters or colors its data in a new way. A scene can have up to
+6 variants: fill an empty place in an existing scene before you add a new one. Scenes must not
+depend on the network, the clock or random numbers.
+The `globe` scenes draw the globe without a basemap, because its tiles come from the network. Their
+data goes around the planet, so that they also show when the far side is no longer hidden.
+Vector tile, raster tile, WMS, 3D tile and Zarr layers have no scene yet, because they need
+tile fixtures.
+
+To compare two versions on your computer:
+
+```sh
+# On the version to compare with. List scene names to capture only those.
+yarn test-visual:capture visual-diff/reference point arc
+
+# On your version
+yarn test-visual:capture visual-diff/actual point arc
+yarn test-visual:compare visual-diff/reference visual-diff/actual visual-diff/report
+```
+
+Then open `visual-diff/report/visual-diff.html`.
+
+### Benchmark data loading and processing
+
+`yarn benchmark` compares the working tree with another commit. It covers loading CSV,
+GeoJSON and Arrow files, adding datasets to the map, filtering and sorting.
+
+```bash
+# Compare with the previous commit
+yarn benchmark
+
+# Compare with another revision, with fewer rounds for a quicker, noisier result
+yarn benchmark master --rounds=3
+```
+
+CI runs it when data packages change and shows a warning for any case that is more than
+30% slower. It does not block a pull request. Add new cases in `test/benchmark/cases.js`.
+
 ## Test React components
 
-Enzyme is no longer supported therefore we are now transitioning to [testing library](https://testing-library.com/).
+Write new component tests with [React Testing Library](https://testing-library.com/docs/react-testing-library/intro)
+and Jest. Testing Library dependencies are already installed. Enzyme is no longer
+supported or installed; do not introduce new Enzyme tests. Existing Tape suites
+remain part of the test run and should not be removed as part of a component test
+migration.
 
-We have introduced an eslint rule to deprecate the usage of enzyme so if you attempt to create new tests using enzyme
-it will throw an error when running lint.
-
-In order to create new tests cases please take advantage of [Testing Library](https://testing-library.com/).
-All necessary dependencies are already installed, you can start testing your React components by following this
-[doc](https://testing-library.com/docs/react-testing-library/intro);
-
-### Migrating enzyme to React testing library
-
-If you are interested in migrating enzyme tests to RTL (react testing library) feel free to check
-the [official migration guidelines](https://testing-library.com/docs/react-testing-library/migrate-from-enzyme/)
+For older test examples, see the
+[Enzyme migration guide](https://testing-library.com/docs/react-testing-library/migrate-from-enzyme/).
 
 ## Coding Rules
 
@@ -355,34 +439,32 @@ By generating builds for new and updated PRs we support CI/CD so developers can 
 
 ### Publish kepler.gl package to NPM
 
-#### Requirements
+1. **Prepare the release PR** from up-to-date `master`. The command fetches `origin/master` and stops before changing any file if the current commit is not the latest one there, for example on an old release branch whose PR was squash-merged. If your `master` has unpushed commits, run `git switch --detach origin/master` instead of pulling. The release commit includes uncommitted local edits and untracked, non-ignored files. Use an authenticated GitHub CLI (`gh`) and an `origin` with push access to `keplergl/kepler.gl`. Run the following from the repository root with the new version.
 
-To prepare a new release you need the following tool:
+   ```bash
+   git switch master && git pull
+   git fetch --tags
+   yarn release:prepare 3.3.0-alpha.24
+   ```
 
-- [gh-release](https://www.npmjs.com/package/gh-release): this tool facilitates the creation of a new git tag (using package.json version number) and a github release (different from npm release)
+   After updating versions, the changelog and the publisher's default version, the command runs `yarn release:check`. When both dry runs pass, it creates `chore/<version>`, stages all changes, makes a signed-off `chore: <version>` commit and pushes the branch to `origin`. It opens a draft PR against `master`, requests review from Xun Li (`lixun910`) and prints the PR URL.
 
-Setup `gh-release` with your github api token ([instructions](https://www.npmjs.com/package/gh-release#command-line-interface))
+2. **Review the generated changes** and push any changelog edits to the release branch. Mark the PR ready for review and merge it into `master` after review.
 
-### Push a new release
+3. **Publish** through GitHub **Actions → Kepler (publish npm packages) → Run workflow**. Select `master`, confirm the prefilled version, and check **publish**. CI checks again, publishes the packages to npm `latest` (including alphas), and creates the GitHub release automatically.
 
-In order to publish a new version of kepler.gl a developer must perform the following steps:
+After publishing, run `yarn example-version`, refresh affected example lockfiles, and commit those updates.
 
-1. Update **package.json** file with the new version value. Run `npm version major | minor | patch` to update version accordingly.
-2. Update **CHANGELOG.md** with the latest commit changes. Print commits with `git log --pretty=oneline --abbrev-commit`
-3. Create a new PR for review.
-4. Once the PR is reviewed and merged, pull the latest changes locally.
-5. Run `gh-release`: this command will create a new Github Release with the new updated CHANGELOG.md section.
-6. Once the new Github Release is created, Github will automatically trigger a new Github Action flow that will automatically build and publish the new package version to NPM registry.
+#### Publisher setup
 
-**After Release is completed and pushed**
+Keep the old **Node.js Package** workflow disabled and idle. Each published package needs [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) configured for `keplergl/kepler.gl`, workflow `npmpublish-manual.yml`, with the environment name empty.
 
-- Update each of the example folder package.json kepler.gl dependency with the newer. To update all examples, run
+#### If a step fails
 
-```bash
-npm run example-version
-```
-
-This step is required after the new version is published otherwise it would fail.
+- If local checks fail, fix the prepared changes and run `yarn release:check` again. Once it passes, create the release branch, commit, push and open the PR as described above.
+- If a Git or GitHub step fails after checks pass, keep the prepared files or commit. Use `git status` to see where preparation stopped, then resume with the failed step. If the push succeeded, check for an existing PR on the release branch before retrying `gh pr create`.
+- **CI preparation:** start a new run if preparation failed before publishing began.
+- **CI publishing:** use **Re-run failed jobs** on the same run. Do not rerun all jobs or start a new run to resume uploads. Missing artifacts or an already-existing GitHub release need manual review.
 
 ## Gitbook documentation
 
@@ -420,7 +502,6 @@ For both scenarios, changes will be propagated from one system to the other and 
 [demo-app]: http://kepler.gl/#/demo
 [documentationjs]: https://documentation.js.org/
 [eslint]: https://eslint.org/
-[enzyme]: https://airbnb.io/enzyme/
 [git-revert]: https://git-scm.com/docs/git-revert
 [git-setup]: https://help.github.com/articles/set-up-git
 [github]: https://github.com/keplergl/kepler.gl

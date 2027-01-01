@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import {processKeplerglJSON} from '@kepler.gl/processors';
-import CloneDeep from 'lodash/cloneDeep';
+import CloneDeep from 'es-toolkit/compat/cloneDeep';
 import {keplerGlReducerCore as coreReducer} from '@kepler.gl/reducers';
 import {addDataToMap} from '@kepler.gl/actions';
 import {InitialState, applyActions} from '../helpers/mock-state';
@@ -388,9 +388,9 @@ export const syncedFilterWithTripLayerMap = {
   }
 };
 
-export const mockStateWithSyncedFilterAndTripLayer = () => {
+export const mockStateWithSyncedFilterAndTripLayer = (map = syncedFilterWithTripLayerMap) => {
   const initialState = CloneDeep(InitialState);
-  const result = processKeplerglJSON(syncedFilterWithTripLayerMap);
+  const result = processKeplerglJSON(map);
 
   const newState = applyActions(coreReducer, initialState, [
     {

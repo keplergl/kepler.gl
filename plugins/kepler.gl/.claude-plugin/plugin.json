@@ -1,0 +1,41 @@
+{
+  "name": "kepler-gl",
+  "displayName": "kepler.gl",
+  "version": "0.2.2",
+  "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map.",
+  "author": {
+    "name": "kepler.gl",
+    "url": "https://github.com/keplergl"
+  },
+  "homepage": "https://kepler.gl",
+  "documentationUrl": "https://github.com/keplergl/kepler.gl/tree/master/plugins/kepler.gl",
+  "supportUrl": "https://kepler.gl/policy",
+  "icon": "./.claude-plugin/icon.png",
+  "repository": "https://github.com/keplergl/kepler.gl",
+  "license": "MIT",
+  "keywords": [
+    "maps",
+    "interactive map",
+    "geospatial",
+    "GIS",
+    "data visualization",
+    "heatmap",
+    "choropleth",
+    "hexbin",
+    "arcs",
+    "CSV",
+    "GeoJSON",
+    "DataFrame",
+    "pandas",
+    "Jupyter",
+    "HTML",
+    "kepler.gl",
+    "keplergl",
+    "deck.gl"
+  ],
+  "skills": [
+    "./skills/interactive-maps",
+    "./skills/keplergl-python",
+    "./skills/kepler-gl-app"
+  ]
+}

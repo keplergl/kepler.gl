@@ -4,7 +4,7 @@
 import React, {useState, useCallback} from 'react';
 import styled, {IStyledComponent} from 'styled-components';
 import classnames from 'classnames';
-import {Reset, Play, Pause, Save, Speed, AnchorWindow, FreeWindow} from '../icons';
+import {Reset, Play, Pause, Save, Speed, AnchorWindow, FreeWindow, Interval} from '../icons';
 import {ANIMATION_WINDOW} from '@kepler.gl/constants';
 import {Filter, TimeRangeFilter} from '@kepler.gl/types';
 import AnimationSpeedSliderFactory from './animation-speed-slider';
@@ -13,6 +13,8 @@ import AnimationWindowControlFactory, {AnimationItem} from './animation-window-c
 import ResetControlFactory from './reset-control';
 import PlayControlFactory from './play-control';
 import SpeedControlFactory from './speed-control';
+import ExportVideoControlFactory from './export-video-control';
+import AnimationJsonEditorControlFactory from './animation-json-editor';
 import {BaseComponentProps} from '../../types';
 
 const DEFAULT_BUTTON_HEIGHT = '20px';
@@ -43,7 +45,8 @@ const DEFAULT_ICONS = {
   /* eslint-enable react/display-name */
   speed: () => <Speed height="16px" />,
   animationFree: FreeWindow,
-  animationIncremental: AnchorWindow
+  animationIncremental: AnchorWindow,
+  animationInterval: Interval
 };
 
 function nop() {
@@ -60,6 +63,11 @@ const DEFAULT_ANIMATE_ITEMS = {
     id: ANIMATION_WINDOW.incremental,
     icon: DEFAULT_ICONS.animationIncremental,
     tooltip: 'tooltip.animationByIncremental'
+  },
+  [ANIMATION_WINDOW.interval]: {
+    id: ANIMATION_WINDOW.interval,
+    icon: DEFAULT_ICONS.animationInterval,
+    tooltip: 'tooltip.animationByInterval'
   }
 };
 export interface PlaybackControlsProps {
@@ -74,6 +82,7 @@ export interface PlaybackControlsProps {
   pauseAnimation?: () => void;
   resetAnimation?: () => void;
   startAnimation: () => void;
+  exportAnimation?: () => void;
   playbackIcons?: Record<string, React.FC<{height: number}>>;
   animationItems?: {[key: string]: AnimationItem};
   buttonStyle?: string;
@@ -88,7 +97,9 @@ PlaybackControlsFactory.deps = [
   WindowActionControlFactory,
   AnimationWindowControlFactory,
   ResetControlFactory,
-  PlayControlFactory
+  PlayControlFactory,
+  ExportVideoControlFactory,
+  AnimationJsonEditorControlFactory
 ];
 
 function PlaybackControlsFactory(
@@ -96,14 +107,18 @@ function PlaybackControlsFactory(
   WindowActionControl,
   AnimationWindowControl,
   ResetControl,
-  PlayControl
+  PlayControl,
+  ExportVideoControl,
+  AnimationJsonEditorControl
 ) {
   const PLAYBACK_CONTROLS_DEFAULT_ACTION_COMPONENTS = [
     PlayControl,
     SpeedControlFactory(AnimationSpeedSlider),
     ResetControl,
     WindowActionControl,
-    AnimationWindowControl
+    AnimationWindowControl,
+    ExportVideoControl,
+    AnimationJsonEditorControl
   ];
 
   // eslint-disable-next-line complexity
@@ -119,6 +134,7 @@ function PlaybackControlsFactory(
     pauseAnimation = nop,
     resetAnimation = nop,
     startAnimation = nop,
+    exportAnimation,
     playbackIcons = DEFAULT_ICONS,
     animationItems = DEFAULT_ANIMATE_ITEMS,
     buttonStyle = 'secondary',
@@ -168,6 +184,7 @@ function PlaybackControlsFactory(
             pauseAnimation={pauseAnimation}
             resetAnimation={resetAnimation}
             startAnimation={startAnimation}
+            exportAnimation={exportAnimation}
             playbackIcons={playbackIcons}
             isSpeedControlVisible={isSpeedControlVisible}
             speed={speed}

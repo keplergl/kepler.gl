@@ -1,0 +1,77 @@
+name: Install dependencies
+description: >
+  Restore root and workspace node_modules from cache, or install them with
+  Yarn, then run bootstrap:prepare. Expects the repository checked out and
+  Node and Yarn set up by Volta.
+
+inputs:
+  save-cache:
+    description: Save node_modules to the cache after a cache miss
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Get Node version and runner image
+      id: node
+      shell: bash
+      run: |
+        echo "version=$(node --version)" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+
+    # Exact key only: the Node version and runner image cover native
+    # modules, fix-dependencies.sh covers the files it patches in place. A hit
+    # skips `yarn install --immutable`, so the key also covers the root and
+    # workspace package.json files: a dependency change without a matching
+    # yarn.lock update misses, and the immutable install still rejects it.
+    - name: Restore node_modules
+      id: node-modules
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          node_modules
+          src/*/node_modules
+          .yarn/install-state.gz
+        key: ${{ runner.os }}-${{ steps.node.outputs.image }}-node-modules-${{ steps.node.outputs.version }}-${{ hashFiles('yarn.lock', '.yarnrc.yml', 'scripts/fix-dependencies.sh', 'package.json', 'src/*/package.json') }}
+
+    - name: Get Yarn cache directory
+      id: yarn-cache-dir
+      if: steps.node-modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Yarn
+      if: steps.node-modules.outputs.cache-hit != 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.yarn-cache-dir.outputs.dir }}
+        key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-yarn-
+
+    - name: Yarn install
+      if: steps.node-modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: yarn install --immutable
+      env:
+        HUSKY: 0
+        PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: true
+
+    # Patches node_modules (idempotent) and writes the src/*/dist stubs,
+    # which are not cached, so it runs on every job.
+    - name: Bootstrap
+      shell: bash
+      run: yarn bootstrap:prepare
+      env:
+        HUSKY: 0
+
+    - name: Save node_modules
+      if: inputs.save-cache == 'true' && steps.node-modules.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          node_modules
+          src/*/node_modules
+          .yarn/install-state.gz
+        key: ${{ steps.node-modules.outputs.cache-primary-key }}

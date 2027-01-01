@@ -1,0 +1,69 @@
+name: Validate and package kepler.gl plugins
+
+on:
+  pull_request:
+    paths:
+      - 'plugins/**'
+      - 'test/plugins/**'
+      - '.claude-plugin/marketplace.json'
+      - '.agents/plugins/marketplace.json'
+      - 'src/mcp/skill/kepler/**'
+      - 'scripts/validate-plugin-manifests.js'
+      - 'scripts/package-plugin.py'
+      - '.github/workflows/publish-plugin.yml'
+  push:
+    tags:
+      - 'plugin-v*'
+      - 'plugin-live-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate plugin catalogs, skills and local bridge
+        run: |
+          node scripts/validate-plugin-manifests.js
+          node --test test/plugins/bridge.test.cjs
+          python3 -m unittest discover -s test/plugins
+      - name: Build client packages
+        id: packages
+        run: |
+          echo 'paths<<EOF' >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python3 scripts/package-plugin.py dist/plugins --tag "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/package-plugin.py dist/plugins >> "$GITHUB_OUTPUT"
+          fi
+          echo EOF >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kepler-gl-plugins
+          path: ${{ steps.packages.outputs.paths }}
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: validate-and-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kepler-gl-plugins
+      - uses: softprops/action-gh-release@v2
+        with:
+          make_latest: 'false'
+          files: '*.zip'
+          fail_on_unmatched_files: true

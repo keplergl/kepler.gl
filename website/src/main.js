@@ -13,10 +13,8 @@ import document from 'global/document';
 
 require('./static/favicon.png');
 
-const el = document.createElement('div');
-document.body.appendChild(el);
-
-const root = ReactDOM.createRoot(el);
+// index.html ships static content in #root. The first render replaces it.
+const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
   <Provider store={store}>
     <Routes />

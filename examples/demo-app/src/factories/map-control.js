@@ -1,18 +1,31 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React from 'react';
+import React, {useMemo} from 'react';
 import styled from 'styled-components';
 
 import {
   withState,
   MapControlFactory,
   EffectControlFactory,
-  EffectManagerFactory
+  EffectManagerFactory,
+  ChartControlFactory
 } from '@kepler.gl/components';
-import {AiAssistantControlFactory} from '@kepler.gl/ai-assistant';
+import {getApplicationConfig} from '@kepler.gl/utils';
+// AnnotationManagerFactory is available in the workspace source (src/components)
+// but may not yet be published in the @kepler.gl/components version this example
+// currently depends on. ChartManagerFactory lives on `@kepler.gl/components/charts`
+// so the main components barrel does not load `@kepler.gl/charts`.
+const {AnnotationManagerFactory} = require('@kepler.gl/components');
+let ChartManagerFactory;
+try {
+  ChartManagerFactory = require('@kepler.gl/components/charts').ChartManagerFactory;
+} catch {
+  ChartManagerFactory = undefined;
+}
+import {AiAssistantControlFactory} from '@openassistant/kepler-assistant';
 
-import {BannerMapPanel, SampleMapPanel} from '../components/map-control/map-control';
+import {SampleMapPanel} from '../components/map-control/map-control';
 import SqlPanelControlFactory from '../components/map-control/sql-panel-control';
 
 const StyledMapControlPanel = styled.div`
@@ -55,9 +68,24 @@ const StyledMapControlOverlay = styled.div`
   }
 `;
 
+// These manager factories may be missing when this example is built against a published
+// `@kepler.gl/components` that predates them (see the require shim above). The component
+// injector calls `.deps` on every entry of this array and on their transitive deps, so an
+// `undefined` here crashes injection at startup. Substitute a harmless no-op factory so the
+// deps array stays positionally aligned with `CustomMapControlFactory`'s parameters while
+// remaining injectable. `CustomMapControlFactory` already renders the managers
+// conditionally, so the stubs are never actually mounted.
+const noopManagerFactory = () => () => null;
+noopManagerFactory.deps = [];
+const SafeAnnotationManagerFactory = AnnotationManagerFactory || noopManagerFactory;
+const SafeChartManagerFactory = ChartManagerFactory || noopManagerFactory;
+
 CustomMapControlFactory.deps = [
   EffectControlFactory,
   EffectManagerFactory,
+  SafeAnnotationManagerFactory,
+  SafeChartManagerFactory,
+  ChartControlFactory,
   SqlPanelControlFactory,
   AiAssistantControlFactory,
   ...MapControlFactory.deps
@@ -65,28 +93,45 @@ CustomMapControlFactory.deps = [
 function CustomMapControlFactory(
   EffectControl,
   EffectManager,
+  AnnotationManager,
+  ChartManager,
+  ChartControl,
   SqlPanelControl,
   AiAssistantControl,
   ...deps
 ) {
   const MapControl = MapControlFactory(...deps);
-  const actionComponents = [
-    ...(MapControl.defaultActionComponents ?? []),
-    EffectControl,
-    SqlPanelControl,
-    AiAssistantControl
-  ];
 
   const CustomMapControl = props => {
+    const isExport = Boolean(props.isExport);
+    const chartsEnabled = Boolean(getApplicationConfig().enableChartsPanel);
+    const defaultActions = MapControl.defaultActionComponents;
+    const actionComponents = useMemo(
+      () => [
+        ...(defaultActions ?? []),
+        ...(chartsEnabled ? [ChartControl] : []),
+        EffectControl,
+        SqlPanelControl,
+        AiAssistantControl
+      ],
+      [chartsEnabled, defaultActions]
+    );
     const showEffects = Boolean(props.mapControls?.effect?.active);
+    const showAnnotations = Boolean(props.mapControls?.annotation?.active);
+    const showChartsPanel = chartsEnabled && Boolean(props.mapControls?.chart?.active);
+    const hasPinnedCharts =
+      !isExport && chartsEnabled && (props.charts || []).some(chart => chart.pinned !== false);
+    const showCharts = showChartsPanel || hasPinnedCharts;
+    const rightPanelVisible = showEffects || showAnnotations || showCharts;
     return (
-      <StyledMapControlOverlay top={props.top} rightPanelVisible={showEffects}>
+      <StyledMapControlOverlay top={props.top} rightPanelVisible={rightPanelVisible}>
         <StyledMapControlPanel>
-          {<BannerMapPanel {...props} />}
           {!props.isExport && props.currentSample ? <SampleMapPanel {...props} /> : null}
           <MapControl {...props} top={0} actionComponents={actionComponents} />
         </StyledMapControlPanel>
         <StyledMapControlContextPanel>
+          {showAnnotations ? <AnnotationManager /> : null}
+          {showCharts ? <ChartManager panelActive={showChartsPanel} isExport={isExport} /> : null}
           {showEffects ? <EffectManager /> : null}
         </StyledMapControlContextPanel>
       </StyledMapControlOverlay>

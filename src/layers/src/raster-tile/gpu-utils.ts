@@ -5,11 +5,17 @@
  * Functions and constants for handling webgl/luma.gl/deck.gl entities
  */
 
-import {parse, fetchFile, load, FetchError} from '@loaders.gl/core';
+import {parse, fetchFile, load, FetchError, Loader} from '@loaders.gl/core';
 import {ImageLoader} from '@loaders.gl/images';
 import {NPYLoader} from '@loaders.gl/textures';
-import GL from '@luma.gl/constants';
-import {Texture2DProps} from '@luma.gl/webgl';
+// @ts-ignore GL resolution depends on moduleResolution setting
+import {GL} from '@luma.gl/constants';
+
+/**
+ * Loose texture data descriptor passed around before actual luma.gl Texture creation.
+ * Not the same as luma.gl's strict TextureProps (which requires width/height).
+ */
+type Texture2DProps = Record<string, any>;
 
 import {sleep} from '@kepler.gl/common-utils';
 import {getLoaderOptions} from '@kepler.gl/constants';
@@ -33,6 +39,7 @@ const {
   modifiedSoilAdjustedVegetationIndex,
   colormap: colormapModule,
   filter,
+  rawBandThreshold,
   saturation,
   reorderBands,
   rgbaImage
@@ -296,10 +303,13 @@ export async function loadNpyArray(
       for (let attempt = 0; attempt < numAttempts; attempt++) {
         try {
           const {npy: npyOptions} = getLoaderOptions();
-          const response: NPYLoaderResponse = await load(request.url, NPYLoader, {
+
+          const response = (await load(request.url, NPYLoader as Loader<NPYLoaderResponse>, {
             npy: npyOptions,
-            fetch: options?.fetch
-          });
+            // Without the signal the browser keeps downloading a tile deck.gl has
+            // already abandoned, and it queues ahead of the tiles still in view.
+            fetch: options?.fetch ?? {signal: request.options?.signal}
+          })) as NPYLoaderResponse;
 
           if (!response || !response.data || request.options.signal?.aborted) {
             return null;
@@ -440,10 +450,12 @@ export function getModules({
     bandCombination,
     filterEnabled,
     filterRange,
+    valueThreshold,
     dataType,
     minCategoricalBandValue,
     maxCategoricalBandValue,
-    hasCategoricalColorMap
+    hasCategoricalColorMap,
+    useBandStatistics
   } = props;
 
   if (Array.isArray(images.imageBands) && images.imageBands.length > 0) {
@@ -462,14 +474,46 @@ export function getModules({
     moduleProps.ordering = renderBandIndexes;
   }
 
+  if (
+    bandCombination === 'single' &&
+    images.imageBands?.length &&
+    typeof valueThreshold === 'number' &&
+    Number.isFinite(Math.fround(valueThreshold))
+  ) {
+    // The sampler compares the selected channel before any stretch or contrast.
+    modules.push(rawBandThreshold);
+    moduleProps.rawBandMaximum = valueThreshold;
+    moduleProps.rawBandChannel = renderBandIndexes?.[0] ?? 0;
+  }
+
   const globalRange = maxPixelValue - minPixelValue;
+  const continuousStretch =
+    useBandStatistics && bandCombination === 'single' && !hasCategoricalColorMap;
   // Fix rescaling if we are sure that dataset is categorical
   if (hasCategoricalColorMap) {
     modules.push(linearRescale);
     moduleProps.linearRescaleScaler = 1 / maxPixelValue;
     moduleProps.linearRescaleOffset = 0;
   } else if (isRescalingAllowed(bandCombination)) {
-    if (!nonLinearRescaling) {
+    if (continuousStretch) {
+      const [min, max] = nonLinearRescaling ? [0, 1] : linearRescalingFactor;
+      const localRange = max - min;
+      // A power-of-two reduction keeps wide spans and their reciprocals in Float32's normal range.
+      const inputScale = globalRange > 2 ** 126 ? 1 / 16 : 1;
+      const inputMin = Math.fround(minPixelValue * inputScale);
+      // Match the shader's subtraction so rounding doesn't turn an endpoint into an outlier.
+      const span = Math.fround(Math.fround(maxPixelValue * inputScale) - inputMin);
+      const scaler = Math.fround(1 / (localRange * span));
+      const hasRange = Number.isFinite(scaler) && scaler > 0;
+      modules.push(linearRescale);
+      // Subtract the band minimum before scaling to preserve narrow Float32 ranges.
+      moduleProps.linearRescaleInputScale = inputScale;
+      moduleProps.linearRescaleInputMin = hasRange ? inputMin : 0;
+      moduleProps.linearRescaleScaler = hasRange ? scaler : 0;
+      moduleProps.linearRescaleOffset = hasRange ? -min / localRange : 0.5;
+      // Gamma needs clamped inputs. Linear filtering needs the full rescaled range.
+      moduleProps.linearRescaleClamp = nonLinearRescaling;
+    } else if (!nonLinearRescaling) {
       const [min, max] = linearRescalingFactor;
       const localRange = max - min;
 
@@ -479,15 +523,20 @@ export function getModules({
       // Divide by local range * global range
       moduleProps.linearRescaleScaler = 1 / (localRange * globalRange);
 
-      // Subtract off the local min
-      moduleProps.linearRescaleOffset = -min;
+      // The shader adds the offset after scaling, so normalize the selected
+      // pixel minimum by the same interval width as the pixel values.
+      const offset = -(minPixelValue + min * globalRange) * moduleProps.linearRescaleScaler;
+      // Preserve the existing shader fallback for missing or degenerate ranges.
+      moduleProps.linearRescaleOffset = Number.isFinite(offset) ? offset : -min;
 
       // Clamp to [0, 1] done automatically?
     } else {
       modules.push(linearRescale);
       moduleProps.linearRescaleScaler = 1 / maxPixelValue;
       moduleProps.linearRescaleOffset = 0;
+    }
 
+    if (nonLinearRescaling) {
       modules.push(gammaContrast);
       moduleProps.gammaContrastValue = gammaContrastFactor;
 
@@ -528,8 +577,11 @@ export function getModules({
   // Apply colormap
   if (isColormapAllowed(bandCombination) && images.imageColormap) {
     modules.push(colormapModule);
-    moduleProps.minCategoricalBandValue = minCategoricalBandValue;
-    moduleProps.maxCategoricalBandValue = maxCategoricalBandValue;
+    // Linear and nonlinear single-band stretches already produce 0..1 values.
+    moduleProps.colormapInputNormalized = bandCombination === 'single';
+    // Statistics describe a continuous domain, not an implicit categorical map.
+    moduleProps.minCategoricalBandValue = continuousStretch ? undefined : minCategoricalBandValue;
+    moduleProps.maxCategoricalBandValue = continuousStretch ? undefined : maxCategoricalBandValue;
     moduleProps.dataTypeMaxValue = dtypeMaxValue[dataType];
     moduleProps.maxPixelValue = maxPixelValue;
   }

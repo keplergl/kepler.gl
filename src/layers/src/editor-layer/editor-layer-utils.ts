@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {PickInfo} from '@deck.gl/core/lib/deck';
-import {Editor, Feature, FeatureSelectionContext} from '@kepler.gl/types';
-import {EDITOR_LAYER_ID, EDITOR_MODES} from '@kepler.gl/constants';
+import {Editor, Feature, FeatureSelectionContext, PickInfo} from '@kepler.gl/types';
+import {EDITOR_DRAW_MODES, EDITOR_LAYER_ID, EDITOR_MODES} from '@kepler.gl/constants';
+import {isFilterFeature} from './feature-styles';
 
 /**
  * Returns true if drawing is active.
@@ -12,9 +12,7 @@ import {EDITOR_LAYER_ID, EDITOR_MODES} from '@kepler.gl/constants';
  * @returs Returns true if drawing is active.
  */
 export function isDrawingActive(editorMenuActive: boolean, mode: string): boolean {
-  return (
-    editorMenuActive && (mode === EDITOR_MODES.DRAW_POLYGON || mode === EDITOR_MODES.DRAW_RECTANGLE)
-  );
+  return editorMenuActive && EDITOR_DRAW_MODES.includes(mode);
 }
 
 /**
@@ -31,7 +29,7 @@ export function isDrawingActive(editorMenuActive: boolean, mode: string): boolea
  */
 // eslint-disable-next-line complexity
 export function onClick(
-  info: PickInfo<any>,
+  info: PickInfo,
   event: any,
   {
     editorMenuActive,
@@ -51,17 +49,20 @@ export function onClick(
   }
 ): boolean {
   const drawingActive = isDrawingActive(editorMenuActive, editor.mode);
+  const rightClick = Boolean(event?.rightButton || event?.srcEvent?.button === 2);
 
   if (info?.layer?.id === EDITOR_LAYER_ID && info?.object) {
-    const objectType = info.object.geometry?.type;
+    const isEditHandle = Boolean(
+      info.object.properties?.editHandleType || info.object.properties?.guideType
+    );
 
     if (drawingActive) {
       if (editor.selectedFeature) {
         setSelectedFeature(null);
       }
-    } else if (objectType?.endsWith('Polygon') || objectType?.endsWith('Point')) {
+    } else {
       let clickContext;
-      if (event.rightButton && Array.isArray(event.srcEvent?.point)) {
+      if (rightClick && Array.isArray(event.srcEvent?.point)) {
         const {point} = event.srcEvent;
         clickContext = {
           mapIndex,
@@ -73,10 +74,10 @@ export function onClick(
         };
       }
 
-      if (objectType?.endsWith('Polygon')) {
+      if (!isEditHandle && info.object.geometry) {
         setSelectedFeature(info.object, clickContext);
       } else {
-        // don't select points
+        // Keep the current feature selected when clicking an edit handle
         setSelectedFeature(editor.selectedFeature, clickContext);
       }
     }
@@ -87,7 +88,7 @@ export function onClick(
     onLayerClick(null, event);
   } else {
     if (editor.selectedFeature) {
-      if (event.rightButton) {
+      if (rightClick) {
         return true;
       }
 
@@ -110,7 +111,7 @@ export function onClick(
  * @returns Returns true is hover is handled.
  */
 export function onHover(
-  info: PickInfo<any>,
+  info: PickInfo,
   {hoverInfo, editor, editorMenuActive}: {editorMenuActive: boolean; editor: Editor; hoverInfo}
 ): boolean {
   if (isDrawingActive(editorMenuActive, editor.mode)) {
@@ -140,13 +141,14 @@ const MIN_DISTANCE_TO_BOTTOM_EDGE = 100;
  */
 // eslint-disable-next-line complexity
 export function getTooltip(
-  // TODO PickInfo type in deck typings doesn't include viewport and pixel
-  info: PickInfo<any> & {viewport: any; pixel: any[]},
+  // TODO PickingInfo type in deck typings doesn't include viewport and pixel
+  info: PickInfo & {viewport: {width?: number; height?: number}; pixel: number[]},
   {editor, theme, editorMenuActive}: {editorMenuActive: boolean; editor: Editor; theme: any}
 ): object | null {
   const {object, layer, viewport = {}, pixel = []} = info;
-  const closeToLeftEdge = viewport?.width - pixel[0] < MIN_DISTANCE_TO_LEFT_EDGE;
-  const closeToBottomEdge = viewport?.height - pixel[1] < MIN_DISTANCE_TO_BOTTOM_EDGE;
+  const closeToLeftEdge = (viewport?.width ?? 0) - (pixel?.[0] ?? 0) < MIN_DISTANCE_TO_LEFT_EDGE;
+  const closeToBottomEdge =
+    (viewport?.height ?? 0) - (pixel?.[1] ?? 0) < MIN_DISTANCE_TO_BOTTOM_EDGE;
 
   // don't show the tooltip when the menu is visible
   if (editor.selectionContext?.rightClick) {
@@ -155,11 +157,27 @@ export function getTooltip(
 
   if (isDrawingActive(editorMenuActive, editor.mode)) {
     // TODO save interaction state in editor object
-    if (layer?.state?.mode?._clickSequence?.length) {
+    if (
+      (layer?.state as {mode?: {_clickSequence?: unknown[]}} | undefined)?.mode?._clickSequence
+        ?.length
+    ) {
       return null;
     }
 
-    return getTooltipObject('Click to start new feature', theme, {
+    const tooltipText =
+      editor.mode === EDITOR_MODES.DRAW_RECTANGLE
+        ? 'Click or drag to draw rectangle'
+        : editor.mode === EDITOR_MODES.DRAW_CIRCLE
+        ? 'Click or drag to draw circle'
+        : editor.mode === EDITOR_MODES.DRAW_LASSO
+        ? 'Drag to draw a lasso'
+        : editor.mode === EDITOR_MODES.DRAW_POINT
+        ? 'Click to add a point'
+        : editor.mode === EDITOR_MODES.DRAW_LINESTRING
+        ? 'Click to start a line. Double-click to finish'
+        : 'Click to start new feature';
+
+    return getTooltipObject(tooltipText, theme, {
       leftOfCursor: closeToLeftEdge,
       aboveCursor: closeToBottomEdge
     });
@@ -170,7 +188,10 @@ export function getTooltip(
 
     if (selectedFeature) {
       if (!object || (object.id && object.id === selectedFeature.id)) {
-        return getTooltipObject('Right click to view options\nDrag to move the feature', theme, {
+        const tooltipText = isFilterFeature(selectedFeature)
+          ? 'Filter region\nRight click to view options\nDrag to move the feature'
+          : 'Right click to view options\nDrag to move the feature';
+        return getTooltipObject(tooltipText, theme, {
           leftOfCursor: closeToLeftEdge,
           aboveCursor: closeToBottomEdge
         });
@@ -178,10 +199,17 @@ export function getTooltip(
     }
 
     if (object?.properties?.editHandleType === 'intermediate') {
-      return getTooltipObject('Click to insert a point', theme, {
-        leftOfCursor: closeToLeftEdge,
-        aboveCursor: closeToBottomEdge
-      });
+      const isLine =
+        selectedFeature?.geometry?.type === 'LineString' ||
+        selectedFeature?.geometry?.type === 'MultiLineString';
+      return getTooltipObject(
+        isLine ? 'Drag to move the line\nClick to insert a point' : 'Click to insert a point',
+        theme,
+        {
+          leftOfCursor: closeToLeftEdge,
+          aboveCursor: closeToBottomEdge
+        }
+      );
     }
 
     if (object?.geometry?.type === 'Point' || object?.properties?.guideType === 'tentative') {
@@ -191,10 +219,16 @@ export function getTooltip(
       });
     }
 
-    return getTooltipObject('Click to select the feature\nRight click to view options', theme, {
-      leftOfCursor: closeToLeftEdge,
-      aboveCursor: closeToBottomEdge
-    });
+    return getTooltipObject(
+      isFilterFeature(object)
+        ? 'Click to select the filter\nRight click to view options'
+        : 'Click to select the feature\nRight click to view options',
+      theme,
+      {
+        leftOfCursor: closeToLeftEdge,
+        aboveCursor: closeToBottomEdge
+      }
+    );
   }
 
   return null;

@@ -2,9 +2,9 @@
 // Copyright contributors to the kepler.gl project
 
 import test from 'tape';
-import cloneDeep from 'lodash/cloneDeep';
-import Task, {withTask, drainTasksForTesting, succeedTaskInTest} from 'react-palm/tasks';
-import CloneDeep from 'lodash/cloneDeep';
+import cloneDeep from 'es-toolkit/compat/cloneDeep';
+import Task, {withTask, drainTasksForTesting, succeedTaskInTest} from '@kepler.gl/tasks';
+import CloneDeep from 'es-toolkit/compat/cloneDeep';
 
 import keplerGlReducer, {
   mergeFilters,
@@ -26,10 +26,124 @@ import keplerGlReducer, {
 import {SYNC_TIMELINE_MODES} from '@kepler.gl/constants';
 
 import SchemaManager, {CURRENT_VERSION, visStateSchema} from '@kepler.gl/schemas';
-import {processKeplerglJSON} from '@kepler.gl/processors';
-import {updateVisData, receiveMapConfig, addDataToMap, registerEntry} from '@kepler.gl/actions';
+import {processCsvData, processKeplerglJSON} from '@kepler.gl/processors';
+import {
+  updateVisData,
+  receiveMapConfig,
+  addDataToMap,
+  registerEntry,
+  setCameraBookmarks,
+  setCameraTour,
+  setLayerAnimationTimeConfig,
+  VisStateActions
+} from '@kepler.gl/actions';
 
-import {createDataContainer, findById} from '@kepler.gl/utils';
+import {
+  createDataContainer,
+  findById,
+  getApplicationConfig,
+  initApplicationConfig
+} from '@kepler.gl/utils';
+import {KeplerTable} from '@kepler.gl/table';
+import {createNewDataEntryMock} from 'test/helpers/table-utils';
+
+test('#visState camera bookmarks -> replace, merge, validate and reset', t => {
+  const camera = {longitude: 10, latitude: 20, zoom: 6, bearing: 30, pitch: 45};
+  const first = {id: 'first', name: 'First', camera};
+  const second = {id: 'second', name: 'Second', camera};
+  const base = visStateReducer(undefined, setCameraBookmarks([first]));
+  camera.zoom = 99;
+  t.equal(base.cameraBookmarks[0].camera.zoom, 6, 'owns the captured snapshot');
+  const incoming = {
+    visState: {cameraBookmarks: [{...first, name: 'Changed'}, second, second, null]}
+  };
+  const merged = visStateReducer(base, receiveMapConfig(incoming, {keepExistingConfig: true}));
+  t.deepEqual(
+    merged.cameraBookmarks.map(item => item.name),
+    ['First', 'Second'],
+    'keeps existing IDs, appends unique new IDs'
+  );
+  const preserved = visStateReducer(
+    merged,
+    receiveMapConfig({visState: {}}, {keepExistingConfig: true})
+  );
+  t.deepEqual(
+    preserved.cameraBookmarks,
+    merged.cameraBookmarks,
+    'missing additive content preserves bookmarks'
+  );
+  const replaced = visStateReducer(base, receiveMapConfig({visState: {cameraBookmarks: [second]}}));
+  t.deepEqual(replaced.cameraBookmarks, [second], 'normal load replaces bookmarks');
+  const reset = visStateReducer(base, receiveMapConfig({visState: {}}));
+  t.deepEqual(reset.cameraBookmarks, [], 'normal legacy load clears previous bookmarks');
+  const seeded = {...base, initialState: {cameraBookmarks: [first]}};
+  t.deepEqual(
+    visStateReducer(seeded, receiveMapConfig({visState: {cameraBookmarks: [second]}}))
+      .cameraBookmarks,
+    [second],
+    'normal load replaces host-provided initial bookmarks'
+  );
+  t.deepEqual(
+    visStateReducer(seeded, receiveMapConfig({visState: {}})).cameraBookmarks,
+    [],
+    'normal legacy load clears host-provided initial bookmarks'
+  );
+  t.deepEqual(
+    visStateReducer(base, setCameraBookmarks([])).cameraBookmarks,
+    [],
+    'supports deleting every bookmark'
+  );
+  t.end();
+});
+
+test('#visState camera tour -> owned snapshots and single-tour config semantics', t => {
+  const camera = {longitude: 10, latitude: 20, zoom: 6, bearing: 30, pitch: 45};
+  const bookmark = {id: 'first', name: 'First', camera};
+  const stop = {...bookmark, holdDurationMs: 2000, travelDurationMs: 3000};
+  const tour = {stops: [stop]};
+  const base = visStateReducer(undefined, setCameraTour(tour));
+  camera.zoom = 12;
+  t.equal(base.cameraTour.stops[0].camera.zoom, 6, 'copies the snapshot when authoring');
+  const changed = visStateReducer(base, setCameraBookmarks([bookmark]));
+  const deleted = visStateReducer(changed, setCameraBookmarks([]));
+  t.equal(
+    deleted.cameraTour.stops[0].camera.zoom,
+    6,
+    'bookmark changes and deletion leave the tour alone'
+  );
+  const incoming = {visState: {cameraTour: {stops: [{...stop, id: 'new'}]}}};
+  const kept = visStateReducer(base, receiveMapConfig(incoming, {keepExistingConfig: true}));
+  t.deepEqual(kept.cameraTour, base.cameraTour, 'additive import retains an existing tour');
+  const empty = visStateReducer(base, setCameraTour(null));
+  t.equal(empty.cameraTour, null, 'supports removing the tour');
+  t.deepEqual(
+    visStateReducer(empty, receiveMapConfig(incoming, {keepExistingConfig: true})).cameraTour,
+    incoming.visState.cameraTour,
+    'imports when no tour exists'
+  );
+  t.deepEqual(
+    visStateReducer(base, receiveMapConfig(incoming)).cameraTour,
+    incoming.visState.cameraTour,
+    'normal load replaces'
+  );
+  t.equal(
+    visStateReducer(base, receiveMapConfig({visState: {}})).cameraTour,
+    null,
+    'normal legacy load clears'
+  );
+  const seeded = {...base, initialState: {cameraTour: base.cameraTour}};
+  t.deepEqual(
+    visStateReducer(seeded, receiveMapConfig(incoming)).cameraTour,
+    incoming.visState.cameraTour,
+    'normal load replaces a host-provided initial tour'
+  );
+  t.equal(
+    visStateReducer(seeded, receiveMapConfig({visState: {}})).cameraTour,
+    null,
+    'normal legacy load clears a host-provided initial tour'
+  );
+  t.end();
+});
 
 // fixtures
 import {
@@ -79,6 +193,7 @@ import {
   StateWFilesFiltersLayerColor,
   StateWSyncedTimeFilter,
   StateWSplitMaps,
+  StateWTripGeojson,
   testCsvDataId,
   testGeoJsonDataId,
   StateWFiles,
@@ -105,7 +220,6 @@ import {
   mergedTripFilter,
   mergedRateFilter
 } from 'test/fixtures/geojson';
-import {mockStateWithPolygonFilter} from 'test/fixtures/points-with-polygon-filter-map';
 import {mockStateWithSyncedFilterAndTripLayer} from 'test/fixtures/synced-filter-with-trip-layer';
 
 test('VisStateMerger.v0 -> mergeFilters -> toEmptyState', t => {
@@ -173,6 +287,79 @@ test('VisStateMerger.v1 -> mergeFilters -> toEmptyState', t => {
 
   // test parsed filters
   cmpFilters(t, expectedMergedFilterV1, stateWData.filters);
+  t.end();
+});
+
+test('VisStateMerger -> preserves boolean selections with a registered custom table', async t => {
+  class ObservedBooleanTable extends KeplerTable {
+    getColumnFilterDomain(field) {
+      return field.type === 'boolean'
+        ? {domain: [...new Set(this.allIndexes.map(index => field.valueAccessor({index})))]}
+        : super.getColumnFilterDomain(field);
+    }
+  }
+
+  const previousTable = getApplicationConfig().table;
+  const dataId = 'boolean-restore';
+  const booleanFields = [{name: 'active', type: 'boolean', analyzerType: 'BOOLEAN'}];
+  const loadState = async values => ({
+    ...visStateReducer(undefined, {type: '@@INIT'}),
+    datasets: await createNewDataEntryMock({
+      info: {id: dataId},
+      data: {fields: booleanFields, rows: values.map(value => [value])}
+    })
+  });
+
+  initApplicationConfig({table: ObservedBooleanTable});
+  try {
+    for (const selected of [false, true]) {
+      let source = await loadState([false, true]);
+      t.ok(source.datasets[dataId] instanceof ObservedBooleanTable, 'uses the registered table');
+      source = visStateReducer(source, VisStateActions.addFilter(dataId));
+      source = visStateReducer(source, VisStateActions.setFilter(0, 'name', 'active'));
+      t.equal(source.filters[0].value, true, 'new boolean filters still default to true');
+      source = visStateReducer(source, VisStateActions.setFilter(0, 'value', selected));
+
+      const saved = JSON.parse(JSON.stringify(visStateSchema.v1.save(source)));
+      t.equal(saved.visState.filters[0].value, selected, 'serializes the explicit selection');
+      const parsed = visStateSchema.v1.load(saved.visState);
+      const target = await loadState([!selected, !selected]);
+      t.deepEqual(
+        target.datasets[dataId].getColumnFilterProps('active').domain,
+        [!selected],
+        'the custom table reports only the observed boolean'
+      );
+      let restored = visStateReducer(target, receiveMapConfig(parsed, {keepExistingConfig: true}));
+      t.equal(restored.filters[0].value, selected, 'restores a selection absent from the domain');
+      t.deepEqual(restored.datasets[dataId].filteredIndex, [], 'does not select opposite rows');
+
+      for (const values of [[], [!selected], [selected], [false, true]]) {
+        restored = visStateReducer(
+          restored,
+          VisStateActions.updateDataset(dataId, {
+            fields: booleanFields,
+            rows: values.map(value => [value])
+          })
+        );
+        t.ok(
+          restored.datasets[dataId] instanceof ObservedBooleanTable,
+          'updates preserve the registered table class'
+        );
+        t.equal(restored.filters[0].value, selected, 'domain changes preserve the selection');
+        t.deepEqual(
+          restored.datasets[dataId].filteredIndex,
+          values.flatMap((value, index) => (value === selected ? [index] : [])),
+          'updated rows are filtered by the original selection'
+        );
+        const roundTrip = visStateSchema.v1.load(
+          JSON.parse(JSON.stringify(visStateSchema.v1.save(restored).visState))
+        );
+        t.equal(roundTrip.visState.filters[0].value, selected, 'updated selection round-trips');
+      }
+    }
+  } finally {
+    initApplicationConfig({table: previousTable});
+  }
   t.end();
 });
 
@@ -251,6 +438,48 @@ test('VisStateMerger.v1 -> mergeFilters -> toWorkingState', t => {
   t.deepEqual(stateWData.filterToBeMerged, [], 'should clear up filterToBeMerged');
 
   // should filter data
+  t.end();
+});
+
+test('VisStateMerger -> mergeFilters -> time histogram counts the rows other filters keep', async t => {
+  const data = processCsvData(
+    [
+      'time,speed',
+      '2020-01-01 00:00:00,1',
+      '2020-01-02 00:00:00,2',
+      '2020-01-03 00:00:00,3',
+      '2020-01-04 00:00:00,40',
+      '2020-01-05 00:00:00,50'
+    ].join('\n')
+  );
+  const loadDataset = async () => {
+    const dataset = new KeplerTable({info: {id: 'a'}, color: [0, 0, 0]});
+    await dataset.importData({data: cloneDeep(data)});
+    return {...InitialState.visState, datasets: {a: dataset}};
+  };
+  const plottedCount = ({filters}) => {
+    const {timeBins} = filters.find(filter => filter.name[0] === 'time');
+    return Object.values(timeBins.a)[0].reduce((sum, bin) => sum + bin.count, 0);
+  };
+
+  let state = await loadDataset();
+  for (const action of [
+    VisStateActions.addFilter('a'),
+    VisStateActions.setFilter(0, 'name', 'time'),
+    VisStateActions.addFilter('a'),
+    VisStateActions.setFilter(1, 'name', 'speed'),
+    VisStateActions.setFilter(1, 'value', [1, 3])
+  ]) {
+    state = visStateReducer(state, action);
+  }
+  t.equal(plottedCount(state), 3, 'the speed filter leaves three rows in the histogram');
+
+  const {filters} = visStateSchema[CURRENT_VERSION].save(state).visState;
+  for (const saved of [filters, [...filters].reverse()]) {
+    const loaded = mergeFilters(await loadDataset(), saved);
+    t.equal(loaded.filters.length, 2, 'both filters load');
+    t.equal(plottedCount(loaded), 3, 'the loaded histogram matches the saved map');
+  }
   t.end();
 });
 
@@ -539,6 +768,22 @@ test('VisStateMerger.v1.split -> mergeLayers -> toEmptyState', t => {
         mergedState.interactionToBeMerged,
         {tooltip: parsedConfig.visState.interactionConfig.tooltip},
         'Should save interactionConfig to interactionToBeMerged'
+      );
+    } else if (key === 'interactionConfig') {
+      t.deepEqual(
+        mergedState.interactionConfig,
+        {
+          ...oldVisState.interactionConfig,
+          brush: {
+            ...oldVisState.interactionConfig.brush,
+            enabled: false,
+            config: {
+              ...oldVisState.interactionConfig.brush.config,
+              size: 0.5
+            }
+          }
+        },
+        'Should merge brush from saved map into interactionConfig'
       );
     } else {
       t.deepEqual(mergedState[key], oldVisState[key], `Should keep ${key} the same`);
@@ -853,13 +1098,14 @@ test('VisStateMerger.v0 -> mergeInteractions -> toWorkingState', t => {
       ...defaultInteractionConfig.tooltip,
       enabled: true,
       config: {
+        timezone: null,
         compareMode: false,
         compareType: 'absolute',
         fieldsToShow: {
           [testCsvDataId]: [
             {
               name: 'gps_data.utc_timestamp',
-              format: null
+              format: 'L LTS'
             },
             {
               name: 'gps_data.types',
@@ -867,7 +1113,7 @@ test('VisStateMerger.v0 -> mergeInteractions -> toWorkingState', t => {
             },
             {
               name: 'epoch',
-              format: null
+              format: 'L LTS'
             },
             {
               name: 'has_result',
@@ -994,6 +1240,7 @@ test('VisStateMerger.v1 -> mergeInteractions -> toEmptyState', t => {
             ...defaultInteractionConfig.tooltip,
             enabled: false,
             config: {
+              timezone: null,
               fieldsToShow: {},
               compareMode: false,
               compareType: 'absolute'
@@ -1024,6 +1271,156 @@ test('VisStateMerger.v1 -> mergeInteractions -> toEmptyState', t => {
   // test parsed interactions
   t.deepEqual(stateWData.interactionConfig, MergedInteractionV1, 'should merge interactionConfig');
   t.deepEqual(stateWData.interactionToBeMerged, {}, 'should clear interaction');
+
+  t.end();
+});
+
+test('VisStateMerger -> mergeInteractions -> tooltip timezone', t => {
+  const initialVisState = cloneDeep(InitialState.visState);
+  const tooltip = initialVisState.interactionConfig.tooltip;
+  const oldVisState = {
+    ...initialVisState,
+    interactionConfig: {
+      ...initialVisState.interactionConfig,
+      tooltip: {
+        ...tooltip,
+        config: {
+          ...tooltip.config,
+          timezone: 'America/New_York'
+        }
+      }
+    }
+  };
+
+  const mergedWithTimezone = mergeInteractions(oldVisState, {
+    tooltip: {
+      enabled: true,
+      fieldsToShow: {},
+      timezone: 'America/Guayaquil',
+      compareMode: false,
+      compareType: 'absolute'
+    }
+  });
+  t.equal(
+    mergedWithTimezone.interactionConfig.tooltip.config.timezone,
+    'America/Guayaquil',
+    'should hydrate a saved tooltip timezone'
+  );
+
+  const mergedWithoutTimezone = mergeInteractions(oldVisState, {
+    tooltip: {
+      enabled: true,
+      fieldsToShow: {},
+      compareMode: false,
+      compareType: 'absolute'
+    }
+  });
+  t.equal(
+    mergedWithoutTimezone.interactionConfig.tooltip.config.timezone,
+    'America/New_York',
+    'should preserve the current tooltip timezone when an older config omits it'
+  );
+
+  t.end();
+});
+
+test('VisStateMerger -> mergeInteractions -> tooltip compare mode', t => {
+  const initialVisState = cloneDeep(InitialState.visState);
+
+  const mergedWithCompare = mergeInteractions(initialVisState, {
+    tooltip: {
+      enabled: true,
+      fieldsToShow: {},
+      compareMode: true,
+      compareType: 'relative'
+    }
+  });
+  t.equal(
+    mergedWithCompare.interactionConfig.tooltip.config.compareMode,
+    true,
+    'should hydrate a saved tooltip compareMode'
+  );
+  t.equal(
+    mergedWithCompare.interactionConfig.tooltip.config.compareType,
+    'relative',
+    'should hydrate a saved tooltip compareType'
+  );
+
+  const mergedWithoutCompare = mergeInteractions(mergedWithCompare, {
+    tooltip: {
+      enabled: true,
+      fieldsToShow: {}
+    }
+  });
+  t.equal(
+    mergedWithoutCompare.interactionConfig.tooltip.config.compareMode,
+    true,
+    'should preserve the current compareMode when a config omits it'
+  );
+  t.equal(
+    mergedWithoutCompare.interactionConfig.tooltip.config.compareType,
+    'relative',
+    'should preserve the current compareType when a config omits it'
+  );
+
+  const mergedWithInvalidType = mergeInteractions(initialVisState, {
+    tooltip: {
+      enabled: true,
+      fieldsToShow: {},
+      compareMode: true,
+      compareType: 'unknown'
+    }
+  });
+  t.equal(
+    mergedWithInvalidType.interactionConfig.tooltip.config.compareType,
+    'absolute',
+    'should ignore an unknown compareType'
+  );
+
+  t.end();
+});
+
+test('VisStateMerger -> tooltip compare mode survives save and load', t => {
+  const initialVisState = cloneDeep(InitialState.visState);
+  const tooltip = initialVisState.interactionConfig.tooltip;
+  const savedState = {
+    ...initialVisState,
+    interactionConfig: {
+      ...initialVisState.interactionConfig,
+      tooltip: {
+        ...tooltip,
+        config: {...tooltip.config, compareMode: true, compareType: 'relative'}
+      }
+    }
+  };
+
+  const saved = SchemaManager.getConfigToSave({
+    visState: savedState,
+    mapState: InitialState.mapState,
+    mapStyle: InitialState.mapStyle,
+    uiState: InitialState.uiState
+  });
+  t.equal(
+    saved.config.visState.interactionConfig.tooltip.compareMode,
+    true,
+    'saved config should write compareMode'
+  );
+
+  const parsed = SchemaManager.parseSavedConfig(saved);
+  const merged = mergeInteractions(
+    cloneDeep(InitialState.visState),
+    parsed.visState.interactionConfig
+  );
+  t.equal(
+    merged.interactionConfig.tooltip.config.compareMode,
+    true,
+    'loaded map should keep compareMode'
+  );
+  t.equal(
+    merged.interactionConfig.tooltip.config.compareType,
+    'relative',
+    'loaded map should keep compareType'
+  );
 
   t.end();
 });
@@ -1078,13 +1475,14 @@ test('VisStateMerger.v1 -> mergeInteractions -> toWorkingState', t => {
             ...defaultInteractionConfig.tooltip,
             enabled: false,
             config: {
+              timezone: null,
               compareMode: false,
               compareType: 'absolute',
               fieldsToShow: {
                 [testCsvDataId]: [
                   {
                     name: 'gps_data.utc_timestamp',
-                    format: null
+                    format: 'L LTS'
                   },
                   {
                     name: 'gps_data.types',
@@ -1092,7 +1490,7 @@ test('VisStateMerger.v1 -> mergeInteractions -> toWorkingState', t => {
                   },
                   {
                     name: 'epoch',
-                    format: null
+                    format: 'L LTS'
                   },
                   {
                     name: 'has_result',
@@ -1162,13 +1560,14 @@ test('VisStateMerger.v1 -> mergeInteractions -> toWorkingState', t => {
       ...defaultInteractionConfig.tooltip,
       enabled: false,
       config: {
+        timezone: null,
         compareMode: false,
         compareType: 'absolute',
         fieldsToShow: {
           [testCsvDataId]: [
             {
               name: 'gps_data.utc_timestamp',
-              format: null
+              format: 'L LTS'
             },
             {
               name: 'gps_data.types',
@@ -1176,7 +1575,7 @@ test('VisStateMerger.v1 -> mergeInteractions -> toWorkingState', t => {
             },
             {
               name: 'epoch',
-              format: null
+              format: 'L LTS'
             },
             {
               name: 'has_result',
@@ -1304,6 +1703,7 @@ test('VisStateMerger.v1 -> mergeInteractions -> coordinate', t => {
       ...defaultInteractionConfig.tooltip,
       enabled: false,
       config: {
+        timezone: null,
         compareMode: false,
         compareType: 'absolute',
         fieldsToShow: {
@@ -1520,6 +1920,109 @@ test('VisStateMerger - mergeSplitMaps', t => {
     },
     'should create split maps panel, add current layer to splitMaps and merge split maps'
   );
+
+  const emptySM = [{layers: {}}, {layers: {}}];
+  const testState5 = {
+    layers: [],
+    splitMaps: [],
+    splitMapsToBeMerged: []
+  };
+  t.deepEqual(
+    mergeSplitMaps(testState5, emptySM),
+    {
+      ...testState5,
+      splitMaps: emptySM,
+      splitMapsToBeMerged: []
+    },
+    'should create split maps panel from split maps without layers'
+  );
+
+  const testState6 = {
+    layers: [{id: 'a', config: {isVisible: true}}],
+    splitMaps: [{layers: {a: true}}, {layers: {a: false}}],
+    splitMapsToBeMerged: []
+  };
+  t.deepEqual(
+    mergeSplitMaps(testState6, emptySM),
+    {
+      ...testState6,
+      splitMapsToBeMerged: []
+    },
+    'should not add panels when merging split maps without layers into a split map'
+  );
+
+  t.end();
+});
+
+test('VisStateMerger - mergeSplitMaps -> keep panels index-aligned', t => {
+  const layerA = {id: 'a', config: {isVisible: true}};
+  const layerB = {id: 'b', config: {isVisible: true}};
+
+  // saved from DUAL_MAP mode: every layer on the left panel, nothing on the right one
+  const dualMap = [{layers: {a: true}}, {layers: {}}];
+  const loading = mergeSplitMaps({layers: [], splitMaps: [], splitMapsToBeMerged: []}, dualMap);
+  t.deepEqual(
+    loading.splitMaps,
+    [{layers: {}}, {layers: {}}],
+    'should create both panels while layer a is not loaded, without a hole on the left'
+  );
+  t.deepEqual(loading.splitMapsToBeMerged, dualMap, 'should wait for layer a in the left panel');
+  t.deepEqual(
+    mergeSplitMaps(
+      {...loading, layers: [layerA], splitMapsToBeMerged: []},
+      loading.splitMapsToBeMerged
+    ).splitMaps,
+    dualMap,
+    'should show layer a only in the left panel once loaded'
+  );
+
+  t.deepEqual(
+    mergeSplitMaps(
+      {
+        layers: [],
+        splitMaps: [{layers: {}}, {layers: {}}],
+        splitMapsToBeMerged: [{layers: {p: true}}, {layers: {p: false}}]
+      },
+      [{layers: {q: true}}, {layers: {q: false}}]
+    ).splitMapsToBeMerged,
+    [{layers: {p: true, q: true}}, {layers: {p: false, q: false}}],
+    'should add layers waiting to be merged to the panel at the same index'
+  );
+
+  t.deepEqual(
+    mergeSplitMaps(
+      {layers: [layerA], splitMaps: [{layers: {}}, {layers: {}}], splitMapsToBeMerged: []},
+      [{layers: {a: true}}, {layers: {b: true}}]
+    ).splitMapsToBeMerged,
+    [{layers: {}}, {layers: {b: true}}],
+    'should keep layer b waiting in the right panel, without a hole on the left'
+  );
+
+  t.deepEqual(
+    mergeSplitMaps({layers: [layerA], splitMaps: [], splitMapsToBeMerged: []}, [
+      {layers: {}},
+      {layers: {}}
+    ]).splitMaps,
+    [{layers: {a: true}}, {layers: {a: true}}],
+    'should add current layers to panels created without layers'
+  );
+
+  t.deepEqual(
+    mergeSplitMaps({layers: [layerA, layerB], splitMaps: [], splitMapsToBeMerged: []}, [
+      {layers: {a: true, b: true}},
+      {layers: {b: true}}
+    ]).splitMaps,
+    [{layers: {a: true, b: true}}, {layers: {b: true}}],
+    'should not add a layer of the merged split maps to a panel that does not list it'
+  );
+
+  const config = [{layers: {a: true}}, {layers: {}}];
+  const configBefore = cloneDeep(config);
+  const merged = mergeSplitMaps({layers: [layerA], splitMaps: [], splitMapsToBeMerged: []}, config);
+  const mergedBefore = cloneDeep(merged);
+  mergeSplitMaps(merged, [{layers: {a: false}}, {layers: {a: true}}]);
+  t.deepEqual(merged, mergedBefore, 'should not change the split maps of the previous state');
+  t.deepEqual(config, configBefore, 'should not change the merged split maps');
 
   t.end();
 });
@@ -1746,12 +2249,31 @@ test('VisStateMerger.v1 -> mergeFilters -> multiFilters', t => {
 
   cmpDatasets(t, expectedDatasets, mergedState.datasets);
 
+  // Each time histogram counts only the rows that the date filter and the other time filter keep.
   const expectedFilters = [
-    mergedTimeFilter,
+    {
+      ...mergedTimeFilter,
+      timeBins: {
+        [testCsvDataId]: {
+          '1-hour': [
+            {count: 1, indexes: [8], x0: 1474588800000, x1: 1474592400000},
+            {count: 1, indexes: [10], x0: 1474606800000, x1: 1474610400000},
+            {count: 1, indexes: [9], x0: 1474610400000, x1: 1474614000000}
+          ]
+        }
+      }
+    },
     mergedRateFilter,
     mergedDateFilter,
     mergedTripFilter,
-    mergedEpochFilter
+    {
+      ...mergedEpochFilter,
+      timeBins: {
+        [testCsvDataId]: {
+          '15-minute': [{count: 2, indexes: [9, 10], x0: 1472707800000, x1: 1472708700000}]
+        }
+      }
+    }
   ];
 
   cmpFilters(t, expectedFilters, mergedState.filters);
@@ -1996,23 +2518,43 @@ test('VisStateMerger -> insertLayerAtRightOrder -> to empty config', t => {
 });
 
 test('VisStateMerger -> load polygon filter map', t => {
-  const oldState = mockStateWithPolygonFilter();
+  const parsedMap = processKeplerglJSON(polygonFilterMap);
+  const oldState = applyActions(coreReducer, cloneDeep(InitialState), [
+    {action: addDataToMap, payload: [parsedMap]}
+  ]);
 
   const oldFilter = oldState.visState.filters[0];
+  const filteredLayerId = oldFilter.layerId[0];
+  const oldLayerIdx = oldState.visState.layers.findIndex(l => l.id === filteredLayerId);
+  const oldLayer = oldState.visState.layers[oldLayerIdx];
+  const oldLayerDataCount = oldState.visState.layerData[oldLayerIdx]?.data?.length;
+
+  t.ok(oldFilter, 'Source map should have a polygon filter');
+  t.ok(oldLayerDataCount > 0, 'Source map should show polygon-filtered layer data');
 
   const appStateToSave = SchemaManager.save(oldState);
   const stateParsed = SchemaManager.load(appStateToSave);
   const initialState = cloneDeep(InitialState);
   const initialVisState = initialState.visState;
 
-  const visState = visStateReducer(
-    initialVisState,
-    updateVisData(stateParsed.datasets, {}, stateParsed.config)
-  );
+  const visState = applyActions(visStateReducer, initialVisState, [
+    {action: updateVisData, payload: [stateParsed.datasets, {}, stateParsed.config]}
+  ]);
 
   const newFilter = visState.filters[0];
+  const reloadedIdx = visState.layers.findIndex(l => l.id === oldLayer.id);
 
   t.deepEqual(newFilter, oldFilter, 'Should have loaded the polygon filter correctly');
+  t.equal(
+    visState.layerData[reloadedIdx].data.length,
+    oldLayerDataCount,
+    'Reloaded point layer should show polygon-filtered features without toggling the filter'
+  );
+  t.equal(
+    visState.datasets[oldLayer.config.dataId].filteredIndexByLayer[oldLayer.id].length,
+    oldLayerDataCount,
+    'Reloaded per-layer polygon index should match layer data'
+  );
   t.end();
 });
 
@@ -2065,6 +2607,35 @@ test('VisStateMerger -> load time filter/trip layer synced map', t => {
     visState.animationConfig.currentTime,
     oldState.visState.animationConfig.currentTime,
     'Should have set animationConfig value to filter value[0]'
+  );
+
+  t.end();
+});
+
+test('VisStateMerger -> load trip layer animation timezone and time format', t => {
+  const oldState = cloneDeep(StateWTripGeojson);
+  oldState.visState = visStateReducer(
+    oldState.visState,
+    setLayerAnimationTimeConfig({timezone: 'America/Guayaquil', timeFormat: 'L LTS'})
+  );
+
+  const appStateToSave = SchemaManager.save(oldState);
+  const stateParsed = SchemaManager.load(appStateToSave);
+  const initialVisState = cloneDeep(InitialState).visState;
+
+  const visState = applyActions(visStateReducer, initialVisState, [
+    {action: updateVisData, payload: [stateParsed.datasets, {}, stateParsed.config]}
+  ]);
+
+  t.equal(
+    visState.animationConfig.timezone,
+    'America/Guayaquil',
+    'Should load the saved animation timezone'
+  );
+  t.equal(
+    visState.animationConfig.timeFormat,
+    'L LTS',
+    'Should load the saved animation time format'
   );
 
   t.end();

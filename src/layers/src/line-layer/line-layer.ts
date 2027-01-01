@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
+import type {LayerAnimatableProp} from '@kepler.gl/types';
+
 import * as arrow from 'apache-arrow';
 
 import {BrushingExtension} from '@deck.gl/extensions';
+import {ArcLayer as DeckArcLayer} from '@deck.gl/layers';
 
 import {GeoArrowArcLayer} from '@kepler.gl/deckgl-arrow-layers';
 import {FilterArrowExtension} from '@kepler.gl/deckgl-layers';
@@ -16,22 +19,30 @@ import {
   ColorRange,
   Merge,
   RGBColor,
+  VisConfigBoolean,
   VisConfigColorRange,
   VisConfigColorSelect,
   VisConfigNumber,
   VisConfigRange,
+  VisConfigSelection,
   LayerColumn
 } from '@kepler.gl/types';
+import {createTargetArrowLayers} from '../arc-layer/target-arrow';
 import {default as KeplerTable} from '@kepler.gl/table';
 import {DataContainerInterface, maybeHexToGeo} from '@kepler.gl/utils';
 
 export type LineLayerVisConfigSettings = {
   opacity: VisConfigNumber;
+  sourceOpacity?: VisConfigNumber;
+  targetOpacity?: VisConfigNumber;
   thickness: VisConfigNumber;
   colorRange: VisConfigColorRange;
   sizeRange: VisConfigRange;
   targetColor: VisConfigColorSelect;
   elevationScale: VisConfigNumber;
+  targetArrowEnabled: VisConfigBoolean;
+  targetArrowShape: VisConfigSelection;
+  targetArrowSize: VisConfigNumber;
 };
 
 export type LineLayerColumnsConfig = {
@@ -57,10 +68,15 @@ export type LineLayerColumnsConfig = {
 export type LineLayerVisConfig = {
   colorRange: ColorRange;
   opacity: number;
+  sourceOpacity?: number;
+  targetOpacity?: number;
   sizeRange: [number, number];
   targetColor: RGBColor;
   thickness: number;
   elevationScale: number;
+  targetArrowEnabled: boolean;
+  targetArrowShape: string;
+  targetArrowSize: number;
 };
 
 export type LineLayerConfig = Merge<
@@ -156,7 +172,14 @@ export const linePosAccessor =
         return d => {
           const start = dc.valueAt(d.index, geoarrow0.fieldIdx);
           const end = dc.valueAt(d.index, geoarrow1.fieldIdx);
-          return [start.get(0), start.get(1), 0, end.get(2), end.get(3), 0];
+          return [
+            start?.get(0),
+            start?.get(1),
+            start?.get(2) ?? 0,
+            end?.get(0),
+            end?.get(1),
+            end?.get(2) ?? 0
+          ];
         };
       case COLUMN_MODE_NEIGHBORS:
         return d => {
@@ -204,6 +227,22 @@ export default class LineLayer extends ArcLayer {
     return 'line';
   }
 
+  get animatableProps(): readonly LayerAnimatableProp[] {
+    // Globe lines use the target color only when target arrows are enabled.
+    const props: LayerAnimatableProp[] = [
+      ...super.animatableProps,
+      {
+        name: 'elevationScale',
+        label: 'Elevation scale',
+        range: this.visConfigSettings.elevationScale.range,
+        step: this.visConfigSettings.elevationScale.step
+      }
+    ];
+    return props.filter(
+      prop => prop.name !== 'targetColor' || this.config.visConfig.targetArrowEnabled
+    );
+  }
+
   get layerIcon() {
     return LineLayerIcon;
   }
@@ -231,6 +270,17 @@ export default class LineLayer extends ArcLayer {
     };
   }
 
+  isLayerHovered(objectInfo): boolean {
+    return (
+      super.isLayerHovered(objectInfo) ||
+      Boolean(
+        this.config.visConfig.targetArrowEnabled &&
+          objectInfo?.picked &&
+          objectInfo?.layer?.props?.id === `${this.id}-globe`
+      )
+    );
+  }
+
   static findDefaultLayerProps({fieldPairs = []}: KeplerTable): {
     props: {color?: RGBColor; columns: LineLayerColumnsConfig; label: string}[];
   } {
@@ -239,7 +289,7 @@ export default class LineLayer extends ArcLayer {
     }
 
     const defaultAltColumn = {value: null, fieldIdx: -1, optional: true};
-    const props: {columns: LineLayerColumnsConfig; label: string; isVisible: boolean} = {
+    const props: {columns: LineLayerColumnsConfig; label: string} = {
       // connect the first two point layer with line
       // TODO: fill default columns by parsing supported_column_modes
       columns: {
@@ -260,33 +310,64 @@ export default class LineLayer extends ArcLayer {
         geoarrow0: {...defaultAltColumn},
         geoarrow1: {...defaultAltColumn}
       },
-      label: `${fieldPairs[0].defaultName} -> ${fieldPairs[1].defaultName} line`,
-      isVisible: false
+      label: `${fieldPairs[0].defaultName} -> ${fieldPairs[1].defaultName} line`
     };
 
     return {props: [props]};
   }
 
   renderLayer(opts) {
-    const {data, gpuFilter, objectHovered, interactionConfig, dataset} = opts;
+    opts = this.getAgeStyledLayerProps(opts);
+    const {data, gpuFilter, objectHovered, interactionConfig, dataset, mapState} = opts;
+    const globeMode = mapState?.globe?.enabled;
+    const useSourceColorAtTarget = globeMode && !this.config.visConfig.targetArrowEnabled;
+    const {sourceOpacity, targetOpacity, getSourceColor, getTargetColor} =
+      this.getEndpointOpacityProps(
+        data.getColor,
+        useSourceColorAtTarget ? data.getColor : data.getTargetColor
+      );
 
     const layerProps = {
       widthScale: this.config.visConfig.thickness * PROJECTED_PIXEL_SIZE_MULTIPLIER,
       elevationScale: this.config.visConfig.elevationScale
     };
 
+    const colorTriggers = this.getVisualChannelUpdateTriggers(opts);
+    const sourceColorTrigger = {...colorTriggers.getColor, sourceOpacity};
     const updateTriggers = {
       getPosition: this.config.columns,
       getFilterValue: gpuFilter.filterValueUpdateTriggers,
       getFiltered: this.filteredIndexTrigger,
-      ...this.getVisualChannelUpdateTriggers()
+      ...colorTriggers,
+      getColor: sourceColorTrigger,
+      ...(globeMode ? {getSourceColor: sourceColorTrigger} : {}),
+      getTargetColor: {
+        ...(useSourceColorAtTarget ? colorTriggers.getColor : colorTriggers.getTargetColor),
+        targetOpacity
+      }
     };
     const defaultLayerProps = this.getDefaultDeckLayerProps(opts);
     const hoveredObject = this.hasHoveredObject(objectHovered);
 
+    const blendingParameters = mapState?.layerParameters ?? {};
+    const arrowLayers = createTargetArrowLayers({
+      layer: this,
+      formattedData: data,
+      defaultLayerProps,
+      mapState,
+      interactionConfig,
+      // On a globe the line is a flat great-circle arc. On a map it is a straight
+      // segment, so the head follows the projected endpoints rather than a paraboloid.
+      greatCircle: Boolean(globeMode),
+      height: 0,
+      elevationScale: globeMode ? 1 : this.config.visConfig.elevationScale,
+      getColor: getTargetColor,
+      hoveredObject,
+      highlightColor: opts.ageStyleHighlightColor ?? this.config.highlightColor
+    });
+
     const useArrowLayer = Boolean(this.geoArrowVector0);
 
-    let LineLayerClass: typeof EnhancedLineLayer | typeof GeoArrowArcLayer = EnhancedLineLayer;
     let experimentalPropOverrides: {
       data?: arrow.Table;
       getSourcePosition?: arrow.Vector;
@@ -294,7 +375,6 @@ export default class LineLayer extends ArcLayer {
     } = {};
 
     if (useArrowLayer) {
-      LineLayerClass = GeoArrowArcLayer;
       experimentalPropOverrides = {
         data: dataset.dataContainer.getTable(),
         getSourcePosition: this.geoArrowVector0,
@@ -302,12 +382,69 @@ export default class LineLayer extends ArcLayer {
       };
     }
 
+    if (globeMode) {
+      const GlobeLineLayerClass = useArrowLayer ? GeoArrowArcLayer : DeckArcLayer;
+      const id = `${defaultLayerProps.id}-globe`;
+      return [
+        // @ts-expect-error Arc and GeoArrow Arc have incompatible constructor signatures.
+        new GlobeLineLayerClass({
+          ...defaultLayerProps,
+          ...this.getBrushingExtensionProps(interactionConfig, 'source_target'),
+          ...data,
+          ...experimentalPropOverrides,
+          ...layerProps,
+          id,
+          updateTriggers,
+          extensions: [
+            ...defaultLayerProps.extensions,
+            brushingExtension,
+            ...(useArrowLayer ? [arrowCPUFilterExtension] : [])
+          ],
+          // On a globe a "line" is drawn as a flat ArcLayer: getHeight 0 keeps the
+          // geometry on the sphere surface (no raised paraboloid arc, which would
+          // otherwise pop up as spikes sticking out perpendicular to the surface).
+          // Match the ArcLayer's globe params exactly (disable both legacy cull
+          // and the view's modern cullMode so the whole ribbon renders, and
+          // otherwise deck.gl defaults: depth test on + depth write on, so the
+          // depth disk occludes segments on the far side of the globe).
+          getHeight: 0,
+          parameters: {cull: false, cullMode: 'none', ...blendingParameters},
+          // The target end, including the arrowhead, uses the target color.
+          getSourceColor,
+          getTargetColor,
+          widthUnits: 'pixels' as const
+        }),
+        ...(hoveredObject
+          ? [
+              new DeckArcLayer({
+                ...this.getDefaultHoverLayerProps(),
+                ...layerProps,
+                id: `${id}-hovered`,
+                visible: defaultLayerProps.visible,
+                data: [hoveredObject],
+                getHeight: 0,
+                parameters: {cull: false, cullMode: 'none', ...blendingParameters},
+                getSourceColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
+                getTargetColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
+                getWidth: data.getWidth,
+                widthUnits: 'pixels' as const
+              })
+            ]
+          : []),
+        ...arrowLayers
+      ];
+    }
+
+    const LineLayerClass = useArrowLayer ? GeoArrowArcLayer : EnhancedLineLayer;
+
     return [
       // base layer
       new LineLayerClass({
         ...defaultLayerProps,
         ...this.getBrushingExtensionProps(interactionConfig, 'source_target'),
         ...data,
+        ...(getSourceColor ? {getColor: getSourceColor} : {}),
+        ...(getTargetColor ? {getTargetColor} : {}),
         ...experimentalPropOverrides,
         ...layerProps,
         updateTriggers,
@@ -328,13 +465,15 @@ export default class LineLayer extends ArcLayer {
             new EnhancedLineLayer({
               ...this.getDefaultHoverLayerProps(),
               ...layerProps,
+              visible: defaultLayerProps.visible,
               data: [hoveredObject],
-              getColor: this.config.highlightColor,
-              getTargetColor: this.config.highlightColor,
+              getColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
+              getTargetColor: opts.ageStyleHighlightColor ?? this.config.highlightColor,
               getWidth: data.getWidth
             })
           ]
-        : [])
+        : []),
+      ...arrowLayers
     ];
   }
 

@@ -4,43 +4,58 @@
 import {
   toggleModalUpdater,
   loadFilesSuccessUpdater as uiStateLoadFilesSuccessUpdater,
-  setMapControlSettingsUpdater as uiStateSetMapControlSettingsUpdater,
-  toggleMapControlUpdater as uiStateToggleMapControlUpdater,
   toggleMapControlUpdater,
-  toggleSplitMapUpdater as uiStateToggleSplitMapUpdater
+  toggleSplitMapUpdater as uiStateToggleSplitMapUpdater,
+  receiveMapConfigUpdater as uiStateReceiveMapConfigUpdater
 } from './ui-state-updaters';
 import {
   updateVisDataUpdater as visStateUpdateVisDataUpdater,
   setMapInfoUpdater,
   layerTypeChangeUpdater,
-  toggleSplitMapUpdater as visStateToggleSplitMapUpdater,
-  prepareStateForDatasetReplace
+  isCanceledFileLoad,
+  isCurrentFileLoad,
+  toggleSplitMapUpdater as visStateToggleSplitMapUpdater
 } from './vis-state-updaters';
+import type {DatasetReplacementOptions} from './vis-state-updaters';
 import {
   receiveMapConfigUpdater as stateMapConfigUpdater,
-  toggleSplitMapUpdater as mapStateToggleSplitMapUpdater
+  toggleSplitMapUpdater as mapStateToggleSplitMapUpdater,
+  setMapSplitModeUpdater as mapStateSetMapSplitModeUpdater,
+  setMapViewModeUpdater
 } from './map-state-updaters';
 import {
   mapStyleChangeUpdater,
   receiveMapConfigUpdater as styleMapConfigUpdater
 } from './map-style-updaters';
-import {filesToDataPayload} from '@kepler.gl/processors';
+import {fileCacheToProgressiveSteps, filesToDataPayload} from '@kepler.gl/processors';
+import type {FileCacheItem} from '@kepler.gl/processors';
 import {payload_, apply_, with_, if_, compose_, merge_, pick_} from './composer-helpers';
-import {MapState, UiState, AddDataToMapPayload, ParsedConfig} from '@kepler.gl/types';
+import {MapState, UiState, AddDataToMapPayload, ParsedConfig, ProtoDataset} from '@kepler.gl/types';
 import {MapStyle} from './map-style-updaters';
 import {ProviderState} from './provider-state-updaters';
 import {
   loadFilesSuccessUpdaterAction,
+  ConfirmReplaceDatasetUpdaterAction,
+  StageLoadedFilesUpdaterAction,
+  loadFilesSuccess,
   MapStyleChangeUpdaterAction,
   LayerTypeChangeUpdaterAction,
   ToggleSplitMapUpdaterAction,
-  ReplaceDataInMapPayload
+  ReplaceDataInMapPayload,
+  MapStateActions
 } from '@kepler.gl/actions';
 import {VisState} from '@kepler.gl/schemas';
 import {Layer} from '@kepler.gl/layers';
-import {isPlainObject} from '@kepler.gl/utils';
+import {isPlainObject, computeSplitMapLayers} from '@kepler.gl/utils';
 import {findMapBounds} from './data-utils';
-import {BASE_MAP_COLOR_MODES, OVERLAY_BLENDINGS} from '@kepler.gl/constants';
+import {
+  BASE_MAP_COLOR_MODES,
+  OVERLAY_BLENDINGS,
+  NO_MAP_ID,
+  MapSplitMode,
+  ADD_DATA_ID
+} from '@kepler.gl/constants';
+import {getBasemapColorsForStyle, DEFAULT_BASEMAP_COLOR} from '@kepler.gl/deckgl-layers';
 
 export type KeplerGlState = {
   visState: VisState;
@@ -48,6 +63,16 @@ export type KeplerGlState = {
   mapStyle: MapStyle;
   uiState: UiState;
   providerState: ProviderState;
+};
+
+type ProgressiveLoadFilesSuccessAction = loadFilesSuccessUpdaterAction & {
+  progressiveSteps?: FileCacheItem[][];
+  /** Shows the batches read so far of a file that is still loading. */
+  partial?: boolean;
+};
+
+type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
+  progressiveSteps: FileCacheItem[][];
 };
 
 // compose action to apply result multiple reducers, with the output of one
@@ -110,20 +135,8 @@ export const defaultAddDataToMapOptions = {
 };
 
 /**
- * Combine data and full configuration update in a single action
- *
- * @memberof combinedUpdaters
- * @param {Object} state kepler.gl instance state, containing all subreducer state
- * @param {Object} action
- * @param {Object} action.payload `{datasets, options, config}`
- * @param action.payload.datasets - ***required** datasets can be a dataset or an array of datasets
- * Each dataset object needs to have `info` and `data` property.
- * @param [action.payload.options] option object `{centerMap: true}`
- * @param [action.payload.config] map config
- * @param [action.payload.info] map info contains title and description
- * @returns nextState
- *
  * @typedef {Object} Dataset
+ * @memberof combinedUpdaters
  * @property info -info of a dataset
  * @property info.id - id of this dataset. If config is defined, `id` should matches the `dataId` in config.
  * @property info.label - A display name of this dataset
@@ -134,10 +147,31 @@ export const defaultAddDataToMapOptions = {
  *
  * @public
  */
+
+/**
+ * Combine data and full configuration update in a single action
+ *
+ * @memberof combinedUpdaters
+ * @param {Object} state kepler.gl instance state, containing all subreducer state
+ * @param {Object} action
+ * @param {Object} action.payload `{datasets, options, config}`
+ * @param action.payload.datasets - ***required** datasets can be a dataset or an array of datasets
+ * Each dataset object needs to have `info` and `data` property.
+ * @param [action.payload.options] option object `{centerMap: true, padding: {left: 300}}`
+ * @param [action.payload.config] map config
+ * @param [action.payload.info] map info contains title and description
+ * @returns nextState
+ * @public
+ */
 export const addDataToMapUpdater = (
   state: KeplerGlState,
-  {payload}: {payload: AddDataToMapPayload}
+  action: {payload: AddDataToMapPayload; onFinish?: ProgressiveLoadContinuation}
 ): KeplerGlState => {
+  const {payload, onFinish} = action;
+  // Internal context carried only by replaceDataInMapUpdater.
+  const {replacement} = action as typeof action & {
+    replacement?: DatasetReplacementOptions;
+  };
   const {datasets, config, info} = payload;
 
   const options = {
@@ -157,7 +191,8 @@ export const addDataToMapUpdater = (
         apply_<VisState, any>(visStateUpdateVisDataUpdater, {
           datasets,
           options,
-          config
+          config,
+          onFinish
         })
       )
     ])(state);
@@ -187,7 +222,9 @@ export const addDataToMapUpdater = (
       apply_<VisState, any>(visStateUpdateVisDataUpdater, {
         datasets,
         options,
-        config: parsedConfig
+        config: parsedConfig,
+        onFinish,
+        replacement
       })
     ),
 
@@ -207,27 +244,11 @@ export const addDataToMapUpdater = (
       )
     ),
     pick_('mapStyle')(apply_(styleMapConfigUpdater, payload_({config: parsedConfig, options}))),
+    pick_('uiState')(
+      apply_(uiStateReceiveMapConfigUpdater, payload_({config: parsedConfig, options}))
+    ),
     pick_('uiState')(apply_(uiStateLoadFilesSuccessUpdater, payload_(null))),
 
-    if_(
-      Boolean(parsedConfig?.uiState?.mapControls?.mapLegend?.active),
-      pick_('uiState')(
-        apply_(uiStateToggleMapControlUpdater, payload_({panelId: 'mapLegend', index: 0}))
-      )
-    ),
-
-    if_(
-      Boolean(parsedConfig?.uiState?.mapControls?.mapLegend?.settings),
-      pick_('uiState')(
-        apply_(
-          uiStateSetMapControlSettingsUpdater,
-          payload_({
-            panelId: 'mapLegend',
-            settings: parsedConfig?.uiState?.mapControls?.mapLegend?.settings ?? {}
-          })
-        )
-      )
-    ),
     pick_('uiState')(apply_(toggleModalUpdater, payload_(null))),
     pick_('uiState')(
       merge_(
@@ -241,23 +262,203 @@ export const addDataToMapUpdater = (
 
 export const loadFilesSuccessUpdater = (
   state: KeplerGlState,
-  action: loadFilesSuccessUpdaterAction
+  action: ProgressiveLoadFilesSuccessAction
 ): KeplerGlState => {
-  // still more to load
-  const payloads = filesToDataPayload(action.result);
-  const nextState = compose_([
+  const isCurrent = isCurrentFileLoad(state.visState, action.loadId);
+  if (action.partial ? isCanceledFileLoad(state.visState, action.loadId) : !isCurrent) {
+    return state;
+  }
+  const progressiveSteps = Object.prototype.hasOwnProperty.call(action, 'progressiveSteps')
+    ? [action.result, ...(action.progressiveSteps || [])]
+    : fileCacheToProgressiveSteps(action.result);
+  const [currentStep = action.result, ...remainingSteps] = progressiveSteps;
+  const payloads = filesToDataPayload(currentStep, action.options);
+  // The first progressive snapshot may fit the map to the newly created layer.
+  // Later snapshots only replace that layer's data and must not keep moving the viewport.
+  const continuationOptions = {...action.options, centerMap: false};
+  const onFinish: ProgressiveLoadContinuation | undefined = remainingSteps.length
+    ? {
+        ...loadFilesSuccess(remainingSteps[0], continuationOptions),
+        progressiveSteps: remainingSteps.slice(1)
+      }
+    : undefined;
+  const nextState = isCurrent
+    ? compose_([
+        pick_('visState')(
+          merge_({
+            fileLoading: false,
+            fileLoadingProgress: {},
+            stagedToAdd: null
+          })
+        )
+      ])(state)
+    : state;
+  // make multiple add data to map calls
+  const stateWithData = compose_(
+    payloads.map((p, index) =>
+      apply_(addDataToMapUpdater, {
+        ...payload_(p),
+        ...(onFinish && index === payloads.length - 1 ? {onFinish} : {})
+      })
+    )
+  )(nextState);
+  // A later batch must not close a dialog opened since the first one was shown.
+  return (isCurrent ? stateWithData : {...stateWithData, uiState: state.uiState}) as KeplerGlState;
+};
+
+function keptLoadErrors(progress: Record<string, {error?: unknown}> = {}) {
+  return Object.fromEntries(Object.entries(progress).filter(([, value]) => value?.error));
+}
+
+/**
+ * Finish a deferred file load: keep the parsed cache, clear the loading flag,
+ * and leave the Add Data modal open until the user confirms.
+ * @memberof combinedUpdaters
+ * @public
+ */
+export const stageLoadedFilesUpdater = (
+  state: KeplerGlState,
+  action: StageLoadedFilesUpdaterAction
+): KeplerGlState => {
+  if (!isCurrentFileLoad(state.visState, action.loadId)) {
+    return state;
+  }
+  const modalOpen = state.uiState.currentModal === ADD_DATA_ID;
+  const result = action.result || [];
+  const previous =
+    modalOpen && Array.isArray(state.visState.stagedToAdd) ? state.visState.stagedToAdd : [];
+  const stagedToAdd = [...previous, ...result];
+
+  return compose_<KeplerGlState>([
     pick_('visState')(
       merge_({
         fileLoading: false,
-        fileLoadingProgress: {}
+        fileLoadingProgress: modalOpen ? keptLoadErrors(state.visState.fileLoadingProgress) : {},
+        stagedToAdd: modalOpen && stagedToAdd.length ? stagedToAdd : null
+      })
+    ),
+    pick_('uiState')(apply_(uiStateLoadFilesSuccessUpdater, payload_(null)))
+  ])(state);
+};
+
+function stagedItemKey(item): string {
+  return item?.metadata?.source || item?.info?.id || '';
+}
+
+/**
+ * Add datasets to the Add Data list without interrupting a file that is still parsing.
+ * @memberof combinedUpdaters
+ * @public
+ */
+export const appendStagedLoadedFilesUpdater = (
+  state: KeplerGlState,
+  action: StageLoadedFilesUpdaterAction
+): KeplerGlState => {
+  if (state.uiState.currentModal !== ADD_DATA_ID) {
+    return state;
+  }
+  const previous = Array.isArray(state.visState.stagedToAdd) ? state.visState.stagedToAdd : [];
+  const seen = new Set(previous.map(stagedItemKey).filter(Boolean));
+  const next = (action.result || []).filter(item => {
+    const key = stagedItemKey(item);
+    if (!key || seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  if (!next.length) {
+    return state;
+  }
+  return compose_<KeplerGlState>([
+    pick_('visState')(merge_({stagedToAdd: [...previous, ...next]}))
+  ])(state);
+};
+
+/**
+ * The first plain dataset in a confirmed upload replaces the selected table.
+ * A kepler.gl map json is added as a map. Further tables are added after the replacement.
+ */
+function splitReplacementUpload(payloads: AddDataToMapPayload[]): {
+  datasetToUse: ProtoDataset | null;
+  remainder: AddDataToMapPayload[];
+} {
+  const datasets: ProtoDataset[] = [];
+  const maps: AddDataToMapPayload[] = [];
+  payloads.forEach(payload => {
+    if (payload.config) {
+      maps.push(payload);
+      return;
+    }
+    const list = (Array.isArray(payload.datasets) ? payload.datasets : [payload.datasets]).filter(
+      (dataset): dataset is ProtoDataset => Boolean(dataset)
+    );
+    datasets.push(...list);
+  });
+  const [datasetToUse, ...more] = datasets;
+  return {
+    datasetToUse: datasetToUse ?? null,
+    remainder: [
+      ...maps,
+      ...(more.length
+        ? [
+            {
+              datasets: more,
+              options: {keepExistingConfig: true, centerMap: false, autoCreateLayers: false}
+            }
+          ]
+        : [])
+    ]
+  };
+}
+
+/**
+ * Turn a confirmed Add Data selection into a dataset replacement.
+ * Layers and filters move onto the new table. The original table is dropped unless asked to stay.
+ * @memberof combinedUpdaters
+ * @public
+ */
+export const confirmReplaceDatasetUpdater = (
+  state: KeplerGlState,
+  action: ConfirmReplaceDatasetUpdaterAction
+): KeplerGlState => {
+  const payloads = filesToDataPayload(action.result, {
+    keepExistingConfig: true,
+    centerMap: true,
+    autoCreateLayers: false
+  });
+  const cleared = compose_([
+    pick_('visState')(
+      merge_({
+        fileLoading: false,
+        fileLoadingProgress: {},
+        stagedToAdd: null
       })
     )
   ])(state);
-  // make multiple add data to map calls
-  const stateWithData = compose_(payloads.map(p => apply_(addDataToMapUpdater, payload_(p))))(
-    nextState
-  );
-  return stateWithData as KeplerGlState;
+
+  const {datasetToUse, remainder} = splitReplacementUpload(payloads);
+  if (datasetToUse?.info?.id && action.datasetToReplaceId) {
+    const replaced = replaceDataInMapUpdater(cleared, {
+      payload: {
+        datasetToReplaceId: action.datasetToReplaceId,
+        datasetToUse,
+        options: {deleteOriginalDataset: action.deleteOriginalDataset !== false}
+      }
+    });
+    if (replaced !== cleared) {
+      if (!remainder.length) {
+        return replaced;
+      }
+      return compose_(remainder.map(p => apply_(addDataToMapUpdater, payload_(p))))(
+        replaced
+      ) as KeplerGlState;
+    }
+  }
+
+  return compose_(payloads.map(p => apply_(addDataToMapUpdater, payload_(p))))(
+    cleared
+  ) as KeplerGlState;
 };
 
 export const addDataToMapComposed = addDataToMapUpdater;
@@ -317,7 +518,7 @@ export const combinedMapStyleChangeUpdater = (
   const getColorMode = key => mapStyle.mapStyles[key]?.colorMode;
   const prevColorMode = getColorMode(mapStyle.styleType);
   const nextColorMode = getColorMode(payload.styleType);
-  let {visState} = state;
+  let {visState, mapState} = state;
   if (nextColorMode !== prevColorMode) {
     switch (nextColorMode) {
       case BASE_MAP_COLOR_MODES.DARK:
@@ -336,10 +537,102 @@ export const combinedMapStyleChangeUpdater = (
       // do nothing
     }
   }
+
+  // Update globe config colors when style changes and globe is enabled
+  if (mapState.globe?.enabled) {
+    // Switching from "No Basemap" to a basemap - restore basemap sub-toggles
+    if (payload.styleType !== NO_MAP_ID && mapStyle.styleType === NO_MAP_ID) {
+      mapState = {
+        ...mapState,
+        globe: {
+          ...mapState.globe,
+          config: {
+            ...mapState.globe.config,
+            basemap: true,
+            labels: true,
+            adminLines: true,
+            water: true
+          }
+        }
+      };
+    }
+    mapState = syncGlobeConfigColorsToStyle(mapState, mapStyle, payload.styleType);
+  }
+
   return {
     ...state,
     visState,
+    mapState,
     mapStyle: mapStyleChangeUpdater(mapStyle, {payload: {...payload}})
+  };
+};
+
+/**
+ * Derive globe basemap colors (surface / water / admin lines) from a map style and
+ * return an updated mapState with those colors written into `globe.config`. Used both
+ * when the base map style changes and when entering globe mode, so the globe always
+ * reflects the currently selected basemap instead of the static DEFAULT_GLOBE_CONFIG.
+ */
+export function syncGlobeConfigColorsToStyle(
+  mapState: MapState,
+  mapStyle: MapStyle,
+  styleType: string
+): MapState {
+  if (!mapState.globe?.enabled) {
+    return mapState;
+  }
+
+  const nextStyleObj = mapStyle.mapStyles[styleType];
+  const nextGlobeConfig = {...mapState.globe.config};
+
+  if (styleType === NO_MAP_ID) {
+    nextGlobeConfig.basemap = false;
+    nextGlobeConfig.labels = false;
+    nextGlobeConfig.adminLines = false;
+    nextGlobeConfig.water = false;
+    nextGlobeConfig.surfaceColor = DEFAULT_BASEMAP_COLOR.backgroundFillColor;
+    nextGlobeConfig.waterColor = DEFAULT_BASEMAP_COLOR.basemapWaterFillColor;
+    nextGlobeConfig.adminLinesColor = DEFAULT_BASEMAP_COLOR.basemapAdminLineColor;
+  } else {
+    const basemapColors = nextStyleObj
+      ? getBasemapColorsForStyle(styleType, {
+          style: nextStyleObj.style,
+          layerGroups: nextStyleObj.layerGroups
+        })
+      : // Style object not yet loaded - use known presets by style type
+        getBasemapColorsForStyle(styleType);
+    nextGlobeConfig.surfaceColor = basemapColors.backgroundFillColor;
+    nextGlobeConfig.waterColor = basemapColors.basemapWaterFillColor;
+    nextGlobeConfig.adminLinesColor = basemapColors.basemapAdminLineColor;
+  }
+
+  return {
+    ...mapState,
+    globe: {
+      ...mapState.globe,
+      config: nextGlobeConfig
+    }
+  };
+}
+
+/**
+ * Updater that switches the map view mode (2D / 3D / Globe). Runs the base map-state
+ * updater and, when entering globe mode, syncs the globe basemap colors to the
+ * currently selected map style so the globe doesn't show stale default colors.
+ */
+export const combinedSetMapViewModeUpdater = (
+  state: KeplerGlState,
+  action: MapStateActions.SetMapViewModeUpdaterAction
+): KeplerGlState => {
+  let mapState = setMapViewModeUpdater(state.mapState, action);
+
+  if (mapState.globe?.enabled) {
+    mapState = syncGlobeConfigColorsToStyle(mapState, state.mapStyle, state.mapStyle.styleType);
+  }
+
+  return {
+    ...state,
+    mapState
   };
 };
 
@@ -406,6 +699,65 @@ export const toggleSplitMapUpdater = (
   return newState;
 };
 
+/**
+ * Set map split mode updater - coordinates state changes across visState, mapState, and uiState
+ */
+export const setMapSplitModeUpdater = (
+  state: KeplerGlState,
+  action: MapStateActions.SetMapSplitModeUpdaterAction
+): KeplerGlState => {
+  const {mapSplitMode} = action.payload;
+  const prevMode = state.mapState.mapSplitMode;
+
+  if (mapSplitMode === prevMode) {
+    return state;
+  }
+
+  const newMapState = mapStateSetMapSplitModeUpdater(state.mapState, action);
+
+  let newVisState = {...state.visState};
+
+  switch (mapSplitMode) {
+    case MapSplitMode.SINGLE_MAP:
+      newVisState = {
+        ...newVisState,
+        splitMaps: []
+      };
+      break;
+    case MapSplitMode.DUAL_MAP:
+    case MapSplitMode.SWIPE_COMPARE:
+      if (prevMode === MapSplitMode.SINGLE_MAP) {
+        newVisState = {
+          ...newVisState,
+          splitMaps: computeSplitMapLayers(newVisState.layers, {
+            duplicate: mapSplitMode === MapSplitMode.SWIPE_COMPARE
+          })
+        };
+      }
+      break;
+    default:
+      break;
+  }
+
+  let newUiState = uiStateToggleSplitMapUpdater(state.uiState);
+
+  const isEnteringSplit =
+    prevMode === MapSplitMode.SINGLE_MAP && newVisState.splitMaps.length !== 0;
+  const isLegendActive = newUiState.mapControls?.mapLegend?.active;
+  if (isEnteringSplit && !isLegendActive) {
+    newUiState = toggleMapControlUpdater(newUiState, {
+      payload: {panelId: 'mapLegend', index: 0}
+    });
+  }
+
+  return {
+    ...state,
+    mapState: newMapState,
+    visState: newVisState,
+    uiState: newUiState
+  };
+};
+
 const defaultReplaceDataToMapOptions = {
   keepExistingConfig: true,
   centerMap: true,
@@ -419,8 +771,9 @@ export const replaceDataInMapUpdater = (
   state: KeplerGlState,
   {payload}: {payload: ReplaceDataInMapPayload}
 ): KeplerGlState => {
-  const {datasetToReplaceId, datasetToUse, options = {}} = payload;
-  const addDataToMapOptions = {...defaultReplaceDataToMapOptions, ...options};
+  const {datasetToReplaceId, datasetToUse, options = {}, onSuccess} = payload;
+  const {deleteOriginalDataset = true, ...replaceOptions} = options;
+  const addDataToMapOptions = {...defaultReplaceDataToMapOptions, ...replaceOptions};
 
   // check if dataset is there
   if (!state.visState.datasets[datasetToReplaceId]) {
@@ -431,20 +784,13 @@ export const replaceDataInMapUpdater = (
   if (!dataIdToUse) {
     return state;
   }
-  // remove dataset and put dependencies in toBeMerged
-  const preparedState = {
-    ...state,
-    visState: prepareStateForDatasetReplace(state.visState, datasetToReplaceId, dataIdToUse)
-  };
-
-  const nextState = addDataToMapUpdater(
-    preparedState,
-    payload_({
+  // Keep the original and its dependencies visible until creation succeeds.
+  const action = {
+    payload: {
       datasets: datasetToUse,
-      // should zoom to new dataset
       options: addDataToMapOptions
-    })
-  );
-
-  return nextState;
+    },
+    replacement: {datasetToReplaceId, deleteOriginalDataset, onSuccess}
+  };
+  return addDataToMapUpdater(state, action);
 };

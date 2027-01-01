@@ -3,7 +3,7 @@
 
 import {DataRow, SharedRowOptions} from './data-row';
 import {ProtoDatasetField} from '@kepler.gl/types';
-import {DataContainerInterface, RangeOptions} from './data-container-interface';
+import {CellUpdate, DataContainerInterface, RangeOptions} from './data-container-interface';
 
 type RowDataContainerInput = {
   rows: any[][];
@@ -50,6 +50,108 @@ export class RowDataContainer implements DataContainerInterface {
 
     this._rows = data.rows;
     this._numColumns = data.rows[0]?.length || 0;
+  }
+
+  /**
+   * Replace all rows. Callers pass the full snapshot (same contract as ArrowDataContainer).
+   */
+  update(updateData: any[]): void {
+    if (!Array.isArray(updateData)) {
+      throw Error("RowDataContainer.update: rows object isn't an array");
+    }
+    this._rows = updateData;
+    this._numColumns = updateData[0]?.length || 0;
+  }
+
+  /**
+   * Append rows without copying the existing table. Rejects the whole batch when
+   * any row is not an array of the current column count (empty tables take the
+   * width from the first row).
+   */
+  append(rows: any[][]): boolean {
+    if (!Array.isArray(rows) || !rows.length) {
+      return false;
+    }
+
+    const expected = this._numColumns || (Array.isArray(rows[0]) ? rows[0].length : 0);
+    if (!expected) {
+      return false;
+    }
+    for (let i = 0; i < rows.length; i++) {
+      if (!Array.isArray(rows[i]) || rows[i].length !== expected) {
+        return false;
+      }
+    }
+
+    // Keep the batch size bounded by iteration, not the engine's argument limit.
+    const count = rows.length;
+    for (let i = 0; i < count; i++) {
+      this._rows.push(rows[i]);
+    }
+    this._numColumns = expected;
+    return true;
+  }
+
+  /**
+   * Overwrite one row. Rejects an out-of-range index or a row of the wrong width.
+   */
+  replace(index: number, row: any[]): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this._rows.length) {
+      return false;
+    }
+    if (!Array.isArray(row) || row.length !== this._numColumns) {
+      return false;
+    }
+    this._rows[index] = row;
+    return true;
+  }
+
+  /**
+   * Overwrite single cells. Edited rows are copied, so row arrays passed in by the
+   * host keep their values. Rejects the whole batch when any cell is out of range.
+   */
+  updateCells(cells: CellUpdate[]): boolean {
+    const isValid = ({rowIndex, columnIndex}: CellUpdate) =>
+      Array.isArray(this._rows[rowIndex]) && this.canUpdateColumn(columnIndex);
+    if (!cells.length || !cells.every(isValid)) {
+      return false;
+    }
+    const copied = new Set<number>();
+    for (const {rowIndex, columnIndex, value} of cells) {
+      if (!copied.has(rowIndex)) {
+        this._rows[rowIndex] = this._rows[rowIndex].slice();
+        copied.add(rowIndex);
+      }
+      this._rows[rowIndex][columnIndex] = value ?? null;
+    }
+    return true;
+  }
+
+  canUpdateColumn(columnIndex: number): boolean {
+    return Number.isInteger(columnIndex) && columnIndex >= 0 && columnIndex < this._numColumns;
+  }
+
+  /**
+   * Drop unique valid indexes in one rebuild. Any out-of-range or non-integer
+   * index rejects the whole call so callers can no-op instead of shifting twice.
+   */
+  remove(indexes: number[]): boolean {
+    if (!Array.isArray(indexes) || !indexes.length) {
+      return false;
+    }
+
+    const numRows = this._rows.length;
+    const toRemove = new Set<number>();
+    for (let i = 0; i < indexes.length; i++) {
+      const index = indexes[i];
+      if (!Number.isInteger(index) || index < 0 || index >= numRows) {
+        return false;
+      }
+      toRemove.add(index);
+    }
+
+    this._rows = this._rows.filter((_, rowIndex) => !toRemove.has(rowIndex));
+    return true;
   }
 
   numRows(): number {

@@ -80,6 +80,13 @@ export const ADD_MAP_STYLE_ID = 'addMapStyle';
  */
 export const EXPORT_MAP_ID = 'exportMap';
 /**
+ * Modal id: export video modal
+ * @constant
+ * @type {string}
+ * @public
+ */
+export const EXPORT_VIDEO_ID = 'exportVideo';
+/**
  * Modal id: save map modal
  * @constant
  * @type {string}
@@ -130,7 +137,8 @@ export const DIMENSIONS = {
 
 /**
  * Theme name that can be passed to `KeplerGl` `prop.theme`.
- * Available themes are `THEME.light` and `THEME.dark`. Default theme is `THEME.dark`
+ * Available themes are `THEME.light`, `THEME.dark`, and `THEME.space`.
+ * Default theme is `THEME.dark`
  * @constant
  * @type {object}
  * @public
@@ -142,6 +150,7 @@ export const DIMENSIONS = {
 export const THEME = keyMirror({
   light: null,
   dark: null,
+  space: null,
   base: null
 });
 
@@ -286,6 +295,9 @@ export const MAP_LIB_OPTIONS = {
   MAPBOX: 'mapbox' as const,
   MAPLIBRE: 'maplibre' as const
 };
+
+/** Mapbox GL JS does not support pitch above 60 degrees */
+export const MAPBOX_MAX_PITCH = 60;
 
 export type BaseMapLibraryType = 'mapbox' | 'maplibre';
 
@@ -441,6 +453,7 @@ export type SCALE_TYPES_DEF = {
   ordinal: 'ordinal';
   quantile: 'quantile';
   quantize: 'quantize';
+  jenks: 'jenks';
   linear: 'linear';
   sqrt: 'sqrt';
   log: 'log';
@@ -454,6 +467,7 @@ export const SCALE_TYPES: SCALE_TYPES_DEF = keyMirror({
   ordinal: null,
   quantile: null,
   quantize: null,
+  jenks: null,
   linear: null,
   sqrt: null,
   log: null,
@@ -467,6 +481,7 @@ export const SCALE_TYPE_NAMES: {[key in keyof SCALE_TYPES_DEF]: string} = {
   ordinal: 'Ordinal',
   quantile: 'Quantile',
   quantize: 'Quantize',
+  jenks: 'Jenks Natural Breaks',
   linear: 'Linear',
   sqrt: 'Sqrt',
   log: 'Log',
@@ -484,6 +499,7 @@ export const SCALE_FUNC = {
   [SCALE_TYPES.linear]: scaleLinear,
   [SCALE_TYPES.quantize]: scaleQuantize,
   [SCALE_TYPES.quantile]: scaleQuantile,
+  [SCALE_TYPES.jenks]: scaleThreshold,
   [SCALE_TYPES.ordinal]: scaleOrdinal,
   [SCALE_TYPES.sqrt]: scaleSqrt,
   [SCALE_TYPES.log]: scaleLog,
@@ -522,11 +538,28 @@ export const TABLE_OPTION = keyMirror({
   PIN: null,
   UNPIN: null,
   COPY: null,
-  FORMAT_COLUMN: null
+  FORMAT_COLUMN: null,
+  HIDE: null,
+  RENAME: null,
+  CHANGE_TYPE: null,
+  DELETE: null,
+  CREATE_FILTER: null
 });
 
 export type TableOption = {
-  value: 'SORT_ASC' | 'SORT_DES' | 'UNSORT' | 'PIN' | 'UNPIN' | 'COPY' | 'FORMAT_COLUMN';
+  value:
+    | 'SORT_ASC'
+    | 'SORT_DES'
+    | 'UNSORT'
+    | 'PIN'
+    | 'UNPIN'
+    | 'COPY'
+    | 'FORMAT_COLUMN'
+    | 'HIDE'
+    | 'RENAME'
+    | 'CHANGE_TYPE'
+    | 'DELETE'
+    | 'CREATE_FILTER';
   display: string;
   icon: string;
   condition?: (props: any) => boolean;
@@ -564,10 +597,40 @@ export const TABLE_OPTION_LIST: TableOption[] = [
   },
   {value: TABLE_OPTION.COPY, display: 'Copy Column', icon: 'Clipboard'},
   {
+    value: TABLE_OPTION.HIDE,
+    display: 'Hide Column',
+    icon: 'EyeUnseen',
+    condition: props => props.hideTableColumn
+  },
+  {
     value: TABLE_OPTION.FORMAT_COLUMN,
     display: 'Format Column',
     icon: 'Hash',
     condition: props => props.setDisplayFormat
+  },
+  {
+    value: TABLE_OPTION.RENAME,
+    display: 'Rename',
+    icon: 'Edit',
+    condition: props => props.renameTableColumn
+  },
+  {
+    value: TABLE_OPTION.CHANGE_TYPE,
+    display: 'Change Data Type',
+    icon: 'Edit',
+    condition: props => props.changeTableColumnType
+  },
+  {
+    value: TABLE_OPTION.CREATE_FILTER,
+    display: 'Create Filter',
+    icon: 'FilterFunnel',
+    condition: props => props.createFilterFromColumn
+  },
+  {
+    value: TABLE_OPTION.DELETE,
+    display: 'Delete Column',
+    icon: 'Trash',
+    condition: props => props.deleteTableColumn && Object.keys(props.colMeta || {}).length > 1
   }
 ];
 
@@ -643,7 +706,10 @@ export const CHANNEL_SCALES = keyMirror({
   radius: null,
   size: null,
   colorAggr: null,
-  sizeAggr: null
+  sizeAggr: null,
+  angle: null,
+  pattern: null,
+  model: null
 });
 
 export const AGGREGATION_TYPES: {
@@ -691,14 +757,22 @@ export const AGGREGATION_TYPE_OPTIONS: {id: string; label: string}[] = Object.en
 }));
 
 export const linearFieldScaleFunctions = {
-  [CHANNEL_SCALES.color]: [SCALE_TYPES.quantize, SCALE_TYPES.quantile, SCALE_TYPES.custom],
+  [CHANNEL_SCALES.color]: [
+    SCALE_TYPES.quantize,
+    SCALE_TYPES.quantile,
+    SCALE_TYPES.jenks,
+    SCALE_TYPES.custom
+  ],
   [CHANNEL_SCALES.radius]: [SCALE_TYPES.sqrt],
-  [CHANNEL_SCALES.size]: [SCALE_TYPES.linear, SCALE_TYPES.sqrt, SCALE_TYPES.log]
+  [CHANNEL_SCALES.size]: [SCALE_TYPES.linear, SCALE_TYPES.sqrt, SCALE_TYPES.log],
+  [CHANNEL_SCALES.angle]: [SCALE_TYPES.linear],
+  [CHANNEL_SCALES.pattern]: [SCALE_TYPES.quantize, SCALE_TYPES.quantile]
 };
 
 const DEFAULT_AGGREGATION_COLOR_SCALES = [
   SCALE_TYPES.quantize,
   SCALE_TYPES.quantile,
+  SCALE_TYPES.jenks,
   SCALE_TYPES.custom
 ];
 
@@ -731,7 +805,9 @@ export const linearFieldAggrScaleFunctions = {
 export const ordinalFieldScaleFunctions = {
   [CHANNEL_SCALES.color]: [SCALE_TYPES.ordinal, SCALE_TYPES.customOrdinal],
   [CHANNEL_SCALES.radius]: [SCALE_TYPES.point],
-  [CHANNEL_SCALES.size]: [SCALE_TYPES.point]
+  [CHANNEL_SCALES.size]: [SCALE_TYPES.point],
+  [CHANNEL_SCALES.pattern]: [SCALE_TYPES.ordinal, SCALE_TYPES.customOrdinal],
+  [CHANNEL_SCALES.model]: [SCALE_TYPES.ordinal]
 };
 
 export const ordinalFieldAggrScaleFunctions = {
@@ -821,7 +897,13 @@ export const FIELD_OPTS = {
         [CHANNEL_SCALES.color]: [
           ...linearFieldScaleFunctions[CHANNEL_SCALES.color],
           SCALE_TYPES.customOrdinal
-        ]
+        ],
+        [CHANNEL_SCALES.pattern]: [
+          ...linearFieldScaleFunctions[CHANNEL_SCALES.pattern],
+          SCALE_TYPES.customOrdinal
+        ],
+        // Integers are often type codes. Each one can have its own model.
+        [CHANNEL_SCALES.model]: [SCALE_TYPES.ordinal]
       },
       ...linearFieldAggrScaleFunctions
     },
@@ -931,6 +1013,10 @@ export const DEFAULT_LAYER_COLOR_PALETTE_STEPS = 6;
 export const DEFAULT_TOOLTIP_FIELDS: any[] = [];
 
 export const NO_VALUE_COLOR: RGBAColor = [0, 0, 0, 0];
+/** Visible gray used when a color field has no value and missing features should stay on the map. */
+export const MISSING_VALUE_COLOR: RGBAColor = [128, 128, 128, 255];
+
+export const LEGEND_FADE_FACTOR = 0.15;
 
 export const DEFAULT_PICKING_RADIUS = 3;
 
@@ -997,7 +1083,6 @@ export const ScreenRatioOption: ImageRatioOption = {
 };
 export const CustomRatioOption: ImageRatioOption = {
   id: EXPORT_IMG_RATIOS.CUSTOM,
-  hidden: true,
   label: 'modal.exportImage.ratioCustom',
   getSize: (mapW, mapH) => ({width: mapW, height: mapH})
 };
@@ -1020,16 +1105,27 @@ export const SixteenByNineRatioOption: ImageRatioOption = {
 
 export const EXPORT_IMG_RATIO_OPTIONS: ReadonlyArray<ImageRatioOption> = [
   ScreenRatioOption,
-  CustomRatioOption,
   FourByThreeRatioOption,
-  SixteenByNineRatioOption
+  SixteenByNineRatioOption,
+  CustomRatioOption
 ];
 
+export type ExportResolutionOption =
+  | keyof typeof RESOLUTIONS
+  | '1280x720'
+  | '1920x1080'
+  | '2560x1440'
+  | '1600x900'
+  | '1024x768'
+  | '1280x960'
+  | '1600x1200'
+  | '1920x1440';
+
 export type ImageResolutionOption = {
-  id: keyof typeof RESOLUTIONS;
+  id: ExportResolutionOption;
   label: string;
   available: boolean;
-  scale: number;
+  scale?: number;
   getSize: (screenW: number, screenH: number) => {width: number; height: number};
 };
 
@@ -1055,45 +1151,122 @@ export const TwoXResolutionOption: ImageResolutionOption = {
   })
 };
 
+// Fixed dimension options
+export const Resolution1920x1080Option: ImageResolutionOption = {
+  id: '1920x1080',
+  label: '1920 × 1080 (16:9)',
+  available: true,
+  getSize: () => ({width: 1920, height: 1080})
+};
+
+export const Resolution1280x720Option: ImageResolutionOption = {
+  id: '1280x720',
+  label: '1280 × 720 (16:9)',
+  available: true,
+  getSize: () => ({width: 1280, height: 720})
+};
+
+export const Resolution2560x1440Option: ImageResolutionOption = {
+  id: '2560x1440',
+  label: '2560 × 1440 (16:9)',
+  available: true,
+  getSize: () => ({width: 2560, height: 1440})
+};
+
+export const Resolution1600x900Option: ImageResolutionOption = {
+  id: '1600x900',
+  label: '1600 × 900 (16:9)',
+  available: true,
+  getSize: () => ({width: 1600, height: 900})
+};
+
+export const Resolution1024x768Option: ImageResolutionOption = {
+  id: '1024x768',
+  label: '1024 × 768 (4:3)',
+  available: true,
+  getSize: () => ({width: 1024, height: 768})
+};
+
+export const Resolution1280x960Option: ImageResolutionOption = {
+  id: '1280x960',
+  label: '1280 × 960 (4:3)',
+  available: true,
+  getSize: () => ({width: 1280, height: 960})
+};
+
+export const Resolution1600x1200Option: ImageResolutionOption = {
+  id: '1600x1200',
+  label: '1600 × 1200 (4:3)',
+  available: true,
+  getSize: () => ({width: 1600, height: 1200})
+};
+
+export const Resolution1920x1440Option: ImageResolutionOption = {
+  id: '1920x1440',
+  label: '1920 × 1440 (4:3)',
+  available: true,
+  getSize: () => ({width: 1920, height: 1440})
+};
+
 export const EXPORT_IMG_RESOLUTION_OPTIONS: ReadonlyArray<ImageResolutionOption> = [
   OneXResolutionOption,
-  TwoXResolutionOption
+  TwoXResolutionOption,
+  Resolution1280x720Option,
+  Resolution1920x1080Option,
+  Resolution2560x1440Option,
+  Resolution1600x900Option,
+  Resolution1024x768Option,
+  Resolution1280x960Option,
+  Resolution1600x1200Option,
+  Resolution1920x1440Option
 ];
 
 export const EXPORT_DATA_TYPE = keyMirror({
-  CSV: null
-  // SHAPEFILE: null,
-  // JSON: null,
-  // GEOJSON: null,
-  // TOPOJSON: null
+  CSV: null,
+  GEOJSON: null,
+  GEOPARQUET: null,
+  SHAPEFILE: null,
+  GEOPACKAGE: null,
+  KML: null,
+  KMZ: null
 });
 
 export const EXPORT_DATA_TYPE_OPTIONS = [
   {
     id: EXPORT_DATA_TYPE.CSV,
-    label: EXPORT_DATA_TYPE.CSV.toLowerCase(),
+    label: 'csv',
+    available: true
+  },
+  {
+    id: EXPORT_DATA_TYPE.GEOJSON,
+    label: 'geojson',
+    available: true
+  },
+  {
+    id: EXPORT_DATA_TYPE.GEOPARQUET,
+    label: 'parquet',
+    available: true
+  },
+  {
+    id: EXPORT_DATA_TYPE.SHAPEFILE,
+    label: 'shp',
+    available: true
+  },
+  {
+    id: EXPORT_DATA_TYPE.GEOPACKAGE,
+    label: 'gpkg',
+    available: true
+  },
+  {
+    id: EXPORT_DATA_TYPE.KML,
+    label: 'kml',
+    available: true
+  },
+  {
+    id: EXPORT_DATA_TYPE.KMZ,
+    label: 'kmz',
     available: true
   }
-  // {
-  //   id: EXPORT_DATA_TYPE.SHAPEFILE,
-  //   label: 'shapefile',
-  //   available: false
-  // },
-  // {
-  //   id: EXPORT_DATA_TYPE.JSON,
-  //   label: 'json',
-  //   available: false
-  // },
-  // {
-  //   id: EXPORT_DATA_TYPE.GEOJSON,
-  //   label: 'geojson',
-  //   available: false
-  // },
-  // {
-  //   id: EXPORT_DATA_TYPE.TOPOJSON,
-  //   label: 'topojson',
-  //   available: false
-  // }
 ];
 
 // Export map types
@@ -1189,7 +1362,10 @@ export const GEOCODER_DATASET_NAME = 'geocoder_dataset';
 export const GEOCODER_LAYER_ID = 'geocoder_layer';
 export const GEOCODER_GEO_OFFSET = 0.05;
 export const GEOCODER_ICON_COLOR: [number, number, number] = [255, 0, 0];
-export const GEOCODER_ICON_SIZE = 80;
+// Base icon size before anchor normalization. The geocoder pin icon is bottom-anchored
+// and scaled to fit the ScatterplotLayer unit circle (~0.5x), so the rendered size is
+// compensated here (80 * 2 = 160).
+export const GEOCODER_ICON_SIZE = 160;
 
 // Editor
 export const EDITOR_LAYER_ID = 'kepler_editor_layer';
@@ -1197,8 +1373,24 @@ export const EDITOR_LAYER_PICKING_RADIUS = 6;
 export const EDITOR_MODES = {
   DRAW_POLYGON: 'DRAW_POLYGON',
   DRAW_RECTANGLE: 'DRAW_RECTANGLE',
+  DRAW_CIRCLE: 'DRAW_CIRCLE',
+  DRAW_LASSO: 'DRAW_LASSO',
+  DRAW_LINESTRING: 'DRAW_LINESTRING',
+  DRAW_POINT: 'DRAW_POINT',
   EDIT: 'EDIT_VERTEX'
 };
+
+/** `properties.shape` of a polygon drawn with the lasso tool. */
+export const LASSO_SHAPE = 'Lasso';
+
+export const EDITOR_DRAW_MODES: string[] = [
+  EDITOR_MODES.DRAW_POLYGON,
+  EDITOR_MODES.DRAW_RECTANGLE,
+  EDITOR_MODES.DRAW_CIRCLE,
+  EDITOR_MODES.DRAW_LASSO,
+  EDITOR_MODES.DRAW_LINESTRING,
+  EDITOR_MODES.DRAW_POINT
+];
 
 export const PLOT_TYPES = keyMirror({
   histogram: null,
@@ -1220,7 +1412,7 @@ export const MAP_THUMBNAIL_DIMENSION = {
 
 export const MAP_INFO_CHARACTER = {
   title: 100,
-  description: 100
+  description: 1024
 };
 
 // Load data
@@ -1248,9 +1440,144 @@ export const MAP_CONTROLS = keyMirror({
   splitMap: null,
   mapDraw: null,
   mapLocale: null,
+  mapTheme: null,
   effect: null,
-  aiAssistant: null
+  annotation: null,
+  chart: null,
+  viewportJson: null,
+  mapInfo: null
 });
+
+export enum MapViewMode {
+  MODE_2D = 'MODE_2D',
+  MODE_3D = 'MODE_3D',
+  MODE_GLOBE = 'MODE_GLOBE'
+}
+
+/**
+ * Minimum zoom level allowed in globe mode. Negative values let the user zoom
+ * out further than the web-mercator default of 0, so the whole globe can be
+ * pulled back to appear smaller on screen.
+ */
+export const GLOBE_MIN_ZOOM = 2;
+
+/**
+ * Maximum zoom in globe mode.
+ *
+ * The previous "empty rectangles" at high zoom were caused by the vector basemap
+ * layer declaring `maxZoom: 23` while the raw tile endpoints only have data to
+ * z16 (mapbox-streets-v8) / z14 (CARTO) — deck then requested non-existent tiles
+ * that 404. That is fixed in `getGlobeBaseLayers` by setting `maxZoom` to each
+ * source's true data max so deck overzooms instead.
+ *
+ * The remaining practical ceiling is float32 precision: deck's globe places
+ * geometry in common space on a sphere of radius 256 with no fp64/relative-to-
+ * center trick, so beyond ~visual-zoom 16 (roughly this mapState zoom minus
+ * `zoomAdjust(lat)` ≈ 1.65 at the equator) geometry starts to jitter/drift.
+ */
+export const GLOBE_MAX_ZOOM = 16;
+
+/**
+ * Maximum absolute center latitude allowed in globe mode. Kept just inside
+ * deck.gl's Web Mercator limit (~85.051°), where its globe zoom/latitude coupling
+ * and the basemap tiles end; beyond it the view would be centered on the solid
+ * polar cap. Applies symmetrically to the northern and southern hemisphere.
+ */
+export const GLOBE_MAX_LATITUDE = 85;
+
+export type GlobeConfig = {
+  atmosphere: boolean;
+  /**
+   * When true, draw a large sun-independent uniform glow in addition to the
+   * realistic scattering sky halo.
+   */
+  hugeHalo?: boolean;
+  /**
+   * Multiplier for huge-halo shell thickness. `1` is the baseline (~14% beyond
+   * the globe); the configured default is 3.5.
+   */
+  hugeHaloRadius?: number;
+  /** Opacity of the huge-halo glow (0–1). Default: 0.2. */
+  hugeHaloOpacity?: number;
+  azimuth: boolean;
+  azimuthAngle: number;
+  terminator: boolean;
+  terminatorOpacity: number;
+  basemap: boolean;
+  labels: boolean;
+  labelsColor: [number, number, number];
+  adminLines: boolean;
+  adminLinesColor: [number, number, number];
+  water: boolean;
+  waterColor: [number, number, number];
+  surfaceColor: [number, number, number];
+  surface: boolean;
+  backgroundColor?: [number, number, number];
+  stars?: boolean;
+};
+
+export type Globe = {
+  enabled: boolean;
+  config: GlobeConfig;
+};
+
+export const DEFAULT_GLOBE_CONFIG: Required<GlobeConfig> = {
+  atmosphere: true,
+  hugeHalo: true,
+  hugeHaloRadius: 3.5,
+  hugeHaloOpacity: 0.2,
+  azimuth: false,
+  azimuthAngle: 45,
+  terminator: true,
+  terminatorOpacity: 0.35,
+  basemap: true,
+  labels: false,
+  labelsColor: [114.75, 114.75, 114.75],
+  adminLines: true,
+  adminLinesColor: [40, 63, 93],
+  water: true,
+  waterColor: [17, 35, 48],
+  surface: true,
+  surfaceColor: [9, 16, 29],
+  // Color of the empty space rendered around the globe (deck.gl clear color).
+  // Matches the previous hardcoded clear color [0.015, 0.035, 0.065] in 0-1 space.
+  backgroundColor: [4, 9, 17],
+  // Starfield behind the globe is on by default in globe view.
+  stars: true
+};
+
+export const GLOBE_SUPPORTED_LAYERS: Record<string, boolean> = {
+  point: true,
+  arc: true,
+  grid: true,
+  hexagon: true,
+  geojson: true,
+  cluster: true,
+  donut: true,
+  icon: true,
+  hexagonId: true,
+  '3D': true,
+  vectorTile: true,
+  line: true,
+  trip: true,
+  rasterTile: true,
+  heatmap: true,
+  contour: true,
+  voronoi: false,
+  s2: false,
+  tile3d: false,
+  flow: true,
+  // Flow Field uses mercator ClipExtension bounds; stock clipping is wrong on globe.
+  flowField: false,
+  // Zarr chunks are reprojected into Web Mercator, so the layer draws nothing on the globe.
+  zarr: false
+};
+
+export enum MapSplitMode {
+  SINGLE_MAP = 'SINGLE_MAP',
+  DUAL_MAP = 'DUAL_MAP',
+  SWIPE_COMPARE = 'SWIPE_COMPARE'
+}
 
 /**
  * A multiplier for screen-space width/scale for Arc, Line, Icon and Text layers.
@@ -1270,10 +1597,10 @@ export const dataTestIds: Record<string, string> = {
   errorIcon: 'error-icon',
   successIcon: 'success-icon',
   checkmarkIcon: 'checkmark-icon',
+  copyNotificationIcon: 'copy-notification-icon',
   sortableLayerItem: 'sortable-layer-item',
   staticLayerItem: 'static-layer-item',
   layerTitleEditor: 'layer__title__editor',
-  removeLayerAction: 'remove-layer-action',
   layerPanel: 'layer-panel',
   sortableEffectItem: 'sortable-effect-item',
   staticEffectItem: 'static-effect-item',
@@ -1290,6 +1617,7 @@ export const DEFAULT_POST_PROCESSING_EFFECT_TYPE = 'ink';
 
 export const DEFAULT_LIGHT_COLOR: [number, number, number] = [255, 255, 255];
 export const DEFAULT_LIGHT_INTENSITY = 1;
+export const SHADOW_MAP_RESOLUTIONS = {low: 0.5, auto: 1, high: 1.5} as const;
 export const DEFAULT_SHADOW_INTENSITY = 0.5;
 export const DEFAULT_SHADOW_COLOR: [number, number, number] = [0, 0, 0];
 
@@ -1322,26 +1650,38 @@ export const DEFAULT_LIGHT_AND_SHADOW_PROPS: {
 export const LIGHT_AND_SHADOW_EFFECT: EffectDescription = {
   type: 'lightAndShadow',
   name: 'Light & Shadow',
+  description: 'effectDescription.lightAndShadow',
   parameters: [
     {name: 'timestamp', min: 0, max: Number.MAX_SAFE_INTEGER},
     {name: 'shadowIntensity', min: 0, max: 1, defaultValue: DEFAULT_SHADOW_INTENSITY},
-    {name: 'sunLightIntensity', min: 0, max: 1, defaultValue: DEFAULT_LIGHT_INTENSITY},
-    {name: 'ambientLightIntensity', min: 0, max: 1, defaultValue: DEFAULT_LIGHT_INTENSITY},
+    {
+      name: 'shadowMapResolution',
+      min: SHADOW_MAP_RESOLUTIONS.low,
+      max: SHADOW_MAP_RESOLUTIONS.high,
+      defaultValue: SHADOW_MAP_RESOLUTIONS.auto
+    },
+    {name: 'sunLightIntensity', min: 0, max: 5, defaultValue: DEFAULT_LIGHT_INTENSITY},
+    {name: 'ambientLightIntensity', min: 0, max: 5, defaultValue: DEFAULT_LIGHT_INTENSITY},
     {name: 'shadowColor', type: 'color', min: 0, max: 255, defaultValue: DEFAULT_SHADOW_COLOR},
     {name: 'sunLightColor', type: 'color', min: 0, max: 255, defaultValue: DEFAULT_LIGHT_COLOR},
     {name: 'ambientLightColor', type: 'color', min: 0, max: 255, defaultValue: DEFAULT_LIGHT_COLOR}
   ]
 };
 
+export const DISTANCE_FOG_TYPE = 'distanceFog';
+export const SURFACE_FOG_TYPE = 'surfaceFog';
+
 export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   ink: {
     type: 'ink',
     name: 'Ink',
+    description: 'effectDescription.ink',
     parameters: [{name: 'strength', min: 0, max: 1}]
   },
   brightnessContrast: {
     type: 'brightnessContrast',
     name: 'Brightness & Contrast',
+    description: 'effectDescription.brightnessContrast',
     parameters: [
       {name: 'brightness', min: -1, max: 1},
       {name: 'contrast', min: -1, max: 1}
@@ -1350,6 +1690,7 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   hueSaturation: {
     type: 'hueSaturation',
     name: 'Hue & Saturation',
+    description: 'effectDescription.hueSaturation',
     parameters: [
       {name: 'hue', min: -1, max: 1},
       {name: 'saturation', defaultValue: 0.25, min: -1, max: 1}
@@ -1358,16 +1699,19 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   vibrance: {
     type: 'vibrance',
     name: 'Vibrance',
+    description: 'effectDescription.vibrance',
     parameters: [{name: 'amount', defaultValue: 0.5, min: -1, max: 1}]
   },
   sepia: {
     type: 'sepia',
     name: 'Sepia',
+    description: 'effectDescription.sepia',
     parameters: [{name: 'amount', min: 0, max: 1}]
   },
   dotScreen: {
     type: 'dotScreen',
     name: 'Dot Screen',
+    description: 'effectDescription.dotScreen',
     parameters: [
       {
         name: 'angle',
@@ -1392,6 +1736,7 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   colorHalftone: {
     type: 'colorHalftone',
     name: 'Color Halftone',
+    description: 'effectDescription.colorHalftone',
     parameters: [
       {
         name: 'angle',
@@ -1416,16 +1761,19 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   noise: {
     type: 'noise',
     name: 'Noise',
+    description: 'effectDescription.noise',
     parameters: [{name: 'amount', min: 0, max: 1}]
   },
   triangleBlur: {
     type: 'triangleBlur',
     name: 'Blur (Triangle)',
+    description: 'effectDescription.triangleBlur',
     parameters: [{name: 'radius', min: 0, max: 100}]
   },
   zoomBlur: {
     type: 'zoomBlur',
     name: 'Blur (Zoom)',
+    description: 'effectDescription.zoomBlur',
     parameters: [
       {
         name: 'strength',
@@ -1446,6 +1794,7 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   tiltShift: {
     type: 'tiltShift',
     name: 'Blur (Tilt Shift)',
+    description: 'effectDescription.tiltShift',
     parameters: [
       {
         name: 'blurRadius',
@@ -1480,11 +1829,13 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   edgeWork: {
     type: 'edgeWork',
     name: 'Edge work',
+    description: 'effectDescription.edgeWork',
     parameters: [{name: 'radius', min: 1, max: 50}]
   },
   vignette: {
     type: 'vignette',
     name: 'Vignette',
+    description: 'effectDescription.vignette',
     parameters: [
       {name: 'amount', min: 0, max: 1},
       {name: 'radius', min: 0, max: 1}
@@ -1493,6 +1844,7 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   magnify: {
     type: 'magnify',
     name: 'Magnify',
+    description: 'effectDescription.magnify',
     parameters: [
       {
         name: 'screenXY',
@@ -1525,7 +1877,81 @@ export const POSTPROCESSING_EFFECTS: {[key: string]: EffectDescription} = {
   hexagonalPixelate: {
     type: 'hexagonalPixelate',
     name: 'Hexagonal Pixelate',
+    description: 'effectDescription.hexagonalPixelate',
     parameters: [{name: 'scale', defaultValue: 20, min: 1, max: 50}]
+  },
+  distanceFog: {
+    type: DISTANCE_FOG_TYPE,
+    name: 'Distance Fog',
+    description: 'effectDescription.distanceFog',
+    parameters: [
+      {name: 'density', defaultValue: 0.5, min: 0, max: 1},
+      {name: 'fogStart', label: 'Start', defaultValue: 0.3, min: 0, max: 1},
+      {name: 'fogRange', label: 'Range', defaultValue: 0.5, min: 0.01, max: 1},
+      {name: 'fogColor', type: 'color', min: 0, max: 255, defaultValue: [217, 222, 230]}
+    ]
+  },
+  surfaceFog: {
+    type: SURFACE_FOG_TYPE,
+    name: 'Surface Fog',
+    description: 'effectDescription.surfaceFog',
+    parameters: [
+      {name: 'density', defaultValue: 0.6, min: 0, max: 1},
+      {name: 'height', label: 'Elevation (m)', defaultValue: 50, min: -200, max: 6000},
+      {
+        name: 'animateHeight',
+        type: 'checkbox',
+        label: 'Animate Elevation',
+        tooltip:
+          'Animates elevation from start to end value during video export preview and recording.',
+        defaultValue: false,
+        min: 0,
+        max: 1
+      },
+      {name: 'heightEnd', label: 'End Elevation (m)', defaultValue: 100, min: -200, max: 6000},
+      {
+        name: 'linearEasing',
+        type: 'checkbox',
+        label: 'Linear Easing',
+        tooltip:
+          'Uses constant speed instead of smooth ease-in / ease-out during elevation animation.',
+        defaultValue: false,
+        min: 0,
+        max: 1
+      },
+      {name: 'thickness', label: 'Transition (m)', defaultValue: 50, min: 0, max: 1000},
+      {
+        name: 'fogColor',
+        type: 'color',
+        label: 'Fog Color',
+        min: 0,
+        max: 255,
+        defaultValue: [230, 235, 242]
+      },
+      {
+        name: 'pattern',
+        type: 'checkbox',
+        label: 'Water',
+        tooltip: 'Renders a reflective water surface instead of fog.',
+        defaultValue: false,
+        min: 0,
+        max: 1
+      },
+      {
+        name: 'rippleModifier',
+        label: 'Ripple Modifier',
+        defaultValue: 0.3,
+        min: 0,
+        max: 1
+      },
+      {
+        name: 'rippleSpeed',
+        label: 'Ripple Speed (×)',
+        defaultValue: 1,
+        min: 0,
+        max: 5
+      }
+    ]
   }
 };
 
@@ -1550,6 +1976,8 @@ export type EffectType =
   | 'vignette'
   | 'magnify'
   | 'hexagonalPixelate'
+  | 'distanceFog'
+  | 'surfaceFog'
   | 'lightAndShadow';
 
 export const SYNC_TIMELINE_MODES: Record<string, SyncTimelineMode> = {
@@ -1588,3 +2016,143 @@ export const getLoaderOptions = () => {
     }
   };
 };
+
+export const CUSTOM_SCENEGRAPH_MODEL_ID = 'custom';
+export const DEFAULT_SCENEGRAPH_MODEL_ID = 'default-model';
+export const LEGACY_DEFAULT_SCENEGRAPH_URL =
+  'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/Duck/glTF-Binary/Duck.glb';
+const MODELS_BASE_URL =
+  'https://studio-public-data.foursquare.com/statics/keplergl/3d-models.2022-06-13';
+
+export type ScenegraphModel = {
+  id: string;
+  label: string;
+  icon: any;
+  url: string | null;
+  /** [roll, pitch, yaw] added to the layer angle sliders */
+  angles: [number, number, number];
+  scale: number;
+};
+
+/** Gallery shared by the trip layer and the point 3D layer. */
+const SCENEGRAPH_GALLERY_MODELS: ScenegraphModel[] = [
+  {
+    id: 'airplane',
+    label: 'Airplane',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Plane.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'boeing777',
+    label: 'Airliner',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Airliner.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'uber-evtol',
+    label: 'VTOL',
+    icon: null,
+    url: `${MODELS_BASE_URL}/evtol.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'hang-glider',
+    label: 'Glider',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Hangglider.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'helicopter',
+    label: 'Helicopter',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Helicopter.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'bicycle',
+    label: 'Bicycle',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Bicycle.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'scooter',
+    label: 'Scooter',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Scooter.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'car',
+    label: 'Car',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Car.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'truck',
+    label: 'Truck',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Truck.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'semitruck',
+    label: 'Semitruck',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Semitruck.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  },
+  {
+    id: 'cargoship',
+    label: 'Cargoship',
+    icon: null,
+    url: `${MODELS_BASE_URL}/Cargoship.glb`,
+    angles: [0, 0, 0],
+    scale: 1.0
+  }
+];
+
+const CUSTOM_SCENEGRAPH_MODEL: ScenegraphModel = {
+  id: CUSTOM_SCENEGRAPH_MODEL_ID,
+  label: 'Custom',
+  icon: null,
+  url: null,
+  angles: [0, 0, 0],
+  scale: 1.0
+};
+
+/** Duck used by the point 3D layer. Yaw lives on the model so angle Z can default to 0. */
+export const DEFAULT_SCENEGRAPH_MODEL: ScenegraphModel = {
+  id: DEFAULT_SCENEGRAPH_MODEL_ID,
+  label: 'Ducky',
+  icon: null,
+  url: `${MODELS_BASE_URL}/Duck-Kepler-3D-Layer.glb`,
+  angles: [0, 0, 90],
+  scale: 150
+};
+
+export const TRIP_LAYER_SCENEGRAPH_MODELS: ScenegraphModel[] = [
+  ...SCENEGRAPH_GALLERY_MODELS,
+  CUSTOM_SCENEGRAPH_MODEL
+];
+
+/** Same gallery as trips, plus Ducky and a custom URL. */
+export const SCENEGRAPH_LAYER_MODELS: ScenegraphModel[] = [
+  ...SCENEGRAPH_GALLERY_MODELS,
+  DEFAULT_SCENEGRAPH_MODEL,
+  CUSTOM_SCENEGRAPH_MODEL
+];

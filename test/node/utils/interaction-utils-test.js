@@ -113,6 +113,29 @@ test('interactionUtil -> autoFindTooltipFields', t => {
   t.end();
 });
 
+test('interactionUtil -> autoFindTooltipFields -> datetime default format', t => {
+  const dateTimeFields = [
+    {name: 'lat'},
+    {name: 'DateTime', type: 'timestamp'},
+    {name: 'event_date', type: 'date'},
+    {name: 'uid', type: 'integer'}
+  ];
+
+  t.deepEqual(
+    findFieldsToShow({fields: dateTimeFields, id: 'test', maxDefaultTooltips: 5}),
+    {
+      test: [
+        {name: 'DateTime', format: 'L LTS'},
+        {name: 'event_date', format: 'L'},
+        {name: 'uid', format: null}
+      ]
+    },
+    'should default timestamp and date tooltip fields to a human-readable format'
+  );
+
+  t.end();
+});
+
 test('interactionUtil -> getTooltipDisplayDeltaValue', t => {
   const tooltipConfig = StateWTooltipFormat.visState.interactionConfig.tooltip.config;
   const dataset = StateWTooltipFormat.visState.datasets[testGeoJsonDataId];
@@ -185,6 +208,108 @@ test('interactionUtil -> getTooltipDisplayDeltaValue', t => {
   t.end();
 });
 
+test('interactionUtil -> getTooltipDisplayDeltaValue -> zero and invalid comparisons', t => {
+  ['integer', 'real'].forEach(type => {
+    const field = {name: 'value', type};
+
+    [0, -0].forEach(primaryValue => {
+      [10, -10, 0].forEach(value => {
+        t.equal(
+          getTooltipDisplayDeltaValue({
+            field,
+            primaryValue,
+            value,
+            compareType: COMPARE_TYPES.RELATIVE
+          }),
+          TOOLTIP_MINUS_SIGN,
+          `${type}: relative comparison of ${value} against zero is unavailable`
+        );
+      });
+    });
+
+    const validCases = [
+      {primaryValue: 0, value: 10, compareType: COMPARE_TYPES.ABSOLUTE, output: '+10'},
+      {
+        primaryValue: 0,
+        value: -10,
+        compareType: COMPARE_TYPES.ABSOLUTE,
+        output: `${TOOLTIP_MINUS_SIGN}10`
+      },
+      {primaryValue: 0, value: 0, compareType: COMPARE_TYPES.ABSOLUTE, output: '+0'},
+      {primaryValue: 0, value: 10, compareType: undefined, output: '+10'},
+      {
+        primaryValue: 10,
+        value: 0,
+        compareType: COMPARE_TYPES.RELATIVE,
+        output: `${TOOLTIP_MINUS_SIGN}100.00%`
+      },
+      {
+        primaryValue: -10,
+        value: 0,
+        compareType: COMPARE_TYPES.RELATIVE,
+        output: `${TOOLTIP_MINUS_SIGN}100.00%`
+      },
+      {
+        primaryValue: -10,
+        value: -5,
+        compareType: COMPARE_TYPES.RELATIVE,
+        output: `${TOOLTIP_MINUS_SIGN}50.00%`
+      },
+      {primaryValue: -10, value: -20, compareType: COMPARE_TYPES.RELATIVE, output: '+100.00%'},
+      {primaryValue: 10, value: 15, compareType: COMPARE_TYPES.RELATIVE, output: '+50.00%'},
+      {primaryValue: 10, value: 10, compareType: COMPARE_TYPES.RELATIVE, output: '+0.00%'}
+    ];
+    validCases.forEach(({output, ...input}) => {
+      t.equal(
+        getTooltipDisplayDeltaValue({field, ...input}),
+        output,
+        `${type}: preserves ${input.compareType || 'default'} comparison of ${
+          input.value
+        } against ${input.primaryValue}`
+      );
+    });
+
+    [null, undefined, NaN, Infinity, -Infinity, '0'].forEach(invalid => {
+      [COMPARE_TYPES.RELATIVE, COMPARE_TYPES.ABSOLUTE].forEach(compareType => {
+        t.equal(
+          getTooltipDisplayDeltaValue({field, primaryValue: invalid, value: 10, compareType}),
+          TOOLTIP_MINUS_SIGN,
+          `${type}: ${compareType} comparison with invalid baseline ${invalid} is unavailable`
+        );
+        t.equal(
+          getTooltipDisplayDeltaValue({field, primaryValue: 10, value: invalid, compareType}),
+          TOOLTIP_MINUS_SIGN,
+          `${type}: ${compareType} comparison with invalid value ${invalid} is unavailable`
+        );
+      });
+    });
+
+    t.equal(
+      getTooltipDisplayDeltaValue({
+        field: {...field, displayFormat: '.2f'},
+        primaryValue: 0,
+        value: 10,
+        compareType: COMPARE_TYPES.ABSOLUTE
+      }),
+      '+10.00',
+      `${type}: absolute comparison against zero preserves the field display format`
+    );
+  });
+
+  t.equal(
+    getTooltipDisplayDeltaValue({
+      field: {name: 'value', type: 'string'},
+      primaryValue: 0,
+      value: 10,
+      compareType: COMPARE_TYPES.RELATIVE
+    }),
+    null,
+    'nonnumeric fields still have no comparison'
+  );
+
+  t.end();
+});
+
 test('interactionUtil -> getTooltipDisplayValue', t => {
   const tooltipConfig = StateWTooltipFormat.visState.interactionConfig.tooltip.config;
   const dataset = StateWTooltipFormat.visState.datasets[testGeoJsonDataId];
@@ -228,5 +353,42 @@ test('interactionUtil -> getTooltipDisplayValue', t => {
       tc.message
     );
   });
+
+  t.equal(
+    getTooltipDisplayValue({
+      item: {name: 'timestamp', format: 'YYYY-MM-DD HH:mm'},
+      field: {name: 'timestamp', type: 'timestamp'},
+      value: 0,
+      timezone: 'America/Los_Angeles'
+    }),
+    '1969-12-31 16:00',
+    'should format tooltip dates in the configured timezone'
+  );
+  t.end();
+});
+
+test('interactionUtil -> getTooltipDisplayValue formats unformatted epoch milliseconds', t => {
+  const field = {name: 'timestamp', type: 'timestamp'};
+  const display = (value, overrides = {}) =>
+    getTooltipDisplayValue({item: {name: 'timestamp'}, field, value, ...overrides});
+
+  t.equal(display(0), '1970-01-01T00:00:00.000Z', 'preserves and formats Unix epoch zero');
+  t.equal(display(1234), '1970-01-01T00:00:01.234Z', 'preserves millisecond precision');
+  t.equal(
+    display(0, {timezone: 'America/Los_Angeles'}),
+    '1969-12-31T16:00:00.000-08:00',
+    'formats the fallback in the configured timezone'
+  );
+  t.equal(
+    display(0, {item: {name: 'timestamp', format: 'YYYY-MM-DD'}}),
+    '1970-01-01',
+    'preserves the explicitly configured tooltip format'
+  );
+  t.equal(
+    display(0, {field: {...field, displayFormat: 'HH:mm'}}),
+    '00:00',
+    'preserves the field display format'
+  );
+  t.equal(display(null), '', 'leaves null values empty');
   t.end();
 });

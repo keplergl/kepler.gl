@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {push} from 'react-router-redux';
-import {fetch} from 'global';
-
 import {loadFiles, toggleModal} from '@kepler.gl/actions';
 import {parseUri} from '@kepler.gl/common-utils';
 import {load} from '@loaders.gl/core';
@@ -15,8 +12,13 @@ import {ParquetWasmLoader} from '@loaders.gl/parquet';
 import {
   LOADING_SAMPLE_ERROR_MESSAGE,
   LOADING_SAMPLE_LIST_ERROR_MESSAGE,
-  MAP_CONFIG_URL
+  getMapConfigUrl
 } from './constants/default-settings';
+import {isDuckDbEnabled, keepDuckDbParam} from './utils/duckdb-mode';
+
+// GeoJSON trips store time as the 4th coordinate, which DuckDB geometry drops, so this sample
+// loads without its animation.
+const SAMPLES_HIDDEN_IN_DUCKDB = ['world_flights'];
 
 // CONSTANTS
 export const INIT = 'INIT';
@@ -84,23 +86,21 @@ export function setLoadingMapStatus(isMapLoading) {
  * @param {*} param0
  */
 export function onExportFileSuccess({provider, options}) {
-  return dispatch => {
-    // if isPublic is true, use share Url
+  return () => {
     if (options.isPublic && provider.getShareUrl) {
-      dispatch(push(provider.getShareUrl(false)));
+      window.history.pushState(null, '', keepDuckDbParam(provider.getShareUrl(false)));
     } else if (!options.isPublic && provider.getMapUrl) {
-      // if save private map to storage, use map url
-      dispatch(push(provider.getMapUrl(false)));
+      window.history.pushState(null, '', keepDuckDbParam(provider.getMapUrl(false)));
     }
   };
 }
 
 export function onLoadCloudMapSuccess({provider, loadParams}) {
-  return dispatch => {
+  return () => {
     const mapUrl = provider?.getMapUrl(loadParams);
     if (mapUrl) {
       const url = `/demo/map/${provider.name}?path=${mapUrl}`;
-      dispatch(push(url));
+      window.history.pushState(null, '', keepDuckDbParam(url));
     }
   };
 }
@@ -176,10 +176,10 @@ function loadRemoteRawData(url) {
  * @returns {Function}
  */
 export function loadSample(options, pushRoute = true) {
-  return (dispatch, getState) => {
-    const {routing} = getState();
+  return dispatch => {
     if (options.id && pushRoute) {
-      dispatch(push(`/demo/${options.id}${routing.locationBeforeTransitions?.search ?? ''}`));
+      const search = window.location.search || '';
+      window.history.pushState(null, '', `/demo/${options.id}${search}`);
     }
     // if the sample has a kepler.gl config file url we load it
     if (options.keplergl) {
@@ -292,7 +292,8 @@ function loadRemoteData(url) {
  */
 export function loadSampleConfigurations(sampleMapId = null) {
   return dispatch => {
-    fetch(MAP_CONFIG_URL)
+    const mapConfigUrl = getMapConfigUrl();
+    fetch(mapConfigUrl)
       .then(response => {
         if (!response.ok) {
           return response.text().then(text => {
@@ -303,7 +304,13 @@ export function loadSampleConfigurations(sampleMapId = null) {
         }
       })
       .then(samples => {
-        dispatch(loadMapSampleFile(samples));
+        dispatch(
+          loadMapSampleFile(
+            isDuckDbEnabled()
+              ? samples.filter(s => !SAMPLES_HIDDEN_IN_DUCKDB.includes(s.id))
+              : samples
+          )
+        );
         // Load the specified map
         const map = sampleMapId && samples.find(s => s.id === sampleMapId);
         if (map) {
@@ -314,7 +321,7 @@ export function loadSampleConfigurations(sampleMapId = null) {
         dispatch(
           loadRemoteResourceError(
             {message: `${error} - ${LOADING_SAMPLE_LIST_ERROR_MESSAGE}`},
-            MAP_CONFIG_URL
+            mapConfigUrl
           )
         );
       });

@@ -3,11 +3,13 @@
 
 import test from 'tape';
 import keplerGlReducer from '@kepler.gl/reducers';
+import {MapSplitMode} from '@kepler.gl/constants';
 import {
   registerEntry,
   resetMapConfig,
   receiveMapConfig,
   toggleSplitMap,
+  setMapSplitMode,
   toggleMapControl,
   layerTypeChange,
   addDataToMap,
@@ -389,5 +391,33 @@ test('keplerGlReducer - splitMap and mapControl interaction', t => {
     'Split View - Map draw split index should be 1'
   );
 
+  t.end();
+});
+
+test('keplerGlReducer preserves legend visibility between Dual and Swipe', t => {
+  const {DUAL_MAP, SWIPE_COMPARE} = MapSplitMode;
+  for (const [firstMode, secondMode] of [
+    [DUAL_MAP, SWIPE_COMPARE],
+    [SWIPE_COMPARE, DUAL_MAP]
+  ]) {
+    let state = keplerGlReducer(undefined, registerEntry({id: 'test'}));
+
+    state = keplerGlReducer(state, setMapSplitMode({mapSplitMode: firstMode}));
+    t.equal(
+      state.test.uiState.mapControls.mapLegend.active,
+      true,
+      'opens when entering split mode'
+    );
+
+    state = keplerGlReducer(state, setMapSplitMode({mapSplitMode: secondMode}));
+    t.equal(state.test.uiState.mapControls.mapLegend.active, true, 'keeps an open legend open');
+
+    state = keplerGlReducer(state, toggleMapControl('mapLegend', 0));
+    t.equal(state.test.uiState.mapControls.mapLegend.active, false, 'closes the legend explicitly');
+
+    state = keplerGlReducer(state, setMapSplitMode({mapSplitMode: firstMode}));
+    t.equal(state.test.mapState.mapSplitMode, firstMode, 'changes comparison mode');
+    t.equal(state.test.uiState.mapControls.mapLegend.active, false, 'keeps a closed legend closed');
+  }
   t.end();
 });

@@ -8,7 +8,13 @@ import {Add} from '../../common/icons';
 import {Button} from '../../common/styled-components';
 
 import SourceDataCatalogFactory from '../common/source-data-catalog';
-import {UIStateActions, VisStateActions, ActionHandler} from '@kepler.gl/actions';
+import {
+  UIStateActions,
+  VisStateActions,
+  ActionHandler,
+  ActionHandlers,
+  openReplaceDatasetModal
+} from '@kepler.gl/actions';
 import {Datasets} from '@kepler.gl/table';
 
 type AddDataButtonProps = {
@@ -23,7 +29,11 @@ type DatasetSectionProps = {
   showDatasetTable: ActionHandler<typeof VisStateActions.showDatasetTable>;
   updateTableColor: ActionHandler<typeof VisStateActions.updateTableColor>;
   removeDataset: ActionHandler<typeof UIStateActions.openDeleteModal>;
+  replaceDataset?: ActionHandler<typeof openReplaceDatasetModal>;
   showAddDataModal: () => void;
+  refreshDataset?: ActionHandler<typeof VisStateActions.refreshDataset>;
+  updateDatasetProps?: ActionHandler<typeof VisStateActions.updateDatasetProps>;
+  visStateActions?: ActionHandlers<typeof VisStateActions>;
 };
 
 const StyledDatasetTitle = styled.div<{$showDatasetList?: boolean}>`
@@ -72,8 +82,12 @@ function DatasetSectionFactory(
       updateTableColor,
       showDeleteDataset,
       removeDataset,
+      replaceDataset,
       showDatasetList,
-      showAddDataModal
+      showAddDataModal,
+      refreshDataset,
+      updateDatasetProps,
+      visStateActions
     } = props;
     const datasetCount = Object.keys(datasets).length;
 
@@ -89,7 +103,16 @@ function DatasetSectionFactory(
             showDatasetTable={showDatasetTable}
             updateTableColor={updateTableColor}
             removeDataset={removeDataset}
+            renameDataset={visStateActions?.renameDataset}
+            replaceDataset={replaceDataset}
             showDeleteDataset={showDeleteDataset}
+            refreshDataset={refreshDataset}
+            updateDatasetProps={updateDatasetProps}
+            addGroupBy={visStateActions?.addGroupBy}
+            addJoin={visStateActions?.addJoin}
+            addSpatialJoin={visStateActions?.addSpatialJoin}
+            addSuitability={visStateActions?.addSuitability}
+            addCentroids={visStateActions?.addCentroids}
           />
         )}
       </StyledDatasetSection>

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import throttle from 'lodash/throttle';
+import throttle from 'es-toolkit/compat/throttle';
+import isEqual from 'es-toolkit/compat/isEqual';
 
 import {notNullorUndefined} from '@kepler.gl/common-utils';
 import {SCALE_TYPES, ALL_FIELD_TYPES, LAYER_VIS_CONFIGS} from '@kepler.gl/constants';
@@ -25,8 +26,7 @@ import {
   Filter,
   Field as KeplerField,
   MapState,
-  Merge,
-  ZoomStopsConfig
+  Merge
 } from '@kepler.gl/types';
 import {findDefaultColorField, DataContainerInterface} from '@kepler.gl/utils';
 
@@ -57,8 +57,6 @@ export type AbstractTileLayerVisConfigSettings = {
   elevationScale: VisConfigNumber;
   opacity: VisConfigNumber;
   colorRange: VisConfigColorRange;
-  // TODO: figure out type for radiusByZoom vis config
-  radiusByZoom: any;
   dynamicColor: VisConfigBoolean;
 };
 
@@ -118,14 +116,6 @@ export const commonTileVisConfigs = {
   elevationScale: {...LAYER_VIS_CONFIGS.elevationScale, allowCustomValue: false},
   opacity: 'opacity' as const,
   colorRange: 'colorRange' as const,
-  // TODO: figure out type for radiusByZoom vis config
-  radiusByZoom: {
-    ...LAYER_VIS_CONFIGS.radius,
-    defaultValue: {
-      enabled: false,
-      stops: null
-    } as ZoomStopsConfig
-  } as any,
   dynamicColor: {
     type: 'boolean',
     defaultValue: false,
@@ -149,7 +139,7 @@ export default abstract class AbstractTileLayer<
   // Type of the tile itself
   T,
   // Type of the iterable data object
-  I extends Iterable<any> = T extends Iterable<any> ? T : never
+  I extends Iterable<any> & object = T extends Iterable<any> & object ? T : never
 > extends KeplerLayer {
   declare config: AbstractTileLayerConfig;
   declare visConfigSettings: AbstractTileLayerVisConfigSettings;
@@ -162,6 +152,7 @@ export default abstract class AbstractTileLayer<
 
   protected tileDataset: TileDataset<T, I>;
   protected setLayerDomain: BindedLayerCallbacks['onSetLayerDomain'] = undefined;
+  private colorIndexKey: number | null = null;
 
   protected abstract initTileDataset(): TileDataset<T, I>;
 
@@ -185,6 +176,11 @@ export default abstract class AbstractTileLayer<
 
   get requiredLayerColumns(): string[] {
     return [];
+  }
+
+  get noneLayerDataAffectingProps() {
+    // Refresh the color accessor with the domain. Vector tile sources are memoized separately.
+    return [...super.noneLayerDataAffectingProps, 'sizeDomain', 'heightDomain'];
   }
 
   get visualChannels(): Record<string, VisualChannel> {
@@ -251,53 +247,49 @@ export default abstract class AbstractTileLayer<
     return [SCALE_TYPES.linear];
   }
 
-  setDynamicColorDomain = throttle((): void => {
-    const {config, tileDataset, setLayerDomain} = this;
-    const field = config.colorField;
-    const {colorDomain, colorScale} = config;
-    if (!tileDataset || !setLayerDomain || !field) return;
+  private getDynamicColorDomain(): VisualChannelDomain | undefined {
+    const {colorField, colorScale, visConfig} = this.config;
+    if (!visConfig.dynamicColor || !colorField) return undefined;
 
-    if (colorScale === SCALE_TYPES.quantize) {
-      const [min, max] = tileDataset.getExtent(field);
-      if (!Array.isArray(colorDomain) || min !== colorDomain[0] || max !== colorDomain[1]) {
-        setLayerDomain({domain: [min, max]});
-      }
-    } else if (colorScale === SCALE_TYPES.quantile) {
-      const domain = tileDataset.getQuantileSample(field);
-      setLayerDomain({domain});
-    } else if (colorScale === SCALE_TYPES.ordinal) {
-      const domain = tileDataset.getUniqueValues(field);
-      setLayerDomain({domain});
+    const indexKey = isIndexedField(colorField) ? this.colorIndexKey : null;
+    switch (colorScale) {
+      case SCALE_TYPES.quantize:
+        return this.tileDataset.getExtent(colorField, indexKey);
+      case SCALE_TYPES.quantile:
+        return this.tileDataset.getQuantileSample(colorField, undefined, indexKey);
+      case SCALE_TYPES.ordinal:
+        return this.tileDataset.getUniqueValues(colorField, indexKey) as VisualChannelDomain;
+      default:
+        return undefined;
+    }
+  }
+
+  setDynamicColorDomain = throttle((): void => {
+    if (!this.setLayerDomain) return;
+    const domain = this.getDynamicColorDomain();
+    if (domain && !isEqual(domain, this.config.colorDomain)) {
+      this.setLayerDomain({domain});
     }
   }, 500);
-
-  resetColorDomain(): void {
-    const {datasetId, datasets} = this.meta;
-    this.updateLayerVisualChannel(datasets?.[datasetId || ''], 'color');
-    this.setLayerDomain?.({domain: this.config.colorDomain});
-  }
 
   updateLayerConfig(
     newConfig: Partial<LayerBaseConfig> & Partial<LayerColorConfig>
   ): AbstractTileLayer<T, I> {
-    // When the dynamic color setting changes, we need to recalculate the layer domain
-    const old = this.config.visConfig.dynamicColor ?? false;
-    const next = newConfig.visConfig?.dynamicColor ?? old;
-    const scaleTypeChanged =
-      newConfig.colorScale && this.config.colorScale !== newConfig.colorScale;
-
+    const {colorField, colorScale, visConfig} = this.config;
     super.updateLayerConfig(newConfig);
-    const {colorField} = this.config;
 
-    if (colorField) {
-      // When we switch from dynamic to non-dynamic or vice versa, we need to update
-      // the color domain. This is downstream from a dispatch call, so we use
-      // setTimeout to avoid "reducers may not dispatch actions" errors
-      if (next && (!old || scaleTypeChanged)) {
-        setTimeout(() => this.setDynamicColorDomain(), 0);
-      } else if (old && !next) {
-        setTimeout(() => this.resetColorDomain(), 0);
-      }
+    const next = this.config;
+    if (visConfig.dynamicColor && !next.visConfig.dynamicColor) {
+      this.setDynamicColorDomain.cancel();
+      const {datasetId, datasets} = this.meta;
+      this.updateLayerVisualChannel(datasets?.[datasetId || ''], 'color');
+    } else if (
+      next.visConfig.dynamicColor &&
+      (!visConfig.dynamicColor || colorScale !== next.colorScale || colorField !== next.colorField)
+    ) {
+      this.setDynamicColorDomain.cancel();
+      const domain = this.getDynamicColorDomain();
+      if (domain) super.updateLayerConfig({colorDomain: domain});
     }
 
     return this;
@@ -366,10 +358,6 @@ export default abstract class AbstractTileLayer<
 
   updateLayerDomain(datasets: KeplerDatasets, newFilter?: Filter): AbstractTileLayer<T, I> {
     super.updateLayerDomain(datasets, newFilter);
-    if (newFilter) {
-      // invalidate cachedVisibleDataset when e.g. changing filters
-      this.tileDataset.invalidateCache();
-    }
     Object.keys(this.visualChannels).forEach(channel => {
       this.updateAnimationDomainByField(channel);
     });
@@ -402,6 +390,13 @@ export default abstract class AbstractTileLayer<
     }
 
     const indexKey = this.config.animation.enabled ? animationConfig.currentTime : null;
+    const colorIndexKey = isIndexedField(this.config.colorField) ? indexKey ?? null : null;
+    if (this.colorIndexKey !== colorIndexKey) {
+      this.colorIndexKey = colorIndexKey;
+      const domain = this.getDynamicColorDomain();
+      if (domain) super.updateLayerConfig({colorDomain: domain});
+    }
+
     const accessors = this.getAttributeAccessors({
       dataAccessor: () => d => d,
       dataContainer: dataset.dataContainer,

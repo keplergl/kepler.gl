@@ -31,7 +31,12 @@ const getPlugins = isTest => {
         extensions: ['.js', '.ts', '.tsx', '.json'],
         root: ['./src'],
         alias: {
+          // Zarrita exposes an import-only entry. Resolve just this dependency
+          // for Tape's CommonJS loader, preserving other packages' conditions.
+          ...(isTest ? {'^zarrita$': `${nodeModules}/zarrita/dist/src/index.js`} : {}),
           test: './test',
+          enzyme: './test/helpers/enzyme-adapter.js',
+          '@cfaester/enzyme-adapter-react-18': './test/helpers/enzyme-mock.js',
           // We explicitly transpile this ESM library in scripts/fix-dependencies.js and consume the transpiled version here
           // This may not be needed once switch to Jest is complete as it is handled by transformIgnorePatterns
           '@mapbox/tiny-sdf': `${nodeModules}/@mapbox/tiny-sdf/index.cjs`,
@@ -60,9 +65,6 @@ const getPlugins = isTest => {
 };
 
 const ENV = {
-  test: {
-    plugins: ['istanbul']
-  },
   debug: {
     sourceMaps: 'inline',
     retainLines: true
@@ -71,11 +73,18 @@ const ENV = {
 
 module.exports = function babel(api) {
   const isTest = api.env('test'); // Check if running in test mode
-  api.cache(true);
+  const isJest = api.caller(caller => caller?.name === 'babel-jest');
 
   return {
     presets: PRESETS,
     plugins: getPlugins(isTest),
-    env: ENV
+    env: {
+      ...ENV,
+      test: {
+        // Jest adds Istanbul itself when coverage is requested. Register it
+        // here only for Tape to avoid duplicate plugins and counting specs.
+        plugins: isJest ? [] : ['istanbul']
+      }
+    }
   };
 };

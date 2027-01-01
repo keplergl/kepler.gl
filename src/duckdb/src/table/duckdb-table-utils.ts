@@ -28,22 +28,47 @@ export type DuckDBColumnDesc = {name: string; type: string};
  * @returns An array of column names and DuckDB types.
  */
 export async function getDuckDBColumnTypes(
-  connection: DatabaseConnection,
+  connection: Pick<DatabaseConnection, 'query'>,
   tableName: string
 ): Promise<DuckDBColumnDesc[]> {
   const quotedTableName = quoteTableName(tableName);
-  const resDescribe = await connection.query(`DESCRIBE ${quotedTableName}`);
-
   const duckDbTypes: DuckDBColumnDesc[] = [];
-  const numRows = resDescribe.numRows;
-  for (let i = 0; i < numRows; ++i) {
-    const columnName = resDescribe.getChildAt(0)?.get(i);
-    const columnType = resDescribe.getChildAt(1)?.get(i);
+  try {
+    // PRAGMA table_info is less likely to bind/execute view SQL than DESCRIBE,
+    // so it avoids triggering remote access (e.g., S3) for view-backed schemas.
+    const resInfo = await connection.query(`PRAGMA table_info(${quotedTableName})`);
+    const numRows = resInfo.numRows;
+    const columnNames = resInfo.getChild('name');
+    const columnTypes = resInfo.getChild('type');
+    for (let i = 0; i < numRows; ++i) {
+      duckDbTypes.push({
+        name: columnNames?.get(i),
+        type: columnTypes?.get(i)
+      });
+    }
+  } catch (primaryError) {
+    try {
+      const resDescribe = await connection.query(`DESCRIBE ${quotedTableName}`);
+      const numRows = resDescribe.numRows;
+      for (let i = 0; i < numRows; ++i) {
+        const columnName = resDescribe.getChildAt(0)?.get(i);
+        const columnType = resDescribe.getChildAt(1)?.get(i);
 
-    duckDbTypes.push({
-      name: columnName,
-      type: columnType
-    });
+        duckDbTypes.push({
+          name: columnName,
+          type: columnType
+        });
+      }
+    } catch (fallbackError) {
+      const error = new Error(
+        `[DuckDB] Failed to load column types for ${tableName} (PRAGMA + DESCRIBE).`
+      );
+      (error as Error & {cause?: unknown}).cause = {
+        primaryError,
+        fallbackError
+      };
+      throw error;
+    }
   }
 
   return duckDbTypes;
@@ -61,21 +86,21 @@ export function getDuckDBColumnTypesMap(columns: DuckDBColumnDesc[]) {
   }, {} as Record<string, string>);
 }
 
+// A quoted identifier, with "" as the escaped quote, or an unquoted one.
+const IDENTIFIER = '(?:"(?:[^"]|"")+"|[A-Za-z_\\u0080-\\uffff][\\w$\\u0080-\\uffff]*)';
+const QUALIFIED_NAME = new RegExp(`^${IDENTIFIER}(?:\\s*\\.\\s*${IDENTIFIER})*$`);
+
 /**
  * Quotes a table name for safe SQL usage.
  * Always quotes to handle all edge cases (spaces, special characters, reserved words).
- * For fully qualified names (containing dots), preserves the existing structure.
+ * A name that is already a quoted identifier, or a dot-separated list of identifiers with
+ * at least one quoted part, is returned unchanged. A file name that reads as one, such as
+ * "a"."b", can't be told apart from a qualified name.
  * @param tableName The table name to quote.
  * @returns The table name, properly quoted.
  */
 export function quoteTableName(tableName: string): string {
-  // Return as-is if:
-  // 1. It's already a properly quoted simple identifier (starts and ends with quotes)
-  // 2. It contains both dots and quotes (assume it's a qualified name)
-  if (
-    (tableName.startsWith('"') && tableName.endsWith('"')) ||
-    (tableName.includes('.') && tableName.includes('"'))
-  ) {
+  if (tableName.includes('"') && QUALIFIED_NAME.test(tableName)) {
     return tableName;
   }
 
@@ -88,7 +113,7 @@ export function quoteTableName(tableName: string): string {
  * @param columnName The column name to quote.
  * @returns The column name, properly quoted.
  */
-function quoteColumnName(columnName: string): string {
+export function quoteColumnName(columnName: string): string {
   return `"${columnName.replace(/"/g, '""')}"`;
 }
 
@@ -113,9 +138,13 @@ export function castDuckDBTypesForKepler(
       return `ST_AsWKB(${quotedColumnName}) as ${quotedColumnName}`;
     } else if (
       options.bigIntToDouble &&
-      (type === 'BIGINT' || type === 'UBIGINT' || type === 'HUGEINT' || type === 'UHUGEINT')
+      (type === 'BIGINT' ||
+        type === 'UBIGINT' ||
+        type === 'HUGEINT' ||
+        type === 'UHUGEINT' ||
+        type.startsWith('DECIMAL'))
     ) {
-      // Cast 64-bit and larger integer types to DOUBLE to avoid BigInt in JS
+      // Cast 64-bit and larger integer types and DECIMAL to DOUBLE to avoid BigInt in JS
       return `CAST(${quotedColumnName} AS DOUBLE) as ${quotedColumnName}`;
     }
     return quotedColumnName;
@@ -156,7 +185,13 @@ export const restoreArrowTable = (
     creaOpts[field.name] = columns[index];
   });
 
-  return arrowSchema ? new arrow.Table(arrowSchema, creaOpts) : new arrow.Table(creaOpts);
+  const ordered = new arrow.Table(creaOpts).select(fields.map(field => field.name));
+  return arrowSchema
+    ? new arrow.Table(
+        arrowSchema,
+        ordered.batches.map(batch => new arrow.RecordBatch(arrowSchema, batch.data))
+      )
+    : ordered;
 };
 
 /**
@@ -440,7 +475,7 @@ export function removeSQLComments(sql: string): string {
  */
 export const dropTableIfExists = async (connection: DatabaseConnection, tableName: string) => {
   try {
-    await connection.query(`DROP TABLE IF EXISTS "${tableName}";`);
+    await connection.query(`DROP TABLE IF EXISTS ${quoteTableName(tableName)};`);
   } catch (error) {
     console.error('Dropping table failed', tableName, error);
   }
@@ -483,27 +518,28 @@ export async function tableFromFile(file: File | null): Promise<null | Error> {
     } else {
       await db.registerFileHandle(sourceName, file, DuckDBDataProtocol.BROWSER_FILEREADER, true);
 
+      const quotedTableName = quoteTableName(tableName);
       if (fileExt === 'csv') {
         await c.query(`
-            CREATE TABLE '${tableName}' AS
+            CREATE TABLE ${quotedTableName} AS
             SELECT *
             FROM read_csv('${sourceName}', header = true, auto_detect = true, sample_size = -1);
           `);
       } else if (fileExt === 'json') {
         await c.query(`
-            CREATE TABLE '${tableName}' AS
+            CREATE TABLE ${quotedTableName} AS
             SELECT *
             FROM read_json_auto('${sourceName}');
           `);
       } else if (fileExt === 'geojson') {
         await c.query(`
-            CREATE TABLE '${tableName}' AS
+            CREATE TABLE ${quotedTableName} AS
             SELECT *
             FROM ST_READ('${sourceName}', keep_wkb = TRUE);
           `);
       } else if (fileExt === 'parquet') {
         await c.query(`
-            CREATE TABLE '${tableName}' AS
+            CREATE TABLE ${quotedTableName} AS
             SELECT *
             FROM read_parquet('${sourceName}')
           `);

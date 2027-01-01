@@ -7,7 +7,9 @@ import styled from 'styled-components';
 
 import SliderHandle from './slider-handle';
 import SliderBarHandle from './slider-bar-handle';
-import {normalizeSliderValue, clamp} from '@kepler.gl/utils';
+import MouseEventHandler from './mouse-event';
+import {normalizeSliderValue, clamp, valueToPosition, positionToValue} from '@kepler.gl/utils';
+import type {SliderScaleConfig} from '@kepler.gl/utils';
 
 function noop() {
   return;
@@ -22,6 +24,17 @@ const StyledRangeSlider = styled.div<StyledRangeSliderProps>`
   background-color: ${props => props.theme.sliderBarBgd};
   ${props => `${props.$vertical ? 'width' : 'height'}: ${props.theme.sliderBarHeight}px`};
   ${props => `${props.$vertical ? 'height' : 'width'}: 100%`};
+  cursor: pointer;
+
+  // Make the thin track as easy to click as the handles.
+  &::before {
+    content: '';
+    position: absolute;
+    inset: ${props =>
+      props.$vertical
+        ? `0 -${(props.theme.sliderHandleHeight - props.theme.sliderBarHeight) / 2}px`
+        : `-${(props.theme.sliderHandleHeight - props.theme.sliderBarHeight) / 2}px 0`};
+  }
 `;
 
 export type StyleRangeSliderType = typeof StyledRangeSlider & HTMLDivElement;
@@ -55,6 +68,7 @@ type SliderProps = {
   disabled: boolean;
   className?: string;
   style?: object;
+  scaleConfig?: SliderScaleConfig | null;
 };
 
 export default class Slider extends Component<SliderProps> {
@@ -77,19 +91,30 @@ export default class Slider extends Component<SliderProps> {
   };
 
   private anchor = 0;
+  private dragStartValues: [number, number] | null = null;
 
-  public ref: RefObject<typeof SliderWrapper & HTMLDivElement> = createRef<
-    typeof SliderWrapper & HTMLDivElement
+  public ref: RefObject<(typeof SliderWrapper & HTMLDivElement) | null> = createRef<
+    (typeof SliderWrapper & HTMLDivElement) | null
   >();
-  public track: RefObject<StyleRangeSliderType> = createRef<StyleRangeSliderType>();
+  public track: RefObject<StyleRangeSliderType | null> = createRef<StyleRangeSliderType | null>();
+
+  private trackEvent: MouseEventHandler;
 
   constructor(public props: SliderProps) {
     super(props);
+    this.trackEvent = new MouseEventHandler({
+      vertical: props.vertical,
+      valueListener: noop,
+      toggleMouseOver: noop,
+      track: this.track,
+      onClick: this.trackClickListener
+    });
   }
 
   private setAnchor = (x: number) => {
     // used to calculate delta
     this.anchor = x;
+    this.dragStartValues = [this.props.value0, this.props.value1];
   };
 
   private getBaseDistance() {
@@ -99,17 +124,33 @@ export default class Slider extends Component<SliderProps> {
     return this.props.vertical ? this.ref.current.offsetHeight : this.ref.current.offsetWidth;
   }
 
+  private getValueFromPixelOffset(pixelOffset: number): number {
+    const {minValue, maxValue, scaleConfig} = this.props;
+    const baseDistance = this.getBaseDistance();
+    if (baseDistance === 0) return minValue;
+
+    const position = pixelOffset / baseDistance;
+
+    if (scaleConfig) {
+      return positionToValue(position, minValue, maxValue, scaleConfig);
+    }
+    return minValue + position * (maxValue - minValue);
+  }
+
+  private getPositionFromValue(value: number): number {
+    const {minValue, maxValue, scaleConfig} = this.props;
+    if (scaleConfig) {
+      return valueToPosition(value, minValue, maxValue, scaleConfig);
+    }
+    if (maxValue === minValue) return 0;
+    return (value - minValue) / (maxValue - minValue);
+  }
+
   private getDeltaVal(x: number) {
     const percent = x / this.getBaseDistance();
     const maxDelta = this.props.maxValue - this.props.minValue;
     return percent * maxDelta;
   }
-  private getDeltaX(v: number) {
-    const percent = v / (this.props.maxValue - this.props.minValue);
-    const maxDelta = this.getBaseDistance();
-    return percent * maxDelta;
-  }
-
   private getValue(baseV: number, offset: number) {
     // offset is the distance between slider handle and track left
     const rawValue = baseV + this.getDeltaVal(offset);
@@ -123,29 +164,81 @@ export default class Slider extends Component<SliderProps> {
   }
 
   slide0Listener = (x: number) => {
-    const {value1, minValue} = this.props;
-    const val = this.getValue(minValue, x);
+    const {value1, minValue, scaleConfig} = this.props;
+    const val = scaleConfig
+      ? this.normalizeValue(this.getValueFromPixelOffset(x))
+      : this.getValue(minValue, x);
     this.props.onSlider0Change(clamp([minValue, value1], val));
   };
 
   slide1Listener = (x: number) => {
-    const {minValue, maxValue, value0} = this.props;
-    const val = this.getValue(minValue, x);
+    const {minValue, maxValue, value0, scaleConfig} = this.props;
+    const val = scaleConfig
+      ? this.normalizeValue(this.getValueFromPixelOffset(x))
+      : this.getValue(minValue, x);
     this.props.onSlider1Change(clamp([value0, maxValue], val));
   };
 
   sliderBarListener = (x: number) => {
-    const {value0, value1, minValue, maxValue} = this.props;
-    // for slider bar, we use distance delta
-    const anchor = this.anchor;
-    const length = value1 - value0; // the length of the selected range shouldn't change when clamping
-    const val0 = clamp([minValue, maxValue - length], this.getValue(value0, x - anchor));
-    const val1 = clamp([val0 + length, maxValue], this.getValue(value1, x - anchor));
+    const {value0, value1, minValue, maxValue, scaleConfig} = this.props;
 
-    const deltaX = this.getDeltaX(val0 - this.props.value0);
-    this.props.onSliderBarChange(val0, val1);
-    // update anchor
-    this.anchor = this.anchor + deltaX;
+    if (scaleConfig) {
+      const anchor = this.anchor;
+      const baseDistance = this.getBaseDistance();
+
+      // Convert current positions to pixel positions, apply delta, convert back
+      const pos0Px = this.getPositionFromValue(value0) * baseDistance;
+      const pos1Px = this.getPositionFromValue(value1) * baseDistance;
+      const deltaPx = x - anchor;
+
+      const newVal0Raw = this.normalizeValue(this.getValueFromPixelOffset(pos0Px + deltaPx));
+      const newVal1Raw = this.normalizeValue(this.getValueFromPixelOffset(pos1Px + deltaPx));
+
+      const val0 = clamp([minValue, maxValue - (newVal1Raw - newVal0Raw)], newVal0Raw);
+      const val1 = clamp([val0 + (newVal1Raw - newVal0Raw), maxValue], newVal1Raw);
+
+      this.props.onSliderBarChange(val0, val1);
+      this.anchor = x;
+    } else {
+      // Controlled values can lag behind pointer events when the consumer throttles updates.
+      // Measure the whole drag from its start so intermediate events cannot lose movement.
+      const [start0, start1] = this.dragStartValues || [value0, value1];
+      const length = start1 - start0;
+      const val0 = clamp([minValue, maxValue - length], this.getValue(start0, x - this.anchor));
+      const val1 = clamp([val0 + length, maxValue], this.getValue(start1, x - this.anchor));
+
+      this.props.onSliderBarChange(val0, val1);
+    }
+  };
+
+  trackClickListener = (x: number) => {
+    const {disabled, isRanged, minValue, maxValue, value0, value1} = this.props;
+    const baseDistance = this.getBaseDistance();
+    if (disabled || baseDistance === 0 || minValue === maxValue) return;
+
+    if (!isRanged) {
+      this.slide1Listener(x);
+      return;
+    }
+
+    const start = this.getPositionFromValue(value0) * baseDistance;
+    const end = this.getPositionFromValue(value1) * baseDistance;
+    // Move the handle on the clicked side, or the nearest one when clicking between them.
+    // The end handle wins a tie, matching which handle is drawn on top.
+    if (x < start || (x <= end && x - start < end - x)) {
+      this.slide0Listener(x);
+    } else {
+      this.slide1Listener(x);
+    }
+  };
+
+  // Presses on a handle or the bar are handled by those elements.
+  private onTrackMouseDown = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget) this.trackEvent.handleMouseDown(e);
+  };
+
+  private onTrackTouchStart = (e: React.TouchEvent) => {
+    if (e.target === e.currentTarget) this.trackEvent.handleTouchStart(e);
   };
 
   calcHandleLeft0 = (w: number, l: number) => {
@@ -166,7 +259,6 @@ export default class Slider extends Component<SliderProps> {
       classSet,
       disabled,
       isRanged,
-      maxValue,
       minValue,
       value1,
       vertical,
@@ -175,11 +267,9 @@ export default class Slider extends Component<SliderProps> {
       style
     } = this.props;
     const value0 = !isRanged && minValue > 0 ? minValue : this.props.value0;
-    const currValDelta = value1 - value0;
-    const maxDelta = maxValue - minValue;
-    const width = (currValDelta / maxDelta) * 100;
-
-    const v0Left = ((value0 - minValue) / maxDelta) * 100;
+    const v0Left = this.getPositionFromValue(value0) * 100;
+    const v1Right = this.getPositionFromValue(value1) * 100;
+    const width = v1Right - v0Left;
 
     return (
       <SliderWrapper
@@ -189,7 +279,13 @@ export default class Slider extends Component<SliderProps> {
         $vertical={vertical}
         style={style}
       >
-        <StyledRangeSlider className="kg-range-slider" $vertical={vertical} ref={this.track}>
+        <StyledRangeSlider
+          className="kg-range-slider"
+          $vertical={vertical}
+          ref={this.track}
+          onMouseDown={this.onTrackMouseDown}
+          onTouchStart={this.onTrackTouchStart}
+        >
           <SliderHandle
             left={this.calcHandleLeft0(width, v0Left)}
             valueListener={this.slide0Listener}
@@ -216,6 +312,7 @@ export default class Slider extends Component<SliderProps> {
             vertical={vertical}
             track={this.track}
             setAnchor={this.setAnchor}
+            onClick={this.trackClickListener}
           />
         </StyledRangeSlider>
       </SliderWrapper>

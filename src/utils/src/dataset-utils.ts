@@ -2,6 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import * as arrow from 'apache-arrow';
+import {extent} from 'd3-array';
 import {
   ALL_FIELD_TYPES,
   FIELD_OPTS,
@@ -14,7 +15,6 @@ import {
   getFieldsFromData
 } from '@kepler.gl/common-utils';
 import {Analyzer} from 'type-analyzer';
-import assert from 'assert';
 
 import {
   ProcessorResult,
@@ -32,6 +32,7 @@ import {isPlainObject} from './utils';
 import {getFormatter} from './data-utils';
 import {getFormatValue} from './format';
 import {hexToRgb} from './color-utils';
+import type {DataContainerInterface} from './data-container-interface';
 
 // apply a color for each dataset
 // to use as label colors
@@ -84,6 +85,8 @@ const EXCLUDED_DEFAULT_FIELDS = [
   'cbgs',
   'h3',
   's2',
+  'a5',
+  'geohash',
   // Geographic coords (but not z/elevation/altitude
   // since that might be a metric)
   'lat',
@@ -102,6 +105,7 @@ const EXCLUDED_DEFAULT_FIELDS = [
  * most preferred.
  */
 const METRIC_DEFAULT_FIELDS = [
+  'score',
   'metric',
   'value',
   'sum',
@@ -125,41 +129,24 @@ const METRIC_DEFAULT_FIELDS = [
   'val'
 ];
 
-/**
- * Choose a field to use as the default color field of a layer.
- *
- * The heuristic is:
- *
- * First, exclude fields that are on the exclusion list and don't
- * have names that suggest they contain metrics. Also exclude
- * field names that are blank.
- *
- * Next, look for a field that is of real type and contains one
- * of the preferred names (in order of the preferred names).
- *
- * Next, look for a field that is of integer type and contains
- * one of the preferred names (in order of the preferred names).
- *
- * Next, look for the first field that is of real type (in order
- * of field index).
- *
- * Next, look for the first field that is of integer type (in
- * order of field index).
- *
- * It's possible no field will be chosen (i.e. because all fields
- * are strings.)
- *
- * @param dataset
- */
-export function findDefaultColorField({
-  fields,
-  fieldPairs = []
-}: {
+type DefaultColorFieldDataset = {
   fields: Field[];
   fieldPairs: FieldPair[];
-}): null | Field {
+};
+
+// Bound the extra column scans used to reject constant default color fields.
+const DEFAULT_COLOR_FIELD_VALUE_CHECK_LIMIT = 1_000_000;
+
+/** Rank floats before integers, then preferred metric names and column order. */
+function getDefaultColorFields(
+  {fields, fieldPairs = []}: DefaultColorFieldDataset,
+  includeIntegers = false
+): Field[] {
   const fieldsWithoutExcluded = fields.filter(field => {
-    if (field.type !== ALL_FIELD_TYPES.real) {
+    if (
+      field.type !== ALL_FIELD_TYPES.real &&
+      !(includeIntegers && field.type === ALL_FIELD_TYPES.integer)
+    ) {
       // Only select numeric fields.
       return false;
     }
@@ -186,7 +173,11 @@ export function findDefaultColorField({
     return !hasExcluded || hasInclusion;
   });
 
-  const sortedFields = fieldsWithoutExcluded.sort((left, right) => {
+  return fieldsWithoutExcluded.sort((left, right) => {
+    if (left.type !== right.type) {
+      return left.type === ALL_FIELD_TYPES.real ? -1 : 1;
+    }
+
     const normalizedLeft = left.name.toLowerCase();
     const normalizedRight = right.name.toLowerCase();
     const leftHasInclusion = METRIC_DEFAULT_FIELDS.findIndex(
@@ -207,26 +198,43 @@ export function findDefaultColorField({
       return leftHasInclusion - rightHasInclusion;
     }
 
-    // Compare based on type
-    if (left.type !== right.type) {
-      if (left.type === ALL_FIELD_TYPES.real) {
-        return -1;
-      }
-      // left is an integer and right is not
-      // and reals come before integers
-      return 1;
-    }
-
-    // Finally, order based on the order in the datasets columns
-    // @ts-expect-error
-    return left.index - right.index;
+    // Stable sort preserves dataset column order for equally ranked fields.
+    return 0;
   });
+}
 
-  if (sortedFields.length) {
-    // There was a best match
-    return sortedFields[0];
+/** Choose an eligible float from metadata, including datasets loaded through tiles. */
+export function findDefaultColorField(dataset: DefaultColorFieldDataset): Field | null {
+  return getDefaultColorFields(dataset)[0] ?? null;
+}
+
+/** Prefer floats to integers, checking for variation only within the scan budget. */
+export function findDefaultColorFieldWithValues(
+  dataset: DefaultColorFieldDataset & {
+    dataContainer: DataContainerInterface;
+    filteredIndexForDomain: number[];
   }
-  // No matches
+): Field | null {
+  const rowCount = dataset.dataContainer.numRows();
+  if (!rowCount) {
+    return null;
+  }
+
+  const candidates = getDefaultColorFields(dataset, true);
+  if (rowCount > DEFAULT_COLOR_FIELD_VALUE_CHECK_LIMIT) {
+    return candidates[0] ?? null;
+  }
+
+  const maxFieldChecks = Math.floor(DEFAULT_COLOR_FIELD_VALUE_CHECK_LIMIT / rowCount);
+  for (const field of candidates.slice(0, maxFieldChecks)) {
+    const [min, max] = extent(dataset.filteredIndexForDomain, index => {
+      const value = field.valueAccessor({index});
+      return Number.isFinite(value) ? value : undefined;
+    });
+    if (min !== max) {
+      return field;
+    }
+  }
   return null;
 }
 
@@ -234,40 +242,37 @@ export function findDefaultColorField({
  * Validate input data, adding missing field types, rename duplicate columns
  */
 export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
-  if (!isPlainObject(data)) {
-    assert('addDataToMap Error: dataset.data cannot be null');
-    return null;
-  } else if (!Array.isArray(data.fields)) {
-    assert('addDataToMap Error: expect dataset.data.fields to be an array');
-    return null;
-  } else if (!Array.isArray(data.rows) && !Array.isArray(data.cols)) {
-    assert('addDataToMap Error: expect dataset.data.rows or cols to be an array');
+  // data needs an array of fields, and an array of rows or cols
+  if (
+    !isPlainObject(data) ||
+    !Array.isArray(data.fields) ||
+    (!Array.isArray(data.rows) && !Array.isArray(data.cols))
+  ) {
     return null;
   }
 
-  const {fields, rows, cols} = data;
+  const {fields, rows, cols, geoArrowBinaryData} = data;
 
-  // check if all fields has name, format and type
-  const allValid = fields.every((f, i) => {
+  // check if each field has name, format and type
+  // map visits every field, so the ones after an invalid field are checked too
+  const validFields = fields.map((f, i) => {
     if (!isPlainObject(f)) {
-      assert(`fields needs to be an array of object, but find ${typeof f}`);
       fields[i] = {name: `column_${i}`, type: ALL_FIELD_TYPES.string};
     }
 
     if (!f.name) {
-      assert(`field.name is required but missing in ${JSON.stringify(f)}`);
       // assign a name
       fields[i].name = `column_${i}`;
     }
 
-    if (!f.type || !ALL_FIELD_TYPES[f.type]) {
-      assert(`unknown field type ${f.type}`);
+    // unknown field type or missing analyzerType
+    if (!f.type || !ALL_FIELD_TYPES[f.type] || !f.analyzerType) {
       return false;
     }
 
-    if (!f.analyzerType) {
-      assert(`field ${i} missing analyzerType`);
-      return false;
+    // the user chose this type, so the values may look like another one
+    if (f.typeOverride) {
+      return true;
     }
 
     // check time format is correct based on first 10 not empty element
@@ -290,12 +295,17 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
     return true;
   });
 
-  if (allValid) {
-    return {rows, fields, cols};
+  if (validFields.every(Boolean)) {
+    return {
+      rows,
+      fields,
+      cols,
+      ...(geoArrowBinaryData ? {geoArrowBinaryData} : {})
+    };
   }
 
-  // if any field has missing type, recalculate it for everyone
-  // because we simply lost faith in humanity
+  // recalculate the type of invalid fields only: values alone can't recover some declared types,
+  // e.g. geoarrow geometry or text zip codes
   const sampleData = cols
     ? getSampleForTypeAnalyzeArrow(
         cols,
@@ -307,14 +317,23 @@ export function validateInputData(data: ProtoDataset['data']): ProcessorResult {
       });
   const fieldOrder = fields.map(f => f.name);
   const meta = getFieldsFromData(sampleData, fieldOrder);
-  const updatedFields = fields.map((f, i) => ({
-    ...f,
-    type: meta[i].type,
-    format: meta[i].format,
-    analyzerType: meta[i].analyzerType
-  }));
+  // without rows every field is analyzed as a string: keep a valid declared type instead
+  const keepDeclaredType = sampleData.length === 0;
+  const updatedFields = fields.map((f, i) => {
+    if (validFields[i]) {
+      return f;
+    }
+    return keepDeclaredType && ALL_FIELD_TYPES[f.type]
+      ? {...f, format: f.format || '', analyzerType: f.analyzerType || f.type}
+      : {...f, type: meta[i].type, format: meta[i].format, analyzerType: meta[i].analyzerType};
+  });
 
-  return {fields: updatedFields, rows, ...(cols ? {cols} : {})};
+  return {
+    fields: updatedFields,
+    rows,
+    ...(cols ? {cols} : {}),
+    ...(geoArrowBinaryData ? {geoArrowBinaryData} : {})
+  };
 }
 
 function findNonEmptyRowsAtField(rows: unknown[][], fieldIdx: number, total: number): any[] {
@@ -338,9 +357,10 @@ function findNonEmptyRowsAtFieldArrow(
   const numRows = cols[fieldIdx].length;
   let i = 0;
   while (sample.length < total && i < numRows) {
-    if (notNullorUndefined(cols[fieldIdx].get(i))) {
-      const row = cols.map(col => col.get(i));
-      sample.push(row);
+    const value = cols[fieldIdx].get(i);
+    if (notNullorUndefined(value)) {
+      // read only the checked column, reading whole rows is slow for wide tables
+      sample.push({[fieldIdx]: value});
     }
     i++;
   }

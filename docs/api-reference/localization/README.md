@@ -13,6 +13,7 @@ Current supported languages are:
 | ja          | Japanese   |          |
 | cn          | Chinese    |          |
 | ru          | Русский    |          |
+| ar          | العربية    |          |
 
 ## Changing default language
 
@@ -70,7 +71,7 @@ const localeMessages = {
 const App = () => (
     <KeplerGl
       id="map"
-      localeMessages={messages}
+      localeMessages={localeMessages}
       mapboxApiAccessToken={Token}
     />
 );
@@ -88,7 +89,7 @@ const localeMessages = {
 const App = () => (
     <KeplerGl
       id="map"
-      localeMessages={messages}
+      localeMessages={localeMessages}
       mapboxApiAccessToken={Token}
     />
 );

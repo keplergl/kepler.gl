@@ -1,61 +1,43 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React from 'react';
-import {Router, Route, IndexRoute, browserHistory} from 'react-router';
-import {syncHistoryWithStore} from 'react-router-redux';
-import Window from 'global/window';
-import store from './reducers';
+import React, {useEffect} from 'react';
+import {BrowserRouter, Routes, Route, useLocation, useNavigate} from 'react-router-dom';
 import Home from './components/home';
 import App from './components/app';
 import Demo from '../../examples/demo-app/src/app';
 import Policy from './components/policy';
 
-import {buildAppRoutes} from '../../examples/demo-app/src/utils/routes';
+/**
+ * Handles legacy hash URLs (e.g. /#/demo/earthquakes) by redirecting
+ * to the equivalent path-based URL (/demo/earthquakes).
+ */
+function LegacyHashRedirect() {
+  const location = useLocation();
+  const navigate = useNavigate();
 
-const appRoute = buildAppRoutes(Demo);
+  useEffect(() => {
+    if (location.pathname === '/' && location.hash && location.hash.startsWith('#/demo')) {
+      navigate(location.hash.substring(1), {replace: true});
+    }
+  }, [location, navigate]);
 
-const trackPageChange = location => {
-  const links = location.split('/');
-
-  if (links.length === 3) {
-    const sampleId = links[2];
-    Window.gtag('event', 'load_sample', {
-      event_label: sampleId,
-      value: sampleId
-    });
-  }
-};
-
-const history = syncHistoryWithStore(browserHistory, store);
-history.listen(location => {
-  if (location.action === 'POP') {
-    trackPageChange(location.pathname);
-  }
-});
-
-function isOldUrl(location) {
-  return Boolean(location.pathname === '/' && location.hash && location.hash.startsWith('#/demo'));
-}
-
-function onEnter(nextState, replace, callback) {
-  /**
-   * For backward compatibility, when we see a url path starting with '#/demo/...'
-   * we redirect to '/demo/.../
-   **/
-  if (isOldUrl(nextState.location)) {
-    replace(location.hash.substring(1));
-  }
-  callback();
+  return null;
 }
 
 // eslint-disable-next-line react/display-name
 export default () => (
-  <Router history={history}>
-    <Route path="/" component={App} onEnter={onEnter}>
-      <IndexRoute component={Home} onEnter={onEnter} />
-      <Route path="/policy" component={Policy} onEnter={onEnter} />
-      {appRoute}
-    </Route>
-  </Router>
+  <BrowserRouter>
+    <LegacyHashRedirect />
+    <Routes>
+      <Route path="/" element={<App />}>
+        <Route index element={<Home />} />
+        <Route path="policy" element={<Policy />} />
+        <Route path="demo" element={<Demo />} />
+        <Route path="demo/:id" element={<Demo />} />
+        <Route path="demo/map/:provider" element={<Demo />} />
+        <Route path="auth" element={<Demo />} />
+      </Route>
+    </Routes>
+  </BrowserRouter>
 );

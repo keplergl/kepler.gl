@@ -7,11 +7,11 @@
 
 import {load, FetchError} from '@loaders.gl/core';
 import {QuantizedMeshLoader} from '@loaders.gl/terrain';
-import memoize from 'lodash/memoize';
+import memoize from 'es-toolkit/compat/memoize';
 
-import {sleep} from '@kepler.gl/common-utils';
+import {sleep, withPublicTitilerCorsCacheKey} from '@kepler.gl/common-utils';
 import {getLoaderOptions} from '@kepler.gl/constants';
-import {getApplicationConfig} from '@kepler.gl/utils';
+import {getApplicationConfig, RasterElevationSource} from '@kepler.gl/utils';
 
 import {CATEGORICAL_COLORMAP_ID} from './config';
 import {
@@ -37,6 +37,7 @@ import {
   getMeshMaxError,
   RasterLayerResources
 } from './url';
+import {loadDemTerrain} from './dem-terrain';
 import {getRequestThrottle} from './request-throttle';
 
 /**
@@ -198,7 +199,9 @@ export async function getAssetRequest({
   const requestParams = params ?? new URLSearchParams();
   const requestOptions = options;
 
-  const assetUrl = requestParams ? `${requestUrl}?${requestParams.toString()}` : requestUrl;
+  const assetUrl = withPublicTitilerCorsCacheKey(
+    requestParams ? `${requestUrl}?${requestParams.toString()}` : requestUrl
+  );
   return {
     url: assetUrl,
     rasterServerUrl,
@@ -368,9 +371,10 @@ async function loadSingleAssetSTAC(request: AssetRequestData): Promise<ImageData
   const imageBands = await loadNpyArray(request, true);
 
   if (!imageBands) {
-    return {
-      imageBands
-    };
+    // loadNpyArray returns null when the request was aborted or the server
+    // returned no usable data. Propagate null imageBands so the caller
+    // (getTileData) can detect the empty result and avoid caching it as valid.
+    return {imageBands: null};
   }
 
   const imageMask = (request.useMask && imageBands.pop()) || null;
@@ -388,7 +392,12 @@ async function loadMultiAssetSTAC(requests: AssetRequestData[]): Promise<ImageDa
   const results = await Promise.all(requests.map(request => loadNpyArray(request, true)));
   // The first request includes a mask
   const imageMask = results[0]?.pop() || null;
-  const imageBands = results.flat().filter(band => band !== null) as ImageData['imageBands'];
+  // Every requested asset is required. Keep the failed-load sentinel so getTileData
+  // cannot cache a partial tile with shifted channels or a missing validity mask.
+  if (results.some(bands => !bands?.length)) {
+    return {imageBands: null};
+  }
+  const imageBands = results.flat() as ImageData['imageBands'];
   return {imageBands, imageMask};
 }
 
@@ -431,13 +440,14 @@ export function getCategoricalColormapDataUrl(
 }
 
 /**
- * Load terrain mesh from raster tile server
+ * Load terrain mesh from DEM tiles when a source is provided, or from raster tile server
  * @param props - properties to load terrain data
  * @returns terrain mesh data
  */
 export async function loadTerrain(props: {
   index: {x: number; y: number; z: number};
   signal: AbortSignal;
+  rasterElevationSource?: RasterElevationSource | null;
   rasterTileServerUrls: string[];
   boundsForGeometry?: [number, number, number, number];
   rasterServerMaxRetries: number | undefined;
@@ -449,12 +459,23 @@ export async function loadTerrain(props: {
     index: {x, y, z},
     boundsForGeometry,
     signal,
+    rasterElevationSource,
     rasterTileServerUrls,
     rasterServerMaxRetries,
     rasterServerMaxPerServerRequests
   } = props;
 
   const meshMaxError = getMeshMaxError(z, MESH_MULTIPLIER);
+  if (rasterElevationSource) {
+    return loadDemTerrain({
+      source: rasterElevationSource,
+      index: props.index,
+      signal,
+      meshMaxError,
+      skirtHeight: meshMaxError * SKIRT_HEIGHT_MULTIPLIER
+    });
+  }
+
   const terrainUrlInfo = getTerrainUrl(rasterTileServerUrls, x, y, z, meshMaxError);
   const loaderOptions = getLoaderOptions();
   const numAttempts = 1 + (rasterServerMaxRetries ?? getApplicationConfig().rasterServerMaxRetries);

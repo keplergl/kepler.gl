@@ -75,6 +75,7 @@ export type AnimationControlProps = {
   updateAnimationSpeed?: (val: number) => void;
   setAnimationWindow?: (id: string) => void;
   toggleAnimation: () => void;
+  exportAnimation?: () => void;
   resetAnimation?: () => void;
   setTimelineValue: (value: number[]) => void;
   showTimeDisplay?: boolean;
@@ -82,6 +83,8 @@ export type AnimationControlProps = {
   showControls?: boolean;
   className?: string;
   style?: object;
+  formatTimelineValue?: (value: number) => string;
+  displayLabel?: string;
 };
 
 AnimationControlFactory.deps = [
@@ -105,6 +108,7 @@ function AnimationControlFactory(
     toggleAnimation = () => {
       return;
     },
+    exportAnimation,
     updateAnimationSpeed = () => {
       return;
     },
@@ -113,7 +117,9 @@ function AnimationControlFactory(
     timeline,
     showTimeline = true,
     showControls = true,
-    showTimeDisplay = true
+    showTimeDisplay = true,
+    formatTimelineValue,
+    displayLabel
   }) => {
     if (!timeline) {
       return null;
@@ -132,6 +138,7 @@ function AnimationControlFactory(
               style={TIMELINE_PLAYBACK_STYLE}
               timeline={timeline}
               setTimelineValue={setTimelineValue}
+              formatValue={formatTimelineValue}
             />
           ) : null}
           {showControls ? (
@@ -143,6 +150,7 @@ function AnimationControlFactory(
               isAnimating={isAnimating}
               pauseAnimation={toggleAnimation}
               resetAnimation={resetAnimation}
+              exportAnimation={exportAnimation}
               speed={speed}
               updateAnimationSpeed={updateAnimationSpeed}
               setFilterAnimationWindow={setAnimationWindow}
@@ -156,6 +164,8 @@ function AnimationControlFactory(
             defaultTimeFormat={defaultTimeFormat}
             timeFormat={timeFormat}
             timezone={timezone}
+            formatValue={formatTimelineValue}
+            displayLabel={displayLabel}
           />
         ) : null}
       </AnimationControlContainer>

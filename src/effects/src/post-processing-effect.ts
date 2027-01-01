@@ -18,7 +18,7 @@ import {
   zoomBlur,
   magnify,
   hexagonalPixelate
-} from '@luma.gl/shadertools';
+} from '@luma.gl/effects';
 
 import {POSTPROCESSING_EFFECTS, DEFAULT_POST_PROCESSING_EFFECT_TYPE} from '@kepler.gl/constants';
 import {EffectPropsPartial, EffectParameterDescription} from '@kepler.gl/types';
@@ -116,14 +116,16 @@ class PostProcessingEffect extends Effect {
     const effectDesc = POSTPROCESSING_EFFECTS_DESCS.find(desc => desc.type === this.type);
     if (effectDesc) {
       this.deckEffect = new DeckPostProcessEffect(effectDesc.class, this.parameters);
+      // deck.gl uses IDs to reconcile effects and identify the final render pass.
+      // Keep repeated effect types distinct and preserve identity across clones.
+      this.deckEffect.id = `${this.type}-${this.id}`;
 
-      const uniforms = this.deckEffect?.module?.uniforms;
-      if (uniforms) {
-        // get default parameters
-        const keys = Object.keys(uniforms);
+      const propTypes = this.deckEffect?.module?.propTypes;
+      if (propTypes) {
+        const keys = Object.keys(propTypes);
         const defaultParameters = {};
         keys.forEach(key => {
-          defaultParameters[key] = getDefaultValueForParameter(key, this._uiConfig, uniforms);
+          defaultParameters[key] = getDefaultValueForParameter(key, this._uiConfig, propTypes);
         });
         this.parameters = {...defaultParameters, ...this.parameters};
         this.deckEffect?.setProps(this.parameters);

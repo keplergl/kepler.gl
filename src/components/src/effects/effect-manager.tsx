@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useMemo, useState, useCallback} from 'react';
+import React, {useMemo, useState, useCallback, useContext} from 'react';
+import {useDispatch, useSelector} from 'react-redux';
 import styled from 'styled-components';
 import {injectIntl, IntlShape} from 'react-intl';
 
@@ -12,12 +13,16 @@ import {
   reorderEffect,
   ActionHandler
 } from '@kepler.gl/actions';
-import {LIGHT_AND_SHADOW_EFFECT, EFFECT_DESCRIPTIONS} from '@kepler.gl/constants';
-import {visStateLens} from '@kepler.gl/reducers';
+import {
+  LIGHT_AND_SHADOW_EFFECT,
+  EFFECT_DESCRIPTIONS,
+  DISTANCE_FOG_TYPE,
+  SURFACE_FOG_TYPE
+} from '@kepler.gl/constants';
 import {Effect} from '@kepler.gl/types';
 import {VisState} from '@kepler.gl/schemas';
 
-import {withState} from '../injector';
+import KeplerGlContext from '../context';
 import SidePanelTitleFactory from './side-panel-title';
 import EffectListFactory from './effect-list';
 import EffectTypeSelectorFactory, {EffectTypeSelectorProps} from './effect-type-selector';
@@ -34,7 +39,7 @@ export type EffectManagerState = {
   effectOrder: string[];
   children: React.ReactNode;
 };
-export type EffectManagerProps = EffectManagerWithIntlProp & EffectManagerState;
+export type EffectManagerProps = EffectManagerWithIntlProp & Partial<EffectManagerState>;
 
 export type EffectManagerWithIntlProp = {intl: IntlShape};
 
@@ -70,11 +75,11 @@ const StyledEffectPanelHeader = styled.div`
 `;
 
 type StyledEffectPanelContentProps = {
-  extended?: boolean;
+  $extended?: boolean;
 };
 const StyledEffectPanelContent = styled.div<StyledEffectPanelContentProps>`
   ${props => props.theme.sidePanelScrollBar};
-  padding: ${props => (props.extended ? '32px' : '10px 0px 10px 0px')};
+  padding: ${props => (props.$extended ? '32px' : '10px 0px 10px 0px')};
   overflow: overlay;
   display: flex;
   flex-direction: column;
@@ -86,10 +91,30 @@ function EffectManagerFactory(
   EffectList: ReturnType<typeof EffectListFactory>,
   SidePanelTitle: ReturnType<typeof SidePanelTitleFactory>,
   EffectTypeSelector: ReturnType<typeof EffectTypeSelectorFactory>
-): React.FC<EffectManagerProps> {
-  const EffectManager = (props: EffectManagerWithIntlProp & EffectManagerState) => {
-    const {intl, visStateActions, visState, children} = props;
-    const {effects, effectOrder} = visState;
+): React.FC<Partial<EffectManagerState>> {
+  const EffectManager = (props: EffectManagerWithIntlProp & Partial<EffectManagerState>) => {
+    const {intl, children} = props;
+    const dispatch = useDispatch();
+    const {selector} = useContext(KeplerGlContext);
+    const effectsFromStore = useSelector(
+      state => (props.visState ?? selector(state)?.visState)?.effects
+    );
+    const effectOrderFromStore = useSelector(
+      state => (props.visState ?? selector(state)?.visState)?.effectOrder
+    );
+    const visStateActions = useMemo(
+      () =>
+        props.visStateActions ?? {
+          addEffect: payload => dispatch(addEffect(payload)),
+          updateEffect: (id, next) => dispatch(updateEffect(id, next)),
+          removeEffect: id => dispatch(removeEffect(id)),
+          reorderEffect: order => dispatch(reorderEffect(order))
+        },
+      [dispatch, props.visStateActions]
+    );
+
+    const effects = useMemo(() => effectsFromStore ?? [], [effectsFromStore]);
+    const effectOrder = useMemo(() => effectOrderFromStore ?? [], [effectOrderFromStore]);
     const {addEffect: visStateAddEffect} = visStateActions;
     const [typeSelectorOpened, setTypeSelectorOpened] = useState(false);
 
@@ -98,11 +123,21 @@ function EffectManagerFactory(
       const hasShadow = effects.some(effect => {
         return effect.type === LIGHT_AND_SHADOW_EFFECT.type;
       });
+      const hasDistanceFog = effects.some(effect => {
+        return effect.type === DISTANCE_FOG_TYPE;
+      });
+      const hasSurfaceFog = effects.some(effect => {
+        return effect.type === SURFACE_FOG_TYPE;
+      });
+      const hasAnyFog = hasDistanceFog || hasSurfaceFog;
 
       return EFFECT_DESCRIPTIONS.map(desc => {
         return {
           ...desc,
-          disabled: Boolean(hasShadow && desc.type === LIGHT_AND_SHADOW_EFFECT.type)
+          disabled: Boolean(
+            (hasShadow && desc.type === LIGHT_AND_SHADOW_EFFECT.type) ||
+              (hasAnyFog && (desc.type === DISTANCE_FOG_TYPE || desc.type === SURFACE_FOG_TYPE))
+          )
         };
       });
     }, [effects]);
@@ -139,7 +174,7 @@ function EffectManagerFactory(
             </SidePanelTitle>
           </StyledEffectPanelHeader>
 
-          <StyledEffectPanelContent extended={typeSelectorOpened && effects.length === 0}>
+          <StyledEffectPanelContent $extended={typeSelectorOpened && effects.length === 0}>
             <EffectList
               effects={effects}
               effectOrder={effectOrder}
@@ -153,9 +188,7 @@ function EffectManagerFactory(
     );
   };
 
-  return withState([visStateLens], state => state, {
-    visStateActions: {addEffect, updateEffect, removeEffect, reorderEffect}
-  })(injectIntl(EffectManager)) as React.FC<EffectManagerProps>;
+  return injectIntl(React.memo(EffectManager)) as React.FC<Partial<EffectManagerState>>;
 }
 
 export default EffectManagerFactory;

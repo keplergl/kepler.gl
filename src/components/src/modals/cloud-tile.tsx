@@ -2,7 +2,7 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useCallback, useEffect, useState} from 'react';
-import styled, {IStyledComponent} from 'styled-components';
+import styled, {css, IStyledComponent} from 'styled-components';
 import {Logout, Login} from '../common/icons';
 import {CenterVerticalFlexbox, Button, CheckMark} from '../common/styled-components';
 import {Provider, CloudUser} from '@kepler.gl/cloud-providers';
@@ -11,6 +11,7 @@ import {BaseComponentProps} from '../types';
 
 export type StyledTileWrapperProps = BaseComponentProps & {
   selected?: boolean;
+  $compact?: boolean;
 };
 
 const StyledTileWrapper: IStyledComponent<'web', StyledTileWrapperProps> = styled.div.attrs({
@@ -39,11 +40,50 @@ const StyledTileWrapper: IStyledComponent<'web', StyledTileWrapperProps> = style
   .button {
     margin-top: 20px;
   }
+
+  ${props =>
+    props.$compact
+      ? css`
+          box-sizing: border-box;
+          color: ${props.selected ? props.theme.primaryBtnBgd : props.theme.textColorLT};
+          flex: 1;
+          flex-direction: row;
+          gap: 8px;
+          height: 36px;
+          min-width: 0;
+          padding: 0 16px 0 10px;
+          width: auto;
+
+          && > * {
+            margin: 0;
+          }
+
+          > svg {
+            flex-shrink: 0;
+            order: -1;
+          }
+        `
+      : ''}
 `;
 
-const StyledBox = styled(CenterVerticalFlexbox)`
+const StyledBox = styled(CenterVerticalFlexbox)<{$compact?: boolean}>`
   margin-right: 12px;
   position: relative;
+  width: 120px;
+  max-width: 120px;
+  flex: 0 0 120px;
+
+  ${props =>
+    props.$compact
+      ? css`
+          flex: 1 1 auto;
+          flex-flow: row wrap;
+          gap: 4px;
+          margin-right: 0;
+          max-width: 380px;
+          width: 100%;
+        `
+      : ''}
 `;
 
 const StyledCloudName = styled.div`
@@ -101,23 +141,33 @@ const NewTag = styled.div`
 export const StyledWarning = styled.span`
   color: ${props => props.theme.errorColor};
   font-weight: ${props => props.theme.selectFontWeightBold};
+  display: block;
+  width: 100%;
+  text-align: center;
+  overflow-wrap: break-word;
+  font-size: 11px;
+  line-height: 1.3;
 `;
 
 interface CloudTileProps {
   actionName?: string | null;
   // cloud provider class
   provider: Provider;
+  /** Render a single row instead of a tall tile */
+  compact?: boolean;
 }
 
 /**
  * this component display a provider and allows users to select and set the current provider
  * @param provider
  * @param actionName
+ * @param compact
  * @constructor
  */
-const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
+const CloudTile: React.FC<CloudTileProps> = ({provider, actionName, compact = false}) => {
   const [user, setUser] = useState<CloudUser | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [loginFailed, setLoginFailed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const {provider: currentProvider, setProvider} = useCloudListProvider();
   const isSelected = provider === currentProvider;
@@ -126,51 +176,93 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
     if (!provider) {
       return;
     }
+    let cancelled = false;
     setError(null);
+    setLoginFailed(false);
     setIsLoading(true);
-    setError(null);
     provider
       .getUser()
-      .then(setUser)
-      .catch(setError)
+      .then(nextUser => {
+        if (!cancelled) {
+          setUser(nextUser);
+        }
+      })
+      .catch(err => {
+        if (!cancelled) {
+          setUser(null);
+          setError(err as Error);
+        }
+      })
       .finally(() => {
-        setError(null);
-        setIsLoading(false);
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       });
+    return () => {
+      cancelled = true;
+    };
   }, [provider]);
 
   const onLogin = useCallback(async () => {
     setError(null);
+    setLoginFailed(false);
     setIsLoading(true);
     try {
-      const user = await provider.login();
-      setUser(user);
-      setProvider(provider);
+      const nextUser = await provider.login();
+      setUser(nextUser);
+      // Setting the selected provider again would deselect it
+      if (!isSelected) {
+        setProvider(provider);
+      }
+      return nextUser;
     } catch (error) {
+      // Swallow: also used as LoginButton onClick (must not reject)
       setError(error as Error);
+      setLoginFailed(true);
+      return null;
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
-  }, [provider, setProvider]);
+  }, [provider, setProvider, isSelected]);
 
   const onSelect = useCallback(async () => {
     if (isLoading) {
       return;
     }
     if (user) {
-      setProvider(provider);
-      return;
+      // Re-check on click: mount-time getUser() can go stale if the modal stays
+      // open past token expiry. Null means the session is gone — fall through
+      // to login() (this click is a user gesture). A throw is a transient
+      // failure (e.g. Dropbox network); keep the cached user and do not
+      // force another provider login popup.
+      setError(null);
+      setIsLoading(true);
+      try {
+        const currentUser = await provider.getUser();
+        if (currentUser) {
+          setUser(currentUser);
+          setIsLoading(false);
+          setProvider(provider);
+          return;
+        }
+        setUser(null);
+        setIsLoading(false);
+      } catch {
+        setIsLoading(false);
+        setProvider(provider);
+        return;
+      }
     }
-    try {
-      await onLogin();
-      setProvider(provider);
-    } catch (err) {
-      setError(err as Error);
+    const nextUser = await onLogin();
+    if (!nextUser) {
       setProvider(null);
     }
+    // On success, the provider is already selected
   }, [setProvider, provider, user, isLoading, onLogin]);
 
   const onLogout = useCallback(async () => {
     setIsLoading(true);
+    setError(null);
     try {
       await provider.logout();
     } catch (error) {
@@ -184,12 +276,11 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
   const {displayName, name} = provider;
 
   return (
-    <StyledBox>
+    <StyledBox $compact={compact}>
       {provider.isNew ? <NewTag>New</NewTag> : null}
-      <div />
-      <StyledTileWrapper onClick={onSelect} selected={isSelected}>
+      <StyledTileWrapper onClick={onSelect} selected={isSelected} $compact={compact}>
         <StyledCloudName>{displayName || name}</StyledCloudName>
-        {provider.icon ? <provider.icon height="64px" /> : null}
+        {provider.icon ? <provider.icon height={compact ? '20px' : '64px'} /> : null}
         {isLoading ? (
           <div>Loading ...</div>
         ) : (
@@ -197,7 +288,12 @@ const CloudTile: React.FC<CloudTileProps> = ({provider, actionName}) => {
         )}
         {isSelected ? <CheckMark /> : null}
       </StyledTileWrapper>
-      {user || error ? <LogoutButton onClick={onLogout} /> : <LoginButton onClick={onLogin} />}
+      {/* Other errors keep Logout, to clear a broken session. A failed login has none: offer a retry. */}
+      {user || (error && !loginFailed) ? (
+        <LogoutButton onClick={onLogout} />
+      ) : (
+        <LoginButton onClick={onLogin} />
+      )}
       {error ? <StyledWarning>{error.message}</StyledWarning> : null}
     </StyledBox>
   );

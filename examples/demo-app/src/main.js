@@ -3,28 +3,41 @@
 
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import document from 'global/document';
 import {Provider} from 'react-redux';
-import {browserHistory, Router, Route} from 'react-router';
-import {syncHistoryWithStore} from 'react-router-redux';
-import store from './store';
-import App from './app';
-import {buildAppRoutes} from './utils/routes';
+import {BrowserRouter, Routes, Route} from 'react-router-dom';
 
-const history = syncHistoryWithStore(browserHistory, store);
+import {loadAndApplyRuntimeConfig} from './utils/runtime-config';
 
-const appRoute = buildAppRoutes(App);
+async function bootstrap() {
+  // Credentials / applicationConfig / mapStyle must be applied before the store
+  // (and cloud providers) are imported — those modules read config at load time.
+  await loadAndApplyRuntimeConfig();
 
-const Root = () => (
-  <Provider store={store}>
-    <Router history={history}>
-      <Route path="/" component={App}>
-        {appRoute}
-      </Route>
-    </Router>
-  </Provider>
-);
+  const [{default: store}, {default: App}] = await Promise.all([
+    import('./store'),
+    import('./app')
+  ]);
 
-const root = ReactDOM.createRoot(document.getElementById('root'));
+  const Root = () => (
+    <Provider store={store}>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<App />} />
+          <Route path="/auth" element={<App />} />
+          <Route path="/demo" element={<App />} />
+          <Route path="/demo/map" element={<App />} />
+          <Route path="/demo/map/:provider" element={<App />} />
+          <Route path="/demo/:id" element={<App />} />
+        </Routes>
+      </BrowserRouter>
+    </Provider>
+  );
 
-root.render(<Root />);
+  const root = ReactDOM.createRoot(document.getElementById('root'));
+  root.render(<Root />);
+}
+
+bootstrap().catch(err => {
+  // eslint-disable-next-line no-console
+  console.error('Failed to start kepler.gl demo app', err);
+});

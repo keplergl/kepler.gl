@@ -1,0 +1,22 @@
+{
+  "name": "kepler-gl",
+  "owner": {
+    "name": "kepler.gl",
+    "url": "https://github.com/keplergl"
+  },
+  "description": "kepler.gl plugins for AI assistants.",
+  "plugins": [
+    {
+      "name": "kepler-gl",
+      "source": "./plugins/kepler.gl",
+      "description": "Turn CSV and GeoJSON files into interactive maps you can open and share as one HTML file: points, heatmaps, hexagons, arcs and regions. Also writes Python map scripts and edits a connected kepler.gl map.",
+      "category": "Data Visualization"
+    },
+    {
+      "name": "kepler-gl-live",
+      "source": "./plugins/kepler-gl-live",
+      "description": "Open and edit a live map in your browser. Animate map stories, export videos, visualize flows and compare maps side by side through a local bridge.",
+      "category": "Data Visualization"
+    }
+  ]
+}

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-/* eslint-disable enzyme-deprecation/no-mount */
 import React from 'react';
 import test from 'tape';
 import {mount} from 'enzyme';
 import sinon from 'sinon';
-import {drainTasksForTesting, succeedTaskWithValues} from 'react-palm/tasks';
+import {drainTasksForTesting, succeedTaskWithValues} from '@kepler.gl/tasks';
 import configureStore from 'redux-mock-store';
 import {Provider} from 'react-redux';
 

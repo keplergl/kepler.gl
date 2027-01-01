@@ -6,7 +6,7 @@
 import {layerColorUIChange, layerVisualChannelConfigChange} from '@kepler.gl/actions';
 import {keplerGlReducerCore as coreReducer} from '@kepler.gl/reducers';
 import {ColorBreaksDisplay} from '@kepler.gl/components';
-import cloneDeep from 'lodash/cloneDeep';
+import cloneDeep from 'es-toolkit/compat/cloneDeep';
 import React from 'react';
 import sinon from 'sinon';
 import test from 'tape';
@@ -215,12 +215,11 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
     'Should not disabled color scale select'
   );
 
-  // scale optons
-  t.equal(
-    wrapper.find(ColorScaleSelector).at(0).find('.list__item').length,
-    4,
-    'should render 4 scale options'
-  );
+  // scale options: quantize, quantile, jenks, custom
+  const scaleOptions = wrapper.find(ColorScaleSelector).at(0).find('.list__item');
+  t.equal(scaleOptions.length, 5, 'should render 5 scale options');
+  t.equal(scaleOptions.at(2).text(), 'Jenks Natural Breaks', '3rd scale option should be jenks');
+  t.equal(scaleOptions.at(3).text(), 'Custom Breaks', '4th scale option should be custom');
 
   t.equal(wrapper.find(ColorBreaksPanel).length, 1, 'Should render 1 ColorBreaksPanel');
   t.equal(wrapper.find(ColorBreaksDisplay).length, 1, 'Should render 1 ColorBreaksDisplay');
@@ -250,7 +249,7 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
   }
 
   // select custom scale
-  wrapper.find(ColorScaleSelector).at(0).find('.list__item').at(2).simulate('click');
+  wrapper.find(ColorScaleSelector).at(0).find('.list__item').at(3).simulate('click');
 
   t.ok(setColorUI.calledOnce, 'should call setColorUI');
   const expectedArgs = [
@@ -373,10 +372,11 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
   t.equal(confirmButton.text(), 'Confirm', 'should render confirm button');
   confirmButton.simulate('click');
 
-  // Confirm should result in at least a second update call
-  t.ok(
-    updateLayerVisualChannelConfig.args && updateLayerVisualChannelConfig.args.length >= 2,
-    'should call updateLayerVisualChannelConfig'
+  // Confirm should apply the custom scale without restoring the previous one first
+  t.equal(
+    updateLayerVisualChannelConfig.args.length,
+    3,
+    'confirm should call updateLayerVisualChannelConfig once'
   );
 
   const expectedArgs3 = [
@@ -385,7 +385,7 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
     {colorRange: ExpectedCustomPalette.customPalette}
   ];
   t.deepEqual(
-    updateLayerVisualChannelConfig.args[1],
+    updateLayerVisualChannelConfig.args[2],
     expectedArgs3,
     'should pass custom scale and custom colorRange'
   );
@@ -435,23 +435,14 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColorBreakDi
   t.equal(quantileOption.text(), 'Quantile', '2nd scale option should be quantile');
   quantileOption.simulate('click');
 
-  const expectedArgs5 = [
-    {colorScale: 'quantize'},
-    'color',
-    {
-      colorRange: {
-        name: 'Uber Viz Sequential',
-        type: 'sequential',
-        category: 'Uber',
-        colors: ['#00939C', '#6BB5B9', '#AAD7D9', '#E6FAFA']
-      }
-    }
-  ];
+  // the custom colors stay, without the custom breaks
+  const {colorMap: _colorMap, ...paletteWithoutBreaks} = ExpectedCustomPalette.customPalette;
+  const expectedArgs5 = [{colorScale: 'quantile'}, 'color', {colorRange: paletteWithoutBreaks}];
 
   t.deepEqual(
-    updateLayerVisualChannelConfig.args[2],
+    updateLayerVisualChannelConfig.args[3],
     expectedArgs5,
-    'should pass custom scale and custom colorRange'
+    'should pass quantile scale and colorRange without colorMap'
   );
 
   t.deepEqual(setColorUI.args.length, 4, 'should not call setColorUI');
@@ -525,7 +516,7 @@ test('Components -> ChannelByValueSelector -> ColorScaleSelector -> ColumnStatsC
   };
 
   const customTestCase = {
-    optionIndex: 2,
+    optionIndex: 3,
     optionName: 'custom',
     // uses tick positions from the previous test case!
     expectedTickPositions: [0, 0, 1]

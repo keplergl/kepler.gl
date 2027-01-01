@@ -2,33 +2,32 @@
 // Copyright contributors to the kepler.gl project
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import AutoSizer from 'react-virtualized/dist/commonjs/AutoSizer';
 import styled, {ThemeProvider, StyleSheetManager} from 'styled-components';
-import Window from 'global/window';
-import {connect, useDispatch} from 'react-redux';
-import cloneDeep from 'lodash/cloneDeep';
-import isEqual from 'lodash/isEqual';
+import {useDispatch, useStore} from 'react-redux';
+import cloneDeep from 'es-toolkit/compat/cloneDeep';
+import isEqual from 'es-toolkit/compat/isEqual';
 import {useSelector} from 'react-redux';
 import isPropValid from '@emotion/is-prop-valid';
+import {useParams, useSearchParams, useLocation} from 'react-router-dom';
 import {WebMercatorViewport} from '@deck.gl/core';
-import {ScreenshotWrapper} from '@openassistant/ui';
-import {
-  setStartScreenCapture,
-  setScreenCaptured,
-  AiAssistantPanel,
-  setMapBoundary
-} from '@kepler.gl/ai-assistant';
+import {setMapBoundary} from '@openassistant/kepler-assistant';
+import {AiAssistantPanel} from '@openassistant/kepler-assistant';
+import {KeplerWebMcp} from './kepler-webmcp';
+import {KeplerMcpBridge} from './kepler-mcp-bridge';
+import {disposeVideoExportService} from './kepler-video-export';
 import {panelBorderColor, theme} from '@kepler.gl/styles';
 import {ParsedConfig} from '@kepler.gl/types';
 import {getApplicationConfig} from '@kepler.gl/utils';
-import {SqlPanel} from '@kepler.gl/duckdb';
+import {SqlPanel} from '@kepler.gl/duckdb/components';
 import Banner from './components/banner';
 import Announcement, {FormLink} from './components/announcement';
+import AssistantApiKeyHelp from './components/assistant-api-key-help';
 import {replaceLoadDataModal} from './factories/load-data-modal';
 import {replaceMapControl} from './factories/map-control';
 import {replacePanelHeader} from './factories/panel-header';
 import {CLOUD_PROVIDERS_CONFIGURATION, DEFAULT_FEATURE_FLAGS} from './constants/default-settings';
 import {messages} from './constants/localization';
+import {getRuntimeConfig} from './utils/runtime-config';
 
 import {
   loadRemoteMap,
@@ -45,6 +44,7 @@ import {
   toggleModal
 } from '@kepler.gl/actions';
 import {CLOUD_PROVIDERS} from './cloud-providers';
+import {relayHuggingFaceLogin} from './cloud-providers/hugging-face/hugging-face-login';
 import {Panel, PanelGroup, PanelResizeHandle} from 'react-resizable-panels';
 
 const KeplerGl = require('@kepler.gl/components').injectComponents([
@@ -57,10 +57,11 @@ const KeplerGl = require('@kepler.gl/components').injectComponents([
 /* eslint-disable no-unused-vars */
 import sampleTripData, {testCsvData, sampleTripDataConfig} from './data/sample-trip-data';
 // import sampleGeojson from './data/sample-small-geojson';
-// import sampleGeojsonPoints from './data/sample-geojson-points';
+import sampleGeojsonPoints from './data/sample-geojson-points';
 import sampleGeojsonConfig from './data/sample-geojson-config';
 import sampleH3Data, {config as h3MapConfig} from './data/sample-hex-id-csv';
 import sampleS2Data, {config as s2MapConfig, dataId as s2DataId} from './data/sample-s2-data';
+import sampleA5Data, {config as a5MapConfig, dataId as a5DataId} from './data/sample-a5-data';
 import sampleAnimateTrip, {
   pointData,
   pointDataId,
@@ -68,15 +69,16 @@ import sampleAnimateTrip, {
   replacePointData,
   config as syncedTripConfig
 } from './data/sample-animate-trip-data';
-import sampleIconCsv from './data/sample-icon-csv';
 import sampleGpsData from './data/sample-gps-data';
 import sampleRowData, {config as rowDataConfig} from './data/sample-row-data';
+import {sampleFlowData, config as flowDataConfig} from './data/sample-flow-data';
+import {createContourCsv, contourConfig, contourDataId} from './data/sample-contour-data';
 import {processCsvData, processGeojson, processRowObject} from '@kepler.gl/processors';
 
 /* eslint-enable no-unused-vars */
 
 // This implements the default behavior from styled-components v5
-function shouldForwardProp(propName, target) {
+function shouldForwardProp(propName: string, target: unknown) {
   if (typeof target === 'string') {
     // For HTML elements, forward the prop if it is a valid HTML attribute
     return isPropValid(propName);
@@ -153,8 +155,14 @@ const StyledVerticalResizeHandle = styled(PanelResizeHandle)`
 
 const App = props => {
   const [showBanner, toggleShowBanner] = useState(false);
-  const {params: {id, provider} = {}, location: {query = {}} = {}} = props;
+  const {id, provider} = useParams();
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const query = Object.fromEntries(searchParams.entries());
   const dispatch = useDispatch();
+  const reduxStore = useStore();
+
+  useEffect(() => () => disposeVideoExportService(reduxStore), [reduxStore]);
 
   // TODO find another way to check for existence of duckDb plugin
   const duckDbPluginEnabled = (getApplicationConfig().plugins || []).some(p => p.name === 'duckdb');
@@ -167,7 +175,38 @@ const App = props => {
     state => state?.demo?.keplerGl?.map?.uiState.mapControls.aiAssistant?.active
   );
 
-  const prevQueryRef = useRef<number>(null);
+  const prevQueryRef = useRef<{
+    provider?: string;
+    id?: string;
+    query: Record<string, string>;
+  } | null>(null);
+
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const [mapDimensions, setMapDimensions] = useState({width: 0, height: 0});
+  const runtime = getRuntimeConfig();
+
+  useEffect(() => {
+    if (!mapContainerRef.current) return;
+    const observer = new ResizeObserver(entries => {
+      const {width, height} = entries[0].contentRect;
+      setMapDimensions({width, height});
+    });
+    observer.observe(mapContainerRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  // Handle OAuth callback on /auth route
+  useEffect(() => {
+    if (location.pathname === '/auth' && relayHuggingFaceLogin()) {
+      return;
+    }
+    if (location.pathname === '/auth' && window.opener) {
+      const {getCloudProvider, DEFAULT_CLOUD_PROVIDER} = require('./cloud-providers');
+      const authProvider = getCloudProvider(DEFAULT_CLOUD_PROVIDER);
+      const token = authProvider.getAccessTokenFromLocation(location);
+      window.opener.postMessage({token}, window.location.origin);
+    }
+  }, [location]);
 
   useEffect(() => {
     // if we pass an id as part of the url
@@ -195,10 +234,13 @@ const App = props => {
       dispatch(loadSampleConfigurations(id));
     }
 
-    // Load map using a custom
+    // Load map using a custom URL. Prefer ?mapUrl=; otherwise use runtime config
+    // only when no /demo/:id sample is being loaded (avoids racing two map loads).
     if (query.mapUrl) {
       // TODO?: validate map url
       dispatch(loadRemoteMap({dataUrl: query.mapUrl}));
+    } else if (!id && runtime.mapUrl) {
+      dispatch(loadRemoteMap({dataUrl: runtime.mapUrl}));
     }
 
     if (duckDbPluginEnabled && query.sql) {
@@ -233,20 +275,6 @@ const App = props => {
     [dispatch]
   );
 
-  const _setStartScreenCapture = useCallback(
-    flag => {
-      dispatch(setStartScreenCapture(flag));
-    },
-    [dispatch]
-  );
-
-  const _setScreenCaptured = useCallback(
-    screenshot => {
-      dispatch(setScreenCaptured(screenshot));
-    },
-    [dispatch]
-  );
-
   /*
   const _showBanner = useCallback(() => {
     toggleShowBanner(true);
@@ -259,7 +287,7 @@ const App = props => {
 
   const _disableBanner = useCallback(() => {
     hideBanner();
-    Window.localStorage.setItem(BannerKey, 'true');
+    window.localStorage.setItem(BannerKey, 'true');
   }, [hideBanner]);
 
   const _loadRowData = useCallback(() => {
@@ -421,7 +449,19 @@ const App = props => {
   }, [dispatch]);
 
   const _loadIconData = useCallback(() => {
-    // load icon data and config and process csv file
+    // Demonstrates all 3 icon sources:
+    // 1. CDN icons (e.g. 'accel') - fetched automatically
+    // 2. Inline custom icons (e.g. 'custom-star'') - via initApplicationConfig({ customIcons })
+    // 3. Remote custom icons (e.g. 'remote-triangle', 'remote-cross', 'remote-hexagon') - via customIconUrl
+    const csvData = [
+      'time,lat,lng,icon,annotation-severity,annotation-html',
+      '2016-06-28 20:10:00,37.780,-122.410,accel,5,"Default CDN icon"',
+      '2016-06-28 20:10:10,37.782,-122.415,custom-star,5,"Inline custom star"',
+      '2016-06-28 20:10:30,37.778,-122.405,remote-triangle,3,"Remote triangle icon"',
+      '2016-06-28 20:10:40,37.784,-122.420,remote-cross,2,"Remote cross icon"',
+      '2016-06-28 20:10:50,37.772,-122.412,remote-hexagon,4,"Remote hexagon icon"'
+    ].join('\n');
+
     dispatch(
       addDataToMap({
         datasets: [
@@ -430,9 +470,34 @@ const App = props => {
               label: 'Icon Data',
               id: 'test_icon_data'
             },
-            data: processCsvData(sampleIconCsv)
+            data: processCsvData(csvData)
           }
-        ]
+        ],
+        config: {
+          version: 'v1',
+          config: {
+            visState: {
+              layers: [
+                {
+                  type: 'icon',
+                  config: {
+                    dataId: 'test_icon_data',
+                    label: 'Custom Icons',
+                    columns: {
+                      lat: 'lat',
+                      lng: 'lng',
+                      icon: 'icon'
+                    },
+                    isVisible: true,
+                    visConfig: {
+                      radius: 100
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
       })
     );
   }, [dispatch]);
@@ -524,7 +589,7 @@ const App = props => {
       features: sampleGeojsonPoints.features.slice(0, 5)
     });
     _loadGeojsonData();
-    Window.setTimeout(() => {
+    window.setTimeout(() => {
       dispatch(
         replaceDataInMap({
           datasetToReplaceId: 'bart-stops-geo',
@@ -532,7 +597,7 @@ const App = props => {
             info: {label: 'Bart Stops Geo Replaced', id: 'bart-stops-geo-2'},
             data: sliceData
           }
-        })
+        } as any)
       );
     }, 1000);
   }, [dispatch, _loadGeojsonData]);
@@ -579,6 +644,26 @@ const App = props => {
     );
   }, [dispatch]);
 
+  const _loadA5Data = useCallback(() => {
+    dispatch(
+      addDataToMap({
+        datasets: [
+          {
+            info: {
+              label: 'A5 Data',
+              id: a5DataId
+            },
+            data: processCsvData(sampleA5Data)
+          }
+        ],
+        config: a5MapConfig as ParsedConfig,
+        options: {
+          keepExistingConfig: true
+        }
+      })
+    );
+  }, [dispatch]);
+
   const _loadGpsData = useCallback(() => {
     dispatch(
       addDataToMap({
@@ -598,17 +683,221 @@ const App = props => {
     );
   }, [dispatch]);
 
+  const _loadContourData = useCallback(
+    (scattered = false) => {
+      dispatch(
+        addDataToMap({
+          datasets: [
+            {
+              info: {
+                label: scattered ? 'Synthetic scattered samples' : 'Synthetic scalar grid',
+                id: contourDataId
+              },
+              data: processCsvData(createContourCsv(scattered))
+            }
+          ],
+          config: contourConfig as ParsedConfig,
+          options: {keepExistingConfig: true}
+        })
+      );
+    },
+    [dispatch]
+  );
+
+  const _loadFlowData = useCallback(() => {
+    dispatch(
+      addDataToMap({
+        datasets: [
+          {
+            info: {
+              label: 'NYC Flow Data',
+              id: 'flow_data'
+            },
+            data: processCsvData(sampleFlowData)
+          }
+        ],
+        config: flowDataConfig,
+        options: {
+          keepExistingConfig: true
+        }
+      })
+    );
+  }, [dispatch]);
+
+  const _loadWmsLayer = useCallback(() => {
+    dispatch(
+      addDataToMap({
+        datasets: [
+          {
+            info: {
+              label: 'OpenStreetMap WMS',
+              id: 'osm-wms',
+              type: 'wms-tile'
+            },
+            data: {
+              fields: [],
+              rows: []
+            },
+            metadata: {
+              type: 'remote',
+              remoteTileFormat: 'wms',
+              tilesetDataUrl: 'https://ows.terrestris.de/osm/service',
+              tilesetMetadataUrl:
+                'https://ows.terrestris.de/osm/service?service=WMS&request=GetCapabilities',
+              version: '1.1.1',
+              layers: [
+                {
+                  name: 'OSM-WMS',
+                  title: 'OpenStreetMap WMS',
+                  boundingBox: [-180, -88, 180, 88]
+                }
+              ],
+              label: 'OpenStreetMap WMS'
+            },
+            disableDataOperation: true
+          }
+        ],
+        options: {
+          autoCreateLayers: true,
+          centerMap: true
+        }
+      })
+    );
+  }, [dispatch]);
+
+  const _loadRasterTileLayer = useCallback(() => {
+    dispatch(
+      addDataToMap({
+        datasets: [
+          {
+            info: {
+              label: 'Swiss Historical Map',
+              id: 'swiss-historical-raster',
+              type: 'raster-tile'
+            },
+            data: {
+              fields: [],
+              rows: []
+            },
+            metadata: {
+              metadataUrl:
+                'https://public-bucket-for-tests.s3.us-east-1.amazonaws.com/historic-swis-18xx.pmtiles',
+              pmtilesType: 'raster'
+            },
+            disableDataOperation: true
+          }
+        ],
+        options: {
+          autoCreateLayers: true,
+          centerMap: true
+        }
+      })
+    );
+  }, [dispatch]);
+
+  const _loadBitmapLayer = useCallback(() => {
+    dispatch(
+      addDataToMap({
+        datasets: [
+          {
+            info: {
+              label: 'SF Bitmap Overlay',
+              id: 'sf-bitmap',
+              type: 'bitmap'
+            },
+            data: {
+              fields: [],
+              rows: []
+            },
+            metadata: {
+              imageUrl:
+                'https://raw.githubusercontent.com/visgl/deck.gl-data/master/website/sf-districts.png',
+              bounds: [-122.5179, 37.70391916246189, -122.35462834588868, 37.830428246756696]
+            },
+            disableDataOperation: true
+          }
+        ],
+        options: {
+          autoCreateLayers: true,
+          centerMap: true
+        }
+      })
+    );
+  }, [dispatch]);
+
+  const _loadTile3DLayer = useCallback(() => {
+    dispatch(
+      addDataToMap({
+        datasets: [
+          {
+            info: {
+              label: 'Royal Exhibition Building',
+              id: 'royal-exhibition-3d',
+              type: 'tile-3d'
+            },
+            data: {
+              fields: [],
+              rows: []
+            },
+            metadata: {
+              tile3dUrl:
+                'https://raw.githubusercontent.com/visgl/deck.gl-data/master/3d-tiles/RoyalExhibitionBuilding/tileset.json'
+            },
+            disableDataOperation: true
+          }
+        ],
+        config: {
+          version: 'v1',
+          config: {
+            visState: {
+              effects: [
+                {
+                  type: 'surfaceFog',
+                  isEnabled: true,
+                  parameters: {
+                    density: 1,
+                    height: 40,
+                    thickness: 50,
+                    fogColor: [70, 130, 180]
+                  }
+                }
+              ]
+            },
+            mapState: {
+              pitch: 0,
+              dragRotate: false
+            }
+          }
+        },
+        options: {
+          autoCreateLayers: true,
+          centerMap: true
+        }
+      })
+    );
+  }, [dispatch]);
+
   const _loadSampleData = useCallback(() => {
+    const sample = new URLSearchParams(window.location.search).get('sample');
+    if (sample === 'contour' || sample === 'contour-scattered') {
+      _loadContourData(sample === 'contour-scattered');
+    }
     // _loadPointData();
     // _loadGeojsonData();
     // _loadTripGeoJson();
     // _loadIconData();
     // _loadH3HexagonData();
     // _loadS2Data();
+    // _loadA5Data();
     // _loadScenegraphLayer();
     // _loadGpsData();
     // _loadRowData();
     // _loadVectorTileData();
+    // _loadFlowData();
+    // _loadWmsLayer();
+    // _loadRasterTileLayer();
+    // _loadBitmapLayer();
+    // _loadTile3DLayer();
     // _loadSyncedFilterWTripLayer();
     // _replaceSyncedFilterWTripLayer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -619,11 +908,18 @@ const App = props => {
     _loadIconData,
     _loadH3HexagonData,
     _loadS2Data,
+    _loadA5Data,
     _loadScenegraphLayer,
     _loadGpsData,
     _loadRowData,
     _replaceData,
     _loadVectorTileData,
+    _loadFlowData,
+    _loadContourData,
+    _loadWmsLayer,
+    _loadRasterTileLayer,
+    _loadBitmapLayer,
+    _loadTile3DLayer,
     _loadSyncedFilterWTripLayer,
     _replaceSyncedFilterWTripLayer
   ]);
@@ -639,67 +935,80 @@ const App = props => {
         //   node ? (this.root = node) : null;
         // }}
         >
-          <ScreenshotWrapper
-            startScreenCapture={props.demo.aiAssistant.screenshotToAsk.startScreenCapture}
-            setScreenCaptured={_setScreenCaptured}
-            setStartScreenCapture={_setStartScreenCapture}
-            className="h-screen"
-          >
-            <Banner show={showBanner} height={BannerHeight} bgColor="#2E7CF6" onClose={hideBanner}>
-              <Announcement onDisable={_disableBanner} />
-            </Banner>
-            <div style={CONTAINER_STYLE}>
-              <PanelGroup direction="horizontal">
-                <Panel defaultSize={isAiAssistantPanelOpen ? 70 : 100}>
-                  <PanelGroup direction="vertical">
-                    <Panel defaultSize={isSqlPanelOpen ? 60 : 100}>
-                      <AutoSizer>
-                        {({height, width}) => (
-                          <KeplerGl
-                            mapboxApiAccessToken={CLOUD_PROVIDERS_CONFIGURATION.MAPBOX_TOKEN}
-                            id="map"
-                            getState={keplerGlGetState}
-                            width={width}
-                            height={height}
-                            cloudProviders={CLOUD_PROVIDERS}
-                            localeMessages={messages}
-                            onExportToCloudSuccess={onExportFileSuccess}
-                            onLoadCloudMapSuccess={onLoadCloudMapSuccess}
-                            featureFlags={DEFAULT_FEATURE_FLAGS}
-                            onViewStateChange={onViewStateChange}
-                          />
-                        )}
-                      </AutoSizer>
-                    </Panel>
+          <Banner show={showBanner} height={BannerHeight} bgColor="#2E7CF6" onClose={hideBanner}>
+            <Announcement onDisable={_disableBanner} />
+          </Banner>
+          <div style={CONTAINER_STYLE}>
+            <PanelGroup direction="horizontal">
+              <Panel defaultSize={isAiAssistantPanelOpen ? 70 : 100}>
+                <PanelGroup direction="vertical">
+                  <Panel defaultSize={isSqlPanelOpen ? 60 : 100}>
+                    <div ref={mapContainerRef} style={{width: '100%', height: '100%'}}>
+                      <KeplerGl
+                        mapboxApiAccessToken={CLOUD_PROVIDERS_CONFIGURATION.MAPBOX_TOKEN}
+                        id="map"
+                        getState={keplerGlGetState}
+                        width={mapDimensions.width}
+                        height={mapDimensions.height}
+                        cloudProviders={CLOUD_PROVIDERS}
+                        localeMessages={messages}
+                        onExportToCloudSuccess={onExportFileSuccess}
+                        onLoadCloudMapSuccess={onLoadCloudMapSuccess}
+                        featureFlags={DEFAULT_FEATURE_FLAGS}
+                        onViewStateChange={onViewStateChange}
+                        {...(Array.isArray(runtime.mapStyles)
+                          ? {
+                              mapStyles: runtime.mapStyles,
+                              mapStylesReplaceDefault: Boolean(runtime.mapStylesReplaceDefault)
+                            }
+                          : {})}
+                      />
+                    </div>
+                  </Panel>
 
-                    {isSqlPanelOpen && (
-                      <>
-                        <StyledResizeHandle />
-                        <Panel defaultSize={40} minSize={20}>
-                          <SqlPanel initialSql={query.sql || ''} />
-                        </Panel>
-                      </>
-                    )}
-                  </PanelGroup>
-                </Panel>
-                {isAiAssistantPanelOpen && (
-                  <>
-                    <StyledVerticalResizeHandle />
-                    <Panel defaultSize={30} minSize={20}>
-                      <AiAssistantPanel />
-                    </Panel>
-                  </>
-                )}
-              </PanelGroup>
-            </div>
-          </ScreenshotWrapper>
+                  {isSqlPanelOpen && (
+                    <>
+                      <StyledResizeHandle />
+                      <Panel defaultSize={40} minSize={20}>
+                        <SqlPanel initialSql={query.sql || ''} />
+                      </Panel>
+                    </>
+                  )}
+                </PanelGroup>
+              </Panel>
+              {isAiAssistantPanelOpen && (
+                <>
+                  <StyledVerticalResizeHandle />
+                  <Panel className="kepler-ai-assistant" defaultSize={30} minSize={20}>
+                    <div style={{display: 'flex', flexDirection: 'column', height: '100%'}}>
+                      <AssistantApiKeyHelp />
+                      <div style={{flex: 1, minHeight: 0}}>
+                        <AiAssistantPanel
+                          reduxStore={reduxStore}
+                          stateAccessors={{
+                            getVisState: () =>
+                              (reduxStore?.getState() as any)?.demo?.keplerGl?.map?.visState,
+                            getMapBoundary: () =>
+                              (reduxStore?.getState() as any)?.demo?.aiAssistant?.keplerGl
+                                ?.mapBoundary
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </Panel>
+                </>
+              )}
+            </PanelGroup>
+            {/* Agent surfaces. Both render nothing: WebMCP registers the tools
+                with the browser; the bridge connects out to a local kepler-mcp
+                server when the page was opened with ?mcp=<token>. */}
+            <KeplerWebMcp reduxStore={reduxStore} />
+            <KeplerMcpBridge reduxStore={reduxStore} />
+          </div>
         </GlobalStyle>
       </ThemeProvider>
     </StyleSheetManager>
   );
 };
 
-const mapStateToProps = state => state;
-const dispatchToProps = dispatch => ({dispatch});
-
-export default connect(mapStateToProps, dispatchToProps)(App);
+export default App;
