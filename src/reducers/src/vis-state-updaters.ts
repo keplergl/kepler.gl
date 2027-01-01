@@ -4685,18 +4685,42 @@ function getNewEndTimes(filter: Filter, dataset: KeplerTable): Partial<TimeRange
   return {endMappedValue: nextEndMappedValue};
 }
 
-/** Apply the filters of a dataset to its new rows, which can have another domain. */
-function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
-  // Rebuild domains from all datasets in a synced filter, keeping its selection
-  // and settings. Revalidating a saved filter would reset its GPU mode.
-  const filters = state.filters.map(filter => {
+/**
+ * Rebuild filter domains from all datasets in a synced filter, keeping its selection
+ * and settings. Revalidating a saved filter would reset its GPU mode.
+ */
+function refreshFilterDomains(state: VisState, dataId: string): Filter[] {
+  return state.filters.map(filter => {
     if (!filter.dataId.includes(dataId) || filter.type === FILTER_TYPES.polygon) {
       return filter;
     }
     const domainSteps = mergeFilterDomain(filter, state.datasets);
     return domainSteps ? {...filter, domain: domainSteps.domain, step: domainSteps.step} : filter;
   });
-  return reapplyFiltersToEditedRows({...state, filters}, dataId);
+}
+
+/** Apply the filters of a dataset to its new rows, which can have another domain. */
+function reapplyFiltersToNewRows(state: VisState, dataId: string): VisState {
+  return reapplyFiltersToEditedRows(
+    {...state, filters: refreshFilterDomains(state, dataId)},
+    dataId
+  );
+}
+
+/** Widen the domain of a range filter to its selection, so the slider can show both handles. */
+function includeSelectionInDomain(filter: Filter): Filter {
+  if (filter.type !== FILTER_TYPES.range && filter.type !== FILTER_TYPES.timeRange) {
+    return filter;
+  }
+  const {domain, value} = filter;
+  if (!Array.isArray(domain) || !Array.isArray(value)) {
+    return filter;
+  }
+  const min = Math.min(domain[0], value[0]);
+  const max = Math.max(domain[1], value[1]);
+  return min === domain[0] && max === domain[1]
+    ? filter
+    : ({...filter, domain: [min, max]} as Filter);
 }
 
 /** Apply the filters of a dataset to its current rows and redraw their plots, keeping domains. */
@@ -4889,6 +4913,44 @@ export function addToDatasetUpdater(
     [dataId]: copyTableAndUpdate(dataset, {})
   };
   return reapplyFiltersToEditedRows({...state, datasets}, dataId);
+}
+
+/**
+ * Change values of existing rows in an in-memory row or Arrow dataset. Keeps layers and re-runs filters.
+ * DuckDB tables warn and are left unchanged.
+ * @memberof visStateUpdaters
+ * @public
+ */
+export function updateDatasetRowsUpdater(
+  state: VisState,
+  {dataId, updates}: VisStateActions.UpdateDatasetRowsUpdaterAction
+): VisState {
+  const dataset = state.datasets[dataId];
+  if (!dataset) {
+    return state;
+  }
+
+  const cells = toArray(updates).flatMap(({index, values}) =>
+    Object.entries(values).map(([name, value]) => ({
+      rowIndex: index,
+      columnIndex: dataset.getColumnFieldIdx(name),
+      value
+    }))
+  );
+  if (!dataset.updateCells(cells)) {
+    return state;
+  }
+
+  const datasets = {
+    ...state.datasets,
+    [dataId]: copyTableAndUpdate(dataset, {})
+  };
+  const nextState = {...state, datasets};
+  // Lowering the highest value must not leave the current selection outside the slider.
+  const filters = refreshFilterDomains(nextState, dataId).map(filter =>
+    filter.dataId.includes(dataId) ? includeSelectionInDomain(filter) : filter
+  );
+  return reapplyFiltersToEditedRows({...nextState, filters}, dataId);
 }
 
 /**

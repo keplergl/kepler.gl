@@ -12,9 +12,12 @@ import {
   set3dBuildingColor,
   setBackgroundColor,
   setFilter,
+  updateDatasetRows,
   updateLayerBlending,
   updateOverlayBlending
 } from '@kepler.gl/actions';
+import type {VisStateActions} from '@kepler.gl/actions';
+import {toArray} from '@kepler.gl/common-utils';
 import {FILTER_TYPES, SCALE_TYPES} from '@kepler.gl/constants';
 import {getApplicationConfig} from '@kepler.gl/utils';
 import type {VisState} from '@kepler.gl/schemas';
@@ -24,10 +27,11 @@ import type {AnyAction} from 'redux';
 import type {KeplerGlState} from './core';
 
 type Layer = VisState['layers'][number];
+type DatasetRowUpdate = VisStateActions.DatasetRowUpdate;
 type Values = Record<string, any>;
-type EditKind = 'config' | 'visConfig' | 'channel' | 'filter' | 'visState' | 'mapStyle';
-// What an edit changed. `id` is the layer or filter, and `keys` are its properties.
-// A channel edit has the channel name as its only key.
+type EditKind = 'config' | 'visConfig' | 'channel' | 'filter' | 'visState' | 'mapStyle' | 'cells';
+// What an edit changed. `id` is the layer, filter or dataset, and `keys` are its properties.
+// A channel edit has the channel name as its only key. Cell edits use `cellKey`.
 type Edit = {kind: EditKind; id?: string; keys: string[]};
 // State that an edit changes along with its own value.
 type SideEffects = {
@@ -109,6 +113,12 @@ function layerEdit(kind: EditKind, action: AnyAction, keys?: string[]): Edit | u
   return keys && action.oldLayer ? {kind, id: action.oldLayer.id, keys} : undefined;
 }
 
+const cellKey = (index: number, field: string) => `${index}:${field}`;
+const parseCellKey = (key: string) => {
+  const separator = key.indexOf(':');
+  return {index: Number(key.slice(0, separator)), field: key.slice(separator + 1)};
+};
+
 const mapStyleEdit = (...keys: string[]): Edit => ({kind: 'mapStyle', keys});
 
 // Per-map visibility lives in splitMaps, which a global toggle cannot restore.
@@ -141,6 +151,13 @@ const trackedActions: Record<
       ? {kind: 'filter', id: filter.id, keys: ['value']}
       : undefined;
   },
+  [ActionTypes.UPDATE_DATASET_ROWS]: action => ({
+    kind: 'cells',
+    id: action.dataId,
+    keys: toArray(action.updates as DatasetRowUpdate | DatasetRowUpdate[])
+      .flatMap(({index, values}) => Object.keys(values).map(field => cellKey(index, field)))
+      .sort()
+  }),
   [ActionTypes.UPDATE_LAYER_BLENDING]: () => ({kind: 'visState', keys: ['layerBlending']}),
   [ActionTypes.UPDATE_OVERLAY_BLENDING]: () => ({kind: 'visState', keys: ['overlayBlending']}),
   [ActionTypes.MAP_STYLE_CHANGE]: () => mapStyleEdit('styleType'),
@@ -185,7 +202,22 @@ function readChannel(layer: Layer, name: string): Values | undefined {
   };
 }
 
+function readCells(dataset: VisState['datasets'][string], keys: string[]): Values | undefined {
+  const values: Values = {};
+  for (const key of keys) {
+    const {index, field} = parseCellKey(key);
+    const columnIndex = dataset.getColumnFieldIdx(field);
+    if (columnIndex < 0 || !Number.isInteger(index) || index < 0 || index >= dataset.length) return;
+    values[key] = dataset.dataContainer.valueAt(index, columnIndex) ?? null;
+  }
+  return values;
+}
+
 function readEdit(state: KeplerGlState, {kind, id, keys}: Edit): Values | undefined {
+  if (kind === 'cells') {
+    const dataset = id && state.visState.datasets[id];
+    return dataset ? readCells(dataset, keys) : undefined;
+  }
   let source: Values | undefined;
   if (kind === 'visState') source = state.visState;
   else if (kind === 'mapStyle') source = state.mapStyle;
@@ -223,6 +255,17 @@ function restoreAction(state: KeplerGlState, edit: Edit, saved: Values): AnyActi
   const {kind, id, keys} = edit;
   const values = cloneDeep(saved);
   const [key] = keys;
+  if (kind === 'cells') {
+    return id
+      ? updateDatasetRows(
+          id,
+          keys.map(cell => {
+            const {index, field} = parseCellKey(cell);
+            return {index, values: {[field]: values[cell]}};
+          })
+        )
+      : undefined;
+  }
   if (kind === 'filter') {
     const idx = state.visState.filters.findIndex(filter => filter.id === id);
     return idx < 0 ? undefined : setFilter(idx, 'value', values.value);
@@ -282,6 +325,16 @@ function isInvalidatedBy(action: AnyAction, previous: VisState, {kind, id}: Edit
     return kind === 'filter' && id === action.id;
   }
   return false;
+}
+
+// Deleting or upserting rows moves or rewrites the cells that older edits point at.
+function rewritesCells(action: AnyAction, {kind, id}: Edit): boolean {
+  return (
+    kind === 'cells' &&
+    id === action.dataId &&
+    (action.type === ActionTypes.REMOVE_FROM_DATASET ||
+      (action.type === ActionTypes.ADD_TO_DATASET && Boolean(action.options?.upsertBy)))
+  );
 }
 
 function setHistory(state: KeplerGlState, layerEditHistory: LayerEditHistory) {
@@ -454,6 +507,13 @@ export function withLayerEditHistory(reduce: InstanceReducer): InstanceReducer {
     if (next === state || (!history.past.length && !history.future.length)) return next;
     if (resetActions.has(action.type) || didCommitReplacement(action, vis, next.visState)) {
       return setHistory(next, emptyHistory);
+    }
+    const isKept = ({edit: recorded}: Entry) => !rewritesCells(action, recorded);
+    if (!history.past.every(isKept) || !history.future.every(isKept)) {
+      return setHistory(next, {
+        past: history.past.filter(isKept),
+        future: history.future.filter(isKept)
+      });
     }
     const changedOrder =
       vis.layerOrder !== next.visState.layerOrder &&

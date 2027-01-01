@@ -1559,6 +1559,8 @@ export default {
   mapAttribution: {sourceCredits: 'Crèdits de les fonts'},
   mapPopover: {
     primary: 'Principal',
+    editValues: 'Edita els valors',
+    invalidValue: 'Introduïu un valor vàlid ({type})',
     bandValues: 'Valors de les bandes',
     rgbaChannels: 'Canals RGBA',
     reportedValues: 'Valors notificats',

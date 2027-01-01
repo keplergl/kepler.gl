@@ -1551,6 +1551,8 @@ export default {
   mapAttribution: {sourceCredits: 'Источники данных'},
   mapPopover: {
     primary: 'Основной',
+    editValues: 'Изменить значения',
+    invalidValue: 'Введите допустимое значение ({type})',
     bandValues: 'Значения каналов',
     rgbaChannels: 'Каналы RGBA',
     reportedValues: 'Полученные значения',

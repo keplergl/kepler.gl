@@ -8,7 +8,7 @@ import {console as globalConsole} from 'global/window';
 import {DATA_TYPES as AnalyzerDATA_TYPES} from 'type-analyzer';
 
 import {getApplicationConfig} from './application-config';
-import {DataContainerInterface, RangeOptions} from './data-container-interface';
+import {CellUpdate, DataContainerInterface, RangeOptions} from './data-container-interface';
 import {DataRow, SharedRowOptions} from './data-row';
 
 type ArrowDataContainerInput = {
@@ -512,6 +512,63 @@ function isSupportedArrowRowEditType(type: arrow.DataType): boolean {
   return false;
 }
 
+/** Columns whose values read back exactly as written, so an edit can be undone. */
+function isCellEditArrowType(type: arrow.DataType): boolean {
+  return (
+    arrow.DataType.isUtf8(type) ||
+    arrow.DataType.isInt(type) ||
+    arrow.DataType.isFloat(type) ||
+    arrow.DataType.isBool(type) ||
+    (arrow.DataType.isDictionary(type) && isCellEditArrowType(type.dictionary))
+  );
+}
+
+/** Overwrite rows of a column, then append the incoming values that are left. */
+function spliceRows(
+  column: arrow.Vector,
+  ordered: {index: number; incomingIndex: number}[],
+  incoming: arrow.Vector
+): arrow.Vector {
+  const chunks: arrow.Data[] = [];
+  let start = 0;
+  for (const {index, incomingIndex} of ordered) {
+    chunks.push(
+      ...column.slice(start, index).data,
+      ...incoming.slice(incomingIndex, incomingIndex + 1).data
+    );
+    start = index + 1;
+  }
+  chunks.push(...column.slice(start).data, ...incoming.slice(ordered.length).data);
+  return new arrow.Vector(chunks);
+}
+
+/** Encode edited cells, or return null when a value does not fit the column type. */
+function encodeCellEdits(values: unknown[], type: arrow.DataType): arrow.Vector | null {
+  let valueType = type;
+  while (arrow.DataType.isDictionary(valueType)) valueType = valueType.dictionary;
+  try {
+    const isInteger = arrow.DataType.isInt(valueType);
+    const is64Bit = isInteger && (valueType as arrow.Int).bitWidth === 64;
+    const encoded = arrow.vectorFromArray(
+      values.map(value => (is64Bit && value !== null ? BigInt(value as number) : value)),
+      type
+    );
+    checkRowEditDictionaryCapacity(encoded);
+    const isStored = (value: unknown, stored: unknown) => {
+      if (value === null) return stored === null;
+      // Typed arrays wrap or truncate integers that do not fit.
+      if (isInteger) return BigInt(stored as number) === BigInt(value as number);
+      // Floats that are too large become Infinity, and text becomes NaN.
+      return (
+        !arrow.DataType.isFloat(valueType) || Number.isFinite(stored) || Object.is(stored, value)
+      );
+    };
+    return values.every((value, i) => isStored(value, encoded.get(i))) ? encoded : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Reinterpret timestamp storage for builders without rounding through JS milliseconds. */
 function rowEditStorageType(type: arrow.DataType): arrow.DataType {
   if (arrow.DataType.isTimestamp(type)) return new arrow.Int64();
@@ -894,24 +951,64 @@ export class ArrowDataContainer implements DataContainerInterface {
       .map((index, incomingIndex) => ({index, incomingIndex}))
       .sort((a, b) => a.index - b.index);
     try {
-      const columns = this._cols.map((column, i) => {
-        const chunks: arrow.Data[] = [];
-        let start = 0;
-        for (const {index, incomingIndex} of ordered) {
-          chunks.push(
-            ...column.slice(start, index).data,
-            ...incoming[i].slice(incomingIndex, incomingIndex + 1).data
-          );
-          start = index + 1;
-        }
-        chunks.push(...column.slice(start).data, ...incoming[i].slice(replacements.size).data);
-        return new arrow.Vector(chunks);
-      });
+      const columns = this._cols.map((column, i) => spliceRows(column, ordered, incoming[i]));
       this._commitColumns(columns);
       return true;
     } catch {
       return false;
     }
+  }
+
+  /** Replace single cells. Unlike `replaceRows`, other columns can be of any type. */
+  updateCells(cells: CellUpdate[]): boolean {
+    const isValid = ({rowIndex, columnIndex}: CellUpdate) =>
+      Number.isInteger(rowIndex) &&
+      rowIndex >= 0 &&
+      rowIndex < this._numRows &&
+      this.canUpdateColumn(columnIndex);
+    if (!cells.length || !cells.every(isValid)) return false;
+
+    const edits = new Map<number, Map<number, unknown>>();
+    for (const {rowIndex, columnIndex, value} of cells) {
+      const rows = edits.get(columnIndex) ?? new Map<number, unknown>();
+      edits.set(columnIndex, rows.set(rowIndex, value ?? null));
+    }
+    try {
+      const columns = [...this._cols];
+      for (const [columnIndex, rows] of edits) {
+        const column = this._cols[columnIndex];
+        const ordered = [...rows].sort(([a], [b]) => a - b);
+        const incoming = encodeCellEdits(
+          ordered.map(([, value]) => value),
+          column.type
+        );
+        if (!incoming) {
+          globalConsole.warn(
+            `ArrowDataContainer: a value does not fit column "${this._arrowTable.schema.fields[columnIndex].name}" (${column.type})`
+          );
+          return false;
+        }
+        columns[columnIndex] = spliceRows(
+          column,
+          ordered.map(([index], incomingIndex) => ({index, incomingIndex})),
+          incoming
+        );
+      }
+      this._commitColumns(columns);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  canUpdateColumn(columnIndex: number, value?: unknown): boolean {
+    const field = this._arrowTable.schema.fields[columnIndex];
+    return (
+      Boolean(field) &&
+      !field.metadata.get(GEOARROW_METADATA_KEY)?.startsWith('geoarrow') &&
+      isCellEditArrowType(field.type) &&
+      (value === undefined || encodeCellEdits([value], field.type) !== null)
+    );
   }
 
   /** Delete unique valid indexes without decoding retained values. */

@@ -22,6 +22,7 @@
   - [receiveMapConfigUpdater](#receivemapconfigupdater)
   - [removeDatasetUpdater](#removedatasetupdater)
   - [removeFromDatasetUpdater](#removefromdatasetupdater)
+  - [updateDatasetRowsUpdater](#updatedatasetrowsupdater)
   - [removeFilterUpdater](#removefilterupdater)
   - [removeLayerUpdater](#removelayerupdater)
   - [reorderLayerUpdater](#reorderlayerupdater)
@@ -333,6 +334,21 @@ Remove a dataset and all layers, filters, tooltip configs that based on it
 -   `state` **[Object][69]** `visState`
 -   `action` **[Object][69]** action
     -   `action.key` **[string][70]** dataset id
+
+Returns **[Object][69]** nextState
+
+### updateDatasetRowsUpdater
+
+Change values of existing rows in an in-memory row or Arrow dataset. Keeps layers and re-runs filters. DuckDB tables warn and are left unchanged.
+
+-   **Action**: [`updateDatasetRows`](../actions/actions.md#updatedatasetrows)
+
+**Parameters**
+
+-   `state` **[Object][69]** `visState`
+-   `action` **[Object][69]** action
+    -   `action.dataId` **[string][70]** dataset id
+    -   `action.updates` one `{index, values}` update or an array of them
 
 Returns **[Object][69]** nextState
 

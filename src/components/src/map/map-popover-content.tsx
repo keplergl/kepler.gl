@@ -4,7 +4,7 @@
 import React, {lazy, Suspense} from 'react';
 import {injectIntl, IntlShape} from 'react-intl';
 import {LayerHoverProp} from '@kepler.gl/reducers';
-import LayerHoverInfoFactory from './layer-hover-info';
+import LayerHoverInfoFactory, {TooltipValueEditing} from './layer-hover-info';
 import CoordinateInfoFactory from './coordinate-info';
 import {ChartConfig} from '@kepler.gl/types';
 import {Datasets} from '@kepler.gl/table';
@@ -21,6 +21,7 @@ export type MapPopoverContentProps = {
   zoom: number;
   charts?: ChartConfig[];
   datasets?: Datasets;
+  editing?: TooltipValueEditing | null;
 };
 
 type IntlProps = {
@@ -48,12 +49,13 @@ export default function MapPopoverContentFactory(
     layerHoverProp,
     zoom,
     charts,
-    datasets
+    datasets,
+    editing
   }) => {
     return (
       <>
         {Array.isArray(coordinate) && <CoordinateInfo coordinate={coordinate} zoom={zoom} />}
-        {layerHoverProp && <LayerHoverInfo {...layerHoverProp} />}
+        {layerHoverProp && <LayerHoverInfo {...layerHoverProp} editing={editing} />}
         {hasHoverLayerChart(charts, layerHoverProp) ? (
           <Suspense fallback={null}>
             <LayerChartHover

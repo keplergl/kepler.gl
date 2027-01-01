@@ -1568,6 +1568,8 @@ export default {
   mapAttribution: {sourceCredits: 'Lähdemaininnat'},
   mapPopover: {
     primary: 'Ensisijainen',
+    editValues: 'Muokkaa arvoja',
+    invalidValue: 'Anna kelvollinen arvo ({type})',
     bandValues: 'Kanavien arvot',
     rgbaChannels: 'RGBA-värikanavat',
     reportedValues: 'Ilmoitetut arvot',

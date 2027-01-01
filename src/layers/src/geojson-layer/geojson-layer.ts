@@ -889,6 +889,13 @@ export default class GeoJsonLayer extends Layer {
     };
   }
 
+  getEditableRowIndex(hoverData: unknown): number | null {
+    // Table mode builds one line from many rows.
+    return this.config.columnMode === COLUMN_MODE_TABLE
+      ? null
+      : super.getEditableRowIndex(hoverData);
+  }
+
   getHoverData(object, dataContainer) {
     // index of dataContainer is saved to feature.properties
     // for arrow format, `object` is the index of the row returned from deck

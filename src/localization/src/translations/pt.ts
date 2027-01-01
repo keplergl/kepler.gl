@@ -1563,6 +1563,8 @@ export default {
   mapAttribution: {sourceCredits: 'Créditos das fontes'},
   mapPopover: {
     primary: 'Primário',
+    editValues: 'Editar valores',
+    invalidValue: 'Insira um valor válido ({type})',
     bandValues: 'Valores das bandas',
     rgbaChannels: 'Canais RGBA',
     reportedValues: 'Valores informados',

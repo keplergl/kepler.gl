@@ -1174,6 +1174,42 @@ export function addToDataset(
   };
 }
 
+export type DatasetRowUpdate = {
+  /** Row index in the dataset, the same index that `removeFromDataset` takes. */
+  index: number;
+  /** New values by field name. Fields that are left out keep their values. */
+  values: Record<string, unknown>;
+};
+
+export type UpdateDatasetRowsUpdaterAction = {
+  dataId: string;
+  updates: DatasetRowUpdate | DatasetRowUpdate[];
+};
+/**
+ * Change some values of existing rows without restyling layers. Unlike `addToDataset`
+ * with `upsertBy`, this needs no key field and leaves the other columns as they are.
+ * The change stays in the map and never reaches the file or database the data came from.
+ *
+ * An unknown field, an out-of-range index or a value that does not fit an Arrow column
+ * rejects the whole action. Arrow tables, including GeoArrow ones, accept values for
+ * string, number and boolean columns. DuckDB tables warn and are left unchanged.
+ * @memberof visStateActions
+ * @param dataId dataset id
+ * @param updates one `{index, values}` update or an array of them
+ * @returns action
+ * @public
+ */
+export function updateDatasetRows(
+  dataId: string,
+  updates: DatasetRowUpdate | DatasetRowUpdate[]
+): Merge<UpdateDatasetRowsUpdaterAction, {type: typeof ActionTypes.UPDATE_DATASET_ROWS}> {
+  return {
+    type: ActionTypes.UPDATE_DATASET_ROWS,
+    dataId,
+    updates
+  };
+}
+
 export type RemoveFromDatasetByField = {
   field: string;
   values: unknown | unknown[];

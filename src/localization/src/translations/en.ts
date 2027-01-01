@@ -1612,6 +1612,8 @@ ${'```'}
   },
   mapPopover: {
     primary: 'Primary',
+    editValues: 'Edit values',
+    invalidValue: 'Enter a valid value ({type})',
     bandValues: 'Band values',
     rgbaChannels: 'RGBA channels',
     reportedValues: 'Reported values',

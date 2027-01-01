@@ -1517,6 +1517,8 @@ export default {
   mapAttribution: {sourceCredits: 'データソースのクレジット'},
   mapPopover: {
     primary: 'プライマリ',
+    editValues: '値を編集',
+    invalidValue: '有効な値を入力してください（{type}）',
     bandValues: 'バンド値',
     rgbaChannels: 'RGBAチャンネル',
     reportedValues: '報告値',

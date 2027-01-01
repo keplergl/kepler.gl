@@ -51,6 +51,16 @@ Tip: click a point to pin the tooltip info to the map. To unpin the tooltip, pre
 ![pin/unpin tooltip](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/image15.png "pin/unpin tooltip")
 
 
+### Edit values
+
+Editing is on by default. Applications turn it off with `initApplicationConfig({enableValueEditing: false})`.
+
+Pin a tooltip and click the pencil to edit the fields it shows. Press Enter or click elsewhere to save a value, or Escape to discard it. Clear the input to empty the cell. Colors, sizes and filters update right away, and undo restores the previous value.
+
+Edits change the data in the map, not the original file. They are included when you save or export the map with its data.
+
+Editing is available when a shape stands for one row of a loaded dataset. It is not available for aggregated layers, tiles, DuckDB tables, read-only maps, or datasets that reload from a URL.
+
 ### Charts in feature tooltips
 
 Use a tooltip chart to show the history or category breakdown of one map feature, such as readings from a monitoring station. Unlike dataset charts, tooltip charts are tied to a layer and appear below the fields in that layer's tooltip.

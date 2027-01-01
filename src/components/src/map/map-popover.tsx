@@ -4,17 +4,18 @@
 import React, {useState, useCallback, useContext} from 'react';
 import styled from 'styled-components';
 import MapPopoverContentFactory from './map-popover-content';
-import {Pin, ArrowLeft, ArrowRight, CursorPoint} from '../common/icons';
+import {Pin, ArrowLeft, ArrowRight, CursorPoint, Pencil} from '../common/icons';
 import {injectIntl, IntlShape} from 'react-intl';
 import {FormattedMessage} from '@kepler.gl/localization';
 import {RootContext} from '../context';
 import {parseGeoJsonRawFeature} from '@kepler.gl/layers';
 import {generateHashId, idToPolygonGeo} from '@kepler.gl/common-utils';
+import {VisStateActions} from '@kepler.gl/actions';
 import {LAYER_TYPES} from '@kepler.gl/constants';
 import {LayerHoverProp, getLayerHoverPropValue} from '@kepler.gl/reducers';
 import {ChartConfig, Feature, FeatureSelectionContext} from '@kepler.gl/types';
-import {Datasets} from '@kepler.gl/table';
-import {sanitizeEditorFeature} from '@kepler.gl/utils';
+import {canMutateDatasetSchema, Datasets, formatCellInput} from '@kepler.gl/table';
+import {DataRow, getApplicationConfig, sanitizeEditorFeature} from '@kepler.gl/utils';
 import {
   FloatingPortal,
   Placement,
@@ -140,6 +141,19 @@ const StyledIcon = styled.div`
 
   &:hover {
     cursor: pointer;
+    color: ${props => props.theme.linkBtnColor};
+  }
+`;
+
+const StyledIconButton = styled.button<{$active: boolean}>`
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: ${props => (props.$active ? props.theme.linkBtnActColor : props.theme.activeColor)};
+
+  &:hover {
     color: ${props => props.theme.linkBtnColor};
   }
 `;
@@ -280,6 +294,34 @@ export function getSelectedFeature(layerHoverProp: LayerHoverProp | null): Featu
   }
 }
 
+/** Tooltip fields the user can edit, or null when the tooltip does not describe one editable row. */
+function getEditableRow(layerHoverProp: LayerHoverProp | null, datasets?: Datasets) {
+  const {layer, data, fields = [], fieldsToShow = []} = layerHoverProp ?? {};
+  const rowIndex = layer?.getEditableRowIndex?.(data) ?? null;
+  const dataId = layer?.config.dataId;
+  const dataset = dataId ? datasets?.[dataId] : null;
+  if (
+    !getApplicationConfig().enableValueEditing ||
+    rowIndex === null ||
+    !dataId ||
+    !dataset ||
+    !(data instanceof DataRow) ||
+    // Remote datasets are reloaded from their URL, which would drop the edits.
+    !canMutateDatasetSchema(dataset)
+  ) {
+    return null;
+  }
+  const shown = new Set(fieldsToShow.map(({name}) => name));
+  const fieldNames = fields.flatMap((field, i) =>
+    shown.has(field.name) &&
+    dataset.canUpdateColumn(field.name) &&
+    formatCellInput(data.valueAt(i), field) !== null
+      ? [field.name]
+      : []
+  );
+  return fieldNames.length ? {dataId, rowIndex, fieldNames: new Set(fieldNames)} : null;
+}
+
 export type MapPopoverProps = {
   x: number;
   y: number;
@@ -298,6 +340,8 @@ export type MapPopoverProps = {
   };
   charts?: ChartConfig[];
   datasets?: Datasets;
+  /** Enables editing values in a pinned tooltip. */
+  onUpdateDatasetRows?: typeof VisStateActions.updateDatasetRows;
 };
 
 type IntlProps = {
@@ -321,11 +365,30 @@ export default function MapPopoverFactory(
     setSelectedFeature,
     featureCollection,
     charts,
-    datasets
+    datasets,
+    onUpdateDatasetRows,
+    intl
   }) => {
     const [horizontalPlacement, setHorizontalPlacement] = useState('start');
     const moveLeft = () => setHorizontalPlacement('end');
     const moveRight = () => setHorizontalPlacement('start');
+    const [isEditing, setIsEditing] = useState(false);
+    const editableRow =
+      frozen && onUpdateDatasetRows ? getEditableRow(layerHoverProp, datasets) : null;
+    const editing =
+      isEditing && editableRow && onUpdateDatasetRows
+        ? {
+            rowKey: `${editableRow.dataId}:${editableRow.rowIndex}`,
+            fieldNames: editableRow.fieldNames,
+            isAccepted: (fieldName: string, value: unknown) =>
+              Boolean(datasets?.[editableRow.dataId]?.canUpdateColumn(fieldName, value)),
+            onChange: (fieldName: string, value: unknown) =>
+              onUpdateDatasetRows(editableRow.dataId, {
+                index: editableRow.rowIndex,
+                values: {[fieldName]: value}
+              })
+          }
+        : null;
     const rootContext = useContext(RootContext);
     const {refs, context, floatingStyles, placement} = useFloating({
       placement: `${horizontalPlacement == 'end' ? 'left' : 'right'}-start`,
@@ -375,6 +438,19 @@ export default function MapPopoverFactory(
                 <StyledIcon className="popover-pin" onClick={onClose}>
                   <Pin height="16px" />
                 </StyledIcon>
+                {editableRow ? (
+                  <StyledIconButton
+                    type="button"
+                    className="popover-edit"
+                    $active={isEditing}
+                    aria-pressed={isEditing}
+                    aria-label={intl.formatMessage({id: 'mapPopover.editValues'})}
+                    title={intl.formatMessage({id: 'mapPopover.editValues'})}
+                    onClick={() => setIsEditing(!isEditing)}
+                  >
+                    <Pencil height="16px" />
+                  </StyledIconButton>
+                ) : null}
                 {horizontalPlacement === 'end' && (
                   <StyledIcon className="popover-arrow-right" onClick={moveRight}>
                     <ArrowRight />
@@ -395,6 +471,7 @@ export default function MapPopoverFactory(
                 layerHoverProp={layerHoverProp}
                 charts={charts}
                 datasets={datasets}
+                editing={editing}
               />
             </PopoverContent>
             {frozen &&
