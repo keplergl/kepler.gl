@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import clsx from 'clsx';
 import Link from '@docusaurus/Link';
@@ -9,22 +8,8 @@ import Link from '@docusaurus/Link';
 import styles from './hero.module.css';
 
 const IMAGE_ROOT = 'https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/website/hero';
-const HERO_IMAGES = ['hexagon', 'points', 'contours'].map(
-  name => `${IMAGE_ROOT}/kepler.gl-${name}.png`
-);
 
 export default function HeroSection(): ReactNode {
-  const [currentImage, setCurrentImage] = useState(0);
-
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
-    const interval = setInterval(
-      () => setCurrentImage(index => (index + 1) % HERO_IMAGES.length),
-      5000
-    );
-    return () => clearInterval(interval);
-  }, []);
-
   return (
     <main
       className={styles.hero}
@@ -46,16 +31,13 @@ export default function HeroSection(): ReactNode {
           Open the demo
         </Link>
       </div>
-      <div className={styles.images} role="img" aria-label="Maps made with kepler.gl">
-        {HERO_IMAGES.map((src, index) => (
-          <img
-            key={src}
-            src={src}
-            alt=""
-            className={clsx(styles.image, index === currentImage && styles.visible)}
-          />
-        ))}
-      </div>
+      <img
+        className={styles.image}
+        src={`${IMAGE_ROOT}/kepler.gl-hexagon.png`}
+        alt="Hexagon layer on a dark map in kepler.gl"
+        width={800}
+        height={515}
+      />
     </main>
   );
 }

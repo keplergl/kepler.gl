@@ -101,15 +101,42 @@ test('resolveLink separates pages from other repository files', () => {
   }
 });
 
-test('absoluteLinks points Markdown copies at the site', () => {
-  assert.equal(
-    absoluteLinks(
+test('absoluteLinks points every kind of relative link at the site', () => {
+  const site = 'https://docs.kepler.gl';
+  const raw = 'https://raw.githubusercontent.com/keplergl/kepler.gl/master';
+  const cases = [
+    ['docs/README.md', '[a](./user-guides/i-FAQ.md#b)', `[a](${site}/docs/user-guides/faq.md#b)`],
+    ['docs/README.md', '[`a`](./user-guides/)', `[\`a\`](${site}/docs/user-guides.md)`],
+    [
       'docs/README.md',
-      '[a](./user-guides/i-FAQ.md#b) ![c](./user-guides/images/kepler-gl-mcp.jpg) [e](#f)'
-    ),
-    '[a](https://docs.kepler.gl/docs/user-guides/faq.md#b) ' +
-      '![c](https://raw.githubusercontent.com/keplergl/kepler.gl/master/docs/user-guides/images/kepler-gl-mcp.jpg) [e](#f)'
-  );
+      '[![a](./user-guides/images/kepler-gl-mcp.jpg)](./user-guides/effects.md)',
+      `[![a](${raw}/docs/user-guides/images/kepler-gl-mcp.jpg)](${site}/docs/user-guides/effects.md)`
+    ],
+    [
+      'examples/README.md',
+      'Text\n\n[get-started]: get-started/README.md\n[b]: https://a.b\n',
+      `Text\n\n[get-started]: ${site}/examples/get-started.md\n[b]: https://a.b\n`
+    ],
+    [
+      'README.md',
+      '<img width="600" src="./screenshots/screenshot.png">',
+      `<img width="600" src="${raw}/screenshots/screenshot.png">`
+    ]
+  ];
+  for (const [file, markdown, expected] of cases) {
+    assert.equal(absoluteLinks(file, markdown), expected);
+  }
+});
+
+test('absoluteLinks leaves code samples and other links unchanged', () => {
+  for (const markdown of [
+    '```markdown\n- [a](docs/README.md)\n[b]: docs/README.md\n```',
+    '~~~\n<img src="./screenshots/screenshot.png">\n~~~',
+    'Write `[a](docs/README.md)` or ``[`a`](docs/README.md)``.',
+    '[a](#b) [c](https://kepler.gl) [d](./missing.md)'
+  ]) {
+    assert.equal(absoluteLinks('README.md', markdown), markdown);
+  }
 });
 
 test('remarkRepoLinks rewrites links, anchors and extra titles for the site', () => {

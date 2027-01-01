@@ -60,25 +60,10 @@
   color: #000000;
 }
 
-.images {
-  position: relative;
+.image {
   width: 100%;
   max-width: 800px;
-  aspect-ratio: 800 / 515;
+  height: auto;
   margin-top: 4rem;
   box-shadow: 0 12px 24px 0 rgba(0, 0, 0, 0.5);
-}
-
-.image {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0;
-  transition: opacity 1s ease-in-out;
-}
-
-.visible {
-  opacity: 1;
 }
