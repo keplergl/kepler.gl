@@ -1037,6 +1037,32 @@ describe('ExportVideoModal', () => {
     });
   });
 
+  test('credits the basemap over the flat preview as its sources load, without its HTML', async () => {
+    await renderAndWaitForPanel();
+    const container = document.createElement('div');
+    const sources: Record<string, {attribution?: string}> = {
+      tiles: {attribution: '<a href="https://example.com/tiles">Tiles</a>'},
+      late: {}
+    };
+    const map = {
+      getContainer: () => container,
+      getStyle: () => ({sources}),
+      getSource: id => sources[id]
+    };
+    const {mapProps} = mockExportVideoPanelContainer.mock.lastCall[0];
+    act(() => mapProps.onSourceData({sourceDataType: 'metadata', target: map}));
+    expect(container.textContent).toBe('Tiles');
+
+    sources.late.attribution =
+      '<img src="x" onerror="alert(1)"><a href="javascript:alert(1)">Late</a>';
+    act(() => mapProps.onSourceData({sourceDataType: 'metadata', target: map}));
+    expect(container.textContent).toBe('Tiles | Late');
+    expect(container.querySelector('img')).toBeNull();
+    expect(Array.from(container.querySelectorAll('a'), a => a.href)).toEqual([
+      'https://example.com/tiles'
+    ]);
+  });
+
   test('passes empty animatableFilters when no matching filters', async () => {
     await renderAndWaitForPanel();
 

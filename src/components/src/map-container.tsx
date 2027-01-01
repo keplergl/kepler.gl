@@ -2517,6 +2517,9 @@ export default function MapContainerFactory(
         // its flat limits while the globe camera moves to its own zoom range.
         ...globeTransition?.flatZoomBounds,
         maxPitch: effectiveMaxPitch,
+        // The native control inserts a style's attribution as raw HTML. Kepler renders
+        // its own sanitized attribution instead.
+        attributionControl: false,
         preserveDrawingBuffer: this.props.isExport ?? false,
         mapboxAccessToken: currentStyle?.accessToken || mapboxApiAccessToken,
         // baseApiUrl: mapboxApiUrl,
@@ -2736,6 +2739,7 @@ export default function MapContainerFactory(
               key={`top-${baseMapLibraryName}`}
               viewState={globeTransition?.flat ?? internalViewState}
               maxPitch={effectiveMaxPitch}
+              attributionControl={mapProps.attributionControl}
               mapStyle={mapStyle.topMapStyle}
               style={MAP_STYLE.top}
               mapboxAccessToken={mapProps.mapboxAccessToken}

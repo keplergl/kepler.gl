@@ -2224,6 +2224,55 @@ describe('basemap camera bounds', () => {
   });
 });
 
+describe('basemap attribution', () => {
+  beforeEach(() => (MapContainer.prototype._renderMap as jest.Mock).mockRestore());
+
+  test.each([
+    ['maplibre', 'https://example.com/style.json'],
+    ['mapbox', 'mapbox://styles/example/style']
+  ])('does not let the %s maps insert the attribution HTML of a style', (_library, url) => {
+    jest
+      .spyOn(MapContainer.prototype, '_renderDeckOverlay')
+      .mockImplementation((_layers, options: any) => <div>{options.children}</div>);
+    jest
+      .spyOn(getApplicationConfig().baseMapLibraryConfig.mapbox, 'getMapLib')
+      .mockReturnValue(Promise.resolve({}) as any);
+    const attributionControls: Record<string, unknown> = {};
+    const Basemap = React.forwardRef<unknown, any>(({mapStyle, attributionControl}, _ref) => {
+      attributionControls[mapStyle.name] = attributionControl;
+      return null;
+    });
+    const style = {version: 8, sources: {}, layers: []};
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <MapViewStateContextProvider mapState={INITIAL_MAP_STATE}>
+            <MapContainer
+              index={0}
+              MapComponent={Basemap}
+              mapState={INITIAL_MAP_STATE}
+              mapStyle={{
+                ...INITIAL_MAP_STYLE,
+                styleType: 'custom',
+                mapStyles: {custom: {id: 'custom', label: 'Custom', url, custom: true}},
+                bottomMapStyle: {...style, name: 'bottom'},
+                topMapStyle: {...style, name: 'top'}
+              }}
+              visState={INITIAL_VIS_STATE}
+              mapControls={INITIAL_UI_STATE.mapControls}
+              mapStateActions={{updateMap: jest.fn()}}
+              visStateActions={{}}
+              uiStateActions={{}}
+            />
+          </MapViewStateContextProvider>
+        </IntlProvider>
+      </ThemeProvider>
+    );
+
+    expect(attributionControls).toEqual({bottom: false, top: false});
+  });
+});
+
 describe('brush radius overlay', () => {
   function setup({
     showBrush,

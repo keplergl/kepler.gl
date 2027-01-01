@@ -209,6 +209,18 @@ describe('custom basemap preview', () => {
     expect(old.count('style.load')).toBe(0);
   });
 
+  test.each([
+    ['maplibre', 'https://example.com/style.json'],
+    ['mapbox', 'mapbox://styles/example/style']
+  ])('does not let %s insert the attribution HTML of a style', (provider, url) => {
+    jest
+      .spyOn(getApplicationConfig().baseMapLibraryConfig.mapbox, 'getMapLib')
+      .mockReturnValue(Promise.resolve({}) as any);
+    setup({url});
+    expect(latest().provider).toBe(provider);
+    expect(latest().props.attributionControl).toBe(false);
+  });
+
   test('forwards a custom request transformer with the effective access token', () => {
     const transformer = jest.fn((url: string) => ({url: `proxy:${url}`}));
     const factory = jest.fn(() => transformer);

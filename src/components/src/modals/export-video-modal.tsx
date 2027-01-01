@@ -54,6 +54,7 @@ import {
   getAnimationExportDuration,
   withCameraTourExport
 } from './camera-tour-export';
+import {useVideoPreviewCredits} from './video-preview-credits';
 import {getNativeWebMConfig, NATIVE_WEBM_FORMAT} from './video-export-formats';
 import {renderNativeVideo, type ProgrammaticVideoExport} from './programmatic-video-export';
 
@@ -614,6 +615,7 @@ const ExportVideoModalFactory = () => {
       [onUpdateMap]
     );
 
+    const {onSourceData, previewCredits} = useVideoPreviewCredits();
     const staticMapProps = useMemo(
       () => ({
         ...getStaticMapProps(
@@ -623,6 +625,7 @@ const ExportVideoModalFactory = () => {
           mapboxApiUrl,
           transformRequest
         ),
+        onSourceData,
         ...(framePreview
           ? {
               onRender: (event: any) =>
@@ -637,6 +640,7 @@ const ExportVideoModalFactory = () => {
         mapboxApiAccessToken,
         mapboxApiUrl,
         transformRequest,
+        onSourceData,
         framePreview
       ]
     );
@@ -914,26 +918,29 @@ const ExportVideoModalFactory = () => {
               getTimeRangeFilterKeyframes={getTimeRangeFilterKeyframes}
             />
           ) : (
-            <ExportVideoPanelContainer
-              programmaticExport={programmaticExport}
-              ref={hubbleContainerRef}
-              framePreview={framePreview}
-              initialState={videoConfiguration}
-              mapData={keplerState}
-              onSettingsChange={onUpdateVideoConfiguration}
-              header={false}
-              handleClose={onClose}
-              exportVideoWidth={exportVideoWidth}
-              onFilterFrameUpdate={onFilterFrameUpdate}
-              onTripFrameUpdate={onTripFrameUpdate}
-              deckProps={deckPropsWithEffects}
-              mapProps={staticMapProps}
-              disableBaseMap={isGlobeEnabled}
-              mapboxLayerBeforeId={topLayer?.id}
-              defaultFileName={DEFAULT_FILENAME}
-              animatableFilters={animatableFilters}
-              getTimeRangeFilterKeyframes={getTimeRangeFilterKeyframes}
-            />
+            <>
+              <ExportVideoPanelContainer
+                programmaticExport={programmaticExport}
+                ref={hubbleContainerRef}
+                framePreview={framePreview}
+                initialState={videoConfiguration}
+                mapData={keplerState}
+                onSettingsChange={onUpdateVideoConfiguration}
+                header={false}
+                handleClose={onClose}
+                exportVideoWidth={exportVideoWidth}
+                onFilterFrameUpdate={onFilterFrameUpdate}
+                onTripFrameUpdate={onTripFrameUpdate}
+                deckProps={deckPropsWithEffects}
+                mapProps={staticMapProps}
+                disableBaseMap={isGlobeEnabled}
+                mapboxLayerBeforeId={topLayer?.id}
+                defaultFileName={DEFAULT_FILENAME}
+                animatableFilters={animatableFilters}
+                getTimeRangeFilterKeyframes={getTimeRangeFilterKeyframes}
+              />
+              {previewCredits}
+            </>
           )}
         </StyledExportVideoModalContent>
       </KeplerUIContext.Provider>
