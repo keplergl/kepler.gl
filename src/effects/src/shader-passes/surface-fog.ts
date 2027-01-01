@@ -67,6 +67,18 @@ in vec2 uv;
 out vec4 fragColor;
 
 const float WATER_ORIGIN_METERS = ${WATER_ORIGIN_METERS}.0;
+const float WAVE_SHARPNESS = 1.2;
+// Mean squared slope of one wave band at unit strength.
+const float WAVE_SLOPE_VARIANCE = 0.68;
+// Northwest light, the usual convention for map relief. It also puts the sun's
+// reflection in view for a north-up tilted map.
+const vec3 SUN_DIRECTION = vec3(-0.4619, 0.5774, 0.6732);
+const float SUN_STRENGTH = 0.5;
+const float SUN_MIN_VARIANCE = 0.006;
+// Light bends at the surface: lateral shift of the bottom per meter of depth and
+// unit of wave slope, 1 - 1/1.33.
+const float REFRACTION = 0.25;
+const float MAX_REFRACTION_PIXELS = 14.0;
 
 // Gradient noise with analytic derivatives: irregular wave slopes, without
 // regular sine trains or finite-difference sampling artifacts.
@@ -118,49 +130,109 @@ float waveWeight(float cellSize, float footprint) {
   return 1.0 - smoothstep(0.15, 0.7, footprint / cellSize);
 }
 
-vec2 waveSlope(vec2 meters, float cellSize, mat2 frame, float strength, float footprint,
-               vec2 velocity) {
+// Accumulated wave state: slope (xy), signed crest height (z), and the variance
+// of slopes too small to resolve (w). Unresolved waves must not disappear: they
+// still roughen the surface, which is what spreads the sun's reflection far away.
+void addWave(vec2 meters, float cellSize, mat2 frame, float strength, float footprint,
+             vec2 velocity, inout vec4 waves) {
   float weight = waveWeight(cellSize, footprint);
+  waves.w += WAVE_SLOPE_VARIANCE * strength * strength * (1.0 - weight * weight);
   if (weight <= 0.0) {
-    return vec2(0.0);
+    return;
   }
-  vec2 gradient = waveNoise(meters - velocity * surfaceFog.waveTime, cellSize, frame).yz;
+  vec3 wave = waveNoise(meters - velocity * surfaceFog.waveTime, cellSize, frame);
+  // An exponential profile gives narrow crests and wide, flat troughs. Its slope
+  // is the noise gradient scaled by the profile, so it stays analytic.
+  float profile = exp(WAVE_SHARPNESS * wave.x);
   // Transform the gradient back to map coordinates, preserving stretched crests.
-  return vec2(dot(frame[0], gradient), dot(frame[1], gradient)) *
-         strength * weight;
+  waves.xy += vec2(dot(frame[0], wave.yz), dot(frame[1], wave.yz)) *
+              (profile * strength * weight);
+  waves.z += (profile - 1.0) * strength * weight;
 }
 
-vec3 waveNormal(vec2 meters, float footprint) {
-  float warpedFootprint = footprint * 1.5;
-  // If even the largest ripples are unresolved, skip the bend noise as well.
-  if (surfaceFog.rippleModifier <= 0.0 || waveWeight(16.0, warpedFootprint) <= 0.0) {
-    return vec3(0.0, 0.0, 1.0);
+vec4 waveField(vec2 meters, float footprint) {
+  vec4 waves = vec4(0.0);
+  if (surfaceFog.rippleModifier <= 0.0) {
+    return waves;
   }
-  // Broad noise bends the ripple field without contributing a large surface
-  // slope. Otherwise city views read the broad lighting bands as giant swells.
-  vec3 bend = waveNoise(meters - vec2(0.18, -0.08) * surfaceFog.waveTime, 64.0, mat2(1.0));
-  float bendWeight = waveWeight(64.0, footprint);
-  vec2 p = meters + bend.yz * 4.0 * bendWeight;
-  vec2 slope = vec2(0.0);
-  // Modest slopes and meter-scale crests fit the surrounding buildings. Keep
-  // their world scale fixed: unresolved ripples fade out as the map zooms out.
+  float warpedFootprint = footprint * 1.5;
+  vec2 p = meters;
+  // If even the largest ripples are unresolved, skip the bend noise as well.
+  if (waveWeight(16.0, warpedFootprint) > 0.0) {
+    // Broad noise bends the ripple field without contributing a large surface
+    // slope. Otherwise city views read the broad lighting bands as giant swells.
+    vec3 bend = waveNoise(meters - vec2(0.18, -0.08) * surfaceFog.waveTime, 64.0, mat2(1.0));
+    p += bend.yz * 4.0 * waveWeight(64.0, footprint);
+  }
+  // Wind waves: crests are longer than they are wide and roughly face the wind,
+  // with each band turned a little so they cross instead of forming stripes.
+  // Keep their world scale fixed: unresolved ripples fade out as the map zooms out.
   // Longer waves travel faster; a small crosswind component lets the crests
   // evolve instead of sliding a single frozen texture across the surface.
   // Velocities are in map meters per playback second, independent of the camera.
-  slope += waveSlope(p, 16.0, mat2(1.0, -0.25, 0.5, 0.5), 0.075, warpedFootprint, vec2(1.6, -0.8));
-  slope += waveSlope(p,  8.0, mat2(0.5, -0.5, 0.25, 1.0), 0.045, warpedFootprint, vec2(1.0, -0.4));
-  slope += waveSlope(p,  4.0, mat2(1.0, -0.25, 0.5, 0.5), 0.025, warpedFootprint, vec2(0.55, 0.3));
-  // Fine surface ripples resolve only in close views. Fade each band before
-  // it becomes subpixel, retaining the same quiet surface farther away.
-  slope += waveSlope(p,  2.0, mat2(1.0, -0.25, 0.5, 0.5), 0.080, warpedFootprint, vec2(0.35, -0.15));
-  slope += waveSlope(p,  1.0, mat2(0.5, -0.5, 0.25, 1.0), 0.090, warpedFootprint, vec2(0.18, 0.09));
-  slope += waveSlope(p,  0.5, mat2(1.0, -0.25, 0.5, 0.5), 0.055, warpedFootprint, vec2(0.10, -0.04));
-  return normalize(vec3(-slope * surfaceFog.rippleModifier, 1.0));
+  addWave(p, 16.0, mat2(1.0, 0.25, -0.5, 0.5), 0.110, warpedFootprint, vec2(2.2, -1.1), waves);
+  addWave(p,  8.0, mat2(1.0, 0.00, 0.25, 0.5), 0.120, warpedFootprint, vec2(1.5,  0.3), waves);
+  addWave(p,  4.0, mat2(0.75, 0.5, -0.75, 0.5), 0.120, warpedFootprint, vec2(0.8, -0.8), waves);
+  addWave(p,  2.0, mat2(1.0, 0.25, -0.25, 0.5), 0.110, warpedFootprint, vec2(0.6, -0.1), waves);
+  addWave(p,  1.0, mat2(0.75, -0.5, 0.5, 0.75), 0.100, warpedFootprint, vec2(0.3,  0.2), waves);
+  addWave(p,  0.5, mat2(1.0, 0.25, -0.5, 0.75), 0.080, warpedFootprint, vec2(0.15, -0.08), waves);
+  float strength = surfaceFog.rippleModifier;
+  return waves * vec4(strength, strength, strength, strength * strength);
 }
 
 vec3 skyReflection(vec3 direction) {
   float elevation = pow(clamp(direction.z, 0.0, 1.0), 0.6);
-  return mix(vec3(0.78, 0.87, 0.93), vec3(0.24, 0.45, 0.68), elevation);
+  vec3 sky = mix(vec3(0.80, 0.88, 0.94), vec3(0.20, 0.40, 0.66), elevation);
+  // The sky is brighter and warmer around the sun.
+  float halo = pow(max(dot(direction, SUN_DIRECTION), 0.0), 6.0);
+  return sky + vec3(0.30, 0.24, 0.14) * halo;
+}
+
+// Reflectance of a wavy surface, averaged over slopes narrower than a pixel
+// (Bruneton et al. 2010). Rough water never becomes a perfect mirror at grazing
+// angles, so distant water keeps its own color instead of fading into the sky.
+float waterFresnel(float facing, float slopeVariance) {
+  float sigma = sqrt(slopeVariance);
+  return 0.02 + 0.98 * pow(1.0 - facing, 5.0 * exp(-2.69 * sigma)) /
+                (1.0 + 22.7 * pow(sigma, 1.5));
+}
+
+// Share of the surface tilted to mirror the sun, as a Gaussian over wave slopes.
+// The variance includes subpixel waves, so narrow highlights spread and dim
+// together instead of turning into isolated white pixels.
+float sunGlint(vec3 N, vec3 V, float slopeVariance) {
+  vec3 H = normalize(SUN_DIRECTION + V);
+  vec2 offset = H.xy / max(H.z, 0.05) - N.xy / N.z;
+  float variance = SUN_MIN_VARIANCE + slopeVariance;
+  float facets = exp(-dot(offset, offset) / variance) / (3.14159265 * variance);
+  float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+  // Compress the very bright sun into display range without a hard white edge.
+  return 1.0 - exp(-SUN_STRENGTH * fresnel * facets);
+}
+
+// Shift, in buffer pixels, that moves the bottom by the given map distance.
+vec2 refractionPixels(vec2 meters, vec2 dx, vec2 dy) {
+  float area = dx.x * dy.y - dx.y * dy.x;
+  if (abs(area) < 1e-12) {
+    return vec2(0.0);
+  }
+  vec2 pixels = vec2(dy.y * meters.x - dy.x * meters.y,
+                     dx.x * meters.y - dx.y * meters.x) / area;
+  float limit = MAX_REFRACTION_PIXELS * surfaceFog.pixelRatio;
+  return pixels * (limit / (limit + length(pixels)));
+}
+
+float sceneElevation(vec2 coord, float depth, mat4 invMat) {
+  // The basemap has no depth of its own: it lies at sea level.
+  if (depth >= 0.999) {
+    return 0.0;
+  }
+  vec2 screenXY = vec2(
+    coord.x * surfaceFog.viewportWidth,
+    (1.0 - coord.y) * surfaceFog.viewportHeight
+  );
+  vec4 sceneH = invMat * vec4(screenXY, depth * 2.0 - 1.0, 1.0);
+  return sceneH.z / sceneH.w;
 }
 
 // smoothstep is undefined when the transition is zero (a supported UI value).
@@ -197,8 +269,7 @@ void main() {
   bool isBasemap = depth >= 0.999;
   bool usePattern = surfaceFog.pattern > 0.5;
 
-  vec4 sceneH = invMat * vec4(screenXY, depth * 2.0 - 1.0, 1.0);
-  float sceneZ = isBasemap ? 0.0 : sceneH.z / sceneH.w;
+  float sceneZ = sceneElevation(coordinate, depth, invMat);
   // Fog fades above its ceiling; water only covers geometry at or below its
   // surface. In pattern mode Transition controls visibility below that surface.
   float submersion = usePattern ? step(sceneZ, surfaceFog.fogHeight) : submerged(sceneZ);
@@ -229,8 +300,12 @@ void main() {
   vec2 worldMeters = vec2(0.0);
   float footprint = 0.0;
   float shoreWidth = 0.0;
+  // One transition controls both bottom visibility and depth-based color.
+  float transitionDepth = surfaceFog.fogThickness / surfaceFog.unitsPerMeter;
+  float bottomDepth = waterDepth;
   vec3 N = vec3(0.0, 0.0, 1.0);
-  float normalVariance = 0.0;
+  float crest = 0.0;
+  float slopeVariance = 0.0;
   // Camera elevation is uniform, so submerged views can skip the surface work
   // without making derivative evaluation nonuniform at the waterline.
   if (cameraAboveWater) {
@@ -242,12 +317,32 @@ void main() {
     // Evaluate derivatives before any per-pixel early returns at the waterline.
     // Filter in displayed pixels so a Retina buffer or high-resolution export
     // retains the same water character instead of adding a different sheen.
-    footprint = max(length(dFdx(worldMeters)), length(dFdy(worldMeters))) * surfaceFog.pixelRatio;
+    vec2 worldDx = dFdx(worldMeters);
+    vec2 worldDy = dFdy(worldMeters);
+    footprint = max(length(worldDx), length(worldDy)) * surfaceFog.pixelRatio;
     shoreWidth = max(1.5, fwidth(waterDepth) * surfaceFog.pixelRatio);
-    N = waveNormal(worldMeters, footprint);
+    vec4 waves = waveField(worldMeters, footprint);
+    N = normalize(vec3(-waves.xy, 1.0));
+    crest = waves.z;
     vec3 normalDx = dFdx(N) * surfaceFog.pixelRatio;
     vec3 normalDy = dFdy(N) * surfaceFog.pixelRatio;
-    normalVariance = dot(normalDx, normalDx) + dot(normalDy, normalDy);
+    slopeVariance = waves.w + 0.5 * (dot(normalDx, normalDx) + dot(normalDy, normalDy));
+
+    if (transitionDepth > 0.0) {
+      // Waves bend the view of the bottom. Never reach outside this image, so
+      // tiles of one export agree where they meet.
+      vec2 pixelStep = vec2(abs(dFdx(coordinate.x)), abs(dFdy(coordinate.y)));
+      vec2 edge = max(min(coordinate, 1.0 - coordinate), 0.0);
+      vec2 shift = refractionPixels(waves.xy * waterDepth * REFRACTION, worldDx, worldDy);
+      vec2 refracted = coordinate + clamp(shift * pixelStep, -edge, edge);
+      float refractedZ = sceneElevation(refracted, texture(texDepth, refracted).r, invMat);
+      // Do not pull anything that stands above the water into the refraction.
+      if (refractedZ <= surfaceFog.fogHeight) {
+        vec4 bottom = texture(texSrc, refracted);
+        baseRgb = bottom.a > 0.001 ? bottom.rgb / bottom.a : fogColorNorm;
+        bottomDepth = (surfaceFog.fogHeight - refractedZ) / surfaceFog.unitsPerMeter;
+      }
+    }
   }
 
   if (fogFactor <= 0.001 ||
@@ -258,35 +353,31 @@ void main() {
 
   vec3 V = normalize(-ray);
 
-  // One transition controls both bottom visibility and depth-based color. Zero
-  // (or invalid negative) transition gives the same opaque body color at every
+  // Zero (or invalid negative) transition gives the same opaque body color at every
   // depth, so submerged silhouettes cannot appear through depth shading alone.
-  float transitionDepth = surfaceFog.fogThickness / surfaceFog.unitsPerMeter;
   float depthFactor = transitionDepth > 0.0
-    ? smoothstep(0.0, transitionDepth, waterDepth)
+    ? smoothstep(0.0, transitionDepth, bottomDepth)
     : 1.0;
   float visibility = 1.0 - depthFactor;
   vec3 transmission = pow(vec3(visibility), vec3(3.6, 1.6, 1.0) / max(abs(V.z), 0.2));
   vec3 scattering = fogColorNorm * mix(vec3(0.85, 1.05, 1.1),
                                       vec3(0.32, 0.48, 0.62),
                                       depthFactor);
+  // Light leaving the water varies with the waves: slopes facing the sun let more
+  // of it in, and thin crests glow while troughs stay dark.
+  float bodyLight = 1.0 + 0.9 * (dot(N, SUN_DIRECTION) - SUN_DIRECTION.z) + 0.9 * crest;
+  scattering *= clamp(bodyLight, 0.55, 1.6);
   vec3 waterBody = baseRgb * transmission + scattering * (1.0 - transmission);
   vec3 waterSurface = waterBody;
 
   if (cameraAboveWater) {
-    vec3 L = normalize(vec3(0.35, -0.40, 0.85));
     float facing = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-    vec3 reflectedSky = skyReflection(reflect(-V, N));
-    waterSurface = mix(waterBody, reflectedSky, fresnel);
-
-    // A broad sun sheen, filtered by normal variance. Narrow unfiltered lobes
-    // turn subpixel ripples into isolated white pixels, even with filtered waves.
-    float sunAlignment = max(dot(N, normalize(L + V)), 0.0);
-    float shininess = 64.0 / (1.0 + 64.0 * normalVariance);
-    float glint = 0.18 * (shininess / 64.0) * pow(sunAlignment, shininess) +
-                  0.025 * pow(sunAlignment, 8.0);
-    waterSurface += vec3(1.0, 0.96, 0.86) * glint;
+    vec3 reflected = reflect(-V, N);
+    // A steep wave can point the reflection below the horizon, where it would hit
+    // another wave that mirrors the sky.
+    reflected.z = abs(reflected.z);
+    waterSurface = mix(waterBody, skyReflection(reflected), waterFresnel(facing, slopeVariance));
+    waterSurface += vec3(1.0, 0.95, 0.84) * sunGlint(N, V, slopeVariance);
 
     // Thin water at a contact should retain a subtly darker substrate, not a
     // pale foam halo. We have no material information, so preserve its color
@@ -391,8 +482,9 @@ const surfaceFogModule = {
  * Surface Fog / Water Effect — elevation-based ground-level fog or ocean overlay.
  *
  * When `pattern` is false the effect behaves as a classic flat-colour fog layer.
- * When `pattern` is true, a level water surface uses filtered wave normals,
- * view-dependent sky/sun reflections, depth absorption and subtle contact darkening.
+ * When `pattern` is true, a level water surface uses filtered wind waves,
+ * view-dependent sky/sun reflections, refraction of the bottom, depth absorption
+ * and subtle contact darkening. Waves too small to resolve roughen the reflections.
  * In that mode `thickness` sets the underwater color and visibility transition.
  * Zero hides submerged geometry and disables depth shading at full density.
  * Geometry above the water surface is left unchanged.

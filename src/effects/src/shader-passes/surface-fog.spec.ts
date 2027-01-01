@@ -57,7 +57,9 @@ describe('surface fog rendering', () => {
     uniforms = {},
     size = SIZE
   }: {
-    depth?: number;
+    /** One depth for the whole frame, or separate depths for its left and right halves. */
+    depth?: number | [number, number];
+    /** RGBA of one pixel, or of a row of pixels stretched across the frame. */
     source?: number[];
     uniforms?: Record<string, number | number[]>;
     size?: number;
@@ -99,7 +101,7 @@ describe('surface fog rendering', () => {
       gl.TEXTURE_2D,
       0,
       gl.RGBA,
-      1,
+      source.length / 4,
       1,
       0,
       gl.RGBA,
@@ -109,16 +111,17 @@ describe('surface fog rendering', () => {
     expect({stage: 'source', error: gl.getError()}).toEqual({stage: 'source', error: gl.NO_ERROR});
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, depthTexture);
+    const [left, right] = Array.isArray(depth) ? depth : [depth, depth];
     gl.texSubImage2D(
       gl.TEXTURE_2D,
       0,
       0,
       0,
-      1,
+      2,
       1,
       gl.RGBA,
       gl.FLOAT,
-      new Float32Array([depth, depth, depth, 1])
+      new Float32Array([left, left, left, 1, right, right, right, 1])
     );
     expect({stage: 'depth', error: gl.getError()}).toEqual({stage: 'depth', error: gl.NO_ERROR});
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -271,7 +274,7 @@ describe('surface fog rendering', () => {
     depthTexture = texture(1);
     // headless-gl allocates immutable storage for float textures; subsequent
     // frames must update the contents rather than reallocate that storage.
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.FLOAT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 1, 0, gl.RGBA, gl.FLOAT, null);
     gl.uniform1i(gl.getUniformLocation(program, 'texSrc'), 0);
     gl.uniform1i(gl.getUniformLocation(program, 'texDepth'), 1);
     gl.disable(gl.DITHER);
@@ -470,21 +473,79 @@ describe('surface fog rendering', () => {
       render({depth: 1, uniforms: uniformsAt(0.3), size})
     );
     expect(render({depth: 1, uniforms: uniformsAt(0, 8000), size})).toEqual(flat);
-    const smooth = uniformsAt(1);
-    expect(
-      render({
-        depth: 1,
-        uniforms: {
-          ...smooth,
-          waveUnitsPerMeter: (smooth.waveUnitsPerMeter as number) / 1024
-        },
-        size
-      })
-    ).toEqual(flat);
     const contrast = (pixels: number[]) =>
       pixels.reduce((sum, value, index) => sum + Math.abs(value - flat[index]), 0);
     expect(contrast(half)).toBeGreaterThan(0);
     expect(contrast(half)).toBeLessThan(contrast(full));
+  });
+
+  test('ripples too small to see roughen the reflection without drawing a pattern', () => {
+    // Look toward the sun but below its mirror angle: calm water shows only sky
+    // here, while waves tilted to face the sun add a soft sheen.
+    const viewport = croppedViewport({zoom: 20, pitch: 65, bearing: -39});
+    const distant = (rippleModifier: number, uniforms = {}) => {
+      const base = viewportUniforms(viewport, {rippleModifier});
+      return render({
+        depth: 1,
+        uniforms: {
+          ...base,
+          fogHeight: 0,
+          fogThickness: 0,
+          waveUnitsPerMeter: (base.waveUnitsPerMeter as number) / 1024,
+          ...uniforms
+        }
+      });
+    };
+    const rough = distant(1);
+    expect(center(rough)[0]).toBeGreaterThan(center(distant(0))[0] + 5);
+    expect(distant(1, {waveOrigin: [7, 13], waveTime: 5})).toEqual(rough);
+  });
+
+  describe('refraction', () => {
+    const stripes = Array.from({length: SIZE}, (_, i) =>
+      i % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255]
+    ).flat();
+    // Vertical stripes 10m under water, looking straight down at 0.25m per pixel.
+    const view = {
+      fogThickness: 100,
+      invCol0: [0.25, 0, 0, 0],
+      invCol1: [0, 0.25, 0, 0]
+    };
+    const depth = 0.48;
+    // How much of the bottom shows at each pixel, without the surface's own light.
+    const bottom = (source: number[], uniforms: Record<string, number | number[]>) => {
+      const black = render({depth, source: [0, 0, 0, 255], uniforms});
+      return render({depth, source, uniforms}).map((value, i) => value - black[i]);
+    };
+
+    test('ripples bend submerged details, and flat water leaves them straight', () => {
+      const rows = (pixels: number[]) =>
+        new Set(
+          Array.from({length: SIZE}, (_, y) =>
+            Array.from({length: SIZE}, (__, x) => Number(pixels[(y * SIZE + x) * 4 + 1] > 20)).join(
+              ''
+            )
+          )
+        );
+      const flat = rows(bottom(stripes, {...view, rippleModifier: 0}));
+      expect([...flat]).toEqual(['01'.repeat(SIZE / 2)]);
+      expect(rows(bottom(stripes, {...view, rippleModifier: 1})).size).toBeGreaterThan(1);
+    });
+
+    test('never smears geometry above the water into the surface next to it', () => {
+      const withBuilding = (color: number[]) =>
+        render({
+          depth: [0.4, depth],
+          source: [...color, 0, 0, 255, 255],
+          uniforms: {...view, rippleModifier: 1}
+        });
+      const red = withBuilding([255, 0, 0, 255]);
+      const green = withBuilding([0, 255, 0, 255]);
+      const rightHalf = (pixels: number[]) =>
+        pixels.filter((_, i) => Math.floor(i / 4) % SIZE >= SIZE / 2);
+      expect(red).not.toEqual(green);
+      expect(rightHalf(red)).toEqual(rightHalf(green));
+    });
   });
 
   test.each([0, 0.5, 2, 5])(
