@@ -18,6 +18,7 @@ import DeckGL from '@deck.gl/react';
 import {createSelector, Selector} from 'reselect';
 import {useDroppable} from '@dnd-kit/core';
 import debounce from 'es-toolkit/compat/debounce';
+import omit from 'es-toolkit/compat/omit';
 
 import {VisStateActions, MapStateActions, UIStateActions} from '@kepler.gl/actions';
 
@@ -2332,7 +2333,9 @@ export default function MapContainerFactory(
       // from deck.gl can still carry a tiny viewport after the map was measured.
       const {width, height} = this.props.mapState;
       onViewPortChange(
-        {...viewState, width, height},
+        // The bounds here are deck.gl's own: world bounds on the flat map, null on the globe.
+        // Either would replace the bounds that Redux keeps to limit this map.
+        {...omit(viewState, 'maxBounds'), width, height} as Viewport,
         this.props.mapStateActions.updateMap,
         this.props.onViewStateChange,
         this.props.primary,

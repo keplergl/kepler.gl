@@ -2090,6 +2090,81 @@ describe('map size reporting', () => {
   });
 });
 
+describe('map camera limits', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test.each([
+    [
+      'flat map',
+      false,
+      [
+        [-Infinity, -90],
+        [Infinity, 90]
+      ]
+    ],
+    ['globe', true, null]
+  ])('keeps maxBounds when deck.gl reports its own on the %s', (_name, isGlobe, deckBounds) => {
+    const maxBounds = [5, 15, 15, 25];
+    const camera = {longitude: 10, latitude: 20, zoom: 9};
+    let mapState: any = {
+      ...INITIAL_MAP_STATE,
+      ...camera,
+      width: 800,
+      height: 600,
+      maxBounds,
+      globe: {...INITIAL_MAP_STATE.globe, enabled: isGlobe}
+    };
+    const ref = createRef<any>();
+    function App() {
+      const [state, setState] = useState(mapState);
+      mapState = state;
+      return (
+        <MapViewStateContextProvider mapState={state}>
+          <MapContainer
+            ref={ref}
+            primary
+            mapState={state}
+            mapStyle={INITIAL_MAP_STYLE}
+            visState={INITIAL_VIS_STATE}
+            mapControls={INITIAL_UI_STATE.mapControls}
+            visStateActions={{}}
+            uiStateActions={{}}
+            mapStateActions={{
+              updateMap: (viewport, index) =>
+                setState(previous =>
+                  mapStateUpdaters.updateMapUpdater(previous, updateMap(viewport, index))
+                )
+            }}
+          />
+        </MapViewStateContextProvider>
+      );
+    }
+    render(
+      <ThemeProvider theme={theme}>
+        <IntlProvider locale="en" messages={messages.en}>
+          <App />
+        </IntlProvider>
+      </ThemeProvider>
+    );
+    const moveTo = longitude => {
+      act(() =>
+        ref.current._onViewportChange({
+          viewState: {...camera, longitude, maxBounds: deckBounds},
+          interactionState: {isPanning: true}
+        })
+      );
+      act(() => jest.advanceTimersByTime(20));
+    };
+
+    moveTo(10.1);
+    expect(mapState).toMatchObject({longitude: 10.1, maxBounds});
+    // Outside the bounds, the map stays where it was.
+    moveTo(100);
+    expect(mapState).toMatchObject({longitude: 10.1, maxBounds});
+  });
+});
+
 describe('basemap camera bounds', () => {
   beforeEach(() => (MapContainer.prototype._renderMap as jest.Mock).mockRestore());
 

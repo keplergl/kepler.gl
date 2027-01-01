@@ -3,7 +3,9 @@
 
 import React, {startTransition, useContext, useLayoutEffect} from 'react';
 import {flushSync} from 'react-dom';
-import {LinearInterpolator} from '@deck.gl/core';
+import {LinearInterpolator, WebMercatorViewport} from '@deck.gl/core';
+// @ts-expect-error The repository's deck.gl type augmentation omits this export.
+import {MapController} from '@deck.gl/core';
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {receiveMapConfig, toggleSplitMapViewport, updateMap} from '@kepler.gl/actions';
 import {GLOBE_MAX_LATITUDE, MapSplitMode} from '@kepler.gl/constants';
@@ -101,6 +103,41 @@ test('treats the debounced echo of a deck.gl controller view state as the live v
   // Navigation that continues after the echo still reaches the live view.
   fireEvent.click(screen.getByText('10'));
   expect(screen.getByText('11')).toBeInTheDocument();
+});
+
+test.each([
+  ['a single map', 0, bounded => bounded],
+  [
+    'an unsynced Dual view',
+    1,
+    bounded => ({
+      ...bounded,
+      isSplit: true,
+      isViewportSynced: false,
+      splitMapViewports: [camera, {...camera, maxBounds: bounded.maxBounds}]
+    })
+  ]
+])('gives deck.gl a camera its controller accepts for %s with maxBounds', (_name, index, build) => {
+  let view: any;
+  const Consumer = () => {
+    view = useContext(MapViewStateContext).getInternalViewState(index);
+    return null;
+  };
+  const mapState = build({...INITIAL_MAP_STATE, ...camera, maxBounds: [5, 15, 15, 25]});
+  render(
+    <MapViewStateContextProvider mapState={mapState as MapState}>
+      <Consumer />
+    </MapViewStateContextProvider>
+  );
+  const {ControllerState} = new MapController({} as any);
+  const controllerState = new ControllerState({
+    ...view,
+    width: 800,
+    height: 600,
+    makeViewport: props => new WebMercatorViewport(props)
+  } as any);
+
+  expect(controllerState.getViewportProps()).toEqual(expect.objectContaining(camera));
 });
 
 test('updates live camera routing when split viewport synchronization changes', () => {

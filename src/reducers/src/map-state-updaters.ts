@@ -130,6 +130,11 @@ export const updateMapUpdater = (
 ): MapState => {
   const {viewport: inputViewport, mapIndex = 0} = action.payload;
   const viewport = validateViewPort(inputViewport);
+  // deck.gl reports [[west, south], [east, north]] bounds of its own with every camera. They must
+  // not replace the [west, south, east, north] bounds that limit this map.
+  if (Array.isArray(viewport.maxBounds?.[0])) {
+    delete viewport.maxBounds;
+  }
 
   if (state.isViewportSynced) {
     // The `updateViewport` function is typed as (Viewport, Viewport) -> Viewport but here the
