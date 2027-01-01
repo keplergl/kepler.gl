@@ -12,6 +12,16 @@ jest.mock('@luma.gl/engine', () => ({
 
 const SIZE = 16;
 const SOURCE = [180, 140, 110, 255];
+// Camera bearings looking away from the sun, and straight at its reflection.
+// Calmer ripples make sharper highlights, so look at the sun with the default too.
+const AWAY_FROM_SUN = {bearing: 35, pitch: 65, rippleModifier: 1};
+const SUN_VIEWS = [48, 55, 65].flatMap(pitch =>
+  [0.3, 1].map(rippleModifier => ({bearing: -39, pitch, rippleModifier}))
+);
+
+// The noise hash rounds differently on each GPU, so the same place gets different
+// waves there. Check several places rather than rely on one being representative.
+const WAVE_FIELDS = Array.from({length: 8}, (_, i) => [i * 37, i * 53]);
 
 describe('surface fog rendering', () => {
   let gl: WebGLRenderingContext;
@@ -57,7 +67,9 @@ describe('surface fog rendering', () => {
     uniforms = {},
     size = SIZE
   }: {
-    depth?: number;
+    /** One depth for the whole frame, or separate depths for its left and right halves. */
+    depth?: number | [number, number];
+    /** RGBA of one pixel, or of a row of pixels stretched across the frame. */
     source?: number[];
     uniforms?: Record<string, number | number[]>;
     size?: number;
@@ -99,7 +111,7 @@ describe('surface fog rendering', () => {
       gl.TEXTURE_2D,
       0,
       gl.RGBA,
-      1,
+      source.length / 4,
       1,
       0,
       gl.RGBA,
@@ -109,16 +121,17 @@ describe('surface fog rendering', () => {
     expect({stage: 'source', error: gl.getError()}).toEqual({stage: 'source', error: gl.NO_ERROR});
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, depthTexture);
+    const [left, right] = Array.isArray(depth) ? depth : [depth, depth];
     gl.texSubImage2D(
       gl.TEXTURE_2D,
       0,
       0,
       0,
-      1,
+      2,
       1,
       gl.RGBA,
       gl.FLOAT,
-      new Float32Array([depth, depth, depth, 1])
+      new Float32Array([left, left, left, 1, right, right, right, 1])
     );
     expect({stage: 'depth', error: gl.getError()}).toEqual({stage: 'depth', error: gl.NO_ERROR});
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -271,7 +284,7 @@ describe('surface fog rendering', () => {
     depthTexture = texture(1);
     // headless-gl allocates immutable storage for float textures; subsequent
     // frames must update the contents rather than reallocate that storage.
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.FLOAT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 1, 0, gl.RGBA, gl.FLOAT, null);
     gl.uniform1i(gl.getUniformLocation(program, 'texSrc'), 0);
     gl.uniform1i(gl.getUniformLocation(program, 'texDepth'), 1);
     gl.disable(gl.DITHER);
@@ -470,21 +483,86 @@ describe('surface fog rendering', () => {
       render({depth: 1, uniforms: uniformsAt(0.3), size})
     );
     expect(render({depth: 1, uniforms: uniformsAt(0, 8000), size})).toEqual(flat);
-    const smooth = uniformsAt(1);
-    expect(
-      render({
-        depth: 1,
-        uniforms: {
-          ...smooth,
-          waveUnitsPerMeter: (smooth.waveUnitsPerMeter as number) / 1024
-        },
-        size
-      })
-    ).toEqual(flat);
     const contrast = (pixels: number[]) =>
       pixels.reduce((sum, value, index) => sum + Math.abs(value - flat[index]), 0);
     expect(contrast(half)).toBeGreaterThan(0);
     expect(contrast(half)).toBeLessThan(contrast(full));
+  });
+
+  test('ripples too small to see roughen the reflection without drawing a pattern', () => {
+    // Look toward the sun but below its mirror angle: calm water shows only sky
+    // here, while waves tilted to face the sun add a soft sheen.
+    const viewport = croppedViewport({zoom: 20, pitch: 65, bearing: -39});
+    const distant = (rippleModifier: number, uniforms = {}) => {
+      const base = viewportUniforms(viewport, {rippleModifier});
+      return render({
+        depth: 1,
+        uniforms: {
+          ...base,
+          fogHeight: 0,
+          fogThickness: 0,
+          waveUnitsPerMeter: (base.waveUnitsPerMeter as number) / 1024,
+          ...uniforms
+        }
+      });
+    };
+    const rough = distant(1);
+    expect(center(rough)[0]).toBeGreaterThan(center(distant(0))[0] + 5);
+    expect(distant(1, {waveOrigin: [7, 13], waveTime: 5})).toEqual(rough);
+  });
+
+  describe('refraction', () => {
+    const stripes = Array.from({length: SIZE}, (_, i) =>
+      i % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255]
+    ).flat();
+    // Vertical stripes 10m under water, looking straight down at 0.25m per pixel.
+    const view = {
+      fogThickness: 100,
+      invCol0: [0.25, 0, 0, 0],
+      invCol1: [0, 0.25, 0, 0]
+    };
+    const depth = 0.48;
+    // How much of the bottom shows at each pixel, without the surface's own light.
+    const bottom = (source: number[], uniforms: Record<string, number | number[]>) => {
+      const black = render({depth, source: [0, 0, 0, 255], uniforms});
+      return render({depth, source, uniforms}).map((value, i) => value - black[i]);
+    };
+
+    test('ripples bend submerged details, and flat water leaves them straight', () => {
+      const rows = (pixels: number[]) =>
+        new Set(
+          Array.from({length: SIZE}, (_, y) =>
+            Array.from({length: SIZE}, (__, x) => Number(pixels[(y * SIZE + x) * 4 + 1] > 20)).join(
+              ''
+            )
+          )
+        );
+      const flat = rows(bottom(stripes, {...view, rippleModifier: 0}));
+      expect([...flat]).toEqual(['01'.repeat(SIZE / 2)]);
+      expect(rows(bottom(stripes, {...view, rippleModifier: 1})).size).toBeGreaterThan(1);
+    });
+
+    test('fades out with density instead of displacing the scene at any opacity', () => {
+      const atDensity = (density: number) =>
+        render({depth, source: stripes, uniforms: {...view, rippleModifier: 1, density}});
+      expect(maxPixelDifference(atDensity(0.01), atDensity(0))).toBeLessThanOrEqual(3);
+      expect(maxPixelDifference(atDensity(1), atDensity(0))).toBeGreaterThan(20);
+    });
+
+    test('never smears geometry above the water into the surface next to it', () => {
+      const withBuilding = (color: number[]) =>
+        render({
+          depth: [0.4, depth],
+          source: [...color, 0, 0, 255, 255],
+          uniforms: {...view, rippleModifier: 1}
+        });
+      const red = withBuilding([255, 0, 0, 255]);
+      const green = withBuilding([0, 255, 0, 255]);
+      const rightHalf = (pixels: number[]) =>
+        pixels.filter((_, i) => Math.floor(i / 4) % SIZE >= SIZE / 2);
+      expect(red).not.toEqual(green);
+      expect(rightHalf(red)).toEqual(rightHalf(green));
+    });
   });
 
   test.each([0, 0.5, 2, 5])(
@@ -582,55 +660,78 @@ describe('surface fog rendering', () => {
   });
 
   test.each(
-    [19, 20, 21].flatMap(zoom => [
-      {zoom, name: 'blue', fogColor: [40, 120, 190]},
-      {zoom, name: 'default', fogColor: [230, 235, 242]}
-    ])
-  )('animates close-up ripples smoothly at zoom $zoom with $name water', ({zoom, fogColor}) => {
-    const size = 64;
-    const uniforms = {
-      ...viewportUniforms(croppedViewport({zoom, pitch: 65, cropSize: size})),
-      fogHeight: 0,
-      fogThickness: 0,
-      fogColor,
-      density: 0.6
-    };
-    const pixels = render({depth: 1, uniforms, size});
-    const later = render({depth: 1, uniforms: {...uniforms, waveTime: 2}, size});
-    const nextFrame = render({depth: 1, uniforms: {...uniforms, waveTime: 2 + 1 / 60}, size});
-    expect(later).not.toEqual(pixels);
-    expect(maxPixelDifference(later, nextFrame)).toBeLessThanOrEqual(2);
-  });
+    [19, 20, 21].flatMap(zoom =>
+      [AWAY_FROM_SUN, ...SUN_VIEWS].flatMap(camera => [
+        {zoom, ...camera, name: 'blue', fogColor: [40, 120, 190]},
+        {zoom, ...camera, name: 'default', fogColor: [230, 235, 242]}
+      ])
+    )
+  )(
+    'animates close-up ripples smoothly at zoom $zoom, bearing $bearing, pitch $pitch, ripples $rippleModifier with $name water',
+    ({zoom, bearing, pitch, rippleModifier, fogColor}) => {
+      const size = 64;
+      const view = viewportUniforms(croppedViewport({zoom, bearing, pitch, cropSize: size}), {
+        rippleModifier
+      });
+      for (const [x, y] of WAVE_FIELDS) {
+        const [originX, originY] = view.waveOrigin as number[];
+        const uniforms = {
+          ...view,
+          waveOrigin: [originX + x, originY + y],
+          fogHeight: 0,
+          fogThickness: 0,
+          fogColor,
+          density: 0.6
+        };
+        const pixels = render({depth: 1, uniforms, size});
+        const later = render({depth: 1, uniforms: {...uniforms, waveTime: 2}, size});
+        const nextFrame = render({depth: 1, uniforms: {...uniforms, waveTime: 2 + 1 / 60}, size});
+        expect(later).not.toEqual(pixels);
+        expect(maxPixelDifference(later, nextFrame)).toBeLessThanOrEqual(2);
+      }
+    }
+  );
 
-  test.each([14, 16, 18, 20, 22])(
-    'keeps water sampling stable between 1x and 2x resolution at zoom %s',
-    zoom => {
-      const uniforms = viewportUniforms(croppedViewport({zoom, pitch: 55}));
-      uniforms.fogHeight = 0;
-      uniforms.fogThickness = 0;
-      const native = render({depth: 1, uniforms});
-      const retina = render({depth: 1, uniforms: {...uniforms, pixelRatio: 2}, size: SIZE * 2});
-      let totalError = 0;
-      let maxError = 0;
-      for (let y = 0; y < SIZE; y++) {
-        for (let x = 0; x < SIZE; x++) {
-          for (let channel = 0; channel < 3; channel++) {
-            let average = 0;
-            for (let dy = 0; dy < 2; dy++) {
-              for (let dx = 0; dx < 2; dx++) {
-                average += retina[((y * 2 + dy) * SIZE * 2 + x * 2 + dx) * 4 + channel] / 4;
+  test.each(
+    [14, 16, 18, 20, 22].flatMap(zoom =>
+      [{...AWAY_FROM_SUN, pitch: 55}, ...SUN_VIEWS].map(camera => ({zoom, ...camera}))
+    )
+  )(
+    'keeps water sampling stable between 1x and 2x resolution at zoom $zoom, bearing $bearing, pitch $pitch, ripples $rippleModifier',
+    ({rippleModifier, ...camera}) => {
+      const view = viewportUniforms(croppedViewport(camera), {rippleModifier});
+      for (const [x, y] of WAVE_FIELDS) {
+        const [originX, originY] = view.waveOrigin as number[];
+        const uniforms = {
+          ...view,
+          waveOrigin: [originX + x, originY + y],
+          fogHeight: 0,
+          fogThickness: 0
+        };
+        const native = render({depth: 1, uniforms});
+        const retina = render({depth: 1, uniforms: {...uniforms, pixelRatio: 2}, size: SIZE * 2});
+        let totalError = 0;
+        let maxError = 0;
+        for (let row = 0; row < SIZE; row++) {
+          for (let col = 0; col < SIZE; col++) {
+            for (let channel = 0; channel < 3; channel++) {
+              let average = 0;
+              for (let dy = 0; dy < 2; dy++) {
+                for (let dx = 0; dx < 2; dx++) {
+                  average += retina[((row * 2 + dy) * SIZE * 2 + col * 2 + dx) * 4 + channel] / 4;
+                }
               }
+              const error = Math.abs(native[(row * SIZE + col) * 4 + channel] - average);
+              totalError += error;
+              maxError = Math.max(maxError, error);
             }
-            const error = Math.abs(native[(y * SIZE + x) * 4 + channel] - average);
-            totalError += error;
-            maxError = Math.max(maxError, error);
           }
         }
+        // A higher-resolution render may resolve more detail, but averaging it
+        // back down should not produce a different sheen or isolated bright pixels.
+        expect(totalError / (SIZE * SIZE * 3)).toBeLessThan(2);
+        expect(maxError).toBeLessThan(8);
       }
-      // A higher-resolution render may resolve more detail, but averaging it
-      // back down should not produce a different sheen or isolated bright pixels.
-      expect(totalError / (SIZE * SIZE * 3)).toBeLessThan(2);
-      expect(maxError).toBeLessThan(8);
     }
   );
 

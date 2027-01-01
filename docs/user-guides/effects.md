@@ -253,7 +253,7 @@ Renders a fog layer at a specific elevation above the terrain surface. Unlike di
 | linearEasing | checkbox | on / off | off | Uses constant speed instead of ease-in / ease-out during elevation animation. |
 | thickness | number | 0 – 1000 | 50 | Vertical transition distance in meters. Controls how quickly the fog fades above and below the center elevation. Larger values produce a softer, thicker fog band. |
 | fogColor | color | 0 – 255 per channel | `[230, 235, 242]` (light gray-blue) | The RGB color of the fog. |
-| pattern | checkbox | on / off | off | Shown as **Water**. Renders a reflective water surface instead of fog. |
+| pattern | checkbox | on / off | off | Shown as **Water**. Renders a water surface instead of fog, with moving waves, sun and sky reflections, and a view of the bottom that bends with the ripples. |
 | rippleModifier | number | 0 – 1 | 0.3 | Strength of the water ripples. |
 | rippleSpeed | number | 0 – 5 | 1 | Speed of the water ripples, as a multiplier. |
 
