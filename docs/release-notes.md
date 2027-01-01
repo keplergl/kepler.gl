@@ -17,7 +17,7 @@ _In alpha, published as `3.3.0-alpha` versions. Some apps need code changes when
 - **[Flow](./user-guides/c-types-of-layers/q-flow-layer.md)** (experimental) groups and draws movement between places, such as commutes or trade routes.
 - **[3D Tile](./user-guides/c-types-of-layers/p-3d-tile-layer.md)** (experimental) shows photogrammetry, buildings and terrain from OGC 3D Tiles, Google Photorealistic 3D Tiles, Cesium Ion and ArcGIS I3S.
 - **[Zarr](./user-guides/c-types-of-layers/s-zarr-layer.md)** (experimental) shows weather and climate grids from remote Zarr stores.
-- **[Contour](./user-guides/c-types-of-layers/contour.md)** draws smooth regions and outlines from points, flat or as a 3D surface.
+- **[Contour](./user-guides/c-types-of-layers/contour.md)** (experimental) draws smooth regions and outlines from points, flat or as a 3D surface.
 - **[Voronoi Mosaic](./user-guides/c-types-of-layers/t-voronoi.md)** gives each point the area closest to it.
 - **[ArcGIS Image](./user-guides/c-types-of-layers/u-arcgis-image-layer.md)** shows maps and imagery from public ArcGIS services.
 - **[A5](./user-guides/c-types-of-layers/q-a5.md)** and **[GeoHash](./user-guides/c-types-of-layers/r-geohash.md)** draw cells from their ids.
@@ -60,7 +60,7 @@ _In alpha, published as `3.3.0-alpha` versions. Some apps need code changes when
 
 ### Animation and Export
 
-- **Camera tours and timeline:** move the camera between stops, and animate layers, annotations and effects along with it in the [animation editor](./user-guides/h-playback.md#animation-editor).
+- **Camera tours and timeline:** move the camera between stops, and animate layers, annotations and effects along with it in the experimental [animation editor](./user-guides/h-playback.md#animation-editor).
 - **[Video export](./user-guides/k-save-and-export.md#export-video)** is back. It records filters, camera tours, effects, and split and swipe views, at up to 4K.
 - **Images** can have a transparent background, custom dimensions and their own camera.
 - **Data** can be exported as GeoJSON, GeoParquet, Shapefile, GeoPackage, KML and KMZ.
