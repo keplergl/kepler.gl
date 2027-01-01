@@ -53,7 +53,7 @@ export const DEFAULT_MODAL = ADD_DATA_ID;
 
 /**
  * Updaters for `uiState` reducer. Can be used in your root reducer to directly modify kepler.gl's state.
- * Read more about [Using updaters](../advanced-usage/using-updaters.md)
+ * Read more about [Using updaters](../advanced-usages/using-updaters.md)
  *
  * @public
  * @example
@@ -76,7 +76,7 @@ export const DEFAULT_MODAL = ADD_DATA_ID;
  *          foo: {
  *             ...state.keplerGl.foo,
  *             uiState: uiStateUpdaters.toggleSidePanelUpdater(
- *               uiState, {payload: null}
+ *               state.keplerGl.foo.uiState, {payload: null}
  *             )
  *          }
  *        }
@@ -108,15 +108,15 @@ const DEFAULT_MAP_LEGEND_CONTROL = {
  * A list of map control visibility and whether is it active.
  * @memberof uiStateUpdaters
  * @constant
- * @property visibleLayers Default: `{show: true, active: false}`
- * @property mapLegend Default: `{show: true, active: false}`
- * @property toggle3d Default: `{show: true}`
- * @property splitMap Default: `{show: true}`
- * @property mapDraw Default: `{show: true, active: false}`
- * @property mapLocale Default: `{show: true, active: false}`
- * @property mapTheme Default: `{show: true, active: false}`
- * @property viewportJson Default: `{show: true, active: false}`
- * @property mapInfo Default: `{show: true, active: true}`. `show` hides the on-map name and description.
+ * @property {Object} visibleLayers Default: `{show: true, active: false}`
+ * @property {Object} mapLegend Default: `{show: true, active: false}`
+ * @property {Object} toggle3d Default: `{show: true}`
+ * @property {Object} splitMap Default: `{show: true}`
+ * @property {Object} mapDraw Default: `{show: true, active: false}`
+ * @property {Object} mapLocale Default: `{show: true, active: false}`
+ * @property {Object} mapTheme Default: `{show: true, active: false}`
+ * @property {Object} viewportJson Default: `{show: true, active: false}`
+ * @property {Object} mapInfo Default: `{show: true, active: true}`. `show` hides the on-map name and description.
  * @public
  */
 export const DEFAULT_MAP_CONTROLS: MapControls = {
@@ -150,19 +150,19 @@ export const DEFAULT_MAP_CONTROLS: MapControls = {
  * Default image export config
  * @memberof uiStateUpdaters
  * @constant
- * @property ratio Default: `'SCREEN'`,
- * @property resolution Default: `'ONE_X'`,
- * @property legend Default: `false`,
- * @property charts Default: `false`,
- * @property transparentBackground Default: `false`,
- * @property mapH Default: 0,
- * @property mapW Default: 0,
- * @property imageSize Default: {zoomOffset: 0, scale: 1, imageW: 0, imageH: 0},
- * @property imageDataUri Default: `''`,
- * @property exporting Default: `false`
- * @property error Default: `false`
- * @property escapeXhtmlForWebpack Default: from application config (auto-detected: `true` for webpack)
- * @property fileName Default: `''`
+ * @property {string} ratio Default: `'SCREEN'`
+ * @property {string} resolution Default: `'ONE_X'`
+ * @property {boolean} legend Default: `false`
+ * @property {boolean} charts Default: `false`
+ * @property {boolean} transparentBackground Default: `false`
+ * @property {number} mapH Default: 0
+ * @property {number} mapW Default: 0
+ * @property {Object} imageSize Default: {zoomOffset: 0, scale: 1, imageW: 0, imageH: 0}
+ * @property {string} imageDataUri Default: `''`
+ * @property {boolean} exporting Default: `false`
+ * @property {boolean} error Default: `false`
+ * @property {boolean} escapeXhtmlForWebpack Default: from application config (auto-detected: `true` for webpack)
+ * @property {string} fileName Default: `''`
  * @public
  */
 export const DEFAULT_EXPORT_IMAGE: ExportImage = {
@@ -203,9 +203,9 @@ export const DEFAULT_LOAD_FILES = {
  * Default initial `exportData` settings
  * @memberof uiStateUpdaters
  * @constant
- * @property selectedDataset Default: `''`,
- * @property dataType Default: `'csv'`,
- * @property filtered Default: `true`,
+ * @property {string} selectedDataset Default: `''`
+ * @property {string} dataType Default: `'csv'`
+ * @property {boolean} filtered Default: `true`
  * @public
  */
 export const DEFAULT_EXPORT_DATA: ExportData = {
@@ -221,9 +221,9 @@ export const DEFAULT_NOTIFICATIONS = [];
 
 /**
  * @constant
- * @property exportMapboxAccessToken - Default: null, this is used when we provide a default mapbox token for users to take advantage of
- * @property userMapboxToken - Default: '', mapbox token provided by user through input field
- * @property mode - Default: 'READ', read only or editable
+ * @property {string|null} exportMapboxAccessToken Default: null, this is used when we provide a default mapbox token for users to take advantage of
+ * @property {string} userMapboxToken Default: '', mapbox token provided by user through input field
+ * @property {string} mode Default: 'READ', read only or editable
  * @public
  */
 export const DEFAULT_EXPORT_HTML: ExportHtml = {
@@ -234,7 +234,7 @@ export const DEFAULT_EXPORT_HTML: ExportHtml = {
 
 /**
  * @constant
- * @property hasData - Default: 'true',
+ * @property {boolean} hasData Default: 'true'
  * @public
  */
 export const DEFAULT_EXPORT_JSON: ExportJson = {
@@ -244,11 +244,11 @@ export const DEFAULT_EXPORT_JSON: ExportJson = {
 /**
  * Export Map Config
  * @constant
- * @property HTML - Default: 'DEFAULT_EXPORT_HTML',
- * @property JSON - Default: 'DEFAULT_EXPORT_JSON',
- * @property format - Default: 'HTML',
- * @property fileName Default: `''`,
- * @property includeLayerApiKeys Default: `false`,
+ * @property {Object} HTML Default: 'DEFAULT_EXPORT_HTML'
+ * @property {Object} JSON Default: 'DEFAULT_EXPORT_JSON'
+ * @property {string} format Default: 'HTML'
+ * @property {string} fileName Default: `''`
+ * @property {boolean} includeLayerApiKeys Default: `false`
  * @public
  */
 export const DEFAULT_EXPORT_MAP: ExportMap = {
@@ -264,11 +264,11 @@ export const DEFAULT_EXPORT_MAP: ExportMap = {
  * Default initial `exportVideo` settings
  * @memberof uiStateUpdaters
  * @constant
- * @property mediaType Default: `'webm-native'` (legacy WebM when unsupported)
- * @property cameraPreset Default: `'None'`
- * @property fileName Default: `'kepler.gl'`
- * @property resolution Default: `'1280x720'`
- * @property durationMs Default: `1000`
+ * @property {string} mediaType Default: `'webm-native'` (legacy WebM when unsupported)
+ * @property {string} cameraPreset Default: `'None'`
+ * @property {string} fileName Default: `'kepler.gl'`
+ * @property {string} resolution Default: `'1280x720'`
+ * @property {number} durationMs Default: `1000`
  * @public
  */
 export const DEFAULT_EXPORT_VIDEO: ExportVideo = {
@@ -286,22 +286,21 @@ export const DEFAULT_EXPORT_VIDEO: ExportVideo = {
  * Default initial `uiState`
  * @memberof uiStateUpdaters
  * @constant
- * @property readOnly Default: `false`
- * @property activeSidePanel Default: `'layer'`
- * @property currentModal Default: `'addData'`
- * @property datasetKeyToRemove Default: `null`
- * @property datasetToReplaceId Default: `null`
- * @property visibleDropdown Default: `null`
- * @property exportImage Default: [`DEFAULT_EXPORT_IMAGE`](#default_export_image)
- * @property exportData Default: [`DEFAULT_EXPORT_DATA`](#default_export_data)
- * @property exportMap Default: [`DEFAULT_EXPORT_MAP`](#default_export_map)
- * @property mapControls Default: [`DEFAULT_MAP_CONTROLS`](#default_map_controls)
- * @property notifications Default: `[]`
- * @property notifications Default: `[]`
- * @property loadFiles
- * @property locale Default: `'en'`
- * @property theme Default: `'dark'`
- * @property isSidePanelCloseButtonVisible Default: `true`
+ * @property {boolean} readOnly Default: `false`
+ * @property {string|null} activeSidePanel Default: `'layer'`
+ * @property {string|null} currentModal Default: `'addData'`
+ * @property {string|null} datasetKeyToRemove Default: `null`
+ * @property {string|null} datasetToReplaceId Default: `null`
+ * @property {string|null} visibleDropdown Default: `null`
+ * @property {Object} exportImage Default: [`DEFAULT_EXPORT_IMAGE`](#default_export_image)
+ * @property {Object} exportData Default: [`DEFAULT_EXPORT_DATA`](#default_export_data)
+ * @property {Object} exportMap Default: [`DEFAULT_EXPORT_MAP`](#default_export_map)
+ * @property {Object} mapControls Default: [`DEFAULT_MAP_CONTROLS`](#default_map_controls)
+ * @property {Array} notifications Default: `[]`
+ * @property {Object} loadFiles
+ * @property {string} locale Default: `'en'`
+ * @property {string} theme Default: `'dark'`
+ * @property {boolean} isSidePanelCloseButtonVisible Default: `true`
  * @public
  */
 export const INITIAL_UI_STATE: UiState = {
@@ -335,6 +334,11 @@ export const INITIAL_UI_STATE: UiState = {
 };
 
 /* Updaters */
+/**
+ * Control the shared camera-tour player independently of the side panel
+ * @memberof uiStateUpdaters
+ * @public
+ */
 export const controlCameraTourUpdater = (
   state: UiState,
   action: ReturnType<typeof UIStateActions.controlCameraTour>
@@ -393,15 +397,15 @@ export const toggleSidePanelUpdater = (
 /**
  * Show and hide modal dialog
  * @memberof uiStateUpdaters
- * @param state `uiState`
- * @param action
- * @paramaction.payload id of modal to be shown, null to hide modals. One of:
- *  - [`DATA_TABLE_ID`](../constants/default-settings.md#data_table_id)
- *  - [`DELETE_DATA_ID`](../constants/default-settings.md#delete_data_id)
- *  - [`ADD_DATA_ID`](../constants/default-settings.md#add_data_id)
- *  - [`EXPORT_IMAGE_ID`](../constants/default-settings.md#export_image_id)
- *  - [`EXPORT_DATA_ID`](../constants/default-settings.md#export_data_id)
- *  - [`ADD_MAP_STYLE_ID`](../constants/default-settings.md#add_map_style_id)
+ * @param state
+ * @param {Object} action
+ * @param {string|null} action.payload id of modal to be shown, null to hide modals. One of:
+ *  - [`DATA_TABLE_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`DELETE_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`ADD_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`EXPORT_IMAGE_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`EXPORT_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`ADD_MAP_STYLE_ID`](../../../src/constants/src/default-settings.ts)
  * @returns nextState
  * @public
  */
@@ -419,6 +423,9 @@ export const toggleModalUpdater = (
 /**
  * Hide and show side panel header dropdown, activated by clicking the share link on top of the side panel
  * @memberof uiStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.payload id of the dropdown
  * @public
  */
 export const showExportDropdownUpdater = (
@@ -699,6 +706,7 @@ export const setExportImageDataUriUpdater = (
 };
 
 /**
+ * Store the error of a failed image export
  * @memberof uiStateUpdaters
  * @public
  */
@@ -880,10 +888,12 @@ export const setUserMapboxAccessTokenUpdater = (
 
 /**
  * Sets the export map format
+ * @memberof uiStateUpdaters
  * @param state - `uiState`
  * @param action
  * @param action.payload format to use to export the map into
- * @return nextState
+ * @returns nextState
+ * @public
  */
 export const setExportMapFormatUpdater = (
   state: UiState,
@@ -919,10 +929,12 @@ export const setExportMapFileNameUpdater = (
 
 /**
  * Set the export html map mode
+ * @memberof uiStateUpdaters
  * @param state - `uiState`
  * @param action
  * @param action.payload to be set (available modes: EXPORT_HTML_MAP_MODES)
- * @return nextState
+ * @returns nextState
+ * @public
  */
 export const setExportMapHTMLModeUpdater = (
   state: UiState,
@@ -940,10 +952,12 @@ export const setExportMapHTMLModeUpdater = (
 
 /**
  * Set application branding overrides for exported maps.
+ * @memberof uiStateUpdaters
  * @param state - `uiState`
  * @param action
  * @param action.payload application name, website, icon, and/or name color overrides
- * @return nextState
+ * @returns nextState
+ * @public
  */
 export const setExportMapBrandingUpdater = (
   state: UiState,
@@ -958,10 +972,12 @@ export const setExportMapBrandingUpdater = (
 
 /**
  * Whether to keep layer access tokens in exported HTML and JSON maps.
+ * @memberof uiStateUpdaters
  * @param state - `uiState`
  * @param action
  * @param action.payload - include layer API keys
- * @return nextState
+ * @returns nextState
+ * @public
  */
 export const setExportIncludeLayerApiKeysUpdater = (
   state: UiState,

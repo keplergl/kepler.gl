@@ -2,22 +2,28 @@
 
 ### Table of Contents
 
-- [mapStyleUpdaters](#mapstyleupdaters)
-  - [INITIAL\_MAP\_STYLE](#initial_map_style)
-    - [Properties](#properties)
-  - [initMapStyleUpdater](#initmapstyleupdater)
-  - [inputMapStyleUpdater](#inputmapstyleupdater)
-  - [loadCustomMapStyleUpdater](#loadcustommapstyleupdater)
-  - [loadMapStyleErrUpdater](#loadmapstyleerrupdater)
-  - [loadMapStylesUpdater](#loadmapstylesupdater)
-  - [mapConfigChangeUpdater](#mapconfigchangeupdater)
-  - [mapStyleChangeUpdater](#mapstylechangeupdater)
-  - [resetMapConfigMapStyleUpdater](#resetmapconfigmapstyleupdater)
+-   [mapStyleUpdaters][1]
+    -   [addCustomMapStyleUpdater][3]
+    -   [editCustomMapStyleUpdater][5]
+    -   [INITIAL_MAP_STYLE][7]
+    -   [initMapStyleUpdater][9]
+    -   [inputMapStyleUpdater][11]
+    -   [loadCustomMapStyleUpdater][13]
+    -   [loadMapStyleErrUpdater][15]
+    -   [loadMapStylesUpdater][17]
+    -   [mapConfigChangeUpdater][19]
+    -   [mapStyleChangeUpdater][21]
+    -   [receiveMapConfigUpdater][23]
+    -   [removeCustomMapStyleUpdater][25]
+    -   [requestMapStylesUpdater][27]
+    -   [resetMapConfigMapStyleUpdater][29]
+    -   [set3dBuildingColorUpdater][31]
+    -   [setBackgroundColorUpdater][33]
 
 ## mapStyleUpdaters
 
 Updaters for `mapStyle`. Can be used in your root reducer to directly modify kepler.gl's state.
-Read more about [Using updaters][21]
+Read more about [Using updaters][35]
 
 **Examples**
 
@@ -40,7 +46,7 @@ const composedReducer = (state, action) => {
          foo: {
             ...state.keplerGl.foo,
             mapStyle: mapStyleUpdaters.mapConfigChangeUpdater(
-              state.keplerGl.foo.mapStyle,
+              mapStyle,
               {payload: {visibleLayerGroups: {label: false, road: true, background: true}}}
             )
          }
@@ -53,19 +59,50 @@ const composedReducer = (state, action) => {
 export default composedReducer;
 ```
 
+### addCustomMapStyleUpdater
+
+Add map style from user input to reducer and set it to current style
+This action is called when user click confirm after putting in a valid style url in the custom map style dialog.
+It should not be called from outside kepler.gl without a valid `inputStyle` in the `mapStyle` reducer.
+
+-   **Action**: [`addCustomMapStyle`][36]
+
+**Parameters**
+
+-   `state` **MapStyle** 
+
+Returns **MapStyle** 
+
+### editCustomMapStyleUpdater
+
+Edit map style from user input to reducer.
+This action is called when user clicks confirm after editing an existing custom style in the custom map style dialog.
+It should not be called from outside kepler.gl without a valid `inputStyle` in the `mapStyle` reducer.
+
+-   **Action**: [`editCustomMapStyle`][37]
+
+**Parameters**
+
+-   `state` **MapStyle** 
+
+Returns **MapStyle** 
+
 ### INITIAL_MAP_STYLE
 
 Default initial `mapStyle`
 
+Type: MapStyle
+
 #### Properties
 
--   `styleType` **[string][22]** Default: `'dark'`
--   `visibleLayerGroups` **[Object][23]** Default: `{}`
--   `topLayerGroups` **[Object][23]** Default: `{}`
--   `mapStyles` **[Object][23]** mapping from style key to style object
--   `mapboxApiAccessToken` **[string][22]** Default: `null`
--   `inputStyle` **[Object][23]** Default: `{}`
--   `threeDBuildingColor` **[Array][24]** Default: `[r, g, b]`
+-   `styleType` **[string][38]** Default: `'dark'`
+-   `visibleLayerGroups` **[Object][39]** Default: `{}`
+-   `topLayerGroups` **[Object][39]** Default: `{}`
+-   `mapStyles` **[Object][39]** mapping from style key to style object
+-   `mapboxApiAccessToken` **([string][38] | null)** Default: `null`
+-   `inputStyle` **[Object][39]** Default: `{}`
+-   `threeDBuildingColor` **[Array][40]** Default: `[r, g, b]`
+-   `backgroundColor` **[Array][40]** Default: `[r, g, b]`
 
 ### initMapStyleUpdater
 
@@ -73,187 +110,304 @@ Propagate `mapStyle` reducer with `mapboxApiAccessToken` and `mapStylesReplaceDe
 if mapStylesReplaceDefault is true mapStyles is emptied; loadMapStylesUpdater() will
 populate mapStyles.
 
--   **Action**: [`keplerGlInit`][25]
+-   **Action**: [`keplerGlInit`][41]
 
 **Parameters**
 
--   `state` **[Object][23]**
--   `action` **[Object][23]**
-    -   `action.payload` **[Object][23]**
-        -   `action.payload.mapboxApiAccessToken` **[string][22]**
+-   `state` **MapStyle** 
+-   `$1` **{type: any?, payload: KeplerGlInitPayload}** 
+    -   `$1.payload`   (optional, default `{}`)
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** 
 
 ### inputMapStyleUpdater
 
 Input a custom map style object
 
--   **Action**: [`inputMapStyle`][26]
+-   **Action**: [`inputMapStyle`][42]
 
 **Parameters**
 
--   `state` **[Object][23]** `mapStyle`
--   `action` **[Object][23]** action object
-    -   `action.payload` **[Object][23]** inputStyle
-        -   `action.payload.url` **[string][22]** style url e.g. `'mapbox://styles/heshan/xxxxxyyyyzzz'`
-        -   `action.payload.id` **[string][22]** style url e.g. `'custom_style_1'`
-        -   `action.payload.style` **[Object][23]** actual mapbox style json
-        -   `action.payload.name` **[string][22]** style name
-        -   `action.payload.layerGroups` **[Object][23]** layer groups that can be used to set map layer visibility
-        -   `action.payload.icon` **[Object][23]** icon image data url
-    -   `action.payload.inputStyle`
-    -   `action.payload.mapState`
+-   `state` **MapStyle** 
+-   `action` **[Object][39]** 
+    -   `action.payload` **[Object][39]** 
+        -   `action.payload.inputStyle` **[Object][39]** style entered by the user
+            -   `action.payload.inputStyle.url` **[string][38]** style url e.g. `'mapbox://styles/heshan/xxxxxyyyyzzz'`
+            -   `action.payload.inputStyle.id` **[string][38]** style id e.g. `'custom_style_1'`
+            -   `action.payload.inputStyle.style` **[Object][39]** actual mapbox style json
+            -   `action.payload.inputStyle.label` **[string][38]** style name
+            -   `action.payload.inputStyle.icon` **[string][38]** icon image data url
+        -   `action.payload.mapState` **[Object][39]** (optional) map state used to render the icon
+    -   `action.payload.inputStyle`  
+    -   `action.payload.mapState`  
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** 
 
 ### loadCustomMapStyleUpdater
 
 Callback when a custom map style object is received
 
--   **Action**: [`loadCustomMapStyle`][27]
+-   **Action**: [`loadCustomMapStyle`][43]
 
 **Parameters**
 
--   `state` **[Object][23]** `mapStyle`
--   `action` **[Object][23]**
-    -   `action.payload` **[Object][23]**
-        -   `action.payload.icon` **[string][22]**
-        -   `action.payload.style` **[Object][23]**
-        -   `action.payload.error` **any**
-    -   `action.payload.icon`
-    -   `action.payload.style`
-    -   `action.payload.error`
+-   `state` **MapStyle** 
+-   `$1` **MapStyleActions.LoadCustomMapStyleUpdaterAction** 
+    -   `$1.payload.icon`  
+    -   `$1.payload.style`  
+    -   `$1.payload.error`  
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** 
 
 ### loadMapStyleErrUpdater
 
 Callback when load map style error
 
--   **Action**: [`loadMapStyleErr`][28]
+-   **Action**: [`loadMapStyleErr`][44]
 
 **Parameters**
 
--   `state` **[Object][23]** `mapStyle`
--   `action` **[Object][23]**
-    -   `action.payload` **any** error
+-   `state` **MapStyle** 
+-   `action` **[Object][39]** 
+    -   `action.payload` **[Object][39]** 
+        -   `action.payload.ids` **[Array][40]&lt;[string][38]>** ids of the styles that failed
+        -   `action.payload.error` **[Error][45]** 
+    -   `action.payload.ids`  
+    -   `action.payload.error`  
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** 
 
 ### loadMapStylesUpdater
 
 Callback when load map style success
 
--   **Action**: [`loadMapStyles`][29]
+-   **Action**: [`loadMapStyles`][46]
 
 **Parameters**
 
--   `state` **[Object][23]** `mapStyle`
--   `action` **[Object][23]**
-    -   `action.payload` **[Object][23]** a `{[id]: style}` mapping
+-   `state` **MapStyle** 
+-   `action` **[Object][39]** 
+    -   `action.payload` **[Object][39]** 
+        -   `action.payload.newStyles` **[Object][39]** a `{[id]: style}` mapping
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** 
 
 ### mapConfigChangeUpdater
 
 Update `visibleLayerGroups`to change layer group visibility
 
--   **Action**: [`mapConfigChange`][30]
+-   **Action**: [`mapConfigChange`][47]
 
 **Parameters**
 
--   `state` **[Object][23]** `mapStyle`
--   `action` **[Object][23]**
-    -   `action.payload` **[Object][23]** new config `{visibleLayerGroups: {label: false, road: true, background: true}}`
+-   `state` **MapStyle** 
+-   `action` **[Object][39]** 
+    -   `action.payload` **[Object][39]** new config `{visibleLayerGroups: {label: false, road: true, background: true}}`
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** 
 
 ### mapStyleChangeUpdater
 
 Change to another map style. The selected style should already been loaded into `mapStyle.mapStyles`
 
--   **Action**: [`mapStyleChange`][31]
+-   **Action**: [`mapStyleChange`][48]
 
 **Parameters**
 
--   `state` **[Object][23]** `mapStyle`
--   `action` **[Object][23]**
-    -   `action.payload` **[string][22]**
+-   `state` **MapStyle** 
+-   `$1` **MapStyleActions.MapStyleChangeUpdaterAction** 
+    -   `$1.payload.styleType`  
+    -   `$1.payload.onSuccess`  
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** 
+
+### receiveMapConfigUpdater
+
+Load map style object when pass in saved map config
+
+-   **Action**: [`receiveMapConfig`][49]
+
+**Parameters**
+
+-   `state` **MapStyle** `mapStyle`
+-   `action` **{type: any?, payload: ReceiveMapConfigPayload}** 
+    -   `action.payload`  saved map config `{mapStyle, visState, mapState}`
+    -   `action.payload.config`  
+
+Returns **MapStyle** nextState or `react-pam` tasks to load map style object
+
+### removeCustomMapStyleUpdater
+
+Remove a custom map style from `state.mapStyle.mapStyles`.
+
+-   **Action**: [`removeCustomMapStyle`][50]
+
+**Parameters**
+
+-   `state` **MapStyle** 
+-   `action` **MapStyleActions.RemoveCustomMapStyleUpdaterAction** 
+
+Returns **MapStyle** 
+
+### requestMapStylesUpdater
+
+Load map styles that are not loading already
+
+-   **Action**: [`requestMapStyles`][51]
+
+**Parameters**
+
+-   `state` **MapStyle** 
+-   `$1` **MapStyleActions.RequestMapStylesUpdaterAction** 
+    -   `$1.payload.mapStyles`  
+    -   `$1.payload.onSuccess`  
+
+Returns **MapStyle** 
 
 ### resetMapConfigMapStyleUpdater
 
 Reset map style config to initial state
 
--   **Action**: [`resetMapConfig`][32]
+-   **Action**: [`resetMapConfig`][52]
 
 **Parameters**
 
--   `state` **[Object][23]** `mapStyle`
+-   `state` **MapStyle** `mapStyle`
 
-Returns **[Object][23]** nextState
+Returns **MapStyle** nextState
+
+### set3dBuildingColorUpdater
+
+Updates 3d building color
+
+-   **Action**: [`set3dBuildingColor`][53]
+
+**Parameters**
+
+-   `state` **MapStyle** 
+-   `$1` **MapStyleActions.Set3dBuildingColorUpdaterAction** 
+    -   `$1.payload`  
+
+Returns **MapStyle** 
+
+### setBackgroundColorUpdater
+
+Updates background color
+
+-   **Action**: [`setBackgroundColor`][54]
+
+**Parameters**
+
+-   `state` **MapStyle** 
+-   `$1` **MapStyleActions.SetBackgroundColorUpdaterAction** 
+    -   `$1.payload`  
+
+Returns **MapStyle** 
 
 [1]: #mapstyleupdaters
 
 [2]: #examples
 
-[3]: #initial_map_style
+[3]: #addcustommapstyleupdater
 
-[4]: #properties
+[4]: #parameters
 
-[5]: #initmapstyleupdater
+[5]: #editcustommapstyleupdater
 
-[6]: #parameters
+[6]: #parameters-1
 
-[7]: #inputmapstyleupdater
+[7]: #initial_map_style
 
-[8]: #parameters-1
+[8]: #properties
 
-[9]: #loadcustommapstyleupdater
+[9]: #initmapstyleupdater
 
 [10]: #parameters-2
 
-[11]: #loadmapstyleerrupdater
+[11]: #inputmapstyleupdater
 
 [12]: #parameters-3
 
-[13]: #loadmapstylesupdater
+[13]: #loadcustommapstyleupdater
 
 [14]: #parameters-4
 
-[15]: #mapconfigchangeupdater
+[15]: #loadmapstyleerrupdater
 
 [16]: #parameters-5
 
-[17]: #mapstylechangeupdater
+[17]: #loadmapstylesupdater
 
 [18]: #parameters-6
 
-[19]: #resetmapconfigmapstyleupdater
+[19]: #mapconfigchangeupdater
 
 [20]: #parameters-7
 
-[21]: ../advanced-usages/using-updaters.md
+[21]: #mapstylechangeupdater
 
-[22]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+[22]: #parameters-8
 
-[23]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+[23]: #receivemapconfigupdater
 
-[24]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+[24]: #parameters-9
 
-[25]: ../actions/actions.md#keplerglinit
+[25]: #removecustommapstyleupdater
 
-[26]: ../actions/actions.md#inputmapstyle
+[26]: #parameters-10
 
-[27]: ../actions/actions.md#loadcustommapstyle
+[27]: #requestmapstylesupdater
 
-[28]: ../actions/actions.md#loadmapstyleerr
+[28]: #parameters-11
 
-[29]: ../actions/actions.md#loadmapstyles
+[29]: #resetmapconfigmapstyleupdater
 
-[30]: ../actions/actions.md#mapconfigchange
+[30]: #parameters-12
 
-[31]: ../actions/actions.md#mapstylechange
+[31]: #set3dbuildingcolorupdater
 
-[32]: ../actions/actions.md#resetmapconfig
+[32]: #parameters-13
+
+[33]: #setbackgroundcolorupdater
+
+[34]: #parameters-14
+
+[35]: ../advanced-usages/using-updaters.md
+
+[36]: ../actions/actions.md#addcustommapstyle
+
+[37]: ../actions/actions.md#editcustommapstyle
+
+[38]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+
+[39]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+
+[40]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+
+[41]: ../actions/actions.md#keplerglinit
+
+[42]: ../actions/actions.md#inputmapstyle
+
+[43]: ../actions/actions.md#loadcustommapstyle
+
+[44]: ../actions/actions.md#loadmapstyleerr
+
+[45]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Error
+
+[46]: ../actions/actions.md#loadmapstyles
+
+[47]: ../actions/actions.md#mapconfigchange
+
+[48]: ../actions/actions.md#mapstylechange
+
+[49]: ../actions/actions.md#receivemapconfig
+
+[50]: ../actions/actions.md#removecustommapstyle
+
+[51]: ../actions/actions.md#requestmapstyles
+
+[52]: ../actions/actions.md#resetmapconfig
+
+[53]: ../actions/actions.md#set3dbuildingcolor
+
+[54]: ../actions/actions.md#setbackgroundcolor

@@ -5,7 +5,11 @@ import {createAction} from '@reduxjs/toolkit';
 import {default as ActionTypes} from './action-types';
 import {Merge, ExportImage, ExportVideo, CameraTourPlaybackRequest} from '@kepler.gl/types';
 
-/** Control the shared camera-tour player independently of the side panel. */
+/**
+ * Control the shared camera-tour player independently of the side panel.
+ * @memberof uiStateActions
+ * @public
+ */
 export const controlCameraTour = createAction<CameraTourPlaybackRequest>(
   ActionTypes.CONTROL_CAMERA_TOUR
 );
@@ -33,12 +37,12 @@ export type ToggleModalUpdaterAction = {
  * Show and hide modal dialog
  * @memberof uiStateActions
  * @param id - id of modal to be shown, null to hide modals. One of:
- *  - [`DATA_TABLE_ID`](../constants/default-settings.md#data_table_id)
- *  - [`DELETE_DATA_ID`](../constants/default-settings.md#delete_data_id)
- *  - [`ADD_DATA_ID`](../constants/default-settings.md#add_data_id)
- *  - [`EXPORT_IMAGE_ID`](../constants/default-settings.md#export_image_id)
- *  - [`EXPORT_DATA_ID`](../constants/default-settings.md#export_data_id)
- *  - [`ADD_MAP_STYLE_ID`](../constants/default-settings.md#add_map_style_id)
+ *  - [`DATA_TABLE_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`DELETE_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`ADD_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`EXPORT_IMAGE_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`EXPORT_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`ADD_MAP_STYLE_ID`](../../../src/constants/src/default-settings.ts)
  * @public
  */
 export const toggleModal: (
@@ -107,7 +111,7 @@ export type ToggleMapControlUpdaterAction = {
 /**
  * Toggle active map control panel
  * @memberof uiStateActions
- * @param panelId - map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`](#default_map_controls)
+ * @param panelId - map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`](../reducers/ui-state.md#default_map_controls)
  * @public
  */
 export const toggleMapControl: (
@@ -137,7 +141,7 @@ export type setMapControlVisibilityUpdaterAction = {
 /**
  * Toggle active map control panel
  * @memberof uiStateActions
- * @param panelId - map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`](#default_map_controls)
+ * @param panelId - map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`](../reducers/ui-state.md#default_map_controls)
  * @public
  */
 export const setMapControlVisibility: (
@@ -170,7 +174,7 @@ export type setMapControlSettingsUpdaterAction = {
 /**
  * Set map control settings
  * @memberof uiStateActions
- * @param panelId - map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`](#default_map_controls)
+ * @param panelId - map control panel id, one of the keys of: [`DEFAULT_MAP_CONTROLS`](../reducers/ui-state.md#default_map_controls)
  * @public
  */
 export const setMapControlSettings: (
@@ -407,7 +411,7 @@ export type SetExportFilteredUpdaterAction = {
 /**
  * Whether to export filtered data, `true` or `false`
  * @memberof uiStateActions
- * @param payload - set `true` to ony export filtered data
+ * @param payload - set `true` to only export filtered data
  * @public
  */
 export const setExportFiltered: (
@@ -471,8 +475,9 @@ export type SetExportHTMLMapModeUpdaterAction = {
 };
 /**
  * Set the HTML mode to use to export HTML mode
- * @memberOf uiStateActions
+ * @memberof uiStateActions
  * @param payload - map mode
+ * @public
  */
 export const setExportHTMLMapMode: (
   mode: SetExportHTMLMapModeUpdaterAction['payload']
@@ -493,8 +498,9 @@ export type SetExportMapBrandingUpdaterAction = {
 };
 /**
  * Set application branding overrides for exported maps
- * @memberOf uiStateActions
+ * @memberof uiStateActions
  * @param payload - application name, website, icon, and/or name color overrides
+ * @public
  */
 export const setExportMapBranding: (
   payload: SetExportMapBrandingUpdaterAction['payload']

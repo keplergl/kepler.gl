@@ -329,7 +329,7 @@ disableStackCapturing();
 
 /**
  * Updaters for `visState` reducer. Can be used in your root reducer to directly modify kepler.gl's state.
- * Read more about [Using updaters](../advanced-usage/using-updaters.md)
+ * Read more about [Using updaters](../advanced-usages/using-updaters.md)
  *
  * @public
  * @example
@@ -350,7 +350,7 @@ disableStackCapturing();
  *          ...state.keplerGl,
  *          foo: {
  *             ...state.keplerGl.foo,
- *             visState: visStateUpdaters.enlargeFilterUpdater(
+ *             visState: visStateUpdaters.removeFilterUpdater(
  *               state.keplerGl.foo.visState,
  *               {idx: 0}
  *             )
@@ -454,6 +454,32 @@ export const DEFAULT_EDITOR: Editor = {
  * Default initial `visState`
  * @memberof visStateUpdaters
  * @constant
+ * @property {Object} mapInfo title and description of the map
+ * @property {Array} layers
+ * @property {Array} layerData
+ * @property {Array} layerToBeMerged
+ * @property {Array} layerOrder ids of the layers, and layer groups
+ * @property {Array} filters
+ * @property {Array} filterToBeMerged
+ * @property {Object} datasets datasets by id
+ * @property {string} editingDataset
+ * @property {Array} effects
+ * @property {Array} effectOrder
+ * @property {Array} charts
+ * @property {Array} annotations
+ * @property {Array} cameraBookmarks
+ * @property {Object|null} cameraTour
+ * @property {Object} interactionConfig
+ * @property {Object} interactionToBeMerged
+ * @property {string} layerBlending Default: `'normal'`
+ * @property {string} overlayBlending Default: `'normal'`
+ * @property {Object} hoverInfo
+ * @property {Object} clicked
+ * @property {Object} mousePos
+ * @property {Array} splitMaps a list of objects of layer availabilities and visibilities for each map
+ * @property {Object} layerClasses
+ * @property {Object} animationConfig
+ * @property {Object} editor
  * @public
  */
 export const INITIAL_VIS_STATE: VisState = {
@@ -626,9 +652,10 @@ function pickChangedProps<T>(prev: T, next: T): Partial<T> {
 const VISUAL_CHANNEL_PROP_TYPES = ['field', 'scale', 'domain', 'aggregation'];
 
 /**
- * Apply layer config
+ * Apply a saved layer config to an existing layer
  * @memberof visStateUpdaters
  * @returns nextState
+ * @public
  */
 // eslint-disable-next-line complexity, max-statements
 export function applyLayerConfigUpdater(
@@ -759,6 +786,7 @@ function updatelayerVisibilty(state: VisState, newLayer: Layer, isVisible?: bool
  * Update layer base config: dataId, label, column, isVisible
  * @memberof visStateUpdaters
  * @returns nextState
+ * @public
  */
 // eslint-disable-next-line complexity
 export function layerConfigChangeUpdater(
@@ -848,6 +876,11 @@ export function layerConfigChangeUpdater(
   });
 }
 
+/**
+ * Update the animation config of a layer
+ * @memberof visStateUpdaters
+ * @public
+ */
 export function layerAnimationChangeUpdater<S extends VisState>(state: S, action): S {
   const {oldLayer, prop, value} = action;
   const idx = state.layers.findIndex(l => l.id === oldLayer.id);
@@ -869,9 +902,9 @@ export function layerAnimationChangeUpdater<S extends VisState>(state: S, action
  * handles two cases:
  * 1) toggle the visibility of local SplitMap layer (visState.splitMap.layers)
  * 2) toggle the visibility of global layer (visState.layers)
-
  * @memberof visStateUpdaters
  * @returns nextState
+ * @public
  */
 export function layerToggleVisibilityUpdater(
   state: VisState,
@@ -1050,9 +1083,10 @@ function updateTextLabelPropAndValue(idx, prop, value, textLabel, allowMissingPr
 }
 
 /**
- * Update layer base config: dataId, label, column, isVisible
+ * Update the text label config of a layer
  * @memberof visStateUpdaters
  * @returns nextState
+ * @public
  */
 export function layerTextLabelChangeUpdater(
   state: VisState,
@@ -1148,6 +1182,7 @@ function remapLayerFields(layer: Layer, fields: Field[]): Layer {
  * Update layer config dataId
  * @memberof visStateUpdaters
  * @returns nextState
+ * @public
  */
 export function layerDataIdChangeUpdater(
   state: VisState,
@@ -1329,8 +1364,12 @@ function movePolygonFiltersToLayer(state: VisState, idx: number, newLayer: Layer
 }
 
 /**
- * Update layer type. Previews layer config will be copied if applicable.
+ * Update layer type. Previous layer config will be copied if applicable.
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.oldLayer layer to be updated
+ * @param {string} action.newType new type
  * @public
  */
 export function layerTypeChangeUpdater(
@@ -1506,6 +1545,12 @@ function resolveVisualChannelFieldFromDataset(
 /**
  * Update layer visual channel
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.oldLayer layer to be updated
+ * @param {Object} action.newConfig new visual channel config
+ * @param {string} action.channel channel to be updated
+ * @param {Object} action.newVisConfig (optional) visConfig to update along with it
  * @returns {Object} nextState
  * @public
  */
@@ -1713,6 +1758,10 @@ function updateZarrAnimationForVisConfig(state: VisState, layer: Layer, props: s
 /**
  * Update layer `visConfig`
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.oldLayer layer to be updated
+ * @param {Object} action.newVisConfig new visConfig as a key value map: e.g. `{opacity: 0.8}`
  * @public
  */
 export function layerVisConfigChangeUpdater(
@@ -1857,6 +1906,11 @@ export function setFilterAnimationWindowUpdater<S extends VisState>(
   return setTimeFilterTimelineModeUpdater(newState, {id, mode: newSyncTimelineMode});
 }
 
+/**
+ * Apply a saved filter config to an existing filter
+ * @memberof visStateUpdaters
+ * @public
+ */
 export function applyFilterConfigUpdater(
   state: VisState,
   action: VisStateActions.ApplyFilterConfigUpdaterAction
@@ -1889,8 +1943,15 @@ export function applyFilterConfigUpdater(
 }
 
 /**
- * Update filter property
+ * Update a filter property. See the [saved filter schema](../schemas/README.md#saved-filters-v1)
+ * for field names and examples; the updater operates on live filter state.
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.idx `idx` of filter to be updated
+ * @param {string|Array<string>} action.prop `prop` of filter, e.g. `dataId`, `name`, `value`
+ * @param {any} action.value new value
+ * @param {number} action.valueIndex (optional) index of the dataset, when updating a prop (`dataId`, `name`) that can be linked to multiple datasets
  * @public
  */
 export function setFilterUpdater<S extends VisState>(
@@ -2307,6 +2368,11 @@ function _updateFilterProp(state, filter, prop, value, valueIndex, datasetIds?) 
 /**
  * Set the property of a filter plot
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.idx index of filter to be updated
+ * @param {Object} action.newProp key value mapping of new prop `{yAxis: 'histogram'}`
+ * @param {number} action.valueIndex (optional) index of the dataset, when the filter has several
  * @public
  */
 export const setFilterPlotUpdater = (
@@ -2372,6 +2438,10 @@ export const setFilterPlotUpdater = (
 /**
  * Add a new filter
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string|Array<string>} action.dataId dataset `id` this new filter is associated with
+ * @param {string} action.id (optional) id of the new filter
  * @public
  */
 export const addFilterUpdater = (
@@ -2452,6 +2522,7 @@ export const createOrUpdateFilterUpdater = (
 /**
  * Set layer color palette ui state
  * @memberof visStateUpdaters
+ * @public
  */
 export const layerColorUIChangeUpdater = (
   state: VisState,
@@ -2477,6 +2548,9 @@ export const layerColorUIChangeUpdater = (
 /**
  * Start and end filter animation
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.idx idx of filter
  * @public
  */
 export const toggleFilterAnimationUpdater = (
@@ -2493,6 +2567,11 @@ export function isFilterAnimationConfig(
   return config.dataId !== undefined && config.animationWindow !== undefined;
 }
 
+/**
+ * Set animation config: works with both layer animation and filter animation
+ * @memberof visStateUpdaters
+ * @public
+ */
 export function setAnimationConfigUpdater(
   state: VisState,
   action: VisStateActions.SetAnimationConfigUpdaterAction
@@ -2526,6 +2605,7 @@ export function setAnimationConfigUpdater(
 }
 
 /**
+ * Start or pause layer animation
  * @memberof visStateUpdaters
  * @public
  */
@@ -2557,6 +2637,10 @@ export const toggleLayerAnimationControlUpdater = (state: VisState): VisState =>
 /**
  * Change filter animation speed
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.idx `idx` of filter
+ * @param {number} action.speed `speed` to change it to. `speed` is a multiplier
  * @public
  */
 export const updateFilterAnimationSpeedUpdater = (
@@ -2570,8 +2654,10 @@ export const updateFilterAnimationSpeedUpdater = (
 /**
  * Update animation speed with the vertical speed slider
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.speed the updated speed of the animation
  * @public
- *
  */
 export const updateLayerAnimationSpeedUpdater = (
   state: VisState,
@@ -2630,6 +2716,7 @@ export const setFilterViewUpdater = (
 /**
  * Toggles filter feature visibility
  * @memberof visStateUpdaters
+ * @public
  */
 export const toggleFilterFeatureUpdater = (
   state: VisState,
@@ -2658,6 +2745,9 @@ export const toggleFilterFeatureUpdater = (
 /**
  * Remove a filter
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.idx index of filter to be removed
  * @public
  */
 export const removeFilterUpdater = (
@@ -2718,6 +2808,10 @@ function refreshAfterFilterRemoval<S extends VisState>(change: chartFilters.Filt
 /**
  * Add a new layer
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.config new layer config
+ * @param {string} action.datasetId (optional) dataset id used for creating an empty layer
  * @public
  */
 export const addLayerUpdater = (
@@ -2769,6 +2863,9 @@ export const addLayerUpdater = (
 /**
  * remove layer
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.id id of layer to be removed
  * @public
  */
 export function removeLayerUpdater<T extends VisState>(
@@ -2812,10 +2909,15 @@ export function removeLayerUpdater<T extends VisState>(
 }
 
 /**
- * Permanently remove a layer from the map. Reconcile polygon targets while the
- * layer is still present so the existing filter updater can refilter its dataset.
- * Internal layer parking uses removeLayerUpdater directly to preserve bindings.
+ * Permanently remove a layer from the map, and drop it from the polygon filters that target it
+ * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.id id of layer to be removed
+ * @public
  */
+// Reconcile polygon targets while the layer is still present so the existing filter updater can refilter its dataset.
+// Internal layer parking uses removeLayerUpdater directly to preserve bindings.
 export function removeLayerFromMapUpdater(
   state: VisState,
   action: VisStateActions.RemoveLayerUpdaterAction
@@ -2847,6 +2949,9 @@ export function removeLayerFromMapUpdater(
 /**
  * Reorder layer
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Array<string>} action.order an array of layer ids and layer groups, the first one is at the bottom
  * @public
  */
 export const reorderLayerUpdater = (
@@ -3811,6 +3916,9 @@ export const setSelectedAnnotationUpdater = (
 /**
  * Remove a dataset and all layers, filters, tooltip configs that based on it
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.dataId dataset id
  * @public
  */
 export function removeDatasetUpdater<T extends VisState>(
@@ -3938,6 +4046,9 @@ function removeDatasetFromInteractionConfig(state, {dataId}) {
 /**
  * update layer blending mode
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.mode one of `additive`, `normal` and `subtractive`
  * @public
  */
 export const updateLayerBlendingUpdater = (
@@ -3964,6 +4075,9 @@ export const updateOverlayBlendingUpdater = (
 /**
  * Display dataset table in a modal
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.dataId dataset id to show in table
  * @public
  */
 export const showDatasetTableUpdater = (
@@ -4003,6 +4117,11 @@ export const resetMapConfigUpdater = (state: VisState): VisState =>
     Object.values(state.datasets || {})
   );
 
+/**
+ * Replace the credits authored for this map
+ * @memberof visStateUpdaters
+ * @public
+ */
 export const setAdditionalAttributionsUpdater = (
   state: VisState,
   action: ReturnType<typeof VisStateActions.setAdditionalAttributions>
@@ -4011,11 +4130,21 @@ export const setAdditionalAttributionsUpdater = (
   additionalAttributions: normalizeAdditionalAttributions(action.payload)
 });
 
+/**
+ * Replace the ordered collection of saved camera bookmarks
+ * @memberof visStateUpdaters
+ * @public
+ */
 export const setCameraBookmarksUpdater = (
   state: VisState,
   action: ReturnType<typeof VisStateActions.setCameraBookmarks>
 ): VisState => ({...state, cameraBookmarks: normalizeCameraBookmarks(action.payload)});
 
+/**
+ * Replace the single authored camera tour; null removes it
+ * @memberof visStateUpdaters
+ * @public
+ */
 export const setCameraTourUpdater = (
   state: VisState,
   action: ReturnType<typeof VisStateActions.setCameraTour>
@@ -4024,6 +4153,11 @@ export const setCameraTourUpdater = (
 /**
  * Propagate `visState` reducer with a new configuration. Current config will be override.
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.payload map config to be propagated
+ * @param {Object} action.payload.config saved config `{visState, mapState, mapStyle}`
+ * @param {Object} action.payload.options `{keepExistingConfig: true | false}`
  * @public
  */
 export const receiveMapConfigUpdater = (
@@ -4067,6 +4201,10 @@ export const receiveMapConfigUpdater = (
 /**
  * Trigger layer hover event with hovered object
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.info Object hovered, returned by deck.gl
+ * @param {number} action.mapIndex (optional) index of the split map
  * @public
  */
 export const layerHoverUpdater = (
@@ -4086,6 +4224,9 @@ export const layerHoverUpdater = (
 /**
  * Update `interactionConfig`
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.config the changed interaction, e.g. `{id: 'tooltip', enabled: true, config}`
  * @public
  */
 export function interactionConfigChangeUpdater(
@@ -4141,6 +4282,9 @@ export function interactionConfigChangeUpdater(
 /**
  * Trigger layer click event with clicked object
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.info Object clicked, returned by deck.gl
  * @public
  */
 export const layerClickUpdater = (
@@ -4198,6 +4342,9 @@ export const mouseMoveUpdater = (
 /**
  * Toggle visibility of a layer for a split map
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.payload index of the split map to close
  * @public
  */
 export const toggleSplitMapUpdater = (
@@ -4216,6 +4363,10 @@ export const toggleSplitMapUpdater = (
 /**
  * Toggle visibility of a layer in a split map
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {number} action.mapIndex index of the split map
+ * @param {string} action.layerId id of the layer
  * @public
  */
 export const toggleLayerForMapUpdater = (
@@ -4885,6 +5036,12 @@ function normalizeDatasetRows(
  * Append or upsert rows on an existing in-memory row or Arrow dataset. Keeps layers and re-runs filters.
  * DuckDB tables warn and are left unchanged (INSERT not implemented). Nested, binary, and geoarrow Arrow columns are rejected.
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.dataId dataset id
+ * @param {Array} action.rows rows to append or upsert
+ * @param {Object} action.options (optional)
+ * @param {string} action.options.upsertBy unique key field
  * @public
  */
 export function addToDatasetUpdater(
@@ -4919,6 +5076,10 @@ export function addToDatasetUpdater(
  * Change values of existing rows in an in-memory row or Arrow dataset. Keeps layers and re-runs filters.
  * DuckDB tables warn and are left unchanged.
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.dataId dataset id
+ * @param {Array<Object>|Object} action.updates one `{index, values}` update or an array of them
  * @public
  */
 export function updateDatasetRowsUpdater(
@@ -4957,6 +5118,11 @@ export function updateDatasetRowsUpdater(
  * Delete rows by index or by field values from an existing in-memory row or Arrow dataset.
  * Keeps layers. DuckDB tables warn and are left unchanged.
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.dataId dataset id
+ * @param {number|Array<number>} action.rowIndexes row indexes (optional)
+ * @param {Object} action.byField `{field, values}` matcher (optional)
  * @public
  */
 export function removeFromDatasetUpdater(
@@ -5014,11 +5180,6 @@ export function refreshDatasetErrorUpdater(
   return nextState;
 }
 
-/**
- * Add new dataset to `visState`, with option to load a map config along with the datasets
- * @memberof visStateUpdaters
- * @public
- */
 type ProgressiveLoadContinuation = ReturnType<typeof loadFilesSuccess> & {
   progressiveSteps: FileCacheItem[][];
 };
@@ -5046,6 +5207,24 @@ type ProgressiveCreateNewDatasetSuccessPayload = CreateNewDatasetSuccessPayload 
 };
 
 // eslint-disable-next-line complexity
+/**
+ * Add new dataset to `visState`, with option to load a map config along with the datasets
+ * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Array<Object>|Object} action.datasets ***required** datasets can be a dataset or an array of datasets
+Each dataset object needs to have `info` and `data` property.
+ * @param {Object} action.datasets.info info of a dataset
+ * @param {string} action.datasets.info.id id of this dataset. If config is defined, `id` should match the `dataId` in config.
+ * @param {string} action.datasets.info.label A display name of this dataset
+ * @param {Object} action.datasets.data ***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+ * @param {Array<Object>} action.datasets.data.fields ***required** Array of fields
+ * @param {string} action.datasets.data.fields.name ***required** Name of the field
+ * @param {Array<Array>} action.datasets.data.rows ***required** Array of rows, in a tabular format with `fields` and `rows`
+ * @param {Object} action.options option object `{centerMap: true, keepExistingConfig: false}`
+ * @param {Object} action.config map config
+ * @public
+ */
 export const updateVisDataUpdater = (
   state: VisState,
   action: VisStateActions.UpdateVisDataUpdaterAction
@@ -5348,7 +5527,7 @@ export const createNewDatasetSuccessUpdater = (
 };
 
 /**
- * Add new dataset to `visState`, with option to load a map config along with the datasets
+ * Run the given mergers, in order, against `visState`
  */
 export function applyMergersUpdater(
   state: VisState,
@@ -6069,6 +6248,8 @@ export function updateDatasetUpdater(
 /**
  * Rename a column's stored identity (`field.name`) and every layer, filter,
  * tooltip, and chart reference that used the old name.
+ * @memberof visStateUpdaters
+ * @public
  */
 export function renameTableColumnUpdater(
   state: VisState,
@@ -6093,6 +6274,8 @@ export function renameTableColumnUpdater(
 /**
  * Convert a complete column before committing its new type. A failed value
  * leaves the table and every reference unchanged.
+ * @memberof visStateUpdaters
+ * @public
  */
 export function changeTableColumnTypeUpdater(
   state: VisState,
@@ -6132,6 +6315,8 @@ export function changeTableColumnTypeUpdater(
 /**
  * Drop a column and the layers, filters, and other references that required it.
  * The last remaining column is kept.
+ * @memberof visStateUpdaters
+ * @public
  */
 export function deleteTableColumnUpdater(
   state: VisState,
@@ -6189,11 +6374,6 @@ export function closeSpecificMapAtIndex<S extends VisState>(
   };
 }
 
-/**
- * Trigger file loading dispatch `addDataToMap` if succeed, or `loadFilesErr` if failed
- * @memberof visStateUpdaters
- * @public
- */
 let nextFileLoadId = 1;
 
 function createFileLoadId(): number {
@@ -6229,6 +6409,15 @@ function finishFileLoad(
   return {...action, loadId};
 }
 
+/**
+ * Trigger file loading dispatch `addDataToMap` if succeed, or `loadFilesErr` if failed
+ * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Array<File>} action.files files to load
+ * @param {Object} action.options (optional) options forwarded to `addDataToMap`
+ * @public
+ */
 export const loadFilesUpdater = (
   state: VisState,
   action: VisStateActions.LoadFilesUpdaterAction
@@ -6353,7 +6542,7 @@ export function loadFileStepSuccessUpdater(
 // withTask<T>(state: T, task: any): T
 
 /**
- *
+ * Load the next file in the queue, or finish loading when the queue is empty
  * @memberof visStateUpdaters
  * @public
  */
@@ -6652,11 +6841,6 @@ export const nextFileBatchUpdater = (
 };
 
 /**
- * Trigger loading file error
- * @memberof visStateUpdaters
- * @public
- */
-/**
  * Drop files waiting on the Add Data button and abort an in-progress modal load.
  * @memberof visStateUpdaters
  * @public
@@ -6745,6 +6929,15 @@ export const changeStagedColumnTypesErrorUpdater = (
   }));
 };
 
+/**
+ * Trigger loading file error
+ * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string} action.fileName name of the file that failed
+ * @param {any} action.error
+ * @public
+ */
 export const loadFilesErrUpdater = (
   state: VisState,
   {error, fileName, loadId: errorLoadId}: VisStateActions.LoadFilesErrUpdaterAction
@@ -6771,6 +6964,9 @@ export const loadFilesErrUpdater = (
 /**
  * When select dataset for export, apply cpu filter to selected dataset
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {string|Array<string>} action.dataId dataset id
  * @public
  */
 export const applyCPUFilterUpdater = (
@@ -6786,6 +6982,9 @@ export const applyCPUFilterUpdater = (
 /**
  * User input to update the info of the map
  * @memberof visStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.info map info, e.g. `{title: 'hello'}`
  * @public
  */
 export const setMapInfoUpdater = (
@@ -7042,6 +7241,7 @@ export function updateAnimationDomain<S extends VisState>(state: S): S {
 /**
  * Update the status of the editor
  * @memberof visStateUpdaters
+ * @public
  */
 export const setEditorModeUpdater = (
   state: VisState,
@@ -7069,6 +7269,7 @@ export const setEditorModeUpdater = (
 /**
  * Update editor features
  * @memberof visStateUpdaters
+ * @public
  */
 export function setFeaturesUpdater(
   state: VisState,
@@ -7145,6 +7346,7 @@ function findEditorFeature(state: VisState, feature?: Feature | null): Feature |
 /**
  * Set user-facing GeoJSON properties on a sketch or polygon-filter feature.
  * @memberof visStateUpdaters
+ * @public
  */
 export function setEditorFeaturePropertiesUpdater(
   state: VisState,
@@ -7195,7 +7397,8 @@ export function setEditorFeaturePropertiesUpdater(
 
 /**
  * Set the current selected feature
- * @memberof uiStateUpdaters
+ * @memberof visStateUpdaters
+ * @public
  */
 export const setSelectedFeatureUpdater = (
   state: VisState,
@@ -7225,6 +7428,7 @@ export const setSelectedFeatureUpdater = (
 /**
  * Delete existing feature from filters
  * @memberof visStateUpdaters
+ * @public
  */
 export function deleteFeatureUpdater(
   state: VisState,
@@ -7264,6 +7468,7 @@ export function deleteFeatureUpdater(
 /**
  * Toggle feature as layer filter
  * @memberof visStateUpdaters
+ * @public
  */
 export function setPolygonFilterLayerUpdater(
   state: VisState,
@@ -7341,6 +7546,7 @@ export function setPolygonFilterLayerUpdater(
 /**
  * Apply polygon filter to all visible layers
  * @memberof visStateUpdaters
+ * @public
  */
 export function setPolygonFilterAllLayersUpdater(
   state: VisState,
@@ -7375,6 +7581,7 @@ export function setPolygonFilterAllLayersUpdater(
 }
 
 /**
+ * Sort the data table by a column. Without `mode`, it switches between ascending and descending.
  * @memberof visStateUpdaters
  * @public
  */
@@ -7400,6 +7607,7 @@ export function sortTableColumnUpdater(
 }
 
 /**
+ * Pin or unpin a column in the data table
  * @memberof visStateUpdaters
  * @public
  */
@@ -7417,6 +7625,7 @@ export function pinTableColumnUpdater(
 }
 
 /**
+ * Show or hide a column in the data table
  * @memberof visStateUpdaters
  * @public
  */
@@ -7432,6 +7641,7 @@ export function toggleTableColumnHiddenUpdater(
 }
 
 /**
+ * Show every hidden column in the data table
  * @memberof visStateUpdaters
  * @public
  */
@@ -7689,7 +7899,9 @@ export function loadColumnStatsErrorUpdater(
 }
 
 /**
- * Update editor
+ * Show or hide the sketches drawn on the map
+ * @memberof visStateUpdaters
+ * @public
  */
 export function toggleEditorVisibilityUpdater(
   state: VisState,
@@ -7707,6 +7919,8 @@ export function toggleEditorVisibilityUpdater(
 
 /**
  * Convert editor sketch features into a GeoJSON dataset/layer and clear the sketches.
+ * @memberof visStateUpdaters
+ * @public
  */
 export function convertEditorFeaturesToLayerUpdater(
   state: VisState,
@@ -7774,6 +7988,8 @@ export function convertEditorFeaturesToLayerUpdater(
  * Raster tiles download a PNG clip and a GeoJSON sidecar (bbox rectangle + stats)
  * instead of creating a dataset. WMS layers download a GetMap PNG of the
  * drawing's bbox and a GeoJSON sidecar.
+ * @memberof visStateUpdaters
+ * @public
  */
 export function extractDataFromFeatureUpdater(
   state: VisState,
@@ -7983,6 +8199,11 @@ export function extractDataFromFeatureUpdater(
   );
 }
 
+/**
+ * Set the time format and timezone of a time filter
+ * @memberof visStateUpdaters
+ * @public
+ */
 export function setFilterAnimationTimeConfigUpdater(
   state: VisState,
   {idx, config}: VisStateActions.SetFilterAnimationTimeConfigAction
@@ -8021,7 +8242,9 @@ function checkTimeConfigArgs(config) {
 }
 
 /**
- * Update editor
+ * Set the time format and timezone of layer animation
+ * @memberof visStateUpdaters
+ * @public
  */
 export function setLayerAnimationTimeConfigUpdater(
   state: VisState,
@@ -8099,6 +8322,11 @@ export function wmsFeatureInfoUpdater<S extends VisState>(
 }
 
 // eslint-disable-next-line max-statements
+/**
+ * Sync a time filter with the layer timeline, or stop syncing it
+ * @memberof visStateUpdaters
+ * @public
+ */
 export function syncTimeFilterWithLayerTimelineUpdater<S extends VisState>(
   state: S,
   action: VisStateActions.SyncTimeFilterWithLayerTimelineAction
@@ -8224,6 +8452,11 @@ export function syncTimeFilterWithLayerTimelineUpdater<S extends VisState>(
   });
 }
 
+/**
+ * Set whether the layer timeline follows the start or the end of a synced time filter
+ * @memberof visStateUpdaters
+ * @public
+ */
 export function setTimeFilterTimelineModeUpdater<S extends VisState>(
   state: S,
   action: VisStateActions.setTimeFilterSyncTimelineModeAction

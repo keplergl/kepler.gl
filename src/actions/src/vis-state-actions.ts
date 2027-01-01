@@ -41,7 +41,19 @@ import {createAction} from '@reduxjs/toolkit';
 // TODO - import LoaderObject type from @loaders.gl/core when supported
 // TODO - import LoadOptions type from @loaders.gl/core when supported
 
+/**
+ * Undo the last layer edit
+ * @memberof visStateActions
+ * @returns action
+ * @public
+ */
 export const undoLayerEdit = createAction(ActionTypes.UNDO_LAYER_EDIT);
+/**
+ * Redo the last undone layer edit
+ * @memberof visStateActions
+ * @returns action
+ * @public
+ */
 export const redoLayerEdit = createAction(ActionTypes.REDO_LAYER_EDIT);
 
 export type ApplyLayerConfigUpdaterAction = {
@@ -186,7 +198,8 @@ export type LayerTypeChangeUpdaterAction = {
   fitBounds?: boolean;
 };
 /**
- * Update layer type. Previews layer config will be copied if applicable.
+ * Update layer type. Previous layer config will be copied if applicable.
+ * @memberof visStateActions
  * @param oldLayer - layer to be updated
  * @param newType - new type
  * @param options.fitBounds fit the map when the layer type dropdown gives an empty layer its first type
@@ -540,16 +553,16 @@ export type ReorderLayerUpdaterAction = {
   order: LayerOrder;
 };
 /**
- * Reorder layer, order is an array of layer indexes, index 0 will be the one at the bottom
+ * Reorder layer, order is an array of layer ids and layer groups, the first one will be at the bottom
  * @memberof visStateActions
- * @param order an array of layer indexes
+ * @param order an array of layer ids and layer groups
  * @returns action
  * @public
  * @example
  *
- * bring `layers[1]` below `layers[0]`, the sequence layers will be rendered is `layers[1].id`, `layers[0].id`, `layers[2].id`, `layers[3].id`.
- * `layers[1]` will be at the bottom, `layers[13]` will be at the top.
- * this.props.dispatch(reorderLayer([`layers[1].id`, `layers[0].id`, `layers[2].id`, `layers[3].id`]));
+ * // bring `layers[1]` below `layers[0]`, the sequence layers will be rendered is `1`, `0`, `2`, `3`.
+ * // `1` will be at the bottom, `3` will be at the top.
+ * this.props.dispatch(reorderLayer([layers[1].id, layers[0].id, layers[2].id, layers[3].id]));
  */
 export function reorderLayer(
   order: LayerOrder
@@ -568,6 +581,13 @@ export type AddLayerGroupUpdaterAction = {
   isIncludedInLegend?: boolean;
 };
 
+/**
+ * Add a layer group
+ * @memberof visStateActions
+ * @param payload - `{id, label, isVisible, layerOrder, isIncludedInLegend}`, all optional. `layerOrder` lists the ids of the layers in the group
+ * @returns action
+ * @public
+ */
 export function addLayerGroup(
   payload: AddLayerGroupUpdaterAction
 ): Merge<AddLayerGroupUpdaterAction, {type: typeof ActionTypes.ADD_LAYER_GROUP}> {
@@ -581,6 +601,13 @@ export type RemoveLayerGroupUpdaterAction = {
   id: string;
 };
 
+/**
+ * Remove a layer group and the layers in it
+ * @memberof visStateActions
+ * @param payload - `{id}` of the group
+ * @returns action
+ * @public
+ */
 export function removeLayerGroup(
   payload: RemoveLayerGroupUpdaterAction
 ): Merge<RemoveLayerGroupUpdaterAction, {type: typeof ActionTypes.REMOVE_LAYER_GROUP}> {
@@ -595,6 +622,13 @@ export type UpdateLayerGroupUpdaterAction = {
   options: Partial<Omit<LayerOrderGroup, 'id'>>;
 };
 
+/**
+ * Update a layer group
+ * @memberof visStateActions
+ * @param payload - `{id, options}`, where `options` holds the changed properties, e.g. `{label: 'Roads'}`
+ * @returns action
+ * @public
+ */
 export function updateLayerGroup(
   payload: UpdateLayerGroupUpdaterAction
 ): Merge<UpdateLayerGroupUpdaterAction, {type: typeof ActionTypes.UPDATE_LAYER_GROUP}> {
@@ -609,6 +643,13 @@ export type AddLayerToLayerGroupUpdaterAction = {
   layerId: string;
 };
 
+/**
+ * Move a layer into a layer group
+ * @memberof visStateActions
+ * @param payload - `{layerGroupId, layerId}`
+ * @returns action
+ * @public
+ */
 export function addLayerToLayerGroup(
   payload: AddLayerToLayerGroupUpdaterAction
 ): Merge<AddLayerToLayerGroupUpdaterAction, {type: typeof ActionTypes.ADD_LAYER_TO_LAYER_GROUP}> {
@@ -623,6 +664,13 @@ export type RemoveLayerFromLayerGroupUpdaterAction = {
   layerId: string;
 };
 
+/**
+ * Take a layer out of its layer group
+ * @memberof visStateActions
+ * @param payload - `{layerGroupId, layerId}`
+ * @returns action
+ * @public
+ */
 export function removeLayerFromLayerGroup(
   payload: RemoveLayerFromLayerGroupUpdaterAction
 ): Merge<
@@ -642,6 +690,13 @@ export type SwapLayerOrderEntriesUpdaterAction = {
   destinationLayerGroupId?: string;
 };
 
+/**
+ * Move a layer or a layer group to the position of another one
+ * @memberof visStateActions
+ * @param payload - `{originLayerId, destinationLayerId, originLayerGroupId, destinationLayerGroupId}`
+ * @returns action
+ * @public
+ */
 export function swapLayerOrderEntries(
   payload: SwapLayerOrderEntriesUpdaterAction
 ): Merge<SwapLayerOrderEntriesUpdaterAction, {type: typeof ActionTypes.SWAP_LAYER_ORDER_ENTRIES}> {
@@ -676,7 +731,7 @@ export type RemoveLayerUpdaterAction = {
 /**
  * Remove a layer
  * @memberof visStateActions
- * @param id idx of layer to be removed
+ * @param id id of layer to be removed
  * @returns action
  * @public
  */
@@ -857,15 +912,30 @@ export function removeChart(
   };
 }
 
-/** Replace the credits authored for this map. */
+/**
+ * Replace the credits authored for this map.
+ * @memberof visStateActions
+ * @returns action
+ * @public
+ */
 export const setAdditionalAttributions = createAction<DatasetAttribution[]>(
   ActionTypes.SET_ADDITIONAL_ATTRIBUTIONS
 );
 
-/** Replace the ordered collection of saved camera bookmarks. */
+/**
+ * Replace the ordered collection of saved camera bookmarks.
+ * @memberof visStateActions
+ * @returns action
+ * @public
+ */
 export const setCameraBookmarks = createAction<CameraBookmark[]>(ActionTypes.SET_CAMERA_BOOKMARKS);
 
-/** Replace the single authored camera tour; null removes it. */
+/**
+ * Replace the single authored camera tour; null removes it.
+ * @memberof visStateActions
+ * @returns action
+ * @public
+ */
 export const setCameraTour = createAction<CameraTour | null>(ActionTypes.SET_CAMERA_TOUR);
 
 // Annotation Actions
@@ -1146,14 +1216,14 @@ export type AddToDatasetUpdaterAction = {
   options?: AddToDatasetOptions;
 };
 /**
- * Append rows to an existing in-memory row or Arrow dataset without `addDataToMap`.
+ * Append or upsert rows on an existing in-memory row or Arrow dataset without `addDataToMap`.
  * Keeps layer identity and style. Pass `options.upsertBy` to replace rows that
  * share that key and append the rest.
  *
  * DuckDB tables (no INSERT yet) warn and leave the table unchanged. Arrow
- * tables concat primitive columns in place; nested, binary, and geoarrow
- * columns are rejected. Use `addDataToMap` with `keepExistingConfig` for a
- * full replace.
+ * tables support primitive columns; nested, binary, and geoarrow columns are
+ * rejected. Encoding failures and dictionary index overflow reject the whole
+ * edit batch. Use `addDataToMap` with `keepExistingConfig` for a full replace.
  * @memberof visStateActions
  * @param dataId dataset id
  * @param rows one row or an array of rows (arrays in field order, or objects keyed by field name)
@@ -1186,18 +1256,22 @@ export type UpdateDatasetRowsUpdaterAction = {
   updates: DatasetRowUpdate | DatasetRowUpdate[];
 };
 /**
- * Change some values of existing rows without restyling layers. Unlike `addToDataset`
- * with `upsertBy`, this needs no key field and leaves the other columns as they are.
- * The change stays in the map and never reaches the file or database the data came from.
+ * Change some values of existing rows in an in-memory row or Arrow dataset. Fields that
+ * are left out keep their values, and no key field is needed. Layers keep their identity
+ * and style, filters run again, and the change can be undone. The source file or database
+ * is not changed.
  *
  * An unknown field, an out-of-range index or a value that does not fit an Arrow column
  * rejects the whole action. Arrow tables, including GeoArrow ones, accept values for
  * string, number and boolean columns. DuckDB tables warn and are left unchanged.
  * @memberof visStateActions
  * @param dataId dataset id
- * @param updates one `{index, values}` update or an array of them
+ * @param updates one `{index, values}` update or an array of them, where `values` is keyed by field name
  * @returns action
  * @public
+ * @example
+ *
+ * dispatch(updateDatasetRows('buildings', {index: 42, values: {height: 18}}));
  */
 export function updateDatasetRows(
   dataId: string,
@@ -1225,8 +1299,9 @@ export type RemoveFromDatasetUpdaterAction = {
  * The second argument is either row indexes or `{field, values}` to match a
  * column (e.g. an id). Out-of-range indexes are a no-op for the whole action.
  *
- * DuckDB tables warn and leave the table unchanged. Arrow tables concat the
- * kept slices in place. For a full table replace use `addDataToMap` with
+ * DuckDB tables warn and leave the table unchanged. Arrow tables compact the
+ * retained rows while preserving nested values, exact timestamp storage, and
+ * shared dictionaries. For a full table replace use `addDataToMap` with
  * `keepExistingConfig`.
  * @memberof visStateActions
  * @param dataId dataset id
@@ -1494,18 +1569,18 @@ export type UpdateVisDataUpdaterAction = {
   options: AddDataToMapPayload['options'];
   config?: ParsedConfig;
 };
-// * @param dataset.info -info of a dataset
-// * @param dataset.info.id - id of this dataset. If config is defined, `id` should matches the `dataId` in config.
-// * @param dataset.info.label - A display name of this dataset
-// * @param dataset.data - ***required** The data object, in a tabular format with 2 properties `fields` and `rows`
-// * @param dataset.data.fields - ***required** Array of fields,
-// * @param dataset.data.fields.name - ***required** Name of the field,
-// * @param dataset.data.rows - ***required** Array of rows, in a tabular format with `fields` and `rows`
 /**
  * Add new dataset to `visState`, with option to load a map config along with the datasets
  * @memberof visStateActions
- * @param datasets - ***required** datasets can be a dataset or an array of datasets
+ * @param {Array<Object>|Object} datasets - ***required** datasets can be a dataset or an array of datasets
  * Each dataset object needs to have `info` and `data` property.
+ * @param {Object} datasets.info - info of a dataset
+ * @param {string} datasets.info.id - id of this dataset. If config is defined, `id` should match the `dataId` in config.
+ * @param {string} datasets.info.label - A display name of this dataset
+ * @param {Object} datasets.data - ***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+ * @param {Array<Object>} datasets.data.fields - ***required** Array of fields
+ * @param {string} datasets.data.fields.name - ***required** Name of the field
+ * @param {Array<Array>} datasets.data.rows - ***required** Array of rows, in a tabular format with `fields` and `rows`
  * @param {object} options
  * @param options.centerMap `default: true` if `centerMap` is set to `true` kepler.gl will
  * place the map view within the data points boundaries
@@ -1563,9 +1638,11 @@ export type UpdateDatasetPropsUpdaterAction = {
 };
 /**
  * Update an existing dataset props in `visState`
+ * @memberof visStateActions
  * @param dataId - ***required** Id of the dataset to update
  * @param props - ***required** New props to update
  * @returns action
+ * @public
  */
 export function updateDatasetProps(
   dataId: string,
@@ -1598,10 +1675,12 @@ export type UpdateDatasetUpdaterAction = {
  * Unlike `addDataToMap`, this keeps the dataset `id`/`label`/`color`/`metadata`
  * and reconciles layers, filters and tooltip config that referenced the old
  * columns. Used by the AI assistant's `map.add-column` command.
+ * @memberof visStateActions
  * @param dataId - ***required** Id of the dataset to update
  * @param data - ***required** New column data + field descriptors
  * @param renames - (Optional) old column name → new column name, so layers/filters follow a rename
  * @returns action
+ * @public
  */
 export function updateDataset(
   dataId: string,
@@ -1698,7 +1777,7 @@ export type ToggleFilterAnimationUpdaterAction = {
 /**
  * Start and end filter animation
  * @memberof visStateActions
- * @param {Number} idx of filter
+ * @param {number} idx idx of filter
  * @returns action
  * @public
  */
@@ -1749,8 +1828,10 @@ export type SetAnimationConfigUpdaterAction = {
 };
 /**
  * Set animation config: works with both layer animation and filter animation
+ * @memberof visStateActions
  * @param config
  * @returns action
+ * @public
  */
 export function setAnimationConfig(
   config: AnimationConfigUpdate
@@ -1863,7 +1944,8 @@ export type ToggleFilterFeatureUpdaterAction = {
  * Show/hide filter feature on map
  * @memberof visStateActions
  * @param idx - index of filter feature to show/hide
- * @return action
+ * @returns action
+ * @public
  */
 export function toggleFilterFeature(
   idx: number
@@ -1933,7 +2015,7 @@ export type OnMouseMoveUpdaterAction = {
   evt;
 };
 /**
- * Trigger map mouse moveevent, payload would be
+ * Trigger map mouse move event, payload would be
  * React-map-gl MapLayerMouseEvent
  * https://visgl.github.io/react-map-gl/docs/api-reference/mapbox/types#maplayermouseevent
  *
@@ -2012,9 +2094,9 @@ export type SetMapInfoUpdaterAction = {
   info: any;
 };
 /**
- * Set the property of a filter plot
+ * Set map info such as title and description
  * @memberof visStateActions
- * @param info
+ * @param info - map info object, e.g. `{title: 'My Map', description: 'My map description'}`
  * @returns action
  * @public
  */
@@ -2338,6 +2420,7 @@ export type SetEditorFeaturePropertiesUpdaterAction = {
  * @param feature
  * @param properties
  * @returns action
+ * @public
  */
 export function setEditorFeatureProperties(
   feature: Feature,
@@ -2357,6 +2440,7 @@ export function setEditorFeatureProperties(
  * @memberof visStateActions
  * @param features
  * @returns action
+ * @public
  */
 export function setFeatures(
   features: Feature[]
@@ -2378,6 +2462,7 @@ export type SetPolygonFilterLayerUpdaterAction = {
  * @param layer
  * @param feature
  * @returns action
+ * @public
  */
 export function setPolygonFilterLayer(
   layer: Layer,
@@ -2398,6 +2483,7 @@ export type SetPolygonFilterAllLayersUpdaterAction = {
  * @memberof visStateActions
  * @param feature
  * @returns action
+ * @public
  */
 export function setPolygonFilterAllLayers(
   feature: Feature
@@ -2423,6 +2509,7 @@ export type SetSelectedFeatureUpdaterAction = {
  * @param feature
  * @param selectionContext
  * @returns action
+ * @public
  */
 export function setSelectedFeature(
   feature: Feature | null,
@@ -2443,6 +2530,7 @@ export type DeleteFeatureUpdaterAction = {
  * @memberof visStateActions
  * @param feature
  * @returns action
+ * @public
  */
 export function deleteFeature(
   feature: Feature
@@ -2499,7 +2587,8 @@ export type ToggleEditorVisibilityUpdaterAction = void;
 /**
  * Toggle editor layer visibility
  * @memberof visStateActions
- * @return action
+ * @returns action
+ * @public
  */
 export function toggleEditorVisibility(): Merge<
   ToggleEditorVisibilityUpdaterAction,
@@ -2630,7 +2719,8 @@ export type SetLayerAnimationTimeConfigAction = {
  * Set layer animation time format and timezone
  * @memberof visStateActions
  * @param config - {timeFormat: string, timezone: string}
- * @return action
+ * @returns action
+ * @public
  */
 export function setLayerAnimationTimeConfig(
   config: SetLayerAnimationTimeConfigAction['config']
@@ -2656,7 +2746,8 @@ export type SetFilterAnimationTimeConfigAction = {
  * @memberof visStateActions
  * @param idx
  * @param config
- * @return action
+ * @returns action
+ * @public
  */
 export function setFilterAnimationTimeConfig(
   idx: SetFilterAnimationTimeConfigAction['idx'],
@@ -2735,7 +2826,8 @@ export type SyncTimeFilterWithLayerTimelineAction = {
  * @memberof visStateActions
  * @param idx
  * @param enable
- * @return action
+ * @returns action
+ * @public
  */
 export function syncTimeFilterWithLayerTimeline(
   idx: SyncTimeFilterWithLayerTimelineAction['idx'],
@@ -2761,7 +2853,8 @@ export type setTimeFilterSyncTimelineModeAction = {
  * @memberof visStateActions
  * @param id
  * @param mode
- * @return action
+ * @returns action
+ * @public
  */
 export function setTimeFilterSyncTimelineMode({
   id,
@@ -2788,6 +2881,13 @@ export type AddGroupByUpdaterAction = {
   dataId: string;
 };
 
+/**
+ * Add a group by operation to a dataset
+ * @memberof visStateActions
+ * @param dataId - id of the source dataset
+ * @returns action
+ * @public
+ */
 export function addGroupBy(
   dataId: string
 ): Merge<AddGroupByUpdaterAction, {type: typeof ActionTypes.ADD_GROUP_BY}> {
@@ -2802,6 +2902,14 @@ export type SetGroupByConfigUpdaterAction = {
   config: Partial<GroupByOp>;
 };
 
+/**
+ * Update the config of a group by operation
+ * @memberof visStateActions
+ * @param id - operation id
+ * @param config - changed properties
+ * @returns action
+ * @public
+ */
 export function setGroupByConfig(
   id: string,
   config: Partial<GroupByOp>
@@ -2817,6 +2925,13 @@ export type RunGroupByUpdaterAction = {
   id: string;
 };
 
+/**
+ * Run a group by operation and add the result to the map as a dataset
+ * @memberof visStateActions
+ * @param id - operation id
+ * @returns action
+ * @public
+ */
 export function runGroupBy(
   id: string
 ): Merge<RunGroupByUpdaterAction, {type: typeof ActionTypes.RUN_GROUP_BY}> {
@@ -2831,6 +2946,14 @@ export type AddJoinUpdaterAction = {
   implementation?: JoinOp['implementation'];
 };
 
+/**
+ * Add a join operation to a dataset
+ * @memberof visStateActions
+ * @param dataId - id of the source dataset
+ * @param implementation - `'simple'` for a join on a shared key, or `'spatial'`
+ * @returns action
+ * @public
+ */
 export function addJoin(
   dataId: string,
   implementation: JoinOp['implementation'] = 'simple'
@@ -2847,6 +2970,14 @@ export type SetJoinConfigUpdaterAction = {
   config: Partial<JoinOp>;
 };
 
+/**
+ * Update the config of a join operation
+ * @memberof visStateActions
+ * @param id - operation id
+ * @param config - changed properties
+ * @returns action
+ * @public
+ */
 export function setJoinConfig(
   id: string,
   config: Partial<JoinOp>
@@ -2862,6 +2993,13 @@ export type RunJoinUpdaterAction = {
   id: string;
 };
 
+/**
+ * Run a join operation and add the result to the map as a dataset
+ * @memberof visStateActions
+ * @param id - operation id
+ * @returns action
+ * @public
+ */
 export function runJoin(
   id: string
 ): Merge<RunJoinUpdaterAction, {type: typeof ActionTypes.RUN_JOIN}> {
@@ -2875,6 +3013,13 @@ export type AddSpatialJoinUpdaterAction = {
   dataId: string;
 };
 
+/**
+ * Add a spatial join operation to a dataset
+ * @memberof visStateActions
+ * @param dataId - id of the source dataset
+ * @returns action
+ * @public
+ */
 export function addSpatialJoin(
   dataId: string
 ): Merge<AddSpatialJoinUpdaterAction, {type: typeof ActionTypes.ADD_SPATIAL_JOIN}> {
@@ -2889,6 +3034,14 @@ export type SetSpatialJoinConfigUpdaterAction = {
   config: Partial<JoinOp>;
 };
 
+/**
+ * Update the config of a spatial join operation
+ * @memberof visStateActions
+ * @param id - operation id
+ * @param config - changed properties
+ * @returns action
+ * @public
+ */
 export function setSpatialJoinConfig(
   id: string,
   config: Partial<JoinOp>
@@ -2904,6 +3057,13 @@ export type RunSpatialJoinUpdaterAction = {
   id: string;
 };
 
+/**
+ * Run a spatial join operation and add the result to the map as a dataset
+ * @memberof visStateActions
+ * @param id - operation id
+ * @returns action
+ * @public
+ */
 export function runSpatialJoin(
   id: string
 ): Merge<RunSpatialJoinUpdaterAction, {type: typeof ActionTypes.RUN_SPATIAL_JOIN}> {
@@ -2917,6 +3077,13 @@ export type AddSuitabilityUpdaterAction = {
   dataId: string;
 };
 
+/**
+ * Add a suitability analysis operation to a dataset
+ * @memberof visStateActions
+ * @param dataId - id of the source dataset
+ * @returns action
+ * @public
+ */
 export function addSuitability(
   dataId: string
 ): Merge<AddSuitabilityUpdaterAction, {type: typeof ActionTypes.ADD_SUITABILITY}> {
@@ -2931,6 +3098,14 @@ export type SetSuitabilityConfigUpdaterAction = {
   config: Partial<SuitabilityOp>;
 };
 
+/**
+ * Update the config of a suitability analysis operation
+ * @memberof visStateActions
+ * @param id - operation id
+ * @param config - changed properties
+ * @returns action
+ * @public
+ */
 export function setSuitabilityConfig(
   id: string,
   config: Partial<SuitabilityOp>
@@ -2946,6 +3121,13 @@ export type RunSuitabilityUpdaterAction = {
   id: string;
 };
 
+/**
+ * Run a suitability analysis operation and add the result to the map as a dataset
+ * @memberof visStateActions
+ * @param id - operation id
+ * @returns action
+ * @public
+ */
 export function runSuitability(
   id: string
 ): Merge<RunSuitabilityUpdaterAction, {type: typeof ActionTypes.RUN_SUITABILITY}> {
@@ -2959,6 +3141,13 @@ export type AddCentroidsUpdaterAction = {
   dataId: string;
 };
 
+/**
+ * Add a centroids operation to a dataset
+ * @memberof visStateActions
+ * @param dataId - id of the source dataset
+ * @returns action
+ * @public
+ */
 export function addCentroids(
   dataId: string
 ): Merge<AddCentroidsUpdaterAction, {type: typeof ActionTypes.ADD_CENTROIDS}> {
@@ -2973,6 +3162,14 @@ export type SetCentroidsConfigUpdaterAction = {
   config: Partial<CentroidsOp>;
 };
 
+/**
+ * Update the config of a centroids operation
+ * @memberof visStateActions
+ * @param id - operation id
+ * @param config - changed properties
+ * @returns action
+ * @public
+ */
 export function setCentroidsConfig(
   id: string,
   config: Partial<CentroidsOp>
@@ -2988,6 +3185,13 @@ export type RunCentroidsUpdaterAction = {
   id: string;
 };
 
+/**
+ * Run a centroids operation and add the result to the map as a dataset
+ * @memberof visStateActions
+ * @param id - operation id
+ * @returns action
+ * @public
+ */
 export function runCentroids(
   id: string
 ): Merge<RunCentroidsUpdaterAction, {type: typeof ActionTypes.RUN_CENTROIDS}> {
@@ -3001,6 +3205,13 @@ export type RemoveDatasetOpUpdaterAction = {
   id: string;
 };
 
+/**
+ * Remove a dataset operation
+ * @memberof visStateActions
+ * @param id - operation id
+ * @returns action
+ * @public
+ */
 export function removeDatasetOp(
   id: string
 ): Merge<RemoveDatasetOpUpdaterAction, {type: typeof ActionTypes.REMOVE_DATASET_OP}> {

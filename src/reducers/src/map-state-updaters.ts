@@ -32,7 +32,7 @@ import {
 
 /**
  * Updaters for `mapState` reducer. Can be used in your root reducer to directly modify kepler.gl's state.
- * Read more about [Using updaters](../advanced-usage/using-updaters.md)
+ * Read more about [Using updaters](../advanced-usages/using-updaters.md)
  * @public
  * @example
  *
@@ -54,7 +54,7 @@ import {
  *          foo: {
  *             ...state.keplerGl.foo,
  *             mapState: mapStateUpdaters.fitBoundsUpdater(
- *               mapState, {payload: [127.34, 31.09, 127.56, 31.59]]}
+ *               state.keplerGl.foo.mapState, {payload: [127.34, 31.09, 127.56, 31.59]}
  *             )
  *          }
  *        }
@@ -74,22 +74,22 @@ const mapStateUpdaters = null;
  * Default initial `mapState`
  * @memberof mapStateUpdaters
  * @constant
- * @property pitch Default: `0`
- * @property bearing Default: `0`
- * @property latitude Default: `37.75043`
- * @property longitude Default: `-122.34679`
- * @property zoom Default: `9`
- * @property dragRotate Default: `false`
- * @property width Default: `800`
- * @property height Default: `800`
- * @property minZoom: `undefined`,
- * @property maxZoom: `undefined`,
- * @property maxPitch: `undefined` (defaults to application config value, deck.gl default is 60)
- * @property maxBounds: `undefined`,
- * @property isSplit: `false`,
- * @property isViewportSynced: `true`,
- * @property isZoomLocked: `false`,
- * @property splitMapViewports: `[]`
+ * @property {number} pitch Default: `0`
+ * @property {number} bearing Default: `0`
+ * @property {number} latitude Default: `37.75043`
+ * @property {number} longitude Default: `-122.34679`
+ * @property {number} zoom Default: `9`
+ * @property {boolean} dragRotate Default: `false`
+ * @property {number} width Default: `800`
+ * @property {number} height Default: `800`
+ * @property {number} minZoom Default: `undefined`
+ * @property {number} maxZoom Default: `undefined`
+ * @property {number} maxPitch Default: `undefined` (defaults to application config value, deck.gl default is 60)
+ * @property {Array} maxBounds Default: `undefined`
+ * @property {boolean} isSplit Default: `false`
+ * @property {boolean} isViewportSynced Default: `true`
+ * @property {boolean} isZoomLocked Default: `false`
+ * @property {Array} splitMapViewports Default: `[]`
  * @public
  */
 export const INITIAL_MAP_STATE: MapState = {
@@ -122,6 +122,11 @@ export const INITIAL_MAP_STATE: MapState = {
 /**
  * Update map viewport
  * @memberof mapStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.payload
+ * @param {Object} action.payload.viewport new viewport
+ * @param {number} action.payload.mapIndex (optional) index of the split map
  * @public
  */
 export const updateMapUpdater = (
@@ -187,14 +192,6 @@ export const updateMapUpdater = (
   };
 };
 
-/**
- * Apply a partial map state from the viewport JSON editor.
- * Preserves current width/height so saved JSON cannot resize the map container,
- * including nested split-map viewports. When viewports are unsynced, camera
- * fields are applied to the opened map pane (`mapIndex`), matching `updateMap`.
- * @memberof mapStateUpdaters
- * @public
- */
 const APPLY_MAP_STATE_VIEWPORT_KEYS: (keyof Viewport)[] = [
   'latitude',
   'longitude',
@@ -207,6 +204,14 @@ const APPLY_MAP_STATE_VIEWPORT_KEYS: (keyof Viewport)[] = [
   'maxPitch'
 ];
 
+/**
+ * Apply a partial map state from the viewport JSON editor.
+ * Preserves current width/height so saved JSON cannot resize the map container,
+ * including nested split-map viewports. When viewports are unsynced, camera
+ * fields are applied to the opened map pane (`mapIndex`), matching `updateMap`.
+ * @memberof mapStateUpdaters
+ * @public
+ */
 export const applyMapStateUpdater = (
   state: MapState,
   action: MapStateActions.ApplyMapStateUpdaterAction
@@ -334,6 +339,9 @@ function fitPaddedFlatBounds(
 /**
  * Fit map viewport to bounds
  * @memberof mapStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Array<number>} action.payload bounds as `[lngMin, latMin, lngMax, latMax]`
  * @public
  */
 export const fitBoundsUpdater = (
@@ -565,6 +573,9 @@ export const resetMapConfigUpdater = (state: MapState): MapState => ({
 /**
  * Update `mapState` to propagate a new config
  * @memberof mapStateUpdaters
+ * @param state
+ * @param {Object} action
+ * @param {Object} action.payload saved map config
  * @public
  */
 export const receiveMapConfigUpdater = (
