@@ -15,6 +15,22 @@ Each version should:
 Ref: http://keepachangelog.com/en/0.3.0/
 -->
 
+## [3.3.0-alpha.54] - Jan 1 2027
+
+- fd0ca425e fix(map): keep the native attribution control off (#5183)
+- a4f42972e feat(effects): make the water surface look more realistic (#5187)
+- 3110a789f feat(tooltip): edit dataset values from a pinned tooltip (#5137)
+- 38d6a53de fix(map): keep maxBounds from crashing the map (#5179)
+- 10b6250db fix(layers): draw raster tiles at the layer opacity (#5180)
+- 22ff2ef48 feat(duckdb): add calculated columns with SQL expressions (#5174)
+- 4670c9b0a fix(mcp): keep computed column values on their rows (#5181)
+- 86cf2bf70 chore(deps): Bump echarts in /examples/demo-app-sqlrooms (#5131)
+- e423651ff chore(deps): Bump echarts from 5.6.0 to 6.1.0 in /examples/demo-app (#5132)
+- 043d9789c fix(map): keep one map tool on at a time (#5133)
+- 17ecb2979 fix(filters): keep the polygon filter when the layer type changes (#5177)
+- 70f8b8ebf fix(map): credit a basemap that loads before the container is ready (#5175)
+- 8559f1f9a perf(filters): do not parse the raw time of each row in GPU filter values (#5176)
+
 ## [3.3.0-alpha.53] - Dec 31 2026
 
 - 6b69919a2 chore(demo-app): remove the CARTO storage provider (#5148)
