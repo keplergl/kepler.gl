@@ -329,8 +329,8 @@ void main() {
     slopeVariance = waves.w + 0.5 * (dot(normalDx, normalDx) + dot(normalDy, normalDy));
 
     if (transitionDepth > 0.0) {
-      // Waves bend the view of the bottom. Never reach outside this image, so
-      // tiles of one export agree where they meet.
+      // Waves bend the view of the bottom. The shift shrinks to zero at the image
+      // border, where there is nothing beyond to sample.
       vec2 pixelStep = vec2(abs(dFdx(coordinate.x)), abs(dFdy(coordinate.y)));
       vec2 edge = max(min(coordinate, 1.0 - coordinate), 0.0);
       vec2 shift = refractionPixels(waves.xy * waterDepth * REFRACTION, worldDx, worldDy);
@@ -395,7 +395,10 @@ void main() {
     }
   }
 
-  vec3 straightRgb = mix(baseRgb, clamp(waterSurface, 0.0, 1.0), fogFactor);
+  // Density fades the whole effect, refraction included, so blend from the scene
+  // as it was drawn rather than from its refracted copy.
+  vec3 sceneRgb = color.a > 0.001 ? color.rgb / color.a : fogColorNorm;
+  vec3 straightRgb = mix(sceneRgb, clamp(waterSurface, 0.0, 1.0), fogFactor);
   float outAlpha = fogFactor + color.a * (1.0 - fogFactor);
   fragColor = vec4(straightRgb * outAlpha, outAlpha);
 }

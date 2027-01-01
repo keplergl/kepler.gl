@@ -532,6 +532,13 @@ describe('surface fog rendering', () => {
       expect(rows(bottom(stripes, {...view, rippleModifier: 1})).size).toBeGreaterThan(1);
     });
 
+    test('fades out with density instead of displacing the scene at any opacity', () => {
+      const atDensity = (density: number) =>
+        render({depth, source: stripes, uniforms: {...view, rippleModifier: 1, density}});
+      expect(maxPixelDifference(atDensity(0.01), atDensity(0))).toBeLessThanOrEqual(3);
+      expect(maxPixelDifference(atDensity(1), atDensity(0))).toBeGreaterThan(20);
+    });
+
     test('never smears geometry above the water into the surface next to it', () => {
       const withBuilding = (color: number[]) =>
         render({
