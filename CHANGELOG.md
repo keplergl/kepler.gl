@@ -2438,7 +2438,7 @@ Ref: http://keepachangelog.com/en/0.3.0/
 - b53a6b75 [fix] Move FeatureActionPanel to class component (#2067)
 - 0f7a4242 fix Cant right click on polygon or rectangle filters to get the menu (#2066)
 - db549742 bump licence year to 2023 (#2073)
-- a22e4259 [Feat](Editor) Replace react-map-gl-draw with Nebula.gl (#2054)
+- a22e4259 \[Feat](Editor) Replace react-map-gl-draw with Nebula.gl (#2054)
 - 3de77995 [fix] fix import in demo-app carto provider (#2050)
 - 3e7581b1 [Feat] Add hasStats prop to data table adjust first cell size (#2040)
 - 15d1426e FIX: Fix margin for style panel icons (#420) (#2041)
@@ -2510,7 +2510,7 @@ Ref: http://keepachangelog.com/en/0.3.0/
 - 88e15d5e [Fix] fix lint (#1932)
 - 3301a7c5 [Chore]: bump deck to 8.5.4, loaders to 3.0.9 (#1928)
 - 0889d0d1 [Enhancement] (Map Control) use lazy tippy to improve map legend rendering perf (#1924)
-- 82baedfb [Chore](Types) move howto button out, add layer conf types, yarn lint (#1926)
+- 82baedfb \[Chore](Types) move howto button out, add layer conf types, yarn lint (#1926)
 - c9ef6972 [Chore]: extra export (#1925)
 - 4fc85960 [Chore]: layer-utils, map-utils refactor (#1923)
 - 5c38f851 [fix] prevent deck crash due to layer id duplicate

@@ -2,15 +2,15 @@
 
 ## Table of contents
 
-- [Development Setup](./#development-setup)
-- [Troubleshooting: gl package install](./#troubleshooting-gl-package-install)
-- [Running Tests](./#running-tests)
-- [Coding Rules](./#coding-rules)
-- [Commit Message Guidelines](./#git-commit-guidelines)
-- [Writing Documentation](./#writing-documentation-this-part-is-not-available-yet)
-- [Developing kepler.gl Website](./#develop-the-kepler-gl-website)
-- [Publish the website](./#publish-the-website)
-- [Publish a new version](./#publish-kepler-gl-package-to-npm)
+- [Development Setup](#development-setup)
+- [Troubleshooting: gl package install](#troubleshooting-gl-package-install)
+- [Running Tests](#running-tests)
+- [Coding Rules](#coding-rules)
+- [Commit Message Guidelines](#git-commit-guidelines)
+- [Writing Documentation](#documentation-site)
+- [Developing kepler.gl Website](#develop-the-keplergl-website)
+- [Publish the website](#publish-the-website)
+- [Publish a new version](#publish-keplergl-package-to-npm)
 
 ## Development Setup
 
@@ -287,7 +287,7 @@ To ensure consistency throughout the source code, keep these rules in mind as yo
 
 - All features or bug fixes **must be tested** by one or more [specs][unit-testing].
 - All public API methods **must be documented** with using jsdoc. To see how we document our APIs, please check
-  out the existing source code and see the section about [writing documentation](#documentation)
+  out the existing source code and see the section about [writing documentation](#documentation-site)
 
 This project use Eslint together Prettier. The linter should automatically inform you if you break any rules (like incorrect indenting, line breaking or if you forget a semicolon). Before doing a pull request, make sure to run the linter.
 
@@ -466,38 +466,29 @@ Keep the old **Node.js Package** workflow disabled and idle. Each published pack
 - **CI preparation:** start a new run if preparation failed before publishing began.
 - **CI publishing:** use **Re-run failed jobs** on the same run. Do not rerun all jobs or start a new run to resume uploads. Missing artifacts or an already-existing GitHub release need manual review.
 
-## Gitbook documentation
+## Documentation site
 
-Kepler.gl documentation is hosted on [gitbook](https://kepler-gl.gitbook.io/kepler-gl/). For more information [read here](https://docs.gitbook.com/)
+[docs.kepler.gl](https://docs.kepler.gl) is built with [Docusaurus](https://docusaurus.io/) from the Markdown files in this repository. The site's code is in [`website-secondary`](../website-secondary), and the pages stay in `docs`, `examples` and `contributing`.
 
-### Documentation structure
-
-The documentation layout is defined by **SUMMARY.md** file where the table of contents define each entry has the following structure
-
-```markdown
-- [ENTRY_LABEL](FILE_PATH)
-  e.g.
-- [Welcome](README.md)
-```
-
-The above file is used by Gitbook to generate the doc navigation visible on the left-hand side of Kepler.gl doc website.
-Gitbook also has the ability to show description for each folder/section of the documentation by creating an entry in **SUMMARY.md**
-and create a new **README.md** file within said folder. The README.md file is a Gitbook convention that treats README files as if they were the main entry file for each folder.
-
-The following is an example of doc section in SUMMARY.md file:
+To change a page, edit its Markdown file and open a pull request. To add a page, also list it in **SUMMARY.md**, which defines the navigation:
 
 ```markdown
 - [User guides](docs/user-guides/README.md)
+  - [Filters](docs/user-guides/e-filters.md)
 ```
 
-### Update Documentation
+A folder's `README.md` is the page for that folder. Use relative links to other files, so they work both on GitHub and on the site.
 
-The integration with Gitbook allows to update the documentation in two different ways:
+Preview the site, or run the same checks as CI:
 
-- Update doc files in the Kepler.gl repo. Follow the PR flow like any other changes
-- Update documentation directly on Gitbook.
+```bash
+cd website-secondary
+yarn install
+yarn start
+yarn test && yarn build
+```
 
-For both scenarios, changes will be propagated from one system to the other and vice versa. When updating Gitbook, a new git commit will be push to the Kepler.gl master branch.
+The build fails when a link points to a page that does not exist.
 
 [demo-app]: http://kepler.gl/#/demo
 [documentationjs]: https://documentation.js.org/

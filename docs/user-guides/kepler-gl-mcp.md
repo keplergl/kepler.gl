@@ -191,7 +191,7 @@ Expect `1280`, `720`, `30/1` and `600`. Keep the browser tab active until export
 Keep `hawaii.json` as the editable project. Open it in a fresh map and check the three times above. Before playback you should see just the opening caption. Scrub backwards to check that the water level, exposed count and timed captions follow the map. The percentage measures elapsed tour time. The water stops descending at 17 seconds, three seconds before the tour ends.
 
 - **For a presentation**, share the native WebM. It preserves the rendered appearance even when the recipient has different fonts or an older viewer.
-- **For an interactive map**, use [Export Map as HTML](./k-save-and-export.md#export-html-map). The browser loads the viewer from a CDN and needs internet access. Open the exported file and check the terrain, captions and animation before sharing.
+- **For an interactive map**, use [Export Map as HTML](./k-save-and-export.md#export-map-as-html). The browser loads the viewer from a CDN and needs internet access. Open the exported file and check the terrain, captions and animation before sharing.
 - **If a compatibility warning appears**, choose **Save original project JSON** and open the download in a compatible build. HTML exported with [#4804](https://github.com/keplergl/kepler.gl/pull/4804) checks for missing terrain settings, readouts and range animation after the data loads. The recovery file retains the embedded datasets and map configuration. Keep your original JSON as well, since the warning requires a working viewer.
 
 ## Try a different ending in the editable project

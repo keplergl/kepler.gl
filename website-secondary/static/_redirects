@@ -1,0 +1,6 @@
+# File paths that differ from the page URL
+/docs/release-notes                                          /release-notes                                                      301
+/docs/upgrade-guide-v3.3                                     /upgrade-guide-v3.3                                                 301
+/docs/user-guides/i-faq                                      /docs/user-guides/faq                                               301
+/docs/user-guides/b-kepler-gl-workflow/b-add-data-layers     /docs/user-guides/b-kepler-gl-workflow/add-data-to-layers           301
+/docs/user-guides/b-kepler-gl-workflow/b-add-data-layers/*   /docs/user-guides/b-kepler-gl-workflow/add-data-to-layers/:splat    301

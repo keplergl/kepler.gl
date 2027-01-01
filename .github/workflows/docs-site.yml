@@ -1,0 +1,35 @@
+# Builds docs.kepler.gl, which fails on links to pages that do not exist.
+name: Docs site
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '**/*.md'
+      - 'website-secondary/**'
+      - '.github/workflows/docs-site.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website-secondary
+    steps:
+      - uses: actions/checkout@v4
+      - uses: volta-cli/action@v4
+      - name: Install dependencies
+        run: yarn install --immutable
+      - name: Test
+        run: yarn test
+      - name: Typecheck
+        run: yarn typecheck
+      - name: Build
+        run: yarn build

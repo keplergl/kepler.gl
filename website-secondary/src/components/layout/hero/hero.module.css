@@ -1,0 +1,69 @@
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 5rem 1rem;
+  background-color: #19202c;
+  background-size: cover;
+  background-position: top center;
+  color: #ffffff;
+  text-align: center;
+}
+
+.title {
+  font-size: 2.25rem;
+}
+
+.description {
+  max-width: 560px;
+  font-size: 1.125rem;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.button {
+  padding: 1rem 2rem;
+  border-radius: 0.2rem;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.2);
+  font-size: 0.875rem;
+  text-transform: uppercase;
+  transition: filter 0.3s ease-in-out;
+}
+
+.button,
+.button:hover {
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.button:hover {
+  filter: brightness(1.1);
+}
+
+.primary {
+  background-color: #1b6bd6;
+}
+
+.secondary {
+  background-color: #20469c;
+}
+
+.light,
+.light:hover {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+.image {
+  width: 100%;
+  max-width: 800px;
+  height: auto;
+  margin-top: 4rem;
+  box-shadow: 0 12px 24px 0 rgba(0, 0, 0, 0.5);
+}
