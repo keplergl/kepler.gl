@@ -1082,6 +1082,150 @@ test('ArrowDataContainer keeps Arrow Time values in native units', t => {
   t.end();
 });
 
+// Arrow stores a decimal as an unscaled integer in 32-bit words.
+function decimalVector(unscaled, scale, bitWidth) {
+  const words = unscaled.map(value =>
+    value === null
+      ? null
+      : Uint32Array.from({length: bitWidth / 32}, (_, i) =>
+          Number(BigInt.asUintN(32, value >> BigInt(32 * i)))
+        )
+  );
+  return arrow.vectorFromArray(
+    words,
+    new arrow.Decimal(scale, bitWidth === 128 ? 38 : 76, bitWidth)
+  );
+}
+
+test('ArrowDataContainer reads decimals with their scale', t => {
+  const cases = [
+    [128, 2, [-1875n, null, 0n, 5n, -1n], [-18.75, null, 0, 0.05, -0.01]],
+    [256, 2, [-1875n, null, 0n, 5n, -1n], [-18.75, null, 0, 0.05, -0.01]],
+    [128, 0, [-3n, null, 9007199254740993n], [-3, null, 9007199254740992]],
+    [128, -2, [-3n, null, 12n], [-300, null, 1200]],
+    // Arrow cannot scale these itself: 10^18 is not a safe integer.
+    [128, 18, [-1234567890123456789n, null], [Number('-1.234567890123456789'), null]],
+    [256, 40, [-(5n * BigInt(`1${'0'.repeat(39)}`)), null], [-0.5, null]]
+  ];
+  for (const [bitWidth, scale, unscaled, expected] of cases) {
+    const message = `decimal${bitWidth} with scale ${scale}`;
+    const vector = decimalVector(unscaled, scale, bitWidth);
+    const dc = arrowContainerFromTable(new arrow.Table({amount: vector}));
+    t.deepEqual(Array.from(dc.column(0)), expected, `${message} keeps its values`);
+    t.deepEqual(
+      dc.flattenData(),
+      expected.map(value => [value]),
+      `${message} keeps its rows`
+    );
+
+    const sliced = new ArrowDataContainer({cols: [vector.slice(1)], fields: [{name: 'amount'}]});
+    t.deepEqual(Array.from(sliced.column(0)), expected.slice(1), `${message} can be sliced`);
+  }
+  t.end();
+});
+
+test('ArrowDataContainer keeps decimals through batches and row edits', t => {
+  const makeBatch = (ids, unscaled) =>
+    new arrow.Table({
+      id: arrow.vectorFromArray(ids, new arrow.Utf8()),
+      amount: decimalVector(unscaled, 2, 128)
+    });
+  const first = makeBatch(['a', 'b'], [-1875n, null]);
+  const source = first.concat(makeBatch(['c'], [250n]));
+  const expected = [
+    ['a', -18.75],
+    ['b', null],
+    ['c', 2.5]
+  ];
+
+  const compacted = compactArrowTable(source, 1);
+  t.equal(compacted.batches.length, 1, 'a decimal column does not block compaction');
+  t.ok(
+    arrow.DataType.isDecimal(compacted.schema.fields[1].type),
+    'compaction keeps the decimal type for DuckDB'
+  );
+  t.deepEqual(arrowContainerFromTable(compacted).flattenData(), expected, 'compacted values');
+
+  const dc = arrowContainerFromTable(first);
+  dc.update(source);
+  t.equal(dc.numChunks(), 2, 'progressive batches stay separate');
+  t.deepEqual(dc.flattenData(), expected, 'progressive batches are scaled once');
+
+  t.equal(dc.remove([1]), true, 'should delete a row');
+  t.equal(dc.append([['d', -0.05]]), true, 'should append a row');
+  const edited = [
+    ['a', -18.75],
+    ['c', 2.5],
+    ['d', -0.05]
+  ];
+  t.deepEqual(dc.flattenData(), edited, 'edited rows');
+  t.deepEqual(
+    arrowContainerFromTable(arrow.tableFromIPC(arrow.tableToIPC(dc.getTable()))).flattenData(),
+    edited,
+    'the table serializes with a matching schema'
+  );
+  t.end();
+});
+
+test('ArrowDataContainer keeps decimals next to a column with the same name', t => {
+  const amounts = decimalVector([-1875n, 250n], 2, 128);
+  const labels = arrow.vectorFromArray(['x', 'y'], new arrow.Utf8());
+  for (const [message, vectors, rows, added] of [
+    [
+      'decimal, text',
+      [amounts, labels],
+      [
+        [-18.75, 'x'],
+        [2.5, 'y']
+      ],
+      [1.5, 'z']
+    ],
+    [
+      'text, decimal',
+      [labels, amounts],
+      [
+        ['x', -18.75],
+        ['y', 2.5]
+      ],
+      ['z', 1.5]
+    ]
+  ]) {
+    const fields = vectors.map(({type}) => new arrow.Field('value', type, true));
+    const schema = new arrow.Schema(fields);
+    const batch = new arrow.RecordBatch(
+      schema,
+      arrow.makeData({
+        type: new arrow.Struct(fields),
+        length: 2,
+        nullCount: 0,
+        children: vectors.map(vector => vector.data[0])
+      })
+    );
+    fields.forEach((field, i) => {
+      batch.schema.fields[i] = field;
+    });
+    const dc = arrowContainerFromTable(new arrow.Table(schema, [batch]));
+    t.deepEqual(dc.flattenData(), rows, `${message}: values`);
+    t.deepEqual(
+      dc.getTable().batches[0].schema.fields.map(({type}) => type.typeId),
+      vectors.map(({type}) =>
+        arrow.DataType.isDecimal(type) ? arrow.Type.Float : arrow.Type.Utf8
+      ),
+      `${message}: batch schema matches the column buffers`
+    );
+    const ipc = arrow.tableFromIPC(arrow.tableToIPC(dc.getTable()));
+    t.deepEqual(
+      ipc.batches[0].data.children.map(child => Array.from(new arrow.Vector([child]))),
+      [0, 1].map(column => rows.map(row => row[column])),
+      `${message}: IPC values`
+    );
+    t.equal(dc.remove([0]), true, `${message}: should delete a row`);
+    t.equal(dc.append([added]), true, `${message}: should append a row`);
+    t.deepEqual(dc.flattenData(), [rows[1], added], `${message}: edited rows`);
+  }
+  t.end();
+});
+
 test('ArrowDataContainer row-edit keys must be exact in an Arrow Time unit', t => {
   for (const [type, values, exact, inexact] of [
     [new arrow.TimeSecond(), [43200, null], 43200, [43200.5, 43200.001]],
@@ -1606,8 +1750,9 @@ test('Arrow types map to kepler.gl types', t => {
     [new arrow.List(item), 'object', 'OBJECT'],
     [new arrow.FixedSizeList(2, item), 'object', 'OBJECT'],
     [new arrow.Struct([item]), 'object', 'OBJECT'],
+    [new arrow.Decimal(2, 10), 'real', 'FLOAT'],
     // not supported, shown as text
-    [new arrow.Decimal(2, 10), 'string', 'STRING']
+    [new arrow.IntervalDayTime(), 'string', 'STRING']
   ].forEach(([type, fieldType, analyzerType]) => {
     t.equal(arrowDataTypeToFieldType(type), fieldType, `${type} is a ${fieldType} field`);
     t.equal(arrowDataTypeToAnalyzerDataType(type), analyzerType, `${type} is ${analyzerType}`);

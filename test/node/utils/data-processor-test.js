@@ -1122,7 +1122,7 @@ test('Processor => processGeojson: keeps a quoted null beside missing and empty 
 });
 
 test('Processor => processGeojson: keeps digit-only WKB properties eligible for geometry layers', t => {
-  const pointAtOrigin = '0101000000' + '00'.repeat(16);
+  const pointAtOrigin = `0101000000${'00'.repeat(16)}`;
   const truncatedWkb = '0101000000';
   const ids = [truncatedWkb, 'London', 'Rome', 'Paris', 'Berlin', 'Oslo'];
   const features = ids.map((id, i) => ({
@@ -1150,8 +1150,8 @@ test('Processor => processGeojson: keeps digit-only WKB properties eligible for 
 });
 
 test('Processor => processGeojson: a padded ID sharing a column with WKB keeps the column textual', t => {
-  const littleEndian = '0101000000' + '00'.repeat(16);
-  const bigEndian = '0000000001' + '00'.repeat(16);
+  const littleEndian = `0101000000${'00'.repeat(16)}`;
+  const bigEndian = `0000000001${'00'.repeat(16)}`;
   const values = [...Array.from({length: 51}, (_, i) => (i % 2 ? littleEndian : bigEndian)), '001'];
   for (const codes of [values, [...values].reverse()]) {
     const features = codes.map((code, i) => ({
@@ -1788,6 +1788,23 @@ test('Processor -> formatCsv', t => {
 
     t.deepEqual(formatCsv(dataContainer, fields), expected, msg);
   });
+
+  const decimals = processArrowBatches(
+    new arrow.Table({
+      amount: arrow.vectorFromArray(
+        [Uint32Array.of(-1875, -1, -1, -1), null, Uint32Array.of(5, 0, 0, 0)],
+        new arrow.Decimal(2, 12)
+      )
+    }).batches
+  );
+  t.equal(
+    formatCsv(
+      createDataContainer(decimals.cols, {fields: decimals.fields, inputDataFormat: 'COLS_ARRAY'}),
+      decimals.fields
+    ),
+    'amount\n-18.75\n\n0.05',
+    'should keep the scale of Arrow decimals'
+  );
 
   const {fields, rows} = processCsvData(
     `name,secret\n` + `Harbor,hidden-value\n` + `Pier,also-hidden`
