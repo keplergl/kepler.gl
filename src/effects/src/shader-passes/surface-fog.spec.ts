@@ -19,6 +19,10 @@ const SUN_VIEWS = [48, 55, 65].flatMap(pitch =>
   [0.3, 1].map(rippleModifier => ({bearing: -39, pitch, rippleModifier}))
 );
 
+// The noise hash rounds differently on each GPU, so the same place gets different
+// waves there. Check several places rather than rely on one being representative.
+const WAVE_FIELDS = Array.from({length: 8}, (_, i) => [i * 37, i * 53]);
+
 describe('surface fog rendering', () => {
   let gl: WebGLRenderingContext;
   let program: WebGLProgram;
@@ -666,20 +670,25 @@ describe('surface fog rendering', () => {
     'animates close-up ripples smoothly at zoom $zoom, bearing $bearing, pitch $pitch, ripples $rippleModifier with $name water',
     ({zoom, bearing, pitch, rippleModifier, fogColor}) => {
       const size = 64;
-      const uniforms = {
-        ...viewportUniforms(croppedViewport({zoom, bearing, pitch, cropSize: size}), {
-          rippleModifier
-        }),
-        fogHeight: 0,
-        fogThickness: 0,
-        fogColor,
-        density: 0.6
-      };
-      const pixels = render({depth: 1, uniforms, size});
-      const later = render({depth: 1, uniforms: {...uniforms, waveTime: 2}, size});
-      const nextFrame = render({depth: 1, uniforms: {...uniforms, waveTime: 2 + 1 / 60}, size});
-      expect(later).not.toEqual(pixels);
-      expect(maxPixelDifference(later, nextFrame)).toBeLessThanOrEqual(2);
+      const view = viewportUniforms(croppedViewport({zoom, bearing, pitch, cropSize: size}), {
+        rippleModifier
+      });
+      for (const [x, y] of WAVE_FIELDS) {
+        const [originX, originY] = view.waveOrigin as number[];
+        const uniforms = {
+          ...view,
+          waveOrigin: [originX + x, originY + y],
+          fogHeight: 0,
+          fogThickness: 0,
+          fogColor,
+          density: 0.6
+        };
+        const pixels = render({depth: 1, uniforms, size});
+        const later = render({depth: 1, uniforms: {...uniforms, waveTime: 2}, size});
+        const nextFrame = render({depth: 1, uniforms: {...uniforms, waveTime: 2 + 1 / 60}, size});
+        expect(later).not.toEqual(pixels);
+        expect(maxPixelDifference(later, nextFrame)).toBeLessThanOrEqual(2);
+      }
     }
   );
 
@@ -690,32 +699,39 @@ describe('surface fog rendering', () => {
   )(
     'keeps water sampling stable between 1x and 2x resolution at zoom $zoom, bearing $bearing, pitch $pitch, ripples $rippleModifier',
     ({rippleModifier, ...camera}) => {
-      const uniforms = viewportUniforms(croppedViewport(camera), {rippleModifier});
-      uniforms.fogHeight = 0;
-      uniforms.fogThickness = 0;
-      const native = render({depth: 1, uniforms});
-      const retina = render({depth: 1, uniforms: {...uniforms, pixelRatio: 2}, size: SIZE * 2});
-      let totalError = 0;
-      let maxError = 0;
-      for (let y = 0; y < SIZE; y++) {
-        for (let x = 0; x < SIZE; x++) {
-          for (let channel = 0; channel < 3; channel++) {
-            let average = 0;
-            for (let dy = 0; dy < 2; dy++) {
-              for (let dx = 0; dx < 2; dx++) {
-                average += retina[((y * 2 + dy) * SIZE * 2 + x * 2 + dx) * 4 + channel] / 4;
+      const view = viewportUniforms(croppedViewport(camera), {rippleModifier});
+      for (const [x, y] of WAVE_FIELDS) {
+        const [originX, originY] = view.waveOrigin as number[];
+        const uniforms = {
+          ...view,
+          waveOrigin: [originX + x, originY + y],
+          fogHeight: 0,
+          fogThickness: 0
+        };
+        const native = render({depth: 1, uniforms});
+        const retina = render({depth: 1, uniforms: {...uniforms, pixelRatio: 2}, size: SIZE * 2});
+        let totalError = 0;
+        let maxError = 0;
+        for (let row = 0; row < SIZE; row++) {
+          for (let col = 0; col < SIZE; col++) {
+            for (let channel = 0; channel < 3; channel++) {
+              let average = 0;
+              for (let dy = 0; dy < 2; dy++) {
+                for (let dx = 0; dx < 2; dx++) {
+                  average += retina[((row * 2 + dy) * SIZE * 2 + col * 2 + dx) * 4 + channel] / 4;
+                }
               }
+              const error = Math.abs(native[(row * SIZE + col) * 4 + channel] - average);
+              totalError += error;
+              maxError = Math.max(maxError, error);
             }
-            const error = Math.abs(native[(y * SIZE + x) * 4 + channel] - average);
-            totalError += error;
-            maxError = Math.max(maxError, error);
           }
         }
+        // A higher-resolution render may resolve more detail, but averaging it
+        // back down should not produce a different sheen or isolated bright pixels.
+        expect(totalError / (SIZE * SIZE * 3)).toBeLessThan(2);
+        expect(maxError).toBeLessThan(8);
       }
-      // A higher-resolution render may resolve more detail, but averaging it
-      // back down should not produce a different sheen or isolated bright pixels.
-      expect(totalError / (SIZE * SIZE * 3)).toBeLessThan(2);
-      expect(maxError).toBeLessThan(8);
     }
   );
 

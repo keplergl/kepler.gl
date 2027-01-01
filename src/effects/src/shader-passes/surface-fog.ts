@@ -73,13 +73,13 @@ const float WAVE_SLOPE_VARIANCE = 0.68;
 // Northwest light, the usual convention for map relief. It also puts the sun's
 // reflection in view for a north-up tilted map.
 const vec3 SUN_DIRECTION = vec3(-0.4619, 0.5774, 0.6732);
-const float SUN_STRENGTH = 0.35;
+const float SUN_STRENGTH = 0.3;
 // Width of the sun's highlight on a smooth surface.
-const float SUN_MIN_VARIANCE = 0.003;
+const float SUN_MIN_VARIANCE = 0.005;
 // Slope variance, at full ripples, of wavelets finer than the smallest band. They
 // are never drawn, but without them the highlights of strong ripples are so narrow
 // that they jump between frames and differ between 1x and 2x renders.
-const float WAVELET_VARIANCE = 0.018;
+const float WAVELET_VARIANCE = 0.024;
 // Light bends at the surface: lateral shift of the bottom per meter of depth and
 // unit of wave slope, 1 - 1/1.33.
 const float REFRACTION = 0.25;
@@ -175,12 +175,12 @@ vec4 waveField(vec2 meters, float footprint) {
   // Longer waves travel faster; a small crosswind component lets the crests
   // evolve instead of sliding a single frozen texture across the surface.
   // Velocities are in map meters per playback second, independent of the camera.
-  addWave(p, 16.0, mat2(1.0, 0.25, -0.5, 0.5), 0.110, warpedFootprint, vec2(2.2, -1.1), waves);
-  addWave(p,  8.0, mat2(1.0, 0.00, 0.25, 0.5), 0.120, warpedFootprint, vec2(1.5,  0.3), waves);
-  addWave(p,  4.0, mat2(0.75, 0.5, -0.75, 0.5), 0.120, warpedFootprint, vec2(0.8, -0.8), waves);
-  addWave(p,  2.0, mat2(1.0, 0.25, -0.25, 0.5), 0.110, warpedFootprint, vec2(0.6, -0.1), waves);
-  addWave(p,  1.0, mat2(0.75, -0.5, 0.5, 0.75), 0.100, warpedFootprint, vec2(0.3,  0.2), waves);
-  addWave(p,  0.5, mat2(1.0, 0.25, -0.5, 0.75), 0.080, warpedFootprint, vec2(0.15, -0.08), waves);
+  addWave(p, 16.0, mat2(1.0, 0.25, -0.5, 0.5), 0.110, warpedFootprint, vec2(1.65, -0.8), waves);
+  addWave(p,  8.0, mat2(1.0, 0.00, 0.25, 0.5), 0.120, warpedFootprint, vec2(1.1,  0.2), waves);
+  addWave(p,  4.0, mat2(0.75, 0.5, -0.75, 0.5), 0.120, warpedFootprint, vec2(0.6, -0.6), waves);
+  addWave(p,  2.0, mat2(1.0, 0.25, -0.25, 0.5), 0.110, warpedFootprint, vec2(0.45, -0.08), waves);
+  addWave(p,  1.0, mat2(0.75, -0.5, 0.5, 0.75), 0.100, warpedFootprint, vec2(0.22, 0.15), waves);
+  addWave(p,  0.5, mat2(1.0, 0.25, -0.5, 0.75), 0.080, warpedFootprint, vec2(0.11, -0.06), waves);
   float strength = surfaceFog.rippleModifier;
   return waves * vec4(strength, strength, strength, strength * strength);
 }
@@ -329,9 +329,9 @@ void main() {
     vec4 waves = waveField(worldMeters, footprint);
     N = normalize(vec3(-waves.xy, 1.0));
     crest = waves.z;
-    vec3 normalDx = dFdx(N) * surfaceFog.pixelRatio;
-    vec3 normalDy = dFdy(N) * surfaceFog.pixelRatio;
-    slopeVariance = waves.w + 0.5 * (dot(normalDx, normalDx) + dot(normalDy, normalDy));
+    // Each band reports its own unresolved slopes. Do not estimate them from
+    // neighboring pixels: that differs between 1x and 2x renders.
+    slopeVariance = waves.w;
 
     if (transitionDepth > 0.0) {
       // Waves bend the view of the bottom. The shift shrinks to zero at the image
