@@ -30,7 +30,8 @@ It is synthetic data, not a travel-time map. The generator is in
 
 ## Input
 
-Select **Contour** in the layer selector, then choose a column mode:
+Select **Contour** in the layer selector, then choose its **Geometry**, either columns found in the
+dataset or one of these modes:
 
 - **Points**: assign numeric longitude and latitude columns, and optionally a numeric weight column.
 - **GeoJSON**: assign a geometry column and an optional numeric weight column. Each row produces

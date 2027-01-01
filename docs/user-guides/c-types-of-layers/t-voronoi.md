@@ -13,8 +13,8 @@ than precise geographic distance analysis. It is available in the flat map view.
 1. Load a table with numeric latitude and longitude columns, or a GeoJSON geometry column.
    Arrow-backed tables are supported.
 2. Add a layer or change a Point layer's type to **Voronoi Mosaic**.
-3. Choose **Point Columns** and select latitude/longitude, or choose **GeoJSON Centroids**
-   and select the geometry column. Each geometry produces one site: its point coordinate
+3. Under **Geometry**, choose a latitude/longitude pair or a geometry column found in the
+   dataset, or choose the columns yourself. Each geometry produces one site: its point coordinate
    or the average of its vertices, using the same centroid calculation as the Heatmap layer.
 4. Under **Fill Color**, choose an attribute and a color palette. Hover over a cell to see
    the original point's values.

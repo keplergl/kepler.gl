@@ -25,6 +25,7 @@ export default {
   placeholder: {
     search: 'Pesquisar',
     selectField: 'Selecione um campo',
+    selectGeometry: 'Selecione uma geometria',
     yAxis: 'Eixo Y',
     selectType: 'Selecione um Tipo',
     selectValue: 'Selecione um valor',
@@ -125,7 +126,8 @@ export default {
     tilesetBoundsUnavailable:
       'Os limites não estão disponíveis nos metadados deste conjunto de mosaicos.',
     required: 'Obrigatório*',
-    columnModesSeparator: 'Ou',
+    geometryFromDataset: 'Encontrado neste conjunto de dados',
+    geometryManual: 'Escolher as colunas',
     radius: 'Raio',
     color: 'Cor',
     fillColor: 'Cor de preenchimento',
@@ -1414,6 +1416,8 @@ export default {
     timestamp: 'tempo',
     icon: 'ícone',
     angle: 'ângulo (graus)',
+    geometry: 'geometria',
+    columnMode: 'valores',
     geojson: 'geojson',
     geoarrow: 'geoarrow',
     geoarrow0: 'geoarrow origem',

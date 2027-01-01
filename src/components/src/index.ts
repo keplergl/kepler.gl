@@ -416,6 +416,7 @@ export {
   LayerTitleSectionFactory
 } from './side-panel/layer-panel/layer-panel-header';
 export {default as LayerTypeDropdownListFactory} from './side-panel/layer-panel/layer-type-dropdown-list';
+export {default as GeometryPickerFactory} from './side-panel/layer-panel/geometry-picker';
 export {default as LayerTypeSelectorFactory} from './side-panel/layer-panel/layer-type-selector';
 export type {LayerTypeSelectorProps} from './side-panel/layer-panel/layer-type-selector';
 

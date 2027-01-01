@@ -1517,9 +1517,7 @@ test.each([
       columns: savedCount ? {count: savedCount} : undefined
     });
     const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
-    const panel = view.container
-      .querySelector('.layer-column-mode-panel input:checked')!
-      .closest<HTMLElement>('.layer-column-mode-panel')!;
+    const panel = view.container.querySelector<HTMLElement>('.layer-column-mode-panel')!;
     const openPicker = (container: HTMLElement, selection = 'Select a field') => {
       fireEvent.click(within(container).getByText(selection));
       return within(document.querySelector<HTMLElement>('.list-selector')!);
@@ -1629,11 +1627,13 @@ test.each([
   }
 );
 
-test('Icon help is a named button in each column mode', async () => {
+test.each([
+  ['points', 'How to: Point Columns'],
+  ['geojson', 'How to: GeoJSON']
+])('Icon help is a named button in the %s column mode', async (columnMode, name) => {
   const dataset = await makeTripDataset();
-  renderColumnConfigurator(new KeplerGlLayers.IconLayer({dataId: dataset.id}), dataset);
-  expect(screen.getByRole('button', {name: 'How to: Point Columns'})).toBeInTheDocument();
-  expect(screen.getByRole('button', {name: 'How to: GeoJSON'})).toBeInTheDocument();
+  renderColumnConfigurator(new KeplerGlLayers.IconLayer({dataId: dataset.id, columnMode}), dataset);
+  expect(screen.getByRole('button', {name})).toBeInTheDocument();
 });
 
 test('a custom layer can assign its own count column from the source panel', async () => {
@@ -1645,9 +1645,7 @@ test('a custom layer can assign its own count column from the source panel', asy
   const dataset = await makeTripDataset();
   const layer = new CustomFlowLayer({dataId: dataset.id});
   const {view, updateLayerConfig} = renderColumnConfigurator(layer, dataset);
-  const panel = view.container
-    .querySelector('.layer-column-mode-panel input:checked')!
-    .closest<HTMLElement>('.layer-column-mode-panel')!;
+  const panel = view.container.querySelector<HTMLElement>('.layer-column-mode-panel')!;
   const row = within(panel)
     .getByText('count')
     .closest<HTMLElement>('.layer-config__column__selector')!;

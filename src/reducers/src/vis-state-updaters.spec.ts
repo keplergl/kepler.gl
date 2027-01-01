@@ -344,6 +344,32 @@ describe('vis state updaters', () => {
       expect(drainTasksForTesting()).toHaveLength(0);
     });
 
+    test('keeps the column mode in use when an unused mode has columns too', () => {
+      const geometry = '"{""type"":""Point"",""coordinates"":[-122,37]}"';
+      let state = withDataset(createState(), 'places', `lat,lng,shape\n1,2,${geometry}`);
+      state = reduce(
+        state,
+        VisStateActions.addLayer({
+          id: 'places',
+          type: 'point',
+          config: {dataId: 'places', columns: {lat: 'lat', lng: 'lng'}, isVisible: true}
+        })
+      );
+      const layer = state.layers[2];
+      const shape = state.datasets.places.fields[2];
+      state = reduce(
+        state,
+        VisStateActions.layerConfigChange(layer, {
+          columnMode: 'geojson',
+          columns: layer.assignColumn('geojson', shape)
+        })
+      );
+      state = reduce(state, VisStateActions.layerTypeChange(state.layers[2], 'heatmap'));
+
+      expect(state.layers[2].config.columnMode).toBe('geojson');
+      expect(state.layers[2].config.columns.geojson.value).toBe('shape');
+    });
+
     test('uses the Contour palette only when the layer still has its default one', () => {
       const state = createState();
       const toContour = (from: VisState) =>
