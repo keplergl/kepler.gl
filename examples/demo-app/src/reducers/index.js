@@ -4,7 +4,6 @@
 import {combineReducers} from 'redux';
 import Task, {withTask} from '@kepler.gl/tasks';
 
-import {aiAssistantReducer} from '@openassistant/kepler-assistant';
 import {EXPORT_MAP_FORMATS} from '@kepler.gl/constants';
 import {processGeojson, processRowObject, processArrowTable} from '@kepler.gl/processors';
 import keplerGlReducer, {combinedUpdaters, uiStateUpdaters} from '@kepler.gl/reducers';
@@ -25,6 +24,7 @@ import {
   loadRemoteDatasetProcessedSuccessAction
 } from '../actions';
 
+import {aiAssistantReducer} from '../ai-assistant/state';
 import {CLOUD_PROVIDERS_CONFIGURATION} from '../constants/default-settings';
 import {generateHashId} from '../utils/strings';
 import {getRuntimeConfig} from '../utils/runtime-config';

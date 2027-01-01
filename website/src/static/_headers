@@ -1,0 +1,4 @@
+# Netlify also sends this header with the 404 for a missing chunk. Keep it to a week, so that a
+# chunk restored by a rollback is not hidden by a cached 404 for long.
+/chunks/*
+  Cache-Control: public, max-age=604800

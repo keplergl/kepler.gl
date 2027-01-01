@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {lazy, useCallback, useEffect, useRef, useState} from 'react';
 import styled, {ThemeProvider, StyleSheetManager} from 'styled-components';
 import {useDispatch, useStore} from 'react-redux';
 import cloneDeep from 'es-toolkit/compat/cloneDeep';
@@ -10,18 +10,17 @@ import {useSelector} from 'react-redux';
 import isPropValid from '@emotion/is-prop-valid';
 import {useParams, useSearchParams, useLocation} from 'react-router-dom';
 import {WebMercatorViewport} from '@deck.gl/core';
-import {setMapBoundary} from '@openassistant/kepler-assistant';
-import {AiAssistantPanel} from '@openassistant/kepler-assistant';
+import {setMapBoundary} from './ai-assistant/state';
 import {KeplerWebMcp} from './kepler-webmcp';
 import {KeplerMcpBridge} from './kepler-mcp-bridge';
 import {disposeVideoExportService} from './kepler-video-export';
 import {panelBorderColor, theme} from '@kepler.gl/styles';
 import {ParsedConfig} from '@kepler.gl/types';
 import {getApplicationConfig} from '@kepler.gl/utils';
-import {SqlPanel} from '@kepler.gl/duckdb/components';
 import Banner from './components/banner';
 import Announcement, {FormLink} from './components/announcement';
 import AssistantApiKeyHelp from './components/assistant-api-key-help';
+import LazyBoundary from './components/lazy-boundary';
 import {replaceLoadDataModal} from './factories/load-data-modal';
 import {replaceMapControl} from './factories/map-control';
 import {replacePanelHeader} from './factories/panel-header';
@@ -46,6 +45,16 @@ import {
 import {CLOUD_PROVIDERS} from './cloud-providers';
 import {relayHuggingFaceLogin} from './cloud-providers/hugging-face/hugging-face-login';
 import {Panel, PanelGroup, PanelResizeHandle} from 'react-resizable-panels';
+
+// Both panels are large and closed by default, so load them when they are opened.
+const SqlPanel = lazy(() =>
+  import('@kepler.gl/duckdb/components').then(module => ({default: module.SqlPanel}))
+);
+const AiAssistantPanel = lazy(() =>
+  import('@openassistant/kepler-assistant').then(module => ({default: module.AiAssistantPanel}))
+);
+const PANEL_LOAD_ERROR =
+  'This panel could not be loaded. Export or save your map, then reload the page.';
 
 const KeplerGl = require('@kepler.gl/components').injectComponents([
   replaceLoadDataModal(),
@@ -970,7 +979,9 @@ const App = props => {
                     <>
                       <StyledResizeHandle />
                       <Panel defaultSize={40} minSize={20}>
-                        <SqlPanel initialSql={query.sql || ''} />
+                        <LazyBoundary message={PANEL_LOAD_ERROR}>
+                          <SqlPanel initialSql={query.sql || ''} />
+                        </LazyBoundary>
                       </Panel>
                     </>
                   )}
@@ -983,16 +994,18 @@ const App = props => {
                     <div style={{display: 'flex', flexDirection: 'column', height: '100%'}}>
                       <AssistantApiKeyHelp />
                       <div style={{flex: 1, minHeight: 0}}>
-                        <AiAssistantPanel
-                          reduxStore={reduxStore}
-                          stateAccessors={{
-                            getVisState: () =>
-                              (reduxStore?.getState() as any)?.demo?.keplerGl?.map?.visState,
-                            getMapBoundary: () =>
-                              (reduxStore?.getState() as any)?.demo?.aiAssistant?.keplerGl
-                                ?.mapBoundary
-                          }}
-                        />
+                        <LazyBoundary message={PANEL_LOAD_ERROR}>
+                          <AiAssistantPanel
+                            reduxStore={reduxStore}
+                            stateAccessors={{
+                              getVisState: () =>
+                                (reduxStore?.getState() as any)?.demo?.keplerGl?.map?.visState,
+                              getMapBoundary: () =>
+                                (reduxStore?.getState() as any)?.demo?.aiAssistant?.keplerGl
+                                  ?.mapBoundary
+                            }}
+                          />
+                        </LazyBoundary>
                       </div>
                     </div>
                   </Panel>

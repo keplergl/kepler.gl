@@ -17,6 +17,12 @@ listed in `esbuild.config.mjs`. It is a local preview, not a deployment.
 
 ## Building
 
+The bundle is split into ES modules. `dist/bundle.js` keeps its name, and everything behind an
+`import()` goes to `dist/chunks` with a content hash, which `src/static/_headers` caches
+for a week. The home page does not load kepler.gl: `src/routes.js` imports the demo on demand,
+and `demo-preload.mjs` adds preload hints for the demo routes. Avoid static imports of
+`@kepler.gl/*` or demo code from the home page, and wrap lazy components in `LazyBoundary`.
+
 `yarn build` prepares the website and then builds and copies the separate
 SQLRooms demo into `dist/demo-next`. Root `yarn deploy` uses this command.
 `yarn esbuild` prepares only the main website; `yarn build-script` bundles it

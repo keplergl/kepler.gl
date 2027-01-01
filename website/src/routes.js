@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {useEffect} from 'react';
+import React, {lazy, useEffect} from 'react';
 import {BrowserRouter, Routes, Route, useLocation, useNavigate} from 'react-router-dom';
 import Home from './components/home';
 import App from './components/app';
-import Demo from '../../examples/demo-app/src/app';
 import Policy from './components/policy';
+import LazyBoundary from '../../examples/demo-app/src/components/lazy-boundary';
+
+const LazyDemo = lazy(() => import('./components/demo'));
+
+const Demo = () => (
+  <LazyBoundary message="The demo could not be loaded. Check your connection and reload the page.">
+    <LazyDemo />
+  </LazyBoundary>
+);
 
 /**
  * Handles legacy hash URLs (e.g. /#/demo/earthquakes) by redirecting

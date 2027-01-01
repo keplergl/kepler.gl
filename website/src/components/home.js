@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright contributors to the kepler.gl project
 
-import React, {PureComponent} from 'react';
+import React, {lazy, PureComponent, Suspense} from 'react';
 import {ThemeProvider} from 'styled-components';
 import Window from 'global/window';
 
@@ -19,8 +19,10 @@ import Desktop from './desktop';
 import Footer from './footer';
 import Section from './common/section';
 import Header from './header';
-import Banner from '../../../examples/demo-app/src/components/banner';
 import Announcement from '../../../examples/demo-app/src/components/announcement';
+
+// The banner imports kepler.gl components, so load it only when it is shown.
+const Banner = lazy(() => import('../../../examples/demo-app/src/components/banner'));
 
 const BannerKey = 'kgHideBanner-iiba';
 const BannerHeight = 30;
@@ -66,14 +68,18 @@ export default class Home extends PureComponent {
     return (
       <ThemeProvider theme={theme}>
         <div>
-          <Banner
-            show={this.state.showBanner}
-            height={BannerHeight}
-            bgColor={BACKGROUND_COLOR}
-            onClose={this._hideBanner}
-          >
-            <Announcement onDisable={this._disableBanner} />
-          </Banner>
+          {this.state.showBanner ? (
+            <Suspense fallback={null}>
+              <Banner
+                show={this.state.showBanner}
+                height={BannerHeight}
+                bgColor={BACKGROUND_COLOR}
+                onClose={this._hideBanner}
+              >
+                <Announcement onDisable={this._disableBanner} />
+              </Banner>
+            </Suspense>
+          ) : null}
           <Header />
           <Hero />
           {SECTIONS.map(({id, title, description, icon, isDark, background}, i) => {

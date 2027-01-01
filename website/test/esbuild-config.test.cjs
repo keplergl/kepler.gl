@@ -27,8 +27,37 @@ const productionEnv = {
   FoursquareUserMapsURL: 'test-maps'
 };
 
-async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {}} = {}) {
-  const calls = {spawn: [], build: [], serve: [], watch: 0};
+// The build output that esbuild reports when the demo route is split from the entry point.
+const splitMetafile = {
+  outputs: {
+    'dist/bundle.js': {
+      entryPoint: 'src/main.js',
+      imports: [
+        {path: 'dist/chunks/shared.js', kind: 'import-statement'},
+        {path: 'dist/chunks/demo.js', kind: 'dynamic-import'}
+      ]
+    },
+    'dist/chunks/shared.js': {imports: []},
+    'dist/chunks/demo.js': {
+      entryPoint: 'src/components/demo.js',
+      imports: [
+        {path: 'dist/chunks/shared.js', kind: 'import-statement'},
+        {path: 'dist/chunks/map.js', kind: 'import-statement'},
+        {path: 'dist/chunks/panel.js', kind: 'dynamic-import'}
+      ]
+    },
+    'dist/chunks/map.js': {imports: []},
+    'dist/chunks/panel.js': {imports: []}
+  }
+};
+
+async function runConfig(
+  args,
+  env = {},
+  {runCommand = () => {}, build = () => {}, files = {}} = {}
+) {
+  const calls = {spawn: [], build: [], serve: [], written: {}, watch: 0};
+  const {addDemoPreload} = await import('../demo-preload.mjs');
   const context = vm.createContext({console: {log() {}, info() {}, error() {}}});
   const dependencies = {
     esbuild: {
@@ -36,6 +65,7 @@ async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {
         build: async config => {
           await build(config);
           calls.build.push(config);
+          return {metafile: splitMetafile};
         },
         context: async config => {
           calls.build.push(config);
@@ -59,7 +89,13 @@ async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {
       }
     },
     'node:path': {dirname: path.dirname, join: path.join},
-    'node:fs': {existsSync: () => true},
+    'node:fs': {
+      existsSync: () => true,
+      readFileSync: file => files[file] ?? readStatic(path.basename(file)),
+      writeFileSync: (file, content) => {
+        calls.written[file] = files[file] = content;
+      }
+    },
     'node:module': {createRequire: () => require},
     'node:child_process': {
       execFileSync: runCommand,
@@ -69,6 +105,7 @@ async function runConfig(args, env = {}, {runCommand = () => {}, build = () => {
         return {status: 0};
       }
     },
+    './demo-preload.mjs': {addDemoPreload},
     '../package.json': {default: rootManifest}
   };
   const source = fs.readFileSync(path.join(__dirname, '../esbuild.config.mjs'), 'utf8');
@@ -141,7 +178,9 @@ test('development watches the shared bundle and Tailwind, with SPA fallback and 
   assert.equal(config.loader['.md'], 'text');
   assert.ok(config.alias['@kepler.gl/mcp/skill/kepler/SKILL.md']);
   assert.ok(config.plugins.some(plugin => plugin.name === 'dedupe-sqlrooms'));
-  assert.match(config.banner.js, /EventSource\('\/esbuild'\)/);
+  // A banner would open one connection for each chunk.
+  assert.equal(config.banner, undefined);
+  assert.ok(config.inject.includes('live-reload.js'));
   assert.equal(calls.watch, 1);
   assert.equal(calls.serve[0].port, 3003);
   assert.equal(calls.serve[0].fallback, 'dist/index.html');
@@ -168,6 +207,7 @@ test('production builds retain validation, aliases, Tailwind and one-shot bundli
   assert.equal(config.minify, true);
   assert.equal(config.sourcemap, false);
   assert.ok(config.alias['@kepler.gl/components']);
+  assert.ok(!config.inject.includes('live-reload.js'));
   assert.equal(calls.watch, 0);
   assert.equal(calls.serve.length, 0);
   assert.ok(calls.spawn[0][1].includes('--minify'));
@@ -187,6 +227,54 @@ test('only the production deployment uses the kepler.gl Hugging Face app by defa
     await getClientId(['--build'], {CONTEXT: 'production', HuggingFaceClientId: 'custom'}),
     'custom'
   );
+});
+
+test('the page loads bundle.js as a module and caches only the hashed chunks', async () => {
+  const {build} = await runConfig(['--build'], productionEnv);
+  assert.equal(build[0].format, 'esm');
+  assert.equal(build[0].splitting, true);
+  assert.equal(build[0].chunkNames, 'chunks/[name]-[hash]');
+  assert.equal(build[0].publicPath, '/');
+
+  const {document} = new JSDOM(readStatic('index.html')).window;
+  assert.equal(document.querySelector('script[src="/bundle.js"]').type, 'module');
+  assert.match(
+    readStatic('_headers'),
+    /^\/chunks\/\*\n {2}Cache-Control: public, max-age=604800$/m
+  );
+  assert.doesNotMatch(readStatic('_headers'), /bundle\.js/);
+  // A chunk removed by a newer deployment must fail instead of returning the page.
+  const redirects = readStatic('_redirects').split('\n');
+  assert.ok(redirects.indexOf('/chunks/* /index.html 404') < redirects.indexOf('/* / 200'));
+  assert.ok(redirects.includes('/chunks/* /index.html 404'));
+});
+
+test('only the demo routes preload the demo chunks', async () => {
+  const {written} = await runConfig(['--build'], productionEnv);
+  const getPreloads = path => {
+    const {window} = new JSDOM(written['dist/index.html'], {
+      url: `https://kepler.gl${path}`,
+      runScripts: 'dangerously'
+    });
+    const links = [...window.document.querySelectorAll('link[rel="modulepreload"]')];
+    return links.map(link => link.getAttribute('href'));
+  };
+  const demoChunks = ['/chunks/demo.js', '/chunks/shared.js', '/chunks/map.js'];
+
+  assert.deepEqual(getPreloads('/demo'), demoChunks);
+  assert.deepEqual(getPreloads('/demo/earthquakes'), demoChunks);
+  assert.deepEqual(getPreloads('/auth'), demoChunks);
+  assert.deepEqual(getPreloads('/'), []);
+  assert.deepEqual(getPreloads('/policy'), []);
+});
+
+test('repeated builds keep only the current preload hints', async () => {
+  const files = {};
+  await runConfig(['--build'], productionEnv, {files});
+  const firstBuild = files['dist/index.html'];
+  await runConfig(['--build'], productionEnv, {files});
+  assert.equal(files['dist/index.html'], firstBuild);
+  assert.equal(firstBuild.match(/modulepreload/g).length, 1);
 });
 
 test('the homepage is readable without JavaScript', () => {
@@ -214,8 +302,7 @@ test('the app hides the static homepage while loading and replaces it on mount',
   assert.equal(window.getComputedStyle(staticHome).display, 'none');
 
   const stubs = {
-    './routes': "import React from 'react'; export default () => <p id='app'>App</p>;",
-    './reducers': 'export default {getState: () => ({}), subscribe: () => () => {}, dispatch() {}};'
+    './routes': "import React from 'react'; export default () => <p id='app'>App</p>;"
   };
   const {outputFiles} = await esbuild.build({
     entryPoints: [path.join(websiteDir, 'src/main.js')],
@@ -227,7 +314,7 @@ test('the app hides the static homepage while loading and replaces it on mount',
       {
         name: 'stub-app',
         setup(build) {
-          build.onResolve({filter: /^\.\/(routes|reducers)$/}, args => ({
+          build.onResolve({filter: /^\.\/routes$/}, args => ({
             path: args.path,
             namespace: 'stub'
           }));
