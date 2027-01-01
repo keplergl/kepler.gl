@@ -104,7 +104,7 @@ To use S2 layer, you need to assign a column containing S2 tokens.
 
 To use A5 layer, you need to assign a column containing [A5](https://a5geo.org) cell identifiers. Kepler.gl auto-detects columns named `a5`, `a5_token`, or `a5_id`.
 
-The A5 layer is optional and disabled by default. Enable it with `enableA5Layer: true` in the application configuration.
+The A5 layer is optional and enabled by default. Disable it with `enableA5Layer: false` in the application configuration.
 
 ## GeoHash Layer
 
@@ -173,8 +173,8 @@ For setup, timeline controls, and save/load behavior, see [Zarr Layer](./s-zarr-
 ![WMS layer](https://4sq-studio-public.s3.us-west-2.amazonaws.com/statics/keplergl/documentation/layer-types/wms.png 'WMS Layer')
 
 - Web Map Service (WMS) layers render raster tiles from OGC WMS servers.
-- This feature is experimental and disabled by default. To try it, enable `enableWMSLayer: true` in the application configuration.
-- When enabled, add a WMS service via the Tilesets modal by providing the service URL and selecting a named layer. Feature info on click is supported for queryable layers.
+- This feature is experimental and enabled by default. Disable it with `enableWMSLayer: false` in the application configuration.
+- Add a WMS service via the Tilesets modal by providing the service URL and selecting a named layer. Feature info on click is supported for queryable layers.
 
 Examples of supported WMS Tiles:
 
