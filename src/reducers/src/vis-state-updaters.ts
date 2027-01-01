@@ -2371,7 +2371,7 @@ function _updateFilterProp(state, filter, prop, value, valueIndex, datasetIds?) 
  * @param state
  * @param {Object} action
  * @param {number} action.idx index of filter to be updated
- * @param {Object} action.newProp key value mapping of new prop `{yAxis: 'histogram'}`
+ * @param {Object} action.newProp changed properties, e.g. `{yAxis: null}` for a histogram, or a field as `yAxis` for a line chart
  * @param {number} action.valueIndex (optional) index of the dataset, when the filter has several
  * @public
  */
@@ -2951,7 +2951,7 @@ export function removeLayerFromMapUpdater(
  * @memberof visStateUpdaters
  * @param state
  * @param {Object} action
- * @param {Array<string>} action.order an array of layer ids and layer groups, the first one is at the bottom
+ * @param {Array<string|Object>} action.order an array of layer ids and layer groups, the first one is on top
  * @public
  */
 export const reorderLayerUpdater = (
@@ -4584,7 +4584,6 @@ export function refreshDatasetUpdater(
 /**
  * Record download progress for an in-flight remote dataset refresh.
  * @memberof visStateUpdaters
- * @public
  */
 export function refreshDatasetProgressUpdater(
   state: VisState,
@@ -4732,7 +4731,6 @@ function rebindLayersAndFiltersAfterSchemaChange(
 /**
  * Apply a finished remote refresh: keep layers, re-run filters and layer data.
  * @memberof visStateUpdaters
- * @public
  */
 export function refreshDatasetSuccessUpdater(
   state: VisState,
@@ -5154,7 +5152,6 @@ export function removeFromDatasetUpdater(
 /**
  * Record a failed remote dataset refresh without dropping existing rows.
  * @memberof visStateUpdaters
- * @public
  */
 export function refreshDatasetErrorUpdater(
   state: VisState,
@@ -6512,7 +6509,6 @@ function appendDeferredFileLoad(
 /**
  * Sucessfully loaded one file, move on to the next one
  * @memberof visStateUpdaters
- * @public
  */
 export function loadFileStepSuccessUpdater(
   state: VisState,
@@ -6738,7 +6734,6 @@ export function makeLoadFileTask(
 /**
  *
  * @memberof visStateUpdaters
- * @public
  */
 export function processFileContentUpdater(
   state: VisState,
@@ -6781,7 +6776,6 @@ export function parseProgress(prevProgress = {}, progress) {
 /**
  * gets called with payload = AsyncGenerator<???>
  * @memberof visStateUpdaters
- * @public
  */
 export const nextFileBatchUpdater = (
   state: VisState,
@@ -6905,7 +6899,6 @@ export const changeStagedColumnTypesUpdater = (
 
 /**
  * @memberof visStateUpdaters
- * @public
  */
 export const changeStagedColumnTypesSuccessUpdater = (
   state: VisState,
@@ -6914,7 +6907,6 @@ export const changeStagedColumnTypesSuccessUpdater = (
 
 /**
  * @memberof visStateUpdaters
- * @public
  */
 export const changeStagedColumnTypesErrorUpdater = (
   state: VisState,
@@ -7847,7 +7839,6 @@ export function loadColumnStatsUpdater(
 /**
  * Persist loaded column statistics on the field.
  * @memberof visStateUpdaters
- * @public
  */
 export function loadColumnStatsSuccessUpdater(
   state: VisState,
@@ -7879,7 +7870,6 @@ export function loadColumnStatsSuccessUpdater(
 /**
  * Clear loading flag when column statistics fail.
  * @memberof visStateUpdaters
- * @public
  */
 export function loadColumnStatsErrorUpdater(
   state: VisState,
@@ -8520,7 +8510,6 @@ export const setLoadingIndicatorUpdater = (
 /**
  * Record download progress for an in-flight remote dataset hydrate.
  * @memberof visStateUpdaters
- * @public
  */
 export function setLoadingProgressUpdater(
   state: VisState,

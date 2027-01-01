@@ -553,15 +553,15 @@ export type ReorderLayerUpdaterAction = {
   order: LayerOrder;
 };
 /**
- * Reorder layer, order is an array of layer ids and layer groups, the first one will be at the bottom
+ * Reorder layer, order is an array of layer ids and layer groups, the first one will be on top
  * @memberof visStateActions
  * @param order an array of layer ids and layer groups
  * @returns action
  * @public
  * @example
  *
- * // bring `layers[1]` below `layers[0]`, the sequence layers will be rendered is `1`, `0`, `2`, `3`.
- * // `1` will be at the bottom, `3` will be at the top.
+ * // bring `layers[1]` above `layers[0]`
+ * // `1` will be on top, `3` will be at the bottom.
  * this.props.dispatch(reorderLayer([layers[1].id, layers[0].id, layers[2].id, layers[3].id]));
  */
 export function reorderLayer(
@@ -1481,6 +1481,7 @@ export type LoadColumnStatsUpdaterAction = {
 
 /**
  * Lazily compute column statistics for the data table header.
+ * @memberof visStateActions
  * @param dataId
  * @param fieldName one or more field names
  * @returns action
@@ -1508,7 +1509,6 @@ export type LoadColumnStatsSuccessUpdaterAction = {
 /**
  * Column statistics finished loading
  * @returns action
- * @public
  */
 export function loadColumnStatsSuccess(
   dataId: string,
@@ -1540,7 +1540,6 @@ export type LoadColumnStatsErrorUpdaterAction = {
 /**
  * Column statistics failed to load
  * @returns action
- * @public
  */
 export function loadColumnStatsError(
   dataId: string,
@@ -2072,7 +2071,7 @@ export type SetFilterPlotUpdaterAction = {
  * Set the property of a filter plot
  * @memberof visStateActions
  * @param idx
- * @param newProp key value mapping of new prop `{yAxis: 'histogram'}`
+ * @param newProp changed properties, e.g. `{yAxis: null}` for a histogram, or a field as `yAxis` for a line chart
  * @param valueIndex dataId index
  * @returns action
  * @public
@@ -2627,9 +2626,11 @@ export type ExtractDataFromFeatureUpdaterAction = {
 /**
  * Copy in-memory rows that fall inside the currently selected Draw on Map polygon
  * into a new local dataset. Vector tile layers extract a snapshot of features
- * already loaded in the current view. Raster tile layers download a PNG clip and
- * a GeoJSON file with the export rectangle and zonal stats. No-ops for WMS/3D/bitmap tiles, unsupported layer types,
- * and non-polygon drawings.
+ * already loaded in the current view. 3D tile layers extract the loaded point cloud
+ * points, except for Google Photorealistic 3D Tiles. Raster tile layers download a PNG
+ * clip and a GeoJSON file with the export rectangle and zonal stats, and WMS layers
+ * download a PNG clip and a GeoJSON file. No-ops for unsupported layer types and
+ * non-polygon drawings.
  * @memberof visStateActions
  * @param layerId Layer whose dataset should be extracted
  * @return action

@@ -46,7 +46,7 @@ const composedReducer = (state, action) => {
          foo: {
             ...state.keplerGl.foo,
             mapStyle: mapStyleUpdaters.mapConfigChangeUpdater(
-              mapStyle,
+              state.keplerGl.foo.mapStyle,
               {payload: {visibleLayerGroups: {label: false, road: true, background: true}}}
             )
          }

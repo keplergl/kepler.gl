@@ -14,119 +14,108 @@
     -   [applyCPUFilterUpdater][19]
     -   [applyFilterConfigUpdater][21]
     -   [applyLayerConfigUpdater][23]
-    -   [changeStagedColumnTypesErrorUpdater][25]
-    -   [changeStagedColumnTypesSuccessUpdater][27]
-    -   [changeStagedColumnTypesUpdater][29]
-    -   [changeTableColumnTypeUpdater][31]
-    -   [clearStagedLoadedFilesUpdater][33]
-    -   [convertEditorFeaturesToLayerUpdater][35]
-    -   [copyTableColumnUpdater][37]
-    -   [createOrUpdateFilterUpdater][39]
-    -   [deleteFeatureUpdater][41]
-    -   [deleteTableColumnUpdater][43]
-    -   [duplicateAnnotationUpdater][45]
-    -   [duplicateLayerUpdater][47]
-    -   [extractDataFromFeatureUpdater][49]
-    -   [INITIAL_VIS_STATE][51]
-    -   [interactionConfigChangeUpdater][53]
-    -   [layerAnimationChangeUpdater][55]
-    -   [layerClickUpdater][57]
-    -   [layerColorUIChangeUpdater][59]
-    -   [layerConfigChangeUpdater][61]
-    -   [layerDataIdChangeUpdater][63]
-    -   [layerHoverUpdater][65]
-    -   [layerTextLabelChangeUpdater][67]
-    -   [layerToggleVisibilityUpdater][69]
-    -   [layerTypeChangeUpdater][71]
-    -   [layerVisConfigChangeUpdater][73]
-    -   [layerVisualChannelChangeUpdater][75]
-    -   [loadColumnStatsErrorUpdater][77]
-    -   [loadColumnStatsSuccessUpdater][79]
-    -   [loadColumnStatsUpdater][81]
-    -   [loadFilesErrUpdater][83]
-    -   [loadFileStepSuccessUpdater][85]
-    -   [loadFilesUpdater][87]
-    -   [loadNextFileUpdater][89]
-    -   [mapClickUpdater][91]
-    -   [mouseMoveUpdater][93]
-    -   [nextFileBatchUpdater][95]
-    -   [pinTableColumnUpdater][97]
-    -   [processFileContentUpdater][99]
-    -   [receiveMapConfigUpdater][101]
-    -   [refreshDatasetErrorUpdater][103]
-    -   [refreshDatasetProgressUpdater][105]
-    -   [refreshDatasetSuccessUpdater][107]
-    -   [refreshDatasetUpdater][109]
-    -   [removeAnnotationUpdater][111]
-    -   [removeChartUpdater][113]
-    -   [removeDatasetUpdater][115]
-    -   [removeEffectUpdater][117]
-    -   [removeFilterUpdater][119]
-    -   [removeFromDatasetUpdater][121]
-    -   [removeLayerFromLayerGroupUpdater][123]
-    -   [removeLayerFromMapUpdater][125]
-    -   [removeLayerGroupUpdater][127]
-    -   [removeLayerUpdater][129]
-    -   [renameDatasetUpdater][131]
-    -   [renameTableColumnUpdater][133]
-    -   [reorderEffectUpdater][135]
-    -   [reorderLayerUpdater][137]
-    -   [resetMapConfigUpdater][139]
-    -   [setAdditionalAttributionsUpdater][141]
-    -   [setAnimationConfigUpdater][143]
-    -   [setCameraBookmarksUpdater][145]
-    -   [setCameraTourUpdater][147]
-    -   [setColumnDisplayFormatUpdater][149]
-    -   [setEditorFeaturePropertiesUpdater][151]
-    -   [setEditorModeUpdater][153]
-    -   [setFeaturesUpdater][155]
-    -   [setFilterAnimationTimeConfigUpdater][157]
-    -   [setFilterAnimationTimeUpdater][159]
-    -   [setFilterAnimationWindowUpdater][161]
-    -   [setFilterPlotUpdater][163]
-    -   [setFilterUpdater][165]
-    -   [setFilterViewUpdater][167]
-    -   [setLayerAnimationTimeConfigUpdater][169]
-    -   [setLayerAnimationTimeUpdater][171]
-    -   [setLoadingIndicatorUpdater][173]
-    -   [setLoadingProgressUpdater][175]
-    -   [setMapInfoUpdater][177]
-    -   [setPolygonFilterAllLayersUpdater][179]
-    -   [setPolygonFilterLayerUpdater][181]
-    -   [setSelectedAnnotationUpdater][183]
-    -   [setSelectedFeatureUpdater][185]
-    -   [setTimeFilterTimelineModeUpdater][187]
-    -   [showAllTableColumnsUpdater][189]
-    -   [showDatasetTableUpdater][191]
-    -   [sortTableColumnUpdater][193]
-    -   [swapLayerOrderEntriesUpdater][195]
-    -   [syncTimeFilterWithLayerTimelineUpdater][197]
-    -   [toggleEditorVisibilityUpdater][199]
-    -   [toggleFilterAnimationUpdater][201]
-    -   [toggleFilterFeatureUpdater][203]
-    -   [toggleLayerAnimationControlUpdater][205]
-    -   [toggleLayerAnimationUpdater][207]
-    -   [toggleLayerForMapUpdater][209]
-    -   [toggleSplitMapUpdater][211]
-    -   [toggleTableColumnHiddenUpdater][213]
-    -   [updateAnnotationUpdater][215]
-    -   [updateChartUpdater][217]
-    -   [updateDatasetPropsUpdater][219]
-    -   [updateDatasetRowsUpdater][221]
-    -   [updateDatasetUpdater][223]
-    -   [updateEffectUpdater][225]
-    -   [updateFilterAnimationSpeedUpdater][227]
-    -   [updateLayerAnimationSpeedUpdater][229]
-    -   [updateLayerBlendingUpdater][231]
-    -   [updateLayerGroupUpdater][233]
-    -   [updateOverlayBlendingUpdater][235]
-    -   [updateTableColorUpdater][237]
-    -   [updateVisDataUpdater][239]
+    -   [changeStagedColumnTypesUpdater][25]
+    -   [changeTableColumnTypeUpdater][27]
+    -   [clearStagedLoadedFilesUpdater][29]
+    -   [convertEditorFeaturesToLayerUpdater][31]
+    -   [copyTableColumnUpdater][33]
+    -   [createOrUpdateFilterUpdater][35]
+    -   [deleteFeatureUpdater][37]
+    -   [deleteTableColumnUpdater][39]
+    -   [duplicateAnnotationUpdater][41]
+    -   [duplicateLayerUpdater][43]
+    -   [extractDataFromFeatureUpdater][45]
+    -   [INITIAL_VIS_STATE][47]
+    -   [interactionConfigChangeUpdater][49]
+    -   [layerAnimationChangeUpdater][51]
+    -   [layerClickUpdater][53]
+    -   [layerColorUIChangeUpdater][55]
+    -   [layerConfigChangeUpdater][57]
+    -   [layerDataIdChangeUpdater][59]
+    -   [layerHoverUpdater][61]
+    -   [layerTextLabelChangeUpdater][63]
+    -   [layerToggleVisibilityUpdater][65]
+    -   [layerTypeChangeUpdater][67]
+    -   [layerVisConfigChangeUpdater][69]
+    -   [layerVisualChannelChangeUpdater][71]
+    -   [loadColumnStatsUpdater][73]
+    -   [loadFilesErrUpdater][75]
+    -   [loadFilesUpdater][77]
+    -   [loadNextFileUpdater][79]
+    -   [mapClickUpdater][81]
+    -   [mouseMoveUpdater][83]
+    -   [pinTableColumnUpdater][85]
+    -   [receiveMapConfigUpdater][87]
+    -   [refreshDatasetUpdater][89]
+    -   [removeAnnotationUpdater][91]
+    -   [removeChartUpdater][93]
+    -   [removeDatasetUpdater][95]
+    -   [removeEffectUpdater][97]
+    -   [removeFilterUpdater][99]
+    -   [removeFromDatasetUpdater][101]
+    -   [removeLayerFromLayerGroupUpdater][103]
+    -   [removeLayerFromMapUpdater][105]
+    -   [removeLayerGroupUpdater][107]
+    -   [removeLayerUpdater][109]
+    -   [renameDatasetUpdater][111]
+    -   [renameTableColumnUpdater][113]
+    -   [reorderEffectUpdater][115]
+    -   [reorderLayerUpdater][117]
+    -   [resetMapConfigUpdater][119]
+    -   [setAdditionalAttributionsUpdater][121]
+    -   [setAnimationConfigUpdater][123]
+    -   [setCameraBookmarksUpdater][125]
+    -   [setCameraTourUpdater][127]
+    -   [setColumnDisplayFormatUpdater][129]
+    -   [setEditorFeaturePropertiesUpdater][131]
+    -   [setEditorModeUpdater][133]
+    -   [setFeaturesUpdater][135]
+    -   [setFilterAnimationTimeConfigUpdater][137]
+    -   [setFilterAnimationTimeUpdater][139]
+    -   [setFilterAnimationWindowUpdater][141]
+    -   [setFilterPlotUpdater][143]
+    -   [setFilterUpdater][145]
+    -   [setFilterViewUpdater][147]
+    -   [setLayerAnimationTimeConfigUpdater][149]
+    -   [setLayerAnimationTimeUpdater][151]
+    -   [setLoadingIndicatorUpdater][153]
+    -   [setMapInfoUpdater][155]
+    -   [setPolygonFilterAllLayersUpdater][157]
+    -   [setPolygonFilterLayerUpdater][159]
+    -   [setSelectedAnnotationUpdater][161]
+    -   [setSelectedFeatureUpdater][163]
+    -   [setTimeFilterTimelineModeUpdater][165]
+    -   [showAllTableColumnsUpdater][167]
+    -   [showDatasetTableUpdater][169]
+    -   [sortTableColumnUpdater][171]
+    -   [swapLayerOrderEntriesUpdater][173]
+    -   [syncTimeFilterWithLayerTimelineUpdater][175]
+    -   [toggleEditorVisibilityUpdater][177]
+    -   [toggleFilterAnimationUpdater][179]
+    -   [toggleFilterFeatureUpdater][181]
+    -   [toggleLayerAnimationControlUpdater][183]
+    -   [toggleLayerAnimationUpdater][185]
+    -   [toggleLayerForMapUpdater][187]
+    -   [toggleSplitMapUpdater][189]
+    -   [toggleTableColumnHiddenUpdater][191]
+    -   [updateAnnotationUpdater][193]
+    -   [updateChartUpdater][195]
+    -   [updateDatasetPropsUpdater][197]
+    -   [updateDatasetRowsUpdater][199]
+    -   [updateDatasetUpdater][201]
+    -   [updateEffectUpdater][203]
+    -   [updateFilterAnimationSpeedUpdater][205]
+    -   [updateLayerAnimationSpeedUpdater][207]
+    -   [updateLayerBlendingUpdater][209]
+    -   [updateLayerGroupUpdater][211]
+    -   [updateOverlayBlendingUpdater][213]
+    -   [updateTableColorUpdater][215]
+    -   [updateVisDataUpdater][217]
 
 ## visStateUpdaters
 
 Updaters for `visState` reducer. Can be used in your root reducer to directly modify kepler.gl's state.
-Read more about [Using updaters][241]
+Read more about [Using updaters][219]
 
 **Examples**
 
@@ -165,7 +154,7 @@ export default composedReducer;
 
 Add a new annotation
 
--   **Action**: [`addAnnotation`][242]
+-   **Action**: [`addAnnotation`][220]
 
 **Parameters**
 
@@ -178,7 +167,7 @@ Returns **VisState**
 
 Add a chart
 
--   **Action**: [`addChart`][243]
+-   **Action**: [`addChart`][221]
 
 **Parameters**
 
@@ -192,7 +181,7 @@ Returns **VisState**
 
 Add a new effect
 
--   **Action**: [`addEffect`][244]
+-   **Action**: [`addEffect`][222]
 
 **Parameters**
 
@@ -205,14 +194,14 @@ Returns **VisState**
 
 Add a new filter
 
--   **Action**: [`addFilter`][245]
+-   **Action**: [`addFilter`][223]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.dataId` **([string][247] \| [Array][248]&lt;[string][247]>)** dataset `id` this new filter is associated with
-    -   `action.id` **[string][247]** (optional) id of the new filter
+-   `action` **[Object][224]** 
+    -   `action.dataId` **([string][225] \| [Array][226]&lt;[string][225]>)** dataset `id` this new filter is associated with
+    -   `action.id` **[string][225]** (optional) id of the new filter
 
 Returns **VisState** 
 
@@ -220,7 +209,7 @@ Returns **VisState**
 
 Add a new layer group
 
--   **Action**: [`addLayerGroup`][249]
+-   **Action**: [`addLayerGroup`][227]
 
 **Parameters**
 
@@ -233,7 +222,7 @@ Returns **VisState**
 
 Add a layer to a layer group
 
--   **Action**: [`addLayerToLayerGroup`][250]
+-   **Action**: [`addLayerToLayerGroup`][228]
 
 **Parameters**
 
@@ -246,14 +235,14 @@ Returns **VisState**
 
 Add a new layer
 
--   **Action**: [`addLayer`][251]
+-   **Action**: [`addLayer`][229]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.config` **[Object][246]** new layer config
-    -   `action.datasetId` **[string][247]** (optional) dataset id used for creating an empty layer
+-   `action` **[Object][224]** 
+    -   `action.config` **[Object][224]** new layer config
+    -   `action.datasetId` **[string][225]** (optional) dataset id used for creating an empty layer
 
 Returns **VisState** 
 
@@ -262,16 +251,16 @@ Returns **VisState**
 Append or upsert rows on an existing in-memory row or Arrow dataset. Keeps layers and re-runs filters.
 DuckDB tables warn and are left unchanged (INSERT not implemented). Nested, binary, and geoarrow Arrow columns are rejected.
 
--   **Action**: [`addToDataset`][252]
+-   **Action**: [`addToDataset`][230]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.dataId` **[string][247]** dataset id
-    -   `action.rows` **[Array][248]** rows to append or upsert
-    -   `action.options` **[Object][246]** (optional)
-        -   `action.options.upsertBy` **[string][247]** unique key field
+-   `action` **[Object][224]** 
+    -   `action.dataId` **[string][225]** dataset id
+    -   `action.rows` **[Array][226]** rows to append or upsert
+    -   `action.options` **[Object][224]** (optional)
+        -   `action.options.upsertBy` **[string][225]** unique key field
 
 Returns **VisState** 
 
@@ -279,13 +268,13 @@ Returns **VisState**
 
 When select dataset for export, apply cpu filter to selected dataset
 
--   **Action**: [`applyCPUFilter`][253]
+-   **Action**: [`applyCPUFilter`][231]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.dataId` **([string][247] \| [Array][248]&lt;[string][247]>)** dataset id
+-   `action` **[Object][224]** 
+    -   `action.dataId` **([string][225] \| [Array][226]&lt;[string][225]>)** dataset id
 
 Returns **VisState** 
 
@@ -293,7 +282,7 @@ Returns **VisState**
 
 Apply a saved filter config to an existing filter
 
--   **Action**: [`applyFilterConfig`][254]
+-   **Action**: [`applyFilterConfig`][232]
 
 **Parameters**
 
@@ -306,7 +295,7 @@ Returns **VisState**
 
 Apply a saved layer config to an existing layer
 
--   **Action**: [`applyLayerConfig`][255]
+-   **Action**: [`applyLayerConfig`][233]
 
 **Parameters**
 
@@ -315,33 +304,11 @@ Apply a saved layer config to an existing layer
 
 Returns **VisState** nextState
 
-### changeStagedColumnTypesErrorUpdater
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.ChangeStagedColumnTypesErrorUpdaterAction** 
-    -   `$1.requestId`  
-    -   `$1.error`  
-
-Returns **VisState** 
-
-### changeStagedColumnTypesSuccessUpdater
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.ChangeStagedColumnTypesSuccessUpdaterAction** 
-    -   `$1.requestId`  
-    -   `$1.result`  
-
-Returns **VisState** 
-
 ### changeStagedColumnTypesUpdater
 
 Parse a staged file again with the column types the user chose.
 
--   **Action**: [`changeStagedColumnTypes`][256]
+-   **Action**: [`changeStagedColumnTypes`][234]
 
 **Parameters**
 
@@ -357,7 +324,7 @@ Returns **VisState**
 Convert a complete column before committing its new type. A failed value
 leaves the table and every reference unchanged.
 
--   **Action**: [`changeTableColumnType`][257]
+-   **Action**: [`changeTableColumnType`][235]
 
 **Parameters**
 
@@ -370,7 +337,7 @@ Returns **VisState**
 
 Drop files waiting on the Add Data button and abort an in-progress modal load.
 
--   **Action**: [`clearStagedLoadedFiles`][258]
+-   **Action**: [`clearStagedLoadedFiles`][236]
 
 **Parameters**
 
@@ -382,7 +349,7 @@ Returns **VisState**
 
 Convert editor sketch features into a GeoJSON dataset/layer and clear the sketches.
 
--   **Action**: [`convertEditorFeaturesToLayer`][259]
+-   **Action**: [`convertEditorFeaturesToLayer`][237]
 
 **Parameters**
 
@@ -395,7 +362,7 @@ Returns **VisState**
 
 Copy column content as strings
 
--   **Action**: [`copyTableColumn`][260]
+-   **Action**: [`copyTableColumn`][238]
 
 **Parameters**
 
@@ -410,7 +377,7 @@ Returns **VisState**
 
 Create or update a filter
 
--   **Action**: [`createOrUpdateFilter`][261]
+-   **Action**: [`createOrUpdateFilter`][239]
 
 **Parameters**
 
@@ -423,7 +390,7 @@ Returns **VisState**
 
 Delete existing feature from filters
 
--   **Action**: [`deleteFeature`][262]
+-   **Action**: [`deleteFeature`][240]
 
 **Parameters**
 
@@ -438,7 +405,7 @@ Returns **VisState**
 Drop a column and the layers, filters, and other references that required it.
 The last remaining column is kept.
 
--   **Action**: [`deleteTableColumn`][263]
+-   **Action**: [`deleteTableColumn`][241]
 
 **Parameters**
 
@@ -451,7 +418,7 @@ Returns **VisState**
 
 Duplicate an annotation
 
--   **Action**: [`duplicateAnnotation`][264]
+-   **Action**: [`duplicateAnnotation`][242]
 
 **Parameters**
 
@@ -465,7 +432,7 @@ Returns **VisState**
 
 duplicate layer
 
--   **Action**: [`duplicateLayer`][265]
+-   **Action**: [`duplicateLayer`][243]
 
 **Parameters**
 
@@ -483,7 +450,7 @@ Raster tiles download a PNG clip and a GeoJSON sidecar (bbox rectangle + stats)
 instead of creating a dataset. WMS layers download a GetMap PNG of the
 drawing's bbox and a GeoJSON sidecar.
 
--   **Action**: [`extractDataFromFeature`][266]
+-   **Action**: [`extractDataFromFeature`][244]
 
 **Parameters**
 
@@ -501,44 +468,44 @@ Type: VisState
 
 #### Properties
 
--   `mapInfo` **[Object][246]** title and description of the map
--   `layers` **[Array][248]** 
--   `layerData` **[Array][248]** 
--   `layerToBeMerged` **[Array][248]** 
--   `layerOrder` **[Array][248]** ids of the layers, and layer groups
--   `filters` **[Array][248]** 
--   `filterToBeMerged` **[Array][248]** 
--   `datasets` **[Object][246]** datasets by id
--   `editingDataset` **[string][247]** 
--   `effects` **[Array][248]** 
--   `effectOrder` **[Array][248]** 
--   `charts` **[Array][248]** 
--   `annotations` **[Array][248]** 
--   `cameraBookmarks` **[Array][248]** 
--   `cameraTour` **([Object][246] | null)** 
--   `interactionConfig` **[Object][246]** 
--   `interactionToBeMerged` **[Object][246]** 
--   `layerBlending` **[string][247]** Default: `'normal'`
--   `overlayBlending` **[string][247]** Default: `'normal'`
--   `hoverInfo` **[Object][246]** 
--   `clicked` **[Object][246]** 
--   `mousePos` **[Object][246]** 
--   `splitMaps` **[Array][248]** a list of objects of layer availabilities and visibilities for each map
--   `layerClasses` **[Object][246]** 
--   `animationConfig` **[Object][246]** 
--   `editor` **[Object][246]** 
+-   `mapInfo` **[Object][224]** title and description of the map
+-   `layers` **[Array][226]** 
+-   `layerData` **[Array][226]** 
+-   `layerToBeMerged` **[Array][226]** 
+-   `layerOrder` **[Array][226]** ids of the layers, and layer groups
+-   `filters` **[Array][226]** 
+-   `filterToBeMerged` **[Array][226]** 
+-   `datasets` **[Object][224]** datasets by id
+-   `editingDataset` **[string][225]** 
+-   `effects` **[Array][226]** 
+-   `effectOrder` **[Array][226]** 
+-   `charts` **[Array][226]** 
+-   `annotations` **[Array][226]** 
+-   `cameraBookmarks` **[Array][226]** 
+-   `cameraTour` **([Object][224] | null)** 
+-   `interactionConfig` **[Object][224]** 
+-   `interactionToBeMerged` **[Object][224]** 
+-   `layerBlending` **[string][225]** Default: `'normal'`
+-   `overlayBlending` **[string][225]** Default: `'normal'`
+-   `hoverInfo` **[Object][224]** 
+-   `clicked` **[Object][224]** 
+-   `mousePos` **[Object][224]** 
+-   `splitMaps` **[Array][226]** a list of objects of layer availabilities and visibilities for each map
+-   `layerClasses` **[Object][224]** 
+-   `animationConfig` **[Object][224]** 
+-   `editor` **[Object][224]** 
 
 ### interactionConfigChangeUpdater
 
 Update `interactionConfig`
 
--   **Action**: [`interactionConfigChange`][267]
+-   **Action**: [`interactionConfigChange`][245]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.config` **[Object][246]** the changed interaction, e.g. `{id: 'tooltip', enabled: true, config}`
+-   `action` **[Object][224]** 
+    -   `action.config` **[Object][224]** the changed interaction, e.g. `{id: 'tooltip', enabled: true, config}`
 
 Returns **VisState** 
 
@@ -557,13 +524,13 @@ Returns **S**
 
 Trigger layer click event with clicked object
 
--   **Action**: [`onLayerClick`][268]
+-   **Action**: [`onLayerClick`][246]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.info` **[Object][246]** Object clicked, returned by deck.gl
+-   `action` **[Object][224]** 
+    -   `action.info` **[Object][224]** Object clicked, returned by deck.gl
 
 Returns **VisState** 
 
@@ -571,7 +538,7 @@ Returns **VisState**
 
 Set layer color palette ui state
 
--   **Action**: [`layerColorUIChange`][269]
+-   **Action**: [`layerColorUIChange`][247]
 
 **Parameters**
 
@@ -587,7 +554,7 @@ Returns **VisState**
 
 Update layer base config: dataId, label, column, isVisible
 
--   **Action**: [`layerConfigChange`][270]
+-   **Action**: [`layerConfigChange`][248]
 
 **Parameters**
 
@@ -603,7 +570,7 @@ Update layer config dataId
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **{oldLayer: Layer, newConfig: {dataId: [string][247]}}** 
+-   `action` **{oldLayer: Layer, newConfig: {dataId: [string][225]}}** 
 
 Returns **VisState** nextState
 
@@ -611,14 +578,14 @@ Returns **VisState** nextState
 
 Trigger layer hover event with hovered object
 
--   **Action**: [`onLayerHover`][271]
+-   **Action**: [`onLayerHover`][249]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.info` **[Object][246]** Object hovered, returned by deck.gl
-    -   `action.mapIndex` **[number][272]** (optional) index of the split map
+-   `action` **[Object][224]** 
+    -   `action.info` **[Object][224]** Object hovered, returned by deck.gl
+    -   `action.mapIndex` **[number][250]** (optional) index of the split map
 
 Returns **VisState** 
 
@@ -626,7 +593,7 @@ Returns **VisState**
 
 Update the text label config of a layer
 
--   **Action**: [`layerTextLabelChange`][273]
+-   **Action**: [`layerTextLabelChange`][251]
 
 **Parameters**
 
@@ -643,7 +610,7 @@ handles two cases:
 1.  toggle the visibility of local SplitMap layer (visState.splitMap.layers)
 2.  toggle the visibility of global layer (visState.layers)
 
--   **Action**: [`layerToggleVisibility`][274]
+-   **Action**: [`layerToggleVisibility`][252]
 
 **Parameters**
 
@@ -656,14 +623,14 @@ Returns **VisState** nextState
 
 Update layer type. Previous layer config will be copied if applicable.
 
--   **Action**: [`layerTypeChange`][275]
+-   **Action**: [`layerTypeChange`][253]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.oldLayer` **[Object][246]** layer to be updated
-    -   `action.newType` **[string][247]** new type
+-   `action` **[Object][224]** 
+    -   `action.oldLayer` **[Object][224]** layer to be updated
+    -   `action.newType` **[string][225]** new type
 
 Returns **VisState** 
 
@@ -671,14 +638,14 @@ Returns **VisState**
 
 Update layer `visConfig`
 
--   **Action**: [`layerVisConfigChange`][276]
+-   **Action**: [`layerVisConfigChange`][254]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.oldLayer` **[Object][246]** layer to be updated
-    -   `action.newVisConfig` **[Object][246]** new visConfig as a key value map: e.g. `{opacity: 0.8}`
+-   `action` **[Object][224]** 
+    -   `action.oldLayer` **[Object][224]** layer to be updated
+    -   `action.newVisConfig` **[Object][224]** new visConfig as a key value map: e.g. `{opacity: 0.8}`
 
 Returns **VisState** 
 
@@ -686,59 +653,24 @@ Returns **VisState**
 
 Update layer visual channel
 
--   **Action**: [`layerVisualChannelConfigChange`][277]
+-   **Action**: [`layerVisualChannelConfigChange`][255]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.oldLayer` **[Object][246]** layer to be updated
-    -   `action.newConfig` **[Object][246]** new visual channel config
-    -   `action.channel` **[string][247]** channel to be updated
-    -   `action.newVisConfig` **[Object][246]** (optional) visConfig to update along with it
+-   `action` **[Object][224]** 
+    -   `action.oldLayer` **[Object][224]** layer to be updated
+    -   `action.newConfig` **[Object][224]** new visual channel config
+    -   `action.channel` **[string][225]** channel to be updated
+    -   `action.newVisConfig` **[Object][224]** (optional) visConfig to update along with it
 
-Returns **[Object][246]** nextState
-
-### loadColumnStatsErrorUpdater
-
-Clear loading flag when column statistics fail.
-
--   **Action**: [`loadColumnStatsError`][278]
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.LoadColumnStatsErrorUpdaterAction** 
-    -   `$1.error`  
-    -   `$1.dataId`  
-    -   `$1.fieldName`  
-    -   `$1.fieldType`  
-
-Returns **VisState** 
-
-### loadColumnStatsSuccessUpdater
-
-Persist loaded column statistics on the field.
-
--   **Action**: [`loadColumnStatsSuccess`][279]
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.LoadColumnStatsSuccessUpdaterAction** 
-    -   `$1.result`  
-    -   `$1.filterProps`  
-    -   `$1.dataId`  
-    -   `$1.fieldName`  
-    -   `$1.fieldType`  
-
-Returns **VisState** 
+Returns **[Object][224]** nextState
 
 ### loadColumnStatsUpdater
 
 Start loading column statistics for one or more fields.
 
--   **Action**: [`loadColumnStats`][280]
+-   **Action**: [`loadColumnStats`][256]
 
 **Parameters**
 
@@ -753,26 +685,15 @@ Returns **VisState**
 
 Trigger loading file error
 
--   **Action**: [`loadFilesErr`][281]
+-   **Action**: [`loadFilesErr`][257]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
+-   `action` **[Object][224]** 
     -   `action.error` **any** 
-    -   `action.fileName` **[string][247]** name of the file that failed
+    -   `action.fileName` **[string][225]** name of the file that failed
     -   `action.loadId`  
-
-Returns **VisState** 
-
-### loadFileStepSuccessUpdater
-
-Sucessfully loaded one file, move on to the next one
-
-**Parameters**
-
--   `state` **VisState** 
--   `action` **VisStateActions.LoadFileStepSuccessAction** 
 
 Returns **VisState** 
 
@@ -780,14 +701,14 @@ Returns **VisState**
 
 Trigger file loading dispatch `addDataToMap` if succeed, or `loadFilesErr` if failed
 
--   **Action**: [`loadFiles`][282]
+-   **Action**: [`loadFiles`][258]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.files` **[Array][248]&lt;File>** files to load
-    -   `action.options` **[Object][246]** (optional) options forwarded to `addDataToMap`
+-   `action` **[Object][224]** 
+    -   `action.files` **[Array][226]&lt;File>** files to load
+    -   `action.options` **[Object][224]** (optional) options forwarded to `addDataToMap`
 
 Returns **VisState** 
 
@@ -795,12 +716,12 @@ Returns **VisState**
 
 Load the next file in the queue, or finish loading when the queue is empty
 
--   **Action**: [`loadNextFile`][283]
+-   **Action**: [`loadNextFile`][259]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **{loadId: [number][272]?}?** 
+-   `action` **{loadId: [number][250]?}?** 
 
 Returns **VisState** 
 
@@ -808,7 +729,7 @@ Returns **VisState**
 
 Trigger map click event, unselect clicked object
 
--   **Action**: [`onMapClick`][284]
+-   **Action**: [`onMapClick`][260]
 
 **Parameters**
 
@@ -821,7 +742,7 @@ Returns **VisState**
 
 Trigger map move event
 
--   **Action**: [`onMouseMove`][285]
+-   **Action**: [`onMouseMove`][261]
 
 **Parameters**
 
@@ -831,29 +752,11 @@ Trigger map move event
 
 Returns **VisState** 
 
-### nextFileBatchUpdater
-
-gets called with payload = AsyncGenerator<???>
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.NextFileBatchUpdaterAction** 
-    -   `$1.payload.gen`  
-    -   `$1.payload.fileName`  
-    -   `$1.payload.progress`  
-    -   `$1.payload.accumulated`  
-    -   `$1.payload.onFinish`  
-    -   `$1.payload.options`  
-    -   `$1.payload.loadId`  
-
-Returns **VisState** 
-
 ### pinTableColumnUpdater
 
 Pin or unpin a column in the data table
 
--   **Action**: [`pinTableColumn`][286]
+-   **Action**: [`pinTableColumn`][262]
 
 **Parameters**
 
@@ -864,69 +767,21 @@ Pin or unpin a column in the data table
 
 Returns **VisState** 
 
-### processFileContentUpdater
-
-**Parameters**
-
--   `state` **VisState** 
--   `action` **VisStateActions.ProcessFileContentUpdaterAction** 
-
-Returns **VisState** 
-
 ### receiveMapConfigUpdater
 
 Propagate `visState` reducer with a new configuration. Current config will be override.
 
--   **Action**: [`receiveMapConfig`][287]
+-   **Action**: [`receiveMapConfig`][263]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.payload` **[Object][246]** map config to be propagated
-        -   `action.payload.config` **[Object][246]** saved config `{visState, mapState, mapStyle}`
-        -   `action.payload.options` **[Object][246]** `{keepExistingConfig: true | false}`
+-   `action` **[Object][224]** 
+    -   `action.payload` **[Object][224]** map config to be propagated
+        -   `action.payload.config` **[Object][224]** saved config `{visState, mapState, mapStyle}`
+        -   `action.payload.options` **[Object][224]** `{keepExistingConfig: true | false}`
     -   `action.payload.config`   (optional, default `{}`)
     -   `action.payload.options`   (optional, default `{}`)
-
-Returns **VisState** 
-
-### refreshDatasetErrorUpdater
-
-Record a failed remote dataset refresh without dropping existing rows.
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.RefreshDatasetErrorUpdaterAction** 
-    -   `$1.dataId`  
-    -   `$1.error`  
-
-Returns **VisState** 
-
-### refreshDatasetProgressUpdater
-
-Record download progress for an in-flight remote dataset refresh.
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.RefreshDatasetProgressUpdaterAction** 
-    -   `$1.dataId`  
-    -   `$1.percent`  
-
-Returns **VisState** 
-
-### refreshDatasetSuccessUpdater
-
-Apply a finished remote refresh: keep layers, re-run filters and layer data.
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.RefreshDatasetSuccessUpdaterAction** 
-    -   `$1.dataId`  
-    -   `$1.result`  
 
 Returns **VisState** 
 
@@ -935,7 +790,7 @@ Returns **VisState**
 Re-fetch an externally hosted dataset and replace its table contents in place.
 Layers and filters are kept when field names match.
 
--   **Action**: [`refreshDataset`][288]
+-   **Action**: [`refreshDataset`][264]
 
 **Parameters**
 
@@ -949,7 +804,7 @@ Returns **VisState**
 
 Remove an annotation
 
--   **Action**: [`removeAnnotation`][289]
+-   **Action**: [`removeAnnotation`][265]
 
 **Parameters**
 
@@ -963,7 +818,7 @@ Returns **VisState**
 
 Remove a chart and any cross-filter it owns
 
--   **Action**: [`removeChart`][290]
+-   **Action**: [`removeChart`][266]
 
 **Parameters**
 
@@ -977,13 +832,13 @@ Returns **VisState**
 
 Remove a dataset and all layers, filters, tooltip configs that based on it
 
--   **Action**: [`removeDataset`][291]
+-   **Action**: [`removeDataset`][267]
 
 **Parameters**
 
 -   `state` **T** 
--   `action` **[Object][246]** 
-    -   `action.dataId` **[string][247]** dataset id
+-   `action` **[Object][224]** 
+    -   `action.dataId` **[string][225]** dataset id
 
 Returns **T** 
 
@@ -991,7 +846,7 @@ Returns **T**
 
 remove effect
 
--   **Action**: [`removeEffect`][292]
+-   **Action**: [`removeEffect`][268]
 
 **Parameters**
 
@@ -1005,13 +860,13 @@ Returns **VisState**
 
 Remove a filter
 
--   **Action**: [`removeFilter`][293]
+-   **Action**: [`removeFilter`][269]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.idx` **[number][272]** index of filter to be removed
+-   `action` **[Object][224]** 
+    -   `action.idx` **[number][250]** index of filter to be removed
 
 Returns **VisState** 
 
@@ -1020,15 +875,15 @@ Returns **VisState**
 Delete rows by index or by field values from an existing in-memory row or Arrow dataset.
 Keeps layers. DuckDB tables warn and are left unchanged.
 
--   **Action**: [`removeFromDataset`][294]
+-   **Action**: [`removeFromDataset`][270]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.dataId` **[string][247]** dataset id
-    -   `action.rowIndexes` **([number][272] \| [Array][248]&lt;[number][272]>)** row indexes (optional)
-    -   `action.byField` **[Object][246]** `{field, values}` matcher (optional)
+-   `action` **[Object][224]** 
+    -   `action.dataId` **[string][225]** dataset id
+    -   `action.rowIndexes` **([number][250] \| [Array][226]&lt;[number][250]>)** row indexes (optional)
+    -   `action.byField` **[Object][224]** `{field, values}` matcher (optional)
 
 Returns **VisState** 
 
@@ -1036,7 +891,7 @@ Returns **VisState**
 
 Remove a layer from a layer group
 
--   **Action**: [`removeLayerFromLayerGroup`][295]
+-   **Action**: [`removeLayerFromLayerGroup`][271]
 
 **Parameters**
 
@@ -1049,13 +904,13 @@ Returns **VisState**
 
 Permanently remove a layer from the map, and drop it from the polygon filters that target it
 
--   **Action**: [`removeLayer`][296]
+-   **Action**: [`removeLayer`][272]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.id` **[string][247]** id of layer to be removed
+-   `action` **[Object][224]** 
+    -   `action.id` **[string][225]** id of layer to be removed
 
 Returns **VisState** 
 
@@ -1063,7 +918,7 @@ Returns **VisState**
 
 Remove a layer group and all layers within it
 
--   **Action**: [`removeLayerGroup`][297]
+-   **Action**: [`removeLayerGroup`][273]
 
 **Parameters**
 
@@ -1079,8 +934,8 @@ remove layer
 **Parameters**
 
 -   `state` **T** 
--   `action` **[Object][246]** 
-    -   `action.id` **[string][247]** id of layer to be removed
+-   `action` **[Object][224]** 
+    -   `action.id` **[string][225]** id of layer to be removed
 
 Returns **T** 
 
@@ -1088,7 +943,7 @@ Returns **T**
 
 Rename an existing dataset in `visState`
 
--   **Action**: [`renameDataset`][298]
+-   **Action**: [`renameDataset`][274]
 
 **Parameters**
 
@@ -1102,7 +957,7 @@ Returns **VisState**
 Rename a column's stored identity (`field.name`) and every layer, filter,
 tooltip, and chart reference that used the old name.
 
--   **Action**: [`renameTableColumn`][299]
+-   **Action**: [`renameTableColumn`][275]
 
 **Parameters**
 
@@ -1115,7 +970,7 @@ Returns **VisState**
 
 Reorder effect
 
--   **Action**: [`reorderEffect`][300]
+-   **Action**: [`reorderEffect`][276]
 
 **Parameters**
 
@@ -1129,13 +984,13 @@ Returns **VisState**
 
 Reorder layer
 
--   **Action**: [`reorderLayer`][301]
+-   **Action**: [`reorderLayer`][277]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.order` **[Array][248]&lt;[string][247]>** an array of layer ids and layer groups, the first one is at the bottom
+-   `action` **[Object][224]** 
+    -   `action.order` **[Array][226]&lt;([string][225] \| [Object][224])>** an array of layer ids and layer groups, the first one is on top
 
 Returns **VisState** 
 
@@ -1143,7 +998,7 @@ Returns **VisState**
 
 reset visState to initial State
 
--   **Action**: [`resetMapConfig`][302]
+-   **Action**: [`resetMapConfig`][278]
 
 **Parameters**
 
@@ -1155,7 +1010,7 @@ Returns **VisState**
 
 Replace the credits authored for this map
 
--   **Action**: [`setAdditionalAttributions`][303]
+-   **Action**: [`setAdditionalAttributions`][279]
 
 **Parameters**
 
@@ -1168,7 +1023,7 @@ Returns **VisState**
 
 Set animation config: works with both layer animation and filter animation
 
--   **Action**: [`setAnimationConfig`][304]
+-   **Action**: [`setAnimationConfig`][280]
 
 **Parameters**
 
@@ -1181,7 +1036,7 @@ Returns **VisState**
 
 Replace the ordered collection of saved camera bookmarks
 
--   **Action**: [`setCameraBookmarks`][305]
+-   **Action**: [`setCameraBookmarks`][281]
 
 **Parameters**
 
@@ -1194,7 +1049,7 @@ Returns **VisState**
 
 Replace the single authored camera tour; null removes it
 
--   **Action**: [`setCameraTour`][306]
+-   **Action**: [`setCameraTour`][282]
 
 **Parameters**
 
@@ -1207,7 +1062,7 @@ Returns **VisState**
 
 Set display format from columns from user selection
 
--   **Action**: [`setColumnDisplayFormat`][307]
+-   **Action**: [`setColumnDisplayFormat`][283]
 
 **Parameters**
 
@@ -1222,7 +1077,7 @@ Returns **VisState**
 
 Set user-facing GeoJSON properties on a sketch or polygon-filter feature.
 
--   **Action**: [`setEditorFeatureProperties`][308]
+-   **Action**: [`setEditorFeatureProperties`][284]
 
 **Parameters**
 
@@ -1237,7 +1092,7 @@ Returns **VisState**
 
 Update the status of the editor
 
--   **Action**: [`setEditorMode`][309]
+-   **Action**: [`setEditorMode`][285]
 
 **Parameters**
 
@@ -1251,7 +1106,7 @@ Returns **VisState**
 
 Update editor features
 
--   **Action**: [`setFeatures`][310]
+-   **Action**: [`setFeatures`][286]
 
 **Parameters**
 
@@ -1265,7 +1120,7 @@ Returns **VisState**
 
 Set the time format and timezone of a time filter
 
--   **Action**: [`setFilterAnimationTimeConfig`][311]
+-   **Action**: [`setFilterAnimationTimeConfig`][287]
 
 **Parameters**
 
@@ -1280,7 +1135,7 @@ Returns **VisState**
 
 Update filter property
 
--   **Action**: [`setFilterAnimationTime`][312]
+-   **Action**: [`setFilterAnimationTime`][288]
 
 **Parameters**
 
@@ -1293,7 +1148,7 @@ Returns **VisState**
 
 Update filter animation window
 
--   **Action**: [`setFilterAnimationWindow`][313]
+-   **Action**: [`setFilterAnimationWindow`][289]
 
 **Parameters**
 
@@ -1308,33 +1163,33 @@ Returns **S**
 
 Set the property of a filter plot
 
--   **Action**: [`setFilterPlot`][314]
+-   **Action**: [`setFilterPlot`][290]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.idx` **[number][272]** index of filter to be updated
-    -   `action.newProp` **[Object][246]** key value mapping of new prop `{yAxis: 'histogram'}`
-    -   `action.valueIndex` **[number][272]** (optional) index of the dataset, when the filter has several
+-   `action` **[Object][224]** 
+    -   `action.idx` **[number][250]** index of filter to be updated
+    -   `action.newProp` **[Object][224]** changed properties, e.g. `{yAxis: null}` for a histogram, or a field as `yAxis` for a line chart
+    -   `action.valueIndex` **[number][250]** (optional) index of the dataset, when the filter has several
 
 Returns **VisState** 
 
 ### setFilterUpdater
 
-Update a filter property. See the [saved filter schema][315]
+Update a filter property. See the [saved filter schema][291]
 for field names and examples; the updater operates on live filter state.
 
--   **Action**: [`setFilter`][316]
+-   **Action**: [`setFilter`][292]
 
 **Parameters**
 
 -   `state` **S** 
--   `action` **[Object][246]** 
-    -   `action.idx` **[number][272]** `idx` of filter to be updated
-    -   `action.prop` **([string][247] \| [Array][248]&lt;[string][247]>)** `prop` of filter, e.g. `dataId`, `name`, `value`
+-   `action` **[Object][224]** 
+    -   `action.idx` **[number][250]** `idx` of filter to be updated
+    -   `action.prop` **([string][225] \| [Array][226]&lt;[string][225]>)** `prop` of filter, e.g. `dataId`, `name`, `value`
     -   `action.value` **any** new value
-    -   `action.valueIndex` **[number][272]** (optional) index of the dataset, when updating a prop (`dataId`, `name`) that can be linked to multiple datasets
+    -   `action.valueIndex` **[number][250]** (optional) index of the dataset, when updating a prop (`dataId`, `name`) that can be linked to multiple datasets
 
 Returns **S** 
 
@@ -1342,7 +1197,7 @@ Returns **S**
 
 Move a filter between the sidebar and the floating widget.
 
--   **Action**: [`setFilterView`][317]
+-   **Action**: [`setFilterView`][293]
 
 **Parameters**
 
@@ -1353,7 +1208,7 @@ Move a filter between the sidebar and the floating widget.
 
 Set the time format and timezone of layer animation
 
--   **Action**: [`setLayerAnimationTimeConfig`][318]
+-   **Action**: [`setLayerAnimationTimeConfig`][294]
 
 **Parameters**
 
@@ -1367,7 +1222,7 @@ Returns **VisState**
 
 Reset animation config current time to a specified value
 
--   **Action**: [`setLayerAnimationTime`][319]
+-   **Action**: [`setLayerAnimationTime`][295]
 
 **Parameters**
 
@@ -1381,7 +1236,7 @@ Returns **S**
 
 Update state of the loading indicator.
 
--   **Action**: [`setLoadingIndicator`][320]
+-   **Action**: [`setLoadingIndicator`][296]
 
 **Parameters**
 
@@ -1392,31 +1247,17 @@ Update state of the loading indicator.
 
 Returns **VisState** nextState
 
-### setLoadingProgressUpdater
-
-Record download progress for an in-flight remote dataset hydrate.
-
-**Parameters**
-
--   `state` **VisState** 
--   `$1` **VisStateActions.SetLoadingProgressUpdaterAction** 
-    -   `$1.id`  
-    -   `$1.percent`  
-    -   `$1.phase`  
-
-Returns **VisState** 
-
 ### setMapInfoUpdater
 
 User input to update the info of the map
 
--   **Action**: [`setMapInfo`][321]
+-   **Action**: [`setMapInfo`][297]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.info` **[Object][246]** map info, e.g. `{title: 'hello'}`
+-   `action` **[Object][224]** 
+    -   `action.info` **[Object][224]** map info, e.g. `{title: 'hello'}`
 
 Returns **VisState** 
 
@@ -1424,7 +1265,7 @@ Returns **VisState**
 
 Apply polygon filter to all visible layers
 
--   **Action**: [`setPolygonFilterAllLayers`][322]
+-   **Action**: [`setPolygonFilterAllLayers`][298]
 
 **Parameters**
 
@@ -1437,7 +1278,7 @@ Returns **VisState**
 
 Toggle feature as layer filter
 
--   **Action**: [`setPolygonFilterLayer`][323]
+-   **Action**: [`setPolygonFilterLayer`][299]
 
 **Parameters**
 
@@ -1450,7 +1291,7 @@ Returns **VisState**
 
 Set selected annotation
 
--   **Action**: [`setSelectedAnnotation`][324]
+-   **Action**: [`setSelectedAnnotation`][300]
 
 **Parameters**
 
@@ -1465,7 +1306,7 @@ Returns **VisState**
 
 Set the current selected feature
 
--   **Action**: [`setSelectedFeature`][325]
+-   **Action**: [`setSelectedFeature`][301]
 
 **Parameters**
 
@@ -1480,7 +1321,7 @@ Returns **VisState**
 
 Set whether the layer timeline follows the start or the end of a synced time filter
 
--   **Action**: [`setTimeFilterSyncTimelineMode`][326]
+-   **Action**: [`setTimeFilterSyncTimelineMode`][302]
 
 **Parameters**
 
@@ -1491,7 +1332,7 @@ Set whether the layer timeline follows the start or the end of a synced time fil
 
 Show every hidden column in the data table
 
--   **Action**: [`showAllTableColumns`][327]
+-   **Action**: [`showAllTableColumns`][303]
 
 **Parameters**
 
@@ -1505,13 +1346,13 @@ Returns **VisState**
 
 Display dataset table in a modal
 
--   **Action**: [`showDatasetTable`][328]
+-   **Action**: [`showDatasetTable`][304]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.dataId` **[string][247]** dataset id to show in table
+-   `action` **[Object][224]** 
+    -   `action.dataId` **[string][225]** dataset id to show in table
 
 Returns **VisState** 
 
@@ -1519,7 +1360,7 @@ Returns **VisState**
 
 Sort the data table by a column. Without `mode`, it switches between ascending and descending.
 
--   **Action**: [`sortTableColumn`][329]
+-   **Action**: [`sortTableColumn`][305]
 
 **Parameters**
 
@@ -1535,7 +1376,7 @@ Returns **VisState**
 
 Swap layer order entries between root and groups
 
--   **Action**: [`swapLayerOrderEntries`][330]
+-   **Action**: [`swapLayerOrderEntries`][306]
 
 **Parameters**
 
@@ -1548,7 +1389,7 @@ Returns **VisState**
 
 Sync a time filter with the layer timeline, or stop syncing it
 
--   **Action**: [`syncTimeFilterWithLayerTimeline`][331]
+-   **Action**: [`syncTimeFilterWithLayerTimeline`][307]
 
 **Parameters**
 
@@ -1561,7 +1402,7 @@ Returns **S**
 
 Show or hide the sketches drawn on the map
 
--   **Action**: [`toggleEditorVisibility`][332]
+-   **Action**: [`toggleEditorVisibility`][308]
 
 **Parameters**
 
@@ -1574,13 +1415,13 @@ Returns **VisState**
 
 Start and end filter animation
 
--   **Action**: [`toggleFilterAnimation`][333]
+-   **Action**: [`toggleFilterAnimation`][309]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.idx` **[number][272]** idx of filter
+-   `action` **[Object][224]** 
+    -   `action.idx` **[number][250]** idx of filter
 
 Returns **VisState** 
 
@@ -1588,7 +1429,7 @@ Returns **VisState**
 
 Toggles filter feature visibility
 
--   **Action**: [`toggleFilterFeature`][334]
+-   **Action**: [`toggleFilterFeature`][310]
 
 **Parameters**
 
@@ -1601,7 +1442,7 @@ Returns **VisState**
 
 Hide and show layer animation control
 
--   **Action**: [`toggleLayerAnimationControl`][335]
+-   **Action**: [`toggleLayerAnimationControl`][311]
 
 **Parameters**
 
@@ -1613,7 +1454,7 @@ Returns **VisState**
 
 Start or pause layer animation
 
--   **Action**: [`toggleLayerAnimation`][336]
+-   **Action**: [`toggleLayerAnimation`][312]
 
 **Parameters**
 
@@ -1626,14 +1467,14 @@ Returns **VisState**
 
 Toggle visibility of a layer in a split map
 
--   **Action**: [`toggleLayerForMap`][337]
+-   **Action**: [`toggleLayerForMap`][313]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.mapIndex` **[number][272]** index of the split map
-    -   `action.layerId` **[string][247]** id of the layer
+-   `action` **[Object][224]** 
+    -   `action.mapIndex` **[number][250]** index of the split map
+    -   `action.layerId` **[string][225]** id of the layer
 
 Returns **VisState** 
 
@@ -1641,13 +1482,13 @@ Returns **VisState**
 
 Toggle visibility of a layer for a split map
 
--   **Action**: [`toggleSplitMap`][338]
+-   **Action**: [`toggleSplitMap`][314]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.payload` **[number][272]** index of the split map to close
+-   `action` **[Object][224]** 
+    -   `action.payload` **[number][250]** index of the split map to close
 
 Returns **VisState** 
 
@@ -1655,7 +1496,7 @@ Returns **VisState**
 
 Show or hide a column in the data table
 
--   **Action**: [`toggleTableColumnHidden`][339]
+-   **Action**: [`toggleTableColumnHidden`][315]
 
 **Parameters**
 
@@ -1670,7 +1511,7 @@ Returns **VisState**
 
 Update an annotation
 
--   **Action**: [`updateAnnotation`][340]
+-   **Action**: [`updateAnnotation`][316]
 
 **Parameters**
 
@@ -1685,7 +1526,7 @@ Returns **VisState**
 
 Update a chart
 
--   **Action**: [`updateChart`][341]
+-   **Action**: [`updateChart`][317]
 
 **Parameters**
 
@@ -1700,7 +1541,7 @@ Returns **VisState**
 
 Update Dataset props (label, color, meta). Do not use to update data or any related properties
 
--   **Action**: [`updateDatasetProps`][342]
+-   **Action**: [`updateDatasetProps`][318]
 
 **Parameters**
 
@@ -1714,14 +1555,14 @@ Returns **VisState**
 Change values of existing rows in an in-memory row or Arrow dataset. Keeps layers and re-runs filters.
 DuckDB tables warn and are left unchanged.
 
--   **Action**: [`updateDatasetRows`][343]
+-   **Action**: [`updateDatasetRows`][319]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.dataId` **[string][247]** dataset id
-    -   `action.updates` **([Array][248]&lt;[Object][246]> | [Object][246])** one `{index, values}` update or an array of them
+-   `action` **[Object][224]** 
+    -   `action.dataId` **[string][225]** dataset id
+    -   `action.updates` **([Array][226]&lt;[Object][224]> | [Object][224])** one `{index, values}` update or an array of them
 
 Returns **VisState** 
 
@@ -1741,7 +1582,7 @@ against changed data. A layer whose required column is gone is removed; a
 filter on a gone column is dropped (or the dataset is spliced out of a synced
 filter); tooltip fields are remapped / dropped.
 
--   **Action**: [`updateDataset`][344]
+-   **Action**: [`updateDataset`][320]
 
 **Parameters**
 
@@ -1754,7 +1595,7 @@ Returns **VisState**
 
 Update effect
 
--   **Action**: [`updateEffect`][345]
+-   **Action**: [`updateEffect`][321]
 
 **Parameters**
 
@@ -1769,14 +1610,14 @@ Returns **VisState**
 
 Change filter animation speed
 
--   **Action**: [`updateFilterAnimationSpeed`][346]
+-   **Action**: [`updateFilterAnimationSpeed`][322]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.idx` **[number][272]** `idx` of filter
-    -   `action.speed` **[number][272]** `speed` to change it to. `speed` is a multiplier
+-   `action` **[Object][224]** 
+    -   `action.idx` **[number][250]** `idx` of filter
+    -   `action.speed` **[number][250]** `speed` to change it to. `speed` is a multiplier
 
 Returns **VisState** 
 
@@ -1784,13 +1625,13 @@ Returns **VisState**
 
 Update animation speed with the vertical speed slider
 
--   **Action**: [`updateLayerAnimationSpeed`][347]
+-   **Action**: [`updateLayerAnimationSpeed`][323]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.speed` **[number][272]** the updated speed of the animation
+-   `action` **[Object][224]** 
+    -   `action.speed` **[number][250]** the updated speed of the animation
 
 Returns **VisState** 
 
@@ -1798,13 +1639,13 @@ Returns **VisState**
 
 update layer blending mode
 
--   **Action**: [`updateLayerBlending`][348]
+-   **Action**: [`updateLayerBlending`][324]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.mode` **[string][247]** one of `additive`, `normal` and `subtractive`
+-   `action` **[Object][224]** 
+    -   `action.mode` **[string][225]** one of `additive`, `normal` and `subtractive`
 
 Returns **VisState** 
 
@@ -1812,7 +1653,7 @@ Returns **VisState**
 
 Update a layer group (label, visibility, layer membership)
 
--   **Action**: [`updateLayerGroup`][349]
+-   **Action**: [`updateLayerGroup`][325]
 
 **Parameters**
 
@@ -1825,7 +1666,7 @@ Returns **VisState**
 
 update overlay blending mode
 
--   **Action**: [`updateOverlayBlending`][350]
+-   **Action**: [`updateOverlayBlending`][326]
 
 **Parameters**
 
@@ -1838,7 +1679,7 @@ Returns **VisState**
 
 Add custom color for datasets and layers
 
--   **Action**: [`updateTableColor`][351]
+-   **Action**: [`updateTableColor`][327]
 
 **Parameters**
 
@@ -1851,23 +1692,23 @@ Returns **VisState**
 
 Add new dataset to `visState`, with option to load a map config along with the datasets
 
--   **Action**: [`updateVisData`][352]
+-   **Action**: [`updateVisData`][328]
 
 **Parameters**
 
 -   `state` **VisState** 
--   `action` **[Object][246]** 
-    -   `action.datasets` **([Array][248]&lt;[Object][246]> | [Object][246])** \***required** datasets can be a dataset or an array of datasets
+-   `action` **[Object][224]** 
+    -   `action.datasets` **([Array][226]&lt;[Object][224]> | [Object][224])** \***required** datasets can be a dataset or an array of datasets
         Each dataset object needs to have `info` and `data` property.
-        -   `action.datasets.info` **[Object][246]** info of a dataset
-            -   `action.datasets.info.id` **[string][247]** id of this dataset. If config is defined, `id` should match the `dataId` in config.
-            -   `action.datasets.info.label` **[string][247]** A display name of this dataset
-        -   `action.datasets.data` **[Object][246]** \***required** The data object, in a tabular format with 2 properties `fields` and `rows`
-            -   `action.datasets.data.fields` **[Array][248]&lt;[Object][246]>** \***required** Array of fields
-                -   `action.datasets.data.fields.name` **[string][247]** \***required** Name of the field
-            -   `action.datasets.data.rows` **[Array][248]&lt;[Array][248]>** \***required** Array of rows, in a tabular format with `fields` and `rows`
-    -   `action.options` **[Object][246]** option object `{centerMap: true, keepExistingConfig: false}`
-    -   `action.config` **[Object][246]** map config
+        -   `action.datasets.info` **[Object][224]** info of a dataset
+            -   `action.datasets.info.id` **[string][225]** id of this dataset. If config is defined, `id` should match the `dataId` in config.
+            -   `action.datasets.info.label` **[string][225]** A display name of this dataset
+        -   `action.datasets.data` **[Object][224]** \***required** The data object, in a tabular format with 2 properties `fields` and `rows`
+            -   `action.datasets.data.fields` **[Array][226]&lt;[Object][224]>** \***required** Array of fields
+                -   `action.datasets.data.fields.name` **[string][225]** \***required** Name of the field
+            -   `action.datasets.data.rows` **[Array][226]&lt;[Array][226]>** \***required** Array of rows, in a tabular format with `fields` and `rows`
+    -   `action.options` **[Object][224]** option object `{centerMap: true, keepExistingConfig: false}`
+    -   `action.config` **[Object][224]** map config
 
 Returns **VisState** 
 
@@ -1919,658 +1760,610 @@ Returns **VisState**
 
 [24]: #parameters-10
 
-[25]: #changestagedcolumntypeserrorupdater
+[25]: #changestagedcolumntypesupdater
 
 [26]: #parameters-11
 
-[27]: #changestagedcolumntypessuccessupdater
+[27]: #changetablecolumntypeupdater
 
 [28]: #parameters-12
 
-[29]: #changestagedcolumntypesupdater
+[29]: #clearstagedloadedfilesupdater
 
 [30]: #parameters-13
 
-[31]: #changetablecolumntypeupdater
+[31]: #converteditorfeaturestolayerupdater
 
 [32]: #parameters-14
 
-[33]: #clearstagedloadedfilesupdater
+[33]: #copytablecolumnupdater
 
 [34]: #parameters-15
 
-[35]: #converteditorfeaturestolayerupdater
+[35]: #createorupdatefilterupdater
 
 [36]: #parameters-16
 
-[37]: #copytablecolumnupdater
+[37]: #deletefeatureupdater
 
 [38]: #parameters-17
 
-[39]: #createorupdatefilterupdater
+[39]: #deletetablecolumnupdater
 
 [40]: #parameters-18
 
-[41]: #deletefeatureupdater
+[41]: #duplicateannotationupdater
 
 [42]: #parameters-19
 
-[43]: #deletetablecolumnupdater
+[43]: #duplicatelayerupdater
 
 [44]: #parameters-20
 
-[45]: #duplicateannotationupdater
+[45]: #extractdatafromfeatureupdater
 
 [46]: #parameters-21
 
-[47]: #duplicatelayerupdater
+[47]: #initial_vis_state
 
-[48]: #parameters-22
+[48]: #properties
 
-[49]: #extractdatafromfeatureupdater
+[49]: #interactionconfigchangeupdater
 
-[50]: #parameters-23
+[50]: #parameters-22
 
-[51]: #initial_vis_state
+[51]: #layeranimationchangeupdater
 
-[52]: #properties
+[52]: #parameters-23
 
-[53]: #interactionconfigchangeupdater
+[53]: #layerclickupdater
 
 [54]: #parameters-24
 
-[55]: #layeranimationchangeupdater
+[55]: #layercoloruichangeupdater
 
 [56]: #parameters-25
 
-[57]: #layerclickupdater
+[57]: #layerconfigchangeupdater
 
 [58]: #parameters-26
 
-[59]: #layercoloruichangeupdater
+[59]: #layerdataidchangeupdater
 
 [60]: #parameters-27
 
-[61]: #layerconfigchangeupdater
+[61]: #layerhoverupdater
 
 [62]: #parameters-28
 
-[63]: #layerdataidchangeupdater
+[63]: #layertextlabelchangeupdater
 
 [64]: #parameters-29
 
-[65]: #layerhoverupdater
+[65]: #layertogglevisibilityupdater
 
 [66]: #parameters-30
 
-[67]: #layertextlabelchangeupdater
+[67]: #layertypechangeupdater
 
 [68]: #parameters-31
 
-[69]: #layertogglevisibilityupdater
+[69]: #layervisconfigchangeupdater
 
 [70]: #parameters-32
 
-[71]: #layertypechangeupdater
+[71]: #layervisualchannelchangeupdater
 
 [72]: #parameters-33
 
-[73]: #layervisconfigchangeupdater
+[73]: #loadcolumnstatsupdater
 
 [74]: #parameters-34
 
-[75]: #layervisualchannelchangeupdater
+[75]: #loadfileserrupdater
 
 [76]: #parameters-35
 
-[77]: #loadcolumnstatserrorupdater
+[77]: #loadfilesupdater
 
 [78]: #parameters-36
 
-[79]: #loadcolumnstatssuccessupdater
+[79]: #loadnextfileupdater
 
 [80]: #parameters-37
 
-[81]: #loadcolumnstatsupdater
+[81]: #mapclickupdater
 
 [82]: #parameters-38
 
-[83]: #loadfileserrupdater
+[83]: #mousemoveupdater
 
 [84]: #parameters-39
 
-[85]: #loadfilestepsuccessupdater
+[85]: #pintablecolumnupdater
 
 [86]: #parameters-40
 
-[87]: #loadfilesupdater
+[87]: #receivemapconfigupdater
 
 [88]: #parameters-41
 
-[89]: #loadnextfileupdater
+[89]: #refreshdatasetupdater
 
 [90]: #parameters-42
 
-[91]: #mapclickupdater
+[91]: #removeannotationupdater
 
 [92]: #parameters-43
 
-[93]: #mousemoveupdater
+[93]: #removechartupdater
 
 [94]: #parameters-44
 
-[95]: #nextfilebatchupdater
+[95]: #removedatasetupdater
 
 [96]: #parameters-45
 
-[97]: #pintablecolumnupdater
+[97]: #removeeffectupdater
 
 [98]: #parameters-46
 
-[99]: #processfilecontentupdater
+[99]: #removefilterupdater
 
 [100]: #parameters-47
 
-[101]: #receivemapconfigupdater
+[101]: #removefromdatasetupdater
 
 [102]: #parameters-48
 
-[103]: #refreshdataseterrorupdater
+[103]: #removelayerfromlayergroupupdater
 
 [104]: #parameters-49
 
-[105]: #refreshdatasetprogressupdater
+[105]: #removelayerfrommapupdater
 
 [106]: #parameters-50
 
-[107]: #refreshdatasetsuccessupdater
+[107]: #removelayergroupupdater
 
 [108]: #parameters-51
 
-[109]: #refreshdatasetupdater
+[109]: #removelayerupdater
 
 [110]: #parameters-52
 
-[111]: #removeannotationupdater
+[111]: #renamedatasetupdater
 
 [112]: #parameters-53
 
-[113]: #removechartupdater
+[113]: #renametablecolumnupdater
 
 [114]: #parameters-54
 
-[115]: #removedatasetupdater
+[115]: #reordereffectupdater
 
 [116]: #parameters-55
 
-[117]: #removeeffectupdater
+[117]: #reorderlayerupdater
 
 [118]: #parameters-56
 
-[119]: #removefilterupdater
+[119]: #resetmapconfigupdater
 
 [120]: #parameters-57
 
-[121]: #removefromdatasetupdater
+[121]: #setadditionalattributionsupdater
 
 [122]: #parameters-58
 
-[123]: #removelayerfromlayergroupupdater
+[123]: #setanimationconfigupdater
 
 [124]: #parameters-59
 
-[125]: #removelayerfrommapupdater
+[125]: #setcamerabookmarksupdater
 
 [126]: #parameters-60
 
-[127]: #removelayergroupupdater
+[127]: #setcameratourupdater
 
 [128]: #parameters-61
 
-[129]: #removelayerupdater
+[129]: #setcolumndisplayformatupdater
 
 [130]: #parameters-62
 
-[131]: #renamedatasetupdater
+[131]: #seteditorfeaturepropertiesupdater
 
 [132]: #parameters-63
 
-[133]: #renametablecolumnupdater
+[133]: #seteditormodeupdater
 
 [134]: #parameters-64
 
-[135]: #reordereffectupdater
+[135]: #setfeaturesupdater
 
 [136]: #parameters-65
 
-[137]: #reorderlayerupdater
+[137]: #setfilteranimationtimeconfigupdater
 
 [138]: #parameters-66
 
-[139]: #resetmapconfigupdater
+[139]: #setfilteranimationtimeupdater
 
 [140]: #parameters-67
 
-[141]: #setadditionalattributionsupdater
+[141]: #setfilteranimationwindowupdater
 
 [142]: #parameters-68
 
-[143]: #setanimationconfigupdater
+[143]: #setfilterplotupdater
 
 [144]: #parameters-69
 
-[145]: #setcamerabookmarksupdater
+[145]: #setfilterupdater
 
 [146]: #parameters-70
 
-[147]: #setcameratourupdater
+[147]: #setfilterviewupdater
 
 [148]: #parameters-71
 
-[149]: #setcolumndisplayformatupdater
+[149]: #setlayeranimationtimeconfigupdater
 
 [150]: #parameters-72
 
-[151]: #seteditorfeaturepropertiesupdater
+[151]: #setlayeranimationtimeupdater
 
 [152]: #parameters-73
 
-[153]: #seteditormodeupdater
+[153]: #setloadingindicatorupdater
 
 [154]: #parameters-74
 
-[155]: #setfeaturesupdater
+[155]: #setmapinfoupdater
 
 [156]: #parameters-75
 
-[157]: #setfilteranimationtimeconfigupdater
+[157]: #setpolygonfilteralllayersupdater
 
 [158]: #parameters-76
 
-[159]: #setfilteranimationtimeupdater
+[159]: #setpolygonfilterlayerupdater
 
 [160]: #parameters-77
 
-[161]: #setfilteranimationwindowupdater
+[161]: #setselectedannotationupdater
 
 [162]: #parameters-78
 
-[163]: #setfilterplotupdater
+[163]: #setselectedfeatureupdater
 
 [164]: #parameters-79
 
-[165]: #setfilterupdater
+[165]: #settimefiltertimelinemodeupdater
 
 [166]: #parameters-80
 
-[167]: #setfilterviewupdater
+[167]: #showalltablecolumnsupdater
 
 [168]: #parameters-81
 
-[169]: #setlayeranimationtimeconfigupdater
+[169]: #showdatasettableupdater
 
 [170]: #parameters-82
 
-[171]: #setlayeranimationtimeupdater
+[171]: #sorttablecolumnupdater
 
 [172]: #parameters-83
 
-[173]: #setloadingindicatorupdater
+[173]: #swaplayerorderentriesupdater
 
 [174]: #parameters-84
 
-[175]: #setloadingprogressupdater
+[175]: #synctimefilterwithlayertimelineupdater
 
 [176]: #parameters-85
 
-[177]: #setmapinfoupdater
+[177]: #toggleeditorvisibilityupdater
 
 [178]: #parameters-86
 
-[179]: #setpolygonfilteralllayersupdater
+[179]: #togglefilteranimationupdater
 
 [180]: #parameters-87
 
-[181]: #setpolygonfilterlayerupdater
+[181]: #togglefilterfeatureupdater
 
 [182]: #parameters-88
 
-[183]: #setselectedannotationupdater
+[183]: #togglelayeranimationcontrolupdater
 
 [184]: #parameters-89
 
-[185]: #setselectedfeatureupdater
+[185]: #togglelayeranimationupdater
 
 [186]: #parameters-90
 
-[187]: #settimefiltertimelinemodeupdater
+[187]: #togglelayerformapupdater
 
 [188]: #parameters-91
 
-[189]: #showalltablecolumnsupdater
+[189]: #togglesplitmapupdater
 
 [190]: #parameters-92
 
-[191]: #showdatasettableupdater
+[191]: #toggletablecolumnhiddenupdater
 
 [192]: #parameters-93
 
-[193]: #sorttablecolumnupdater
+[193]: #updateannotationupdater
 
 [194]: #parameters-94
 
-[195]: #swaplayerorderentriesupdater
+[195]: #updatechartupdater
 
 [196]: #parameters-95
 
-[197]: #synctimefilterwithlayertimelineupdater
+[197]: #updatedatasetpropsupdater
 
 [198]: #parameters-96
 
-[199]: #toggleeditorvisibilityupdater
+[199]: #updatedatasetrowsupdater
 
 [200]: #parameters-97
 
-[201]: #togglefilteranimationupdater
+[201]: #updatedatasetupdater
 
 [202]: #parameters-98
 
-[203]: #togglefilterfeatureupdater
+[203]: #updateeffectupdater
 
 [204]: #parameters-99
 
-[205]: #togglelayeranimationcontrolupdater
+[205]: #updatefilteranimationspeedupdater
 
 [206]: #parameters-100
 
-[207]: #togglelayeranimationupdater
+[207]: #updatelayeranimationspeedupdater
 
 [208]: #parameters-101
 
-[209]: #togglelayerformapupdater
+[209]: #updatelayerblendingupdater
 
 [210]: #parameters-102
 
-[211]: #togglesplitmapupdater
+[211]: #updatelayergroupupdater
 
 [212]: #parameters-103
 
-[213]: #toggletablecolumnhiddenupdater
+[213]: #updateoverlayblendingupdater
 
 [214]: #parameters-104
 
-[215]: #updateannotationupdater
+[215]: #updatetablecolorupdater
 
 [216]: #parameters-105
 
-[217]: #updatechartupdater
+[217]: #updatevisdataupdater
 
 [218]: #parameters-106
 
-[219]: #updatedatasetpropsupdater
+[219]: ../advanced-usages/using-updaters.md
 
-[220]: #parameters-107
+[220]: ../actions/actions.md#addannotation
 
-[221]: #updatedatasetrowsupdater
+[221]: ../actions/actions.md#addchart
 
-[222]: #parameters-108
+[222]: ../actions/actions.md#addeffect
 
-[223]: #updatedatasetupdater
+[223]: ../actions/actions.md#addfilter
 
-[224]: #parameters-109
+[224]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
 
-[225]: #updateeffectupdater
+[225]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
 
-[226]: #parameters-110
+[226]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
 
-[227]: #updatefilteranimationspeedupdater
+[227]: ../actions/actions.md#addlayergroup
 
-[228]: #parameters-111
+[228]: ../actions/actions.md#addlayertolayergroup
 
-[229]: #updatelayeranimationspeedupdater
+[229]: ../actions/actions.md#addlayer
 
-[230]: #parameters-112
+[230]: ../actions/actions.md#addtodataset
 
-[231]: #updatelayerblendingupdater
+[231]: ../actions/actions.md#applycpufilter
 
-[232]: #parameters-113
+[232]: ../actions/actions.md#applyfilterconfig
 
-[233]: #updatelayergroupupdater
+[233]: ../actions/actions.md#applylayerconfig
 
-[234]: #parameters-114
+[234]: ../actions/actions.md#changestagedcolumntypes
 
-[235]: #updateoverlayblendingupdater
+[235]: ../actions/actions.md#changetablecolumntype
 
-[236]: #parameters-115
+[236]: ../actions/actions.md#clearstagedloadedfiles
 
-[237]: #updatetablecolorupdater
+[237]: ../actions/actions.md#converteditorfeaturestolayer
 
-[238]: #parameters-116
+[238]: ../actions/actions.md#copytablecolumn
 
-[239]: #updatevisdataupdater
+[239]: ../actions/actions.md#createorupdatefilter
 
-[240]: #parameters-117
+[240]: ../actions/actions.md#deletefeature
 
-[241]: ../advanced-usages/using-updaters.md
+[241]: ../actions/actions.md#deletetablecolumn
 
-[242]: ../actions/actions.md#addannotation
+[242]: ../actions/actions.md#duplicateannotation
 
-[243]: ../actions/actions.md#addchart
+[243]: ../actions/actions.md#duplicatelayer
 
-[244]: ../actions/actions.md#addeffect
+[244]: ../actions/actions.md#extractdatafromfeature
 
-[245]: ../actions/actions.md#addfilter
+[245]: ../actions/actions.md#interactionconfigchange
 
-[246]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Object
+[246]: ../actions/actions.md#onlayerclick
 
-[247]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/String
+[247]: ../actions/actions.md#layercoloruichange
 
-[248]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Array
+[248]: ../actions/actions.md#layerconfigchange
 
-[249]: ../actions/actions.md#addlayergroup
+[249]: ../actions/actions.md#onlayerhover
 
-[250]: ../actions/actions.md#addlayertolayergroup
+[250]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
 
-[251]: ../actions/actions.md#addlayer
+[251]: ../actions/actions.md#layertextlabelchange
 
-[252]: ../actions/actions.md#addtodataset
+[252]: ../actions/actions.md#layertogglevisibility
 
-[253]: ../actions/actions.md#applycpufilter
+[253]: ../actions/actions.md#layertypechange
 
-[254]: ../actions/actions.md#applyfilterconfig
+[254]: ../actions/actions.md#layervisconfigchange
 
-[255]: ../actions/actions.md#applylayerconfig
+[255]: ../actions/actions.md#layervisualchannelconfigchange
 
-[256]: ../actions/actions.md#changestagedcolumntypes
+[256]: ../actions/actions.md#loadcolumnstats
 
-[257]: ../actions/actions.md#changetablecolumntype
+[257]: ../actions/actions.md#loadfileserr
 
-[258]: ../actions/actions.md#clearstagedloadedfiles
+[258]: ../actions/actions.md#loadfiles
 
-[259]: ../actions/actions.md#converteditorfeaturestolayer
+[259]: ../actions/actions.md#loadnextfile
 
-[260]: ../actions/actions.md#copytablecolumn
+[260]: ../actions/actions.md#onmapclick
 
-[261]: ../actions/actions.md#createorupdatefilter
+[261]: ../actions/actions.md#onmousemove
 
-[262]: ../actions/actions.md#deletefeature
+[262]: ../actions/actions.md#pintablecolumn
 
-[263]: ../actions/actions.md#deletetablecolumn
+[263]: ../actions/actions.md#receivemapconfig
 
-[264]: ../actions/actions.md#duplicateannotation
+[264]: ../actions/actions.md#refreshdataset
 
-[265]: ../actions/actions.md#duplicatelayer
+[265]: ../actions/actions.md#removeannotation
 
-[266]: ../actions/actions.md#extractdatafromfeature
+[266]: ../actions/actions.md#removechart
 
-[267]: ../actions/actions.md#interactionconfigchange
+[267]: ../actions/actions.md#removedataset
 
-[268]: ../actions/actions.md#onlayerclick
+[268]: ../actions/actions.md#removeeffect
 
-[269]: ../actions/actions.md#layercoloruichange
+[269]: ../actions/actions.md#removefilter
 
-[270]: ../actions/actions.md#layerconfigchange
+[270]: ../actions/actions.md#removefromdataset
 
-[271]: ../actions/actions.md#onlayerhover
+[271]: ../actions/actions.md#removelayerfromlayergroup
 
-[272]: https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Number
+[272]: ../actions/actions.md#removelayer
 
-[273]: ../actions/actions.md#layertextlabelchange
+[273]: ../actions/actions.md#removelayergroup
 
-[274]: ../actions/actions.md#layertogglevisibility
+[274]: ../actions/actions.md#renamedataset
 
-[275]: ../actions/actions.md#layertypechange
+[275]: ../actions/actions.md#renametablecolumn
 
-[276]: ../actions/actions.md#layervisconfigchange
+[276]: ../actions/actions.md#reordereffect
 
-[277]: ../actions/actions.md#layervisualchannelconfigchange
+[277]: ../actions/actions.md#reorderlayer
 
-[278]: ../actions/actions.md#loadcolumnstatserror
+[278]: ../actions/actions.md#resetmapconfig
 
-[279]: ../actions/actions.md#loadcolumnstatssuccess
+[279]: ../actions/actions.md#setadditionalattributions
 
-[280]: ../actions/actions.md#loadcolumnstats
+[280]: ../actions/actions.md#setanimationconfig
 
-[281]: ../actions/actions.md#loadfileserr
+[281]: ../actions/actions.md#setcamerabookmarks
 
-[282]: ../actions/actions.md#loadfiles
+[282]: ../actions/actions.md#setcameratour
 
-[283]: ../actions/actions.md#loadnextfile
+[283]: ../actions/actions.md#setcolumndisplayformat
 
-[284]: ../actions/actions.md#onmapclick
+[284]: ../actions/actions.md#seteditorfeatureproperties
 
-[285]: ../actions/actions.md#onmousemove
+[285]: ../actions/actions.md#seteditormode
 
-[286]: ../actions/actions.md#pintablecolumn
+[286]: ../actions/actions.md#setfeatures
 
-[287]: ../actions/actions.md#receivemapconfig
+[287]: ../actions/actions.md#setfilteranimationtimeconfig
 
-[288]: ../actions/actions.md#refreshdataset
+[288]: ../actions/actions.md#setfilteranimationtime
 
-[289]: ../actions/actions.md#removeannotation
+[289]: ../actions/actions.md#setfilteranimationwindow
 
-[290]: ../actions/actions.md#removechart
+[290]: ../actions/actions.md#setfilterplot
 
-[291]: ../actions/actions.md#removedataset
+[291]: ../schemas/README.md#saved-filters-v1
 
-[292]: ../actions/actions.md#removeeffect
+[292]: ../actions/actions.md#setfilter
 
-[293]: ../actions/actions.md#removefilter
+[293]: ../actions/actions.md#setfilterview
 
-[294]: ../actions/actions.md#removefromdataset
+[294]: ../actions/actions.md#setlayeranimationtimeconfig
 
-[295]: ../actions/actions.md#removelayerfromlayergroup
+[295]: ../actions/actions.md#setlayeranimationtime
 
-[296]: ../actions/actions.md#removelayer
+[296]: ../actions/actions.md#setloadingindicator
 
-[297]: ../actions/actions.md#removelayergroup
+[297]: ../actions/actions.md#setmapinfo
 
-[298]: ../actions/actions.md#renamedataset
+[298]: ../actions/actions.md#setpolygonfilteralllayers
 
-[299]: ../actions/actions.md#renametablecolumn
+[299]: ../actions/actions.md#setpolygonfilterlayer
 
-[300]: ../actions/actions.md#reordereffect
+[300]: ../actions/actions.md#setselectedannotation
 
-[301]: ../actions/actions.md#reorderlayer
+[301]: ../actions/actions.md#setselectedfeature
 
-[302]: ../actions/actions.md#resetmapconfig
+[302]: ../actions/actions.md#settimefiltersynctimelinemode
 
-[303]: ../actions/actions.md#setadditionalattributions
+[303]: ../actions/actions.md#showalltablecolumns
 
-[304]: ../actions/actions.md#setanimationconfig
+[304]: ../actions/actions.md#showdatasettable
 
-[305]: ../actions/actions.md#setcamerabookmarks
+[305]: ../actions/actions.md#sorttablecolumn
 
-[306]: ../actions/actions.md#setcameratour
+[306]: ../actions/actions.md#swaplayerorderentries
 
-[307]: ../actions/actions.md#setcolumndisplayformat
+[307]: ../actions/actions.md#synctimefilterwithlayertimeline
 
-[308]: ../actions/actions.md#seteditorfeatureproperties
+[308]: ../actions/actions.md#toggleeditorvisibility
 
-[309]: ../actions/actions.md#seteditormode
+[309]: ../actions/actions.md#togglefilteranimation
 
-[310]: ../actions/actions.md#setfeatures
+[310]: ../actions/actions.md#togglefilterfeature
 
-[311]: ../actions/actions.md#setfilteranimationtimeconfig
+[311]: ../actions/actions.md#togglelayeranimationcontrol
 
-[312]: ../actions/actions.md#setfilteranimationtime
+[312]: ../actions/actions.md#togglelayeranimation
 
-[313]: ../actions/actions.md#setfilteranimationwindow
+[313]: ../actions/actions.md#togglelayerformap
 
-[314]: ../actions/actions.md#setfilterplot
+[314]: ../actions/actions.md#togglesplitmap
 
-[315]: ../schemas/README.md#saved-filters-v1
+[315]: ../actions/actions.md#toggletablecolumnhidden
 
-[316]: ../actions/actions.md#setfilter
+[316]: ../actions/actions.md#updateannotation
 
-[317]: ../actions/actions.md#setfilterview
+[317]: ../actions/actions.md#updatechart
 
-[318]: ../actions/actions.md#setlayeranimationtimeconfig
+[318]: ../actions/actions.md#updatedatasetprops
 
-[319]: ../actions/actions.md#setlayeranimationtime
+[319]: ../actions/actions.md#updatedatasetrows
 
-[320]: ../actions/actions.md#setloadingindicator
+[320]: ../actions/actions.md#updatedataset
 
-[321]: ../actions/actions.md#setmapinfo
+[321]: ../actions/actions.md#updateeffect
 
-[322]: ../actions/actions.md#setpolygonfilteralllayers
+[322]: ../actions/actions.md#updatefilteranimationspeed
 
-[323]: ../actions/actions.md#setpolygonfilterlayer
+[323]: ../actions/actions.md#updatelayeranimationspeed
 
-[324]: ../actions/actions.md#setselectedannotation
+[324]: ../actions/actions.md#updatelayerblending
 
-[325]: ../actions/actions.md#setselectedfeature
+[325]: ../actions/actions.md#updatelayergroup
 
-[326]: ../actions/actions.md#settimefiltersynctimelinemode
+[326]: ../actions/actions.md#updateoverlayblending
 
-[327]: ../actions/actions.md#showalltablecolumns
+[327]: ../actions/actions.md#updatetablecolor
 
-[328]: ../actions/actions.md#showdatasettable
-
-[329]: ../actions/actions.md#sorttablecolumn
-
-[330]: ../actions/actions.md#swaplayerorderentries
-
-[331]: ../actions/actions.md#synctimefilterwithlayertimeline
-
-[332]: ../actions/actions.md#toggleeditorvisibility
-
-[333]: ../actions/actions.md#togglefilteranimation
-
-[334]: ../actions/actions.md#togglefilterfeature
-
-[335]: ../actions/actions.md#togglelayeranimationcontrol
-
-[336]: ../actions/actions.md#togglelayeranimation
-
-[337]: ../actions/actions.md#togglelayerformap
-
-[338]: ../actions/actions.md#togglesplitmap
-
-[339]: ../actions/actions.md#toggletablecolumnhidden
-
-[340]: ../actions/actions.md#updateannotation
-
-[341]: ../actions/actions.md#updatechart
-
-[342]: ../actions/actions.md#updatedatasetprops
-
-[343]: ../actions/actions.md#updatedatasetrows
-
-[344]: ../actions/actions.md#updatedataset
-
-[345]: ../actions/actions.md#updateeffect
-
-[346]: ../actions/actions.md#updatefilteranimationspeed
-
-[347]: ../actions/actions.md#updatelayeranimationspeed
-
-[348]: ../actions/actions.md#updatelayerblending
-
-[349]: ../actions/actions.md#updatelayergroup
-
-[350]: ../actions/actions.md#updateoverlayblending
-
-[351]: ../actions/actions.md#updatetablecolor
-
-[352]: ../actions/actions.md#updatevisdata
+[328]: ../actions/actions.md#updatevisdata

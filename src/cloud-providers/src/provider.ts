@@ -156,7 +156,7 @@ export default class Provider {
    * This method is called to get the user name of the current user. It will be displayed in the cloud provider tile.
    * @public
    * @deprecated please use getUser
-   * @returns true if a user already logged in
+   * @returns the user name of the logged in user
    */
   getUserName(): string {
     return '';

@@ -133,7 +133,7 @@ Returns **[string][34]** shareUrl
 
 This method is called to get the user name of the current user. It will be displayed in the cloud provider tile.
 
-Returns **[string][34]** true if a user already logged in
+Returns **[string][34]** the user name of the logged in user
 
 **Meta**
 
