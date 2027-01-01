@@ -33,12 +33,12 @@ export type ToggleModalUpdaterAction = {
  * Show and hide modal dialog
  * @memberof uiStateActions
  * @param id - id of modal to be shown, null to hide modals. One of:
- *  - [`DATA_TABLE_ID`](../constants/default-settings.md#data_table_id)
- *  - [`DELETE_DATA_ID`](../constants/default-settings.md#delete_data_id)
- *  - [`ADD_DATA_ID`](../constants/default-settings.md#add_data_id)
- *  - [`EXPORT_IMAGE_ID`](../constants/default-settings.md#export_image_id)
- *  - [`EXPORT_DATA_ID`](../constants/default-settings.md#export_data_id)
- *  - [`ADD_MAP_STYLE_ID`](../constants/default-settings.md#add_map_style_id)
+ *  - [`DATA_TABLE_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`DELETE_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`ADD_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`EXPORT_IMAGE_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`EXPORT_DATA_ID`](../../../src/constants/src/default-settings.ts)
+ *  - [`ADD_MAP_STYLE_ID`](../../../src/constants/src/default-settings.ts)
  * @public
  */
 export const toggleModal: (

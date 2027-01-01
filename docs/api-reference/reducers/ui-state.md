@@ -567,17 +567,17 @@ Returns **[Object][55]** nextState
 
 [75]: ../actions/actions.md#togglemodal
 
-[76]: ../constants/default-settings.md#data_table_id
+[76]: ../../../src/constants/src/default-settings.ts
 
-[77]: ../constants/default-settings.md#delete_data_id
+[77]: ../../../src/constants/src/default-settings.ts
 
-[78]: ../constants/default-settings.md#add_data_id
+[78]: ../../../src/constants/src/default-settings.ts
 
-[79]: ../constants/default-settings.md#export_image_id
+[79]: ../../../src/constants/src/default-settings.ts
 
-[80]: ../constants/default-settings.md#export_data_id
+[80]: ../../../src/constants/src/default-settings.ts
 
-[81]: ../constants/default-settings.md#add_map_style_id
+[81]: ../../../src/constants/src/default-settings.ts
 
 [82]: ../actions/actions.md#togglesidepanel
 

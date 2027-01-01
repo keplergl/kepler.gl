@@ -2,13 +2,13 @@
 
 Great to have you here. Here are a few ways you can help make kepler.gl even better!
 
-* [Developer Certification of Origin \(DCO\)](./#developer-certification-of-origin-dco)
-* [Code of Conduct](./#code-of-conduct)
-* [Questions and Problems](./#questions-and-problems)
-* [Issues and Bugs](./#issues-and-bugs)
-* [Feature Requests](./#feature-requests)
-* [Improving Documentation](./#improving-documentation)
-* [Submitting Pull Request](./#submit-pr)
+* [Developer Certification of Origin \(DCO\)](#developer-certification-of-origin-dco)
+* [Code of Conduct](#code-of-conduct)
+* [Questions and Problems](#questions-and-problems)
+* [Issues and Bugs](#issues-and-bugs)
+* [Feature Requests](#feature-requests)
+* [Improving Documentation](#improving-documentation)
+* [Submitting Pull Request](#submitting-pull-request)
 
 ## Developer Certification of Origin (DCO)
 
@@ -62,7 +62,7 @@ If you would like to implement a new feature then consider what kind of change i
 * **Major Changes** that you wish to contribute to the project should be discussed first in an
   [GitHub issue][github-issues] that clearly outlines the changes and benefits of the feature.
 * **Small Changes** can directly be crafted and submitted to the [GitHub Repository][github]
-  as a Pull Request. See the section about [Pull Request Submission Guidelines](#submit-pr), and
+  as a Pull Request. See the section about [Pull Request Submission Guidelines](#submitting-pull-request), and
   for detailed information the [core development documentation][developers].
 * **Let's review your code** Create a pull request
 
@@ -102,9 +102,9 @@ $ git checkout -b my-fix-branch master
 [user-guide]: https://github.com/keplergl/kepler.gl/blob/master/docs/user-guides/README.md
 [roadmap]: https://github.com/keplergl/kepler.gl/wiki/Roadmap
 [developers]: DEVELOPERS.md
-[developers.commits]: ./#commits
-[developers.documentation]: ./#documentation
+[developers.commits]: ./DEVELOPERS.md#git-commit-guidelines
+[developers.documentation]: ./DEVELOPERS.md#documentation-site
 [developers.rules]: ./#rules
-[developers.setup]: ./#setup
-[developers.tests]: ./#tests
+[developers.setup]: ./DEVELOPERS.md#development-setup
+[developers.tests]: ./DEVELOPERS.md#running-tests
 [dco]: https://probot.github.io/apps/dco/

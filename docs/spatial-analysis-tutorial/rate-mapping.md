@@ -62,11 +62,11 @@ The flip side of this result is that for areas with sparse populations (small $P
 
 The AI assistant in kepler.gl provides a tool to calculate the different types of rates:
 
-- [Raw Rate]()
-- [Excess Risk]()
-- [Empirical Bayes Rate]()
-- [Spatial Rate]()
-- [Spatial Empirical Bayes Rate]()
+- Raw Rate
+- Excess Risk
+- Empirical Bayes Rate
+- Spatial Rate
+- Spatial Empirical Bayes Rate
 
 ### Raw rate map
 

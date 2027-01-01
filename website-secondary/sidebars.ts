@@ -1,8 +1,10 @@
-import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
 
-const sidebars: SidebarsConfig = {
-  // By default, Docusaurus generates a sidebar from the docs folder structure
-  docsSidebar: require('../docs/table-of-contents-secondary.json')
-};
+import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
+import {readSummary, toSidebar} from './lib/docs-source';
+
+// SUMMARY.md at the repository root is the table of contents.
+const sidebars: SidebarsConfig = {docs: toSidebar(readSummary()) as SidebarsConfig[string]};
 
 export default sidebars;

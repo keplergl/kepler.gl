@@ -63,8 +63,6 @@ Read more about [Processors][processors] and [Schema Manager][schemas].
 
 <!--  -->
 
-[basic-usage]: ./basic-usage.md
-[advanced-usage]: ./advanced-usage.md
 [components]: components/README.md
 [reducers]: reducers/README.md
 [actions-updaters]: actions/README.md

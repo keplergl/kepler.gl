@@ -1,183 +1,159 @@
+// SPDX-License-Identifier: MIT
+// Copyright contributors to the kepler.gl project
+
 import path from 'path';
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
+import type * as Preset from '@docusaurus/preset-classic';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import {
+  EXCLUDE,
+  INCLUDE,
+  REPO_ROOT,
+  REPO_URL,
+  SITE_URL,
+  frontMatterFor,
+  labelsByFile,
+  readSummary,
+  toPosix
+} from './lib/docs-source';
+import remarkRepoLinks from './lib/remark-repo-links';
 
-// This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
+const labels = labelsByFile(readSummary());
+
+const OPENJS_LINKS = [
+  ['The OpenJS Foundation', 'https://openjsf.org'],
+  ['Terms of Use', 'https://terms-of-use.openjsf.org'],
+  ['Privacy Policy', 'https://privacy-policy.openjsf.org'],
+  ['Bylaws', 'https://bylaws.openjsf.org'],
+  ['Code of Conduct', 'https://code-of-conduct.openjsf.org'],
+  ['Trademark Policy', 'https://trademark-policy.openjsf.org'],
+  ['Trademark List', 'https://trademark-list.openjsf.org']
+]
+  .map(([label, href]) => `<a href="${href}">${label}</a>`)
+  .join(' | ');
 
 const config: Config = {
   title: 'kepler.gl',
-  tagline:
-    'Kepler.gl is a powerful open source geospatial analysis tool for large-scale data sets.',
+  tagline: 'Open source geospatial analysis tool for large-scale data sets',
   favicon: 'img/favicon.png',
-  future: {
-    v4: true // Improve compatibility with the upcoming Docusaurus v4
-  },
-  url: 'https://kepler.gl',
-  baseUrl: process.env.STAGING ? '/kepler.gl/' : '/',
+  url: SITE_URL,
+  baseUrl: '/',
+  trailingSlash: false,
   organizationName: 'keplergl',
   projectName: 'kepler.gl',
   onBrokenLinks: 'throw',
-  onBrokenMarkdownLinks: 'warn',
-  trailingSlash: false,
-  i18n: {
-    defaultLocale: 'en',
-    locales: ['en']
+  onBrokenAnchors: 'warn',
+  future: {v4: true},
+  markdown: {
+    // The docs are also read on GitHub, so .md files are CommonMark and not MDX.
+    format: 'detect',
+    hooks: {onBrokenMarkdownLinks: 'throw', onBrokenMarkdownImages: 'throw'},
+    parseFrontMatter: async params => {
+      const result = await params.defaultParseFrontMatter(params);
+      const file = toPosix(path.relative(REPO_ROOT, params.filePath));
+      return {
+        ...result,
+        frontMatter: {...frontMatterFor(file, result.content, labels), ...result.frontMatter}
+      };
+    }
   },
-
   presets: [
     [
       'classic',
       {
         docs: {
-          path: '../docs',
+          path: '..',
+          routeBasePath: '/',
+          include: INCLUDE,
+          exclude: EXCLUDE,
+          numberPrefixParser: false,
           sidebarPath: './sidebars.ts',
-          editUrl: 'https://github.com/keplergl/kepler.gl/tree/master/website-docusaurus/',
+          editUrl: ({docPath}) => `${REPO_URL}/edit/master/${docPath}`,
+          beforeDefaultRemarkPlugins: [remarkRepoLinks],
           remarkPlugins: [remarkMath],
           rehypePlugins: [rehypeKatex]
         },
-        blog: {
-          showReadingTime: true,
-          feedOptions: {
-            type: ['rss', 'atom'],
-            xslt: true
-          },
-          editUrl: 'https://github.com/keplergl/kepler.gl/tree/master/website-docusaurus/',
-          onInlineTags: 'warn',
-          onInlineAuthors: 'warn',
-          onUntruncatedBlogPosts: 'warn'
-        },
+        blog: false,
+        sitemap: {ignorePatterns: ['/search']},
         theme: {
-          customCss: './src/css/custom.css'
+          customCss: [require.resolve('katex/dist/katex.min.css'), './src/css/custom.css']
         }
+      } satisfies Preset.Options
+    ]
+  ],
+  plugins: ['./lib/llms-plugin.js'],
+  themes: [
+    [
+      '@easyops-cn/docusaurus-search-local',
+      {
+        docsRouteBasePath: '/',
+        docsDir: '..',
+        indexBlog: false,
+        hashed: true
       }
     ]
   ],
-
   themeConfig: {
-    image: 'img/docusaurus-social-card.jpg',
     navbar: {
-      title: 'Kepler.GL',
-      logo: {
-        alt: 'kepler.gl logo',
-        src: 'img/favicon.png',
-        srcDark: 'img/favicon.png'
-      },
+      title: 'kepler.gl',
+      logo: {alt: 'kepler.gl logo', src: 'img/favicon.png'},
       items: [
-        {to: 'https://medium.com/vis-gl', label: 'Blog', position: 'left'},
-        {
-          type: 'docSidebar',
-          sidebarId: 'docsSidebar',
-          position: 'left',
-          label: 'Documentation'
-        },
-        {
-          href: 'https://kepler.gl/policy',
-          label: 'Support Policy',
-          position: 'right'
-        },
-        {
-          href: 'https://github.com/keplergl/kepler.gl',
-          label: 'GitHub',
-          position: 'right'
-        }
+        {to: '/docs/user-guides', label: 'User guides', position: 'left'},
+        {to: '/docs/api-reference', label: 'API reference', position: 'left'},
+        {to: '/docs/keplergl-jupyter', label: 'Jupyter', position: 'left'},
+        {to: '/examples', label: 'Examples', position: 'left'},
+        {href: 'https://kepler.gl/demo', label: 'Demo', position: 'right'},
+        {href: REPO_URL, label: 'GitHub', position: 'right'}
       ]
     },
     footer: {
       style: 'dark',
+      logo: {
+        alt: 'OpenJS Foundation',
+        src: 'img/openjs-foundation.svg',
+        href: 'https://openjsf.org',
+        height: 32
+      },
       links: [
         {
-          title: 'Resources',
+          title: 'Docs',
           items: [
-            {
-              label: 'API Reference',
-              to: '/docs/api-reference/core/deck'
-            },
-            {
-              label: 'Starter templates',
-              href: 'https://github.com/visgl/deck.gl/tree/master/examples/get-started'
-            },
-            {
-              label: 'Playground',
-              href: '/playground'
-            },
-            {
-              label: 'Codepen demos',
-              href: 'https://codepen.io/vis-gl/'
-            }
+            {label: 'Get started', to: '/docs/user-guides/j-get-started'},
+            {label: 'API reference', to: '/docs/api-reference'},
+            {label: 'Change log', to: '/changelog'}
           ]
         },
         {
-          title: 'Other vis.gl Libraries',
+          title: 'Project',
           items: [
-            {
-              label: 'deck.gl',
-              href: 'https://visgl.github.io/deck.gl/'
-            },
-            {
-              label: 'deck.gl-community',
-              href: 'https://visgl.github.io/deck.gl-community/'
-            },
-            {
-              label: 'luma.gl',
-              href: 'https://luma.gl'
-            },
-            {
-              label: 'loaders.gl',
-              href: 'https://loaders.gl'
-            },
-            {
-              label: 'react-map-gl',
-              href: 'https://visgl.github.io/react-map-gl'
-            }
+            {label: 'kepler.gl', href: 'https://kepler.gl'},
+            {label: 'Support policy', href: 'https://kepler.gl/policy'},
+            {label: 'Contributing', to: '/contributing'},
+            {label: 'GitHub', href: REPO_URL}
           ]
         },
         {
-          title: 'More',
+          title: 'vis.gl libraries',
           items: [
-            {
-              label: 'Slack workspace',
-              href: 'https://join.slack.com/t/deckgl/shared_invite/zt-7oeoqie8-NQqzSp5SLTFMDeNSPxi7eg'
-            },
-            {
-              label: 'vis.gl blog on Medium',
-              href: 'https://medium.com/vis-gl'
-            },
-            {
-              label: 'GitHub',
-              href: 'https://github.com/keplergl/kepler.gl'
-            }
+            {label: 'deck.gl', href: 'https://deck.gl'},
+            {label: 'luma.gl', href: 'https://luma.gl'},
+            {label: 'loaders.gl', href: 'https://loaders.gl'},
+            {label: 'react-map-gl', href: 'https://visgl.github.io/react-map-gl'}
           ]
         }
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} OpenJS Foundation`
+      copyright: `<p>Copyright <a href="https://openjsf.org">OpenJS Foundation</a> and kepler.gl contributors. All rights reserved. The <a href="https://openjsf.org">OpenJS Foundation</a> has registered trademarks and uses trademarks. For a list of trademarks of the <a href="https://openjsf.org">OpenJS Foundation</a>, please see our <a href="https://trademark-policy.openjsf.org">Trademark Policy</a> and <a href="https://trademark-list.openjsf.org">Trademark List</a>. Trademarks and logos not indicated on the <a href="https://trademark-list.openjsf.org">list of OpenJS Foundation trademarks</a> are trademarks&trade; or registered&reg; trademarks of their respective holders. Use of them does not imply any affiliation with or endorsement by them.</p><p>${OPENJS_LINKS}</p>`
     },
-    // TODO: update the keys as it is using deck.gl algolia
-    algolia: {
-      // The application ID provided by Algolia
-      appId: '8EVYAVB4KT',
-      // Public API key: it is safe to commit it
-      apiKey: 'a3fe1388353d733272ffdf148c53eeaa',
-      indexName: 'deck',
-      // Optional: see doc section below
-      contextualSearch: true,
-      // Optional: path for search page that enabled by default (`false` to disable it)
-      searchPagePath: false
-    },
+    docs: {sidebar: {hideable: true, autoCollapseCategories: true}},
+    colorMode: {respectPrefersColorScheme: true},
     prism: {
       theme: prismThemes.oneLight,
-      darkTheme: prismThemes.oneDark
+      darkTheme: prismThemes.oneDark,
+      additionalLanguages: ['bash', 'json', 'python', 'sql', 'diff']
     }
-  },
-  stylesheets: [
-    {
-      href: 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css',
-      type: 'text/css',
-      integrity: 'sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+',
-      crossorigin: 'anonymous'
-    }
-  ]
+  } satisfies Preset.ThemeConfig
 };
 
 export default config;

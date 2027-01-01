@@ -10,29 +10,26 @@ However, in the demo app, you can:
 - [Export filtered or unfiltered data as a csv](#export-data).
 - [Export Map](#export-map)
 - [Export Video](#export-video)
-- [Share Public URL (Dropbox)](#export-dropbox)
+- [Share Public URL (Dropbox)](#share-public-url-dropbox)
 
-## <a href="#export-image">Export Image</a>
-
+## Export Image
 ![Export Image](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/k-save-and-export-2.png "activate interactions")
 
 You can export the current map as an image. The export window will use the current map viewport, and the preview will show the entire exported map area. To adjust the viewport, you will have to close the export dialog. You can choose different export ratios or resolutions, and also to add a map legend.
 
-## <a href="#export-data">Export Data</a>
-
+## Export Data
 ![Export Data](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/k-save-and-export-3.png "activate interactions")
 
 You can export map data as a csv file, with the option to export ONLY the filtered data or the entire dataset.
 
-## <a href="#export-map">Export Map</a>
+## Export Map
 You can export the current map using two different formats. The __Export Map__ window provides two options:
 - HTML: create a single html file loads and renders your current map.
 - JSON: create a json file with your current map config and data.
 
 [Annotations and rulers](./annotations.md#save-and-export) are saved with the map configuration, including ruler endpoints, rich text, styling, and label switches. View-only HTML exports display annotations with editing controls hidden.
 
-### <a href="#export-html-map">Export Map as HTML</a>
-
+### Export Map as HTML
 ![Export Map as HTML](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/k-save-and-export-4.png "activate interactions")
 
 To save and export your current map as HTML file, click on __Export Map__ and subsequently on __Export__.
@@ -60,7 +57,7 @@ In order to edit the mapbox token in your html file you simply need to perform t
   const MAPBOX_TOKEN = 'pk.eyJ1IjoidWJlcmRh...';
 ```
 
-### <a href="#export-json-map">Export Map as JSON</a>
+### Export Map as JSON
 ![Export Map as JSON](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/k-save-and-export-5.png "activate interactions")
 
 You can export the current map as a `json` file. This is useful when you are running your own kepler.gl application and want to load your map programmatically.
@@ -72,8 +69,7 @@ The map config includes the current layer, filter, map style and interaction set
 **Note:** kepler.gl map config is coupled with loaded datasets. The __`dataId`__ key is used to bind layers, filters and tooltip settings to a specific dataset. If you try to upload a configuration with a dataset in your own kepler.gl app, you also need to make sure your dataset __`id`__ matches the __`dataId`__ in the config.
 
 
-## <a href="#export-video">Export Video</a>
-
+## Export Video
 You can record an animated video of your map and download it directly from the browser. Open the export video dialog from the toolbar by clicking **Export Video**. The dialog has two tabs — **Animation** and **Settings** — along with a live map preview.
 
 ### Animation tab
@@ -127,7 +123,7 @@ If your map has time-range filters in the *enlarged* (time-slider) view or filte
 > time.
 
 
-## <a href="#export-dropbox">Share Public URL (Dropbox) </a>
+## Share Public URL (Dropbox)
 ![Export Map to Dropbox](https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/documentation/k-save-and-export-5.png "activate interactions")
 
 To export the current map into your Dropbox account, click on __Share Public Url__ and select Dropbox as your cloud storage.
