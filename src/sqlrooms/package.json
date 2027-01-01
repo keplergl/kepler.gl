@@ -39,7 +39,7 @@
     "@kepler.gl/types": "3.3.0-alpha.54",
     "@kepler.gl/utils": "3.3.0-alpha.54",
     "@paralleldrive/cuid2": "^3.0.0",
-    "apache-arrow": "17.0.0",
+    "apache-arrow": ">=17.0.0",
     "immer": "^11.0.1",
     "lucide-react": "^0.556.0",
     "react-intl": "^7.0.0",

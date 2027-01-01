@@ -2465,7 +2465,7 @@ test('layerUtils -> native points from another Arrow runtime preserve slices and
     fields: [geoField],
     arrowTable: table
   });
-  t.notOk(geoColumn.data[0] instanceof arrow.Data, 'fixture uses a separate Arrow runtime');
+  t.notEqual(geoColumn.data[0].constructor, arrow.Data, 'fixture uses a separate Arrow runtime');
 
   for (const chunkIndex of [undefined, 1]) {
     const result = getGeojsonLayerMetaFromArrow({
