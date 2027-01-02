@@ -749,6 +749,62 @@ test('Processor -> processCsvData -> scientific notation', t => {
   t.end();
 });
 
+test('Processor -> processCsvData -> preserves S2 tokens that look numeric', t => {
+  const csv = 'geohash,s2,v\n9q8yy,8085807c,1\n9q8yv,8085808c,2\n9q8yt,80858084,3';
+  const {fields, rows} = processCsvData(csv);
+  t.equal(fields[1].type, ALL_FIELD_TYPES.string, 'detects the S2 column as text');
+  t.deepEqual(
+    rows.map(row => row.slice(1)),
+    [
+      ['8085807c', 1],
+      ['8085808c', 2],
+      ['80858084', 3]
+    ],
+    'keeps complete IDs and parses the neighboring numbers'
+  );
+
+  for (const tokens of [
+    ['80858e04', '80858e14'],
+    ['808580840', '8085807c0', '8085808c0'],
+    ['1500000004', '1500000014'],
+    ['012345678c', '012345679c', '01234567ac'],
+    [...Array(50).fill('08085804'), null, "'8085807c'"]
+  ]) {
+    const result = processCsvData('s2_token\n' + tokens.join('\n'));
+    const {type, analyzerType, format} = result.fields[0];
+    t.deepEqual([type, analyzerType, format], [ALL_FIELD_TYPES.string, DATA_TYPES.STRING, '']);
+    t.deepEqual(
+      result.rows.map(row => row[0]),
+      tokens,
+      `preserves the column starting with ${tokens[0]}`
+    );
+  }
+  t.end();
+});
+
+test('Processor -> processCsvData -> limits S2 inference to valid CSV token columns', t => {
+  const csv =
+    'id,weight,distance,rank\n8085807c,100,10,1\n8085808c,200,20,2\n80858084,5kg,100m,5th';
+  const {fields, rows} = processCsvData(csv);
+  t.ok(
+    fields.every(field => field.type === ALL_FIELD_TYPES.integer),
+    'keeps integer fields'
+  );
+  t.deepEqual(rows[2], [80858084, 5, 100, 5], 'keeps existing numeric parsing');
+
+  for (const invalid of ['5kg', 'c0858084', '80858082', '8085807C', '10']) {
+    const mixed = processCsvData('s2\n' + [...Array(50).fill('80858084'), invalid].join('\n'));
+    t.equal(mixed.fields[0].type, ALL_FIELD_TYPES.integer, `rejects ${invalid} after the sample`);
+  }
+
+  const json = processRowObject([{s2: '8085807c'}, {s2: '8085808c'}, {s2: '80858084'}]);
+  t.equal(json.fields[0].type, ALL_FIELD_TYPES.integer, 'leaves JSON inference unchanged');
+
+  const forced = processCsvData('s2\n80858084', undefined, {fieldTypes: {s2: 'integer'}});
+  t.deepEqual(forced.rows, [[80858084]], 'respects an explicit field type');
+  t.end();
+});
+
 test('Processor -> processCsvData -> pipe-separated with special characters in values', t => {
   const data =
     'id|description|url\n1|"hello, world"|http://example.com\n2|"foo; bar"|http://test.org';
