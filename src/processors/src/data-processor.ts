@@ -471,9 +471,19 @@ function processRowsWithHeader(
   const fields = getFieldsFromData(sample, headerRow);
   if (isCsv) {
     for (const field of fields) {
+      const {name, type, fieldIdx} = field;
+      // S2 tokens can look like integers, scientific notation or epochs. Check beyond the sample
+      // only for the two columns recognized by the S2 layer.
+      const isS2 =
+        (name === 's2' || name === 's2_token') &&
+        type !== ALL_FIELD_TYPES.string &&
+        !getTypeOverride(field, options ?? {}) &&
+        isS2TokenColumn(rows, fieldIdx);
       // The analyzer tolerates some non-date samples; keep reporting labels as text.
-      const {name, type} = field;
-      if (type === ALL_FIELD_TYPES.date && sample.some(row => isNonDateCsvSample(row[name]))) {
+      if (
+        isS2 ||
+        (type === ALL_FIELD_TYPES.date && sample.some(row => isNonDateCsvSample(row[name])))
+      ) {
         field.type = ALL_FIELD_TYPES.string;
         field.analyzerType = AnalyzerDATA_TYPES.STRING;
         field.format = '';
@@ -483,6 +493,27 @@ function processRowsWithHeader(
   const parsedRows = parseRowsBySampledFields(rows, fields, sample, options, hasFeatureColumn);
 
   return {fields, rows: parsedRows};
+}
+
+// The layer pads lowercase hex on the right to 16 digits. For faces 0..5 and levels 1..30,
+// the last nonzero digit follows the first and its lowest set bit is at position 0 or 2.
+const S2_TOKEN = /^[0-9ab][0-9a-f]*[134579bcdf]0*$/;
+
+function isS2TokenColumn(rows: unknown[][], fieldIdx: number): boolean {
+  let hasToken = false;
+  for (const row of rows) {
+    const value = row[fieldIdx];
+    if (!notNullorUndefined(value)) continue;
+    if (typeof value !== 'string') return false;
+
+    // Match the S2 layer's handling of quoted tokens without changing the CSV value.
+    const quote = value[0];
+    const token =
+      (quote === '"' || quote === "'") && value.endsWith(quote) ? value.slice(1, -1) : value;
+    if (token.length > 16 || !S2_TOKEN.test(token)) return false;
+    hasToken = true;
+  }
+  return hasToken;
 }
 
 function isNonDateCsvSample(value: unknown): boolean {
